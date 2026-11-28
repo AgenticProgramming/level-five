@@ -85,8 +85,7 @@ WORKFLOW = conftest.build_workflow(
         # *not* being the run's only clone: the clean-clone check is the other
         # one, and the counts here are stated against it rather than against
         # nothing.
-        clean_clone={"result": conftest.CLEAN_CLONE_RESULT,
-                     "retry_stage": conftest.StageRef(0)},
+        clean_clone={"result": conftest.CLEAN_CLONE_RESULT},
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
@@ -1116,15 +1115,16 @@ def test_no_module_in_orchestration_names_the_record(target, harness_root):
     The coordinator does now read the record back — a stage that judges the
     run is given it — but it reaches it through the declaring stage's own
     declaration rather than through a name written in the source, which is
-    what this scan is about. The control is the clean-clone record's name,
-    which the assembler reads by that fixed name and so orchestration *does*
-    spell, so a scan that had stopped matching anything would fail here.
+    what this scan is about. The control is the retry guidance's name, which
+    the assembler reads off the run directory by that fixed name and so
+    orchestration *does* spell, so a scan that had stopped matching anything
+    would fail here.
     """
     named = {module.name: module.read_text(encoding="utf-8")
              for module in sorted(ORCHESTRATION.glob("*.py"))}
     assert not [name for name, text in named.items() if ARTIFACT in text]
     assert [name for name, text in named.items()
-            if conftest.CLEAN_CLONE_RESULT in text]
+            if conftest.RETRY_GUIDANCE in text]
 
 
 def test_the_record_is_injected_only_where_the_coordinator_passes_it(target,
@@ -1136,12 +1136,17 @@ def test_the_record_is_injected_only_where_the_coordinator_passes_it(target,
     workflow rather than by the harness. So the assembler takes it as an
     argument, and a call that does not pass it renders nothing — which is what
     the first half asserts, beside the same call passing one, which renders it.
-    The control beneath is the clean-clone record, read off the run directory
-    by its fixed name, so "not read here" is this record and not the reader
-    having stopped working.
+    Since story-286 the fresh-clone record the verifier's declaration names
+    reaches a stage the same way, read off that declaration by the coordinator
+    and passed in, so it is held to the same two halves. The control beneath
+    is the verification result, read off the run directory by its fixed name,
+    so "not read here" is these records and not the reader having stopped
+    working.
     """
     assert run(target, harness_root, {WRITING: forced_repair})[0] == 0
     record = (run_dir_of(target) / ARTIFACT).read_text(encoding="utf-8")
+    clean_clone = (run_dir_of(target) / story_coordinator.clean_clone_artifact(
+        WORKFLOW["stages"])).read_text(encoding="utf-8")
 
     def context_with(**extra) -> dict:
         return context_assembler.build_context(
@@ -1159,8 +1164,12 @@ def test_the_record_is_injected_only_where_the_coordinator_passes_it(target,
 
     assert context_with()["revert_check_result"] is None
     assert context_with(revert_check_result=record)["revert_check_result"] == record
-    # The control: the clean-clone record is read off the run directory.
-    assert context_with()["clean_clone_result"]
+    assert context_with()["clean_clone_result"] is None
+    assert context_with(clean_clone_result=clean_clone)[
+        "clean_clone_result"] == clean_clone
+    # The control: the verification result is read off the run directory.
+    assert (run_dir_of(target) / conftest.VERIFICATION_RESULT).is_file()
+    assert context_with()["verification_result"]
 
 
 def test_a_run_hands_the_record_to_the_stage_that_judges_it(target, harness_root):

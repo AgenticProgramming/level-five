@@ -2,8 +2,8 @@
 
 Before this story `archivable_artifacts` collected three sources — each stage's
 outputs, its `changed_files` record, and the keys of its `schemas` map. A check
-result is declared in none of them, so no revert-check, suite-run,
-claim-support, clean-clone or census result was ever archived: a retry
+result is declared in none of them, so no revert-check, claim-support,
+clean-clone or census result was ever archived: a retry
 overwrote each in place and what the harness decided about the superseded
 attempt was unrecoverable. This story adds the fourth source and, for a record
 that points at a whole-output file of its own, brings that file into the
@@ -35,11 +35,8 @@ Every absence asserted here carries a demonstration that it can fail:
     source taken out, where it is not;
   * "the archived record's pointer resolves to the superseded attempt's
     output" sits beside the same run driven by a coordinator with the pointer
-    following taken out, where the archived record still points at the output
-    the later attempt wrote;
-  * "the clean-clone result is not in the superseded attempt's archive"
-    sits beside `archive_attempt` asked for that same name over a directory
-    where the file exists, which archives it;
+    following taken out, where the archived revert-check record still points
+    at the output the later attempt wrote over at the root;
   * "the live root record and the live output file are unchanged by the
     archive" is a byte comparison, and sits beside the same comparison against
     the archived copy, which does differ — so the comparison is one that can
@@ -92,8 +89,8 @@ STORY_ID = "story-001"
 # they agree, and the writing stage writes the same attempt-stamped token into
 # both. That is what makes one target drive every check at once:
 #
-#   * the suite the coordinator runs after the validating stage is green,
-#     because the stage left the two agreeing;
+#   * the suite the coordinator runs in a fresh clone before the verifier's
+#     turn is green, because the writing stage left the two agreeing;
 #   * the revert check is *permitted*, because restoring the governed file to
 #     the state the stage found it in leaves it disagreeing with the token
 #     outside the prefix, and the suite goes red — which is the definition of
@@ -139,7 +136,6 @@ TEST_COMMAND = conftest.interpreter_command("check.py")
 # --------------------------------------------------------------------------
 
 REVERT_ARTIFACT = "revert-probe-result.json"
-SUITE_ARTIFACT = "suite-probe-result.json"
 CLAIM_ARTIFACT = "claim-probe-result.json"
 CLEAN_CLONE_ARTIFACT = "clean-clone-probe-result.json"
 CORRECTION_ARTIFACT = "correction-probe.json"
@@ -152,7 +148,7 @@ CORRECTION_ARTIFACT = "correction-probe.json"
 PARITY_KEY = "parity_check"
 PARITY_ARTIFACT = "parity-probe-result.json"
 
-assert [artifact for artifact in (REVERT_ARTIFACT, SUITE_ARTIFACT,
+assert [artifact for artifact in (REVERT_ARTIFACT,
                                   CLAIM_ARTIFACT, CLEAN_CLONE_ARTIFACT,
                                   CORRECTION_ARTIFACT, PARITY_ARTIFACT)
         if artifact in COORDINATOR_SOURCE] == [], (
@@ -171,7 +167,6 @@ WORKFLOW = conftest.build_workflow(
     workflow_stage(
         outputs=(conftest.TEST_RESULTS, conftest.TESTER_CHANGED_FILES),
         changed_files=conftest.TESTER_CHANGED_FILES,
-        suite_run={"result": SUITE_ARTIFACT},
         schemas={conftest.TEST_RESULTS: "test-results",
                  conftest.TESTER_CHANGED_FILES: "changed-files"}),
     workflow_stage(
@@ -185,8 +180,7 @@ WORKFLOW = conftest.build_workflow(
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
-        clean_clone={"result": CLEAN_CLONE_ARTIFACT,
-                     "retry_stage": StageRef(0)},
+        clean_clone={"result": CLEAN_CLONE_ARTIFACT},
         correction_pass={"result": CORRECTION_ARTIFACT, "budget": 1,
                          "stage": StageRef(2)},
         retry_routing={RETRY_CATEGORY: {
@@ -206,19 +200,34 @@ CORRECTION_ENTRY = CORRECTION["stage"]
 
 #: The results of the checks the coordinator itself runs during a failed
 #: attempt, read off the declarations rather than listed. The clean-clone
-#: result is deliberately not among them: it is written only after a passing
-#: verdict, so a superseded attempt never produced one.
+#: result is among them: the whole suite is run in a fresh clone before every
+#: verification, so the attempt a failing verdict supersedes was given one.
 CHECKS_A_FAILED_ATTEMPT_RUNS = [
     STAGES[0]["revert_check"]["result"],
-    STAGES[1]["suite_run"]["result"],
     STAGES[2]["claim_support"]["result"],
+    story_coordinator.clean_clone_artifact(STAGES),
 ]
+assert CLEAN_CLONE_ARTIFACT in CHECKS_A_FAILED_ATTEMPT_RUNS
+
+
+def retained_of(attempt: int, verification: int) -> str:
+    """The retained record of the fresh-clone run one verification was given,
+    named by the coordinator's own function."""
+    return story_coordinator.retained_suite_result_file(
+        CLEAN_CLONE_ARTIFACT, VERIFYING, attempt, verification)
+
 
 #: The whole-output companion each suite-shaped record points at, named through
 #: the coordinator's own name-shaping function rather than by a second spelling
-#: of it here.
+#: of it here. The revert check's sits beside its own record; the fresh-clone
+#: run's sits beside the retained record of the verification it was made for,
+#: which is where both copies of that record point. In the central run each
+#: attempt is given one verification, so attempt N's run is verification N's.
 REVERT_OUTPUT = story_coordinator.suite_output_file(REVERT_ARTIFACT)
-SUITE_OUTPUT = story_coordinator.suite_output_file(SUITE_ARTIFACT)
+
+
+def clean_clone_output_of(attempt: int) -> str:
+    return story_coordinator.suite_output_file(retained_of(attempt, attempt))
 
 
 # --------------------------------------------------------------------------
@@ -429,7 +438,7 @@ def expected_attempt_1_archive() -> list[str]:
     }
     return sorted(stage_artifacts | {conftest.RETRY_GUIDANCE}
                   | set(CHECKS_A_FAILED_ATTEMPT_RUNS)
-                  | {REVERT_OUTPUT, SUITE_OUTPUT})
+                  | {REVERT_OUTPUT, clean_clone_output_of(1)})
 
 
 def test_the_archive_holds_every_check_result_attempt_1_produced(retry_then_pass):
@@ -459,7 +468,7 @@ def test_the_archived_check_results_describe_attempt_1(retry_then_pass):
     revert = read_json(archive / REVERT_ARTIFACT)
     assert revert["paths"] == [GOVERNED_FILE]
     assert revert["permitted"] is True
-    suite = read_json(archive / SUITE_ARTIFACT)
+    suite = read_json(archive / CLEAN_CLONE_ARTIFACT)
     assert suite["exit_code"] == 0
     assert token_for(1) in suite["output_tail"]
     assert token_for(2) not in suite["output_tail"]
@@ -469,22 +478,24 @@ def test_the_live_root_copies_describe_attempt_2(retry_then_pass):
     """The archive copies rather than moves, and what stays at the root is the
     current attempt's — which is where every existing reader looks."""
     _, run_dir = retry_then_pass
-    for artifact in [*CHECKS_A_FAILED_ATTEMPT_RUNS, REVERT_OUTPUT, SUITE_OUTPUT]:
+    for artifact in [*CHECKS_A_FAILED_ATTEMPT_RUNS, REVERT_OUTPUT,
+                     clean_clone_output_of(2)]:
         assert (run_dir / artifact).is_file(), artifact
-    suite = read_json(run_dir / SUITE_ARTIFACT)
+    suite = read_json(run_dir / CLEAN_CLONE_ARTIFACT)
     assert token_for(2) in suite["output_tail"]
     assert token_for(1) not in suite["output_tail"]
 
 
-def test_the_root_output_file_still_holds_the_current_attempts_output(
+def test_the_live_record_still_points_at_the_current_attempts_output(
     retry_then_pass,
 ):
-    """The live companion keeps its canonical name and its contents: only the
-    archived copy's pointer was rewritten, and nothing was moved."""
+    """The live fresh-clone record keeps its canonical name and points at the
+    output of the run attempt 2's verification was given: only the archived
+    copy's pointer was rewritten, and nothing was moved."""
     _, run_dir = retry_then_pass
-    root_output = run_dir / SUITE_OUTPUT
+    root_output = run_dir / clean_clone_output_of(2)
     assert token_for(2) in root_output.read_text(encoding="utf-8")
-    assert pointer_of(run_dir / SUITE_ARTIFACT) == root_output.resolve()
+    assert pointer_of(run_dir / CLEAN_CLONE_ARTIFACT) == root_output.resolve()
 
 
 # --------------------------------------------------------------------------
@@ -498,8 +509,8 @@ def test_the_archived_record_points_at_the_archived_output(retry_then_pass):
     _, run_dir = retry_then_pass
     archive = archive_of(run_dir)
 
-    pointer = pointer_of(archive / SUITE_ARTIFACT)
-    assert pointer == (archive / SUITE_OUTPUT).resolve()
+    pointer = pointer_of(archive / CLEAN_CLONE_ARTIFACT)
+    assert pointer == (archive / clean_clone_output_of(1)).resolve()
     assert pointer.is_file()
     output = pointer.read_text(encoding="utf-8")
     assert token_for(1) in output
@@ -508,13 +519,17 @@ def test_the_archived_record_points_at_the_archived_output(retry_then_pass):
 
 def test_the_revert_checks_own_output_travels_with_its_record(retry_then_pass):
     """The pointer is followed off the record's own field rather than off a
-    filename, so every suite-shaped record gets it — not only the one the
-    story's description happened to name."""
+    filename, so every suite-shaped record gets it — the revert check's, whose
+    output beside its record at the root the next attempt writes over, as well
+    as the fresh-clone run's."""
     _, run_dir = retry_then_pass
     archive = archive_of(run_dir)
     pointer = pointer_of(archive / REVERT_ARTIFACT)
     assert pointer == (archive / REVERT_OUTPUT).resolve()
     assert pointer.is_file()
+    output = pointer.read_text(encoding="utf-8")
+    assert token_for(1) in output
+    assert token_for(2) not in output
 
 
 #: The pointer following, as it stands in `archive_attempt`. Taking it out is
@@ -537,20 +552,25 @@ def coordinator_without_the_pointer_following(tmp_path: Path):
 def test_without_the_pointer_following_the_archived_record_leads_elsewhere(
     target_root, harness_root, coordinator_without_the_pointer_following,
 ):
-    """The control for the case above. Driven by today's coordinator with the
-    pointer following taken out, the same run archives the record alone and
-    leaves it pointing at the run-directory root — where attempt 2's output now
-    is. That is the state the assertion above exists to catch."""
+    """The control for the cases above. Driven by today's coordinator with the
+    pointer following taken out, the same run archives each record alone. The
+    revert check's is left pointing at the run-directory root — where attempt
+    2's output now is, which is the state the assertions above exist to catch —
+    and the fresh-clone record at a root output that is no archived copy."""
+    assert POINTER_FOLLOWING in COORDINATOR_SOURCE
     code, _, run_dir = drive(
         target_root, harness_root, [failing_verdict(1), PASS],
         coordinator=coordinator_without_the_pointer_following)
     assert code == 0
 
     archive = archive_of(run_dir)
-    assert not (archive / SUITE_OUTPUT).exists()
-    pointer = pointer_of(archive / SUITE_ARTIFACT)
-    assert pointer == (run_dir / SUITE_OUTPUT).resolve()
+    assert not (archive / REVERT_OUTPUT).exists()
+    pointer = pointer_of(archive / REVERT_ARTIFACT)
+    assert pointer == (run_dir / REVERT_OUTPUT).resolve()
     assert token_for(2) in pointer.read_text(encoding="utf-8")
+    assert not (archive / clean_clone_output_of(1)).exists()
+    assert pointer_of(archive / CLEAN_CLONE_ARTIFACT) == (
+        run_dir / clean_clone_output_of(1)).resolve()
 
 
 # --------------------------------------------------------------------------
@@ -653,7 +673,7 @@ ARCHIVING_FUNCTIONS = ["archivable_artifacts", "archive_attempt",
 FORBIDDEN_NAMES = sorted(
     set(STAGE_NAMES)
     | set(story_coordinator.archivable_artifacts(PROBE["stages"]))
-    | {REVERT_OUTPUT, SUITE_OUTPUT}
+    | {REVERT_OUTPUT, clean_clone_output_of(1), retained_of(1, 1)}
 )
 
 
@@ -675,9 +695,9 @@ def test_no_check_artifact_or_stage_name_is_written_into_the_archiving_code(
 def test_the_same_scan_reports_a_name_planted_in_that_code(function):
     """The control for the case above: the scan is one that can report a
     violation, rather than one that has stopped seeing anything."""
-    code = planted(archiving_code_body(function), SUITE_ARTIFACT)
+    code = planted(archiving_code_body(function), REVERT_ARTIFACT)
     reported = [name for name in FORBIDDEN_NAMES if name in code]
-    assert reported == [SUITE_ARTIFACT]
+    assert reported == [REVERT_ARTIFACT]
 
 
 # --------------------------------------------------------------------------
@@ -685,23 +705,33 @@ def test_the_same_scan_reports_a_name_planted_in_that_code(function):
 # --------------------------------------------------------------------------
 
 
-def test_the_clean_clone_result_is_asked_for_and_skipped(retry_then_pass):
-    """It is written only after a passing verdict, so the failed attempt never
-    produced one. The archive skips it rather than failing, exactly as an
-    absent stage artifact already is skipped."""
+def test_the_fresh_clone_result_the_failed_attempt_was_given_is_archived_with_it(
+    retry_then_pass,
+):
+    """The fresh-clone run is made before every verification, so the attempt a
+    failing verdict superseded was given one, and the archive keeps it: the
+    archived canonical record is the one attempt 1's verification was given,
+    while the retained record of that verification, which no later run writes
+    over, still describes attempt 1 at the root after attempt 2's run."""
     _, run_dir = retry_then_pass
     assert CLEAN_CLONE_ARTIFACT in story_coordinator.archivable_artifacts(STAGES)
-    assert not (archive_of(run_dir) / CLEAN_CLONE_ARTIFACT).exists()
-    # And the run did produce one, on the attempt whose verdict passed — so the
-    # absence above is about the attempt rather than about a check that never
-    # ran under this fixture at all.
-    assert (run_dir / CLEAN_CLONE_ARTIFACT).is_file()
+    archived = read_json(archive_of(run_dir) / CLEAN_CLONE_ARTIFACT)
+    retained = read_json(run_dir / retained_of(1, 1))
+
+    assert archived["output_tail"] == retained["output_tail"]
+    assert token_for(1) in retained["output_tail"]
+    assert pointer_of(run_dir / retained_of(1, 1)) == (
+        run_dir / clean_clone_output_of(1)).resolve()
+    assert token_for(1) in (run_dir / clean_clone_output_of(1)).read_text(
+        encoding="utf-8")
+    # And attempt 2 was given a run of its own, so the pair above is one a
+    # later run did not write over rather than the only run the fixture made.
+    assert token_for(2) in read_json(run_dir / retained_of(2, 2))["output_tail"]
 
 
 def test_the_same_name_is_archived_when_the_attempt_did_produce_it(tmp_path: Path):
-    """The control for the case above: `archive_attempt` asked for that same
-    name over a directory where the file exists copies it. The absence is
-    therefore about what attempt 1 wrote, not about a name nothing looks for."""
+    """`archive_attempt` asked for the declared fresh-clone record over a
+    directory where it exists copies it under the declared name."""
     write(tmp_path / CLEAN_CLONE_ARTIFACT, '{"exit_code": 0}\n')
     archived = story_coordinator.archive_attempt(
         tmp_path, [CLEAN_CLONE_ARTIFACT], 1)
@@ -713,6 +743,13 @@ def test_the_same_name_is_archived_when_the_attempt_did_produce_it(tmp_path: Pat
 # --------------------------------------------------------------------------
 # archive_attempt in isolation: what it returns, and what it leaves alone
 # --------------------------------------------------------------------------
+
+
+#: The suite-shaped record the isolated cases below build, and the output they
+#: put beside it: the fresh-clone run's declared name, with its output named
+#: the way the coordinator names one beside a record.
+SUITE_ARTIFACT = CLEAN_CLONE_ARTIFACT
+SUITE_OUTPUT = story_coordinator.suite_output_file(SUITE_ARTIFACT)
 
 
 @pytest.fixture

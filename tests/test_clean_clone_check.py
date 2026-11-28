@@ -35,6 +35,7 @@ and every clone source is a local filesystem path.
 """
 import ast
 import importlib.util
+import inspect
 import json
 import os
 import re
@@ -99,8 +100,7 @@ WORKFLOW = conftest.build_workflow(
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
-        clean_clone={"result": conftest.CLEAN_CLONE_RESULT,
-                     "retry_stage": conftest.StageRef(0)},
+        clean_clone={"result": conftest.CLEAN_CLONE_RESULT},
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
@@ -973,9 +973,11 @@ def green_run(story_target, harness_root):
 
 @pytest.fixture
 def committed_failure_run(story_target, harness_root):
-    """The bug's own run: green for the verifier, red once committed."""
+    """The bug's own run: green in the working tree, red once committed. Each
+    red run is handed to the verifier, whose failed verdict routes the retry,
+    until the ceiling is reached."""
     configure(story_target, test_command=BUGGY_TEST_COMMAND)
-    runner = Runner(story_target, [PASS] * (MAX_RETRIES + 1))
+    runner = Runner(story_target, [FAIL] * (MAX_RETRIES + 1))
     code = story_coordinator.run_story(
         "story-001", harness_root, story_target, runner)
     return code, runner, run_dir_of(story_target)
@@ -1028,13 +1030,13 @@ def test_a_failing_check_records_its_evidence_too(committed_failure_run):
     assert schema_validator.validate(record, SCHEMA) == []
 
 
-def test_the_check_runs_after_the_documenter_stage_completes(green_run):
-    """Ordering asserted on the event stream, not on the call list alone.
-
-    story-045 moved the documenter ahead of the verifier, so the check - which
-    runs on the verifier's passing verdict - now clones a tree that already
-    holds the documenter's edits. The ordering is what says so.
-    """
+def test_the_check_runs_after_the_documenter_and_before_the_verifier_starts(
+    green_run,
+):
+    """Ordering asserted on the event stream, not on the call list alone: the
+    check is made after the documenter's turn and before the verifier's start
+    line, so the verdict judges a tree whose suite has run, documents
+    included."""
     _, _, run_dir = green_run
     events = [e["event"] for e in history_of(run_dir)]
     stages = [e.get("stage") for e in history_of(run_dir)]
@@ -1042,8 +1044,12 @@ def test_the_check_runs_after_the_documenter_stage_completes(green_run):
     documenter = next(
         index for index, entry in enumerate(history_of(run_dir))
         if entry["event"] == "stage-completed" and entry["stage"] == DOCUMENTING)
-    assert documenter < events.index("verification-passed") < passed
-    assert passed < events.index("story-completed")
+    verifier_started = next(
+        index for index, entry in enumerate(history_of(run_dir))
+        if entry["event"] == "stage-started" and entry["stage"] == VERIFYING)
+    assert documenter < passed < verifier_started
+    assert verifier_started < events.index("verification-passed")
+    assert events.index("verification-passed") < events.index("story-completed")
     assert stages[passed] == VERIFYING
 
 
@@ -1064,22 +1070,32 @@ def test_a_green_run_advances_with_its_retry_count_and_artifacts_unchanged(
 # --------------------------------------------------------------------------
 
 
-def test_a_clean_clone_failure_reroutes_to_the_workflows_declared_retry_stage(
+def test_a_red_run_is_handed_to_the_verifier_whose_verdict_routes_the_retry(
     committed_failure_run,
 ):
+    """The verifier is invoked over every red run, and the stage after it is
+    the one its verdict's category routes to."""
     _, runner, _ = committed_failure_run
-    retry_stage = VERIFIER_STAGE["clean_clone"]["retry_stage"]
+    routes = VERIFIER_STAGE["on_failure"]["retry_routing"]
+    destination = routes[FAIL["retry_target"]]["stage"]
     assert runner.calls == STAGE_NAMES * (MAX_RETRIES + 1)
-    assert runner.calls[4] == retry_stage
+    assert runner.calls[len(STAGE_NAMES)] == destination
 
 
 def test_each_clean_clone_failure_increments_the_retry_count_exactly_once(
     committed_failure_run,
 ):
+    """A red run spends no retry itself: each verification is given one red
+    run, and the retry count is what the verifier's failed verdicts spent."""
     _, _, run_dir = committed_failure_run
     state = read_state(run_dir)
-    failures = [e for e in history_of(run_dir) if e["event"] == "clean-clone-failed"]
-    assert len(failures) == MAX_RETRIES
+    history = history_of(run_dir)
+    failures = [e for e in history if e["event"] == "clean-clone-failed"]
+    verdicts = [e for e in history if e["event"] == "verification-failed"]
+    # Every verification but the last routes a retry; the last escalates at
+    # the ceiling, so it is recorded as the escalation rather than a retry.
+    assert len(failures) == MAX_RETRIES + 1
+    assert len(verdicts) == MAX_RETRIES
     assert state["retry_count"] == MAX_RETRIES
 
 
@@ -1096,27 +1112,32 @@ def test_the_superseded_attempt_is_archived_under_the_number_its_prompts_use(
     assert (run_dir / f"prompt-{WRITING}-attempt-{MAX_RETRIES + 1}.md").is_file()
 
 
-def test_the_ceiling_escalates_naming_the_check_and_the_failing_tests(
+def test_a_red_run_passed_over_is_refused_naming_its_record_and_output(
     story_target, harness_root,
 ):
+    """A verifier that passes the story over a red run leaves the failure
+    outstanding, and the run is refused at its end naming the red run's
+    retained record and the output that holds the failing tests."""
     configure(
         story_target,
         test_command=(
             "sh -c 'echo FAILED tests/test_committed.py::test_baseline; exit 1'"),
     )
-    runner = Runner(story_target, [PASS] * (MAX_RETRIES + 1))
+    runner = Runner(story_target, [PASS])
     assert story_coordinator.run_story(
         "story-001", harness_root, story_target, runner) == 2
 
     run_dir = run_dir_of(story_target)
     entry = history_of(run_dir)[-1]
+    outstanding = read_state(run_dir)["unshadowed_suite_failure"]
     assert entry["event"] == "escalated"
-    assert "clean-clone" in entry["message"]
-    assert "tests/test_committed.py::test_baseline" in entry["message"]
-    assert entry["retry_decision"] == "escalate"
+    assert outstanding["result_path"] in entry["message"]
+    assert outstanding["output_path"] in entry["message"]
+    assert "tests/test_committed.py::test_baseline" in Path(
+        outstanding["output_path"]).read_text(encoding="utf-8")
     assert read_state(run_dir)["status"] == "escalated"
-    assert "clean-clone" in (run_dir / "escalation-summary.md").read_text(
-        encoding="utf-8")
+    assert outstanding["result_path"] in (
+        run_dir / "escalation-summary.md").read_text(encoding="utf-8")
 
 
 def test_a_refused_check_escalates_naming_the_missing_interpreter(
@@ -1188,21 +1209,27 @@ def test_a_verifier_that_declines_a_retry_still_escalates_as_before(
     entry = history_of(run_dir_of(story_target))[-1]
     assert entry["event"] == "escalated"
     assert "did not recommend" in entry["retry_reason"]
-    # The verifier never passed, so the check never ran and wrote nothing.
-    assert not (run_dir_of(story_target) / ARTIFACT).exists()
+    # The check ran once, before the verdict, and passed; nothing ran after.
+    assert record_of(run_dir_of(story_target))["exit_code"] == 0
+    assert [e["event"] for e in history_of(run_dir_of(story_target))
+            ].count(ANNOUNCEMENT) == 1
 
 
-def test_the_check_does_not_run_when_the_verifier_never_passes(
+def test_the_check_runs_before_a_verdict_that_never_passes_and_not_after_it(
     story_target, harness_root,
 ):
+    """A verdict that fails is given the run made before it, and nothing runs
+    the suite after it: one red run, before the verifier's start line."""
     configure(story_target, test_command="sh -c 'exit 1'")
     runner = Runner(story_target, [{**FAIL, "retry_recommended": False}])
     assert story_coordinator.run_story(
         "story-001", harness_root, story_target, runner) == 2
-    assert not any(
-        e["event"].startswith("clean-clone")
-        for e in history_of(run_dir_of(story_target))
-    )
+    kinds = [e["event"] for e in history_of(run_dir_of(story_target))]
+    checks = [index for index, kind in enumerate(kinds)
+              if kind.startswith("clean-clone")]
+    assert [kinds[index] for index in checks] == ["clean-clone-failed"]
+    assert checks[0] < kinds.index("stage-started", checks[0])
+    assert kinds.index("escalated") > checks[-1]
 
 
 # --------------------------------------------------------------------------
@@ -1323,16 +1350,22 @@ def test_each_new_event_appears_in_both_renderings(committed_failure_run):
             assert entry["artifacts"] == [ARTIFACT]
 
 
-def test_the_reroute_event_carries_its_decision_and_its_reason(
+def test_the_red_runs_event_carries_no_retry_decision_and_names_its_record(
     committed_failure_run,
 ):
+    """The red run's event records no retry decision, because the coordinator
+    takes none on it, and names the retained record the verifier is given.
+    The control is the same run's failed verdict, whose event carries the
+    decision."""
     _, _, run_dir = committed_failure_run
-    entry = next(e for e in history_of(run_dir) if e["event"] == "clean-clone-failed")
-    assert entry["retry_decision"] == "retry"
-    assert entry["retry_reason"]
-    assert f"1 of {MAX_RETRIES}" in entry["message"]
-    assert VERIFIER_STAGE["clean_clone"]["retry_stage"] in entry["message"]
-    assert entry["retry_stage"] == VERIFIER_STAGE["clean_clone"]["retry_stage"]
+    history = history_of(run_dir)
+    entry = next(e for e in history if e["event"] == "clean-clone-failed")
+    for field in ("retry_decision", "retry_reason", "retry_stage"):
+        assert field not in entry, field
+    assert story_coordinator.retained_suite_result_file(
+        ARTIFACT, VERIFYING, 1, 1) in entry["message"]
+    verdict = next(e for e in history if e["event"] == "verification-failed")
+    assert verdict["retry_decision"] == "retry"
 
 
 def test_the_new_events_go_through_append_event_and_nothing_else():
@@ -1381,13 +1414,14 @@ def announcements(run_dir: Path) -> list[dict]:
 
 
 def test_the_announcement_stands_immediately_before_the_checks_result(green_run):
-    """After the verifier's pass and before the result the check writes: the
+    """Before the verifier starts and before the result the check writes: the
     gap the reader was watching in silence is the one it now covers."""
     _, _, run_dir = green_run
     kinds = [e["event"] for e in history_of(run_dir)]
     assert kinds.count(ANNOUNCEMENT) == 1
     announced = kinds.index(ANNOUNCEMENT)
-    assert kinds.index("verification-passed") < announced
+    assert announced < kinds.index("stage-started", announced)
+    assert announced < kinds.index("verification-passed")
     assert kinds[announced + 1] == "clean-clone-passed"
 
 
@@ -1398,17 +1432,19 @@ def test_the_announcement_names_the_stage_and_the_declarations_artifact(green_ru
     assert entry["artifacts"] == [ARTIFACT]
 
 
-def test_the_announcement_says_the_suite_reruns_in_a_committed_fresh_clone(
+def test_the_announcement_opens_running_the_suite_and_carries_the_cost_clause(
     green_run,
 ):
-    """What a reader who has just seen `verification passed` learns from it:
-    that the suite is running again, where, and why that is not the same run
-    twice."""
+    """The one whole-suite run of a pass opens with the words the coordinator
+    declares for it and, on a target whose history holds no estimate,
+    continues only with the cost clause the announcer is given by default."""
     _, _, run_dir = green_run
-    message = announcements(run_dir)[0]["message"].lower()
-    assert "suite" in message
-    assert "fresh clone" in message
-    assert "committed" in message
+    message = announcements(run_dir)[0]["message"]
+    cost = inspect.signature(
+        story_coordinator._suite_rerun_started).parameters["cost"].default
+    assert message.startswith(story_coordinator.FRESH_CLONE_OPENING)
+    assert message == story_coordinator._announcement(
+        story_coordinator.FRESH_CLONE_OPENING, cost)
 
 
 def test_the_announcement_appears_in_both_renderings(green_run):
@@ -1519,16 +1555,22 @@ def literals_naming(source: str, name: str) -> list[str]:
 
 
 def test_the_coordinator_writes_no_retry_guidance_of_its_own(
-    committed_failure_run,
+    story_target, harness_root,
 ):
-    """That artifact is the verifier's. The verifier passed here, so nobody
-    wrote one, and deterministic code must not fabricate an agent's
-    judgement.
+    """That artifact is the verifier's. Here the run before the verdict is red
+    and the verifier passes over it, so no verdict wrote guidance — and the
+    red run, which the coordinator hands on rather than routes, must not
+    fabricate an agent's judgement either.
 
     The control for the source scan is the same scan over a copy of the
     coordinator with a constant naming the artifact planted in it, which
     reports it."""
-    _, _, run_dir = committed_failure_run
+    configure(story_target, test_command=BUGGY_TEST_COMMAND)
+    runner = Runner(story_target, [PASS])
+    assert story_coordinator.run_story(
+        "story-001", harness_root, story_target, runner) == 2
+    run_dir = run_dir_of(story_target)
+    assert "clean-clone-failed" in [e["event"] for e in history_of(run_dir)]
     assert not (run_dir / conftest.RETRY_GUIDANCE).exists()
     assert literals_naming(COORDINATOR_SOURCE, conftest.RETRY_GUIDANCE) == []
 
@@ -1560,7 +1602,9 @@ def test_the_placeholder_exists_in_the_prompt_and_in_the_context(
     run_dir = run_dir_of(story_target)
     run_dir.mkdir(parents=True, exist_ok=True)
     write_json(run_dir / ARTIFACT, {"ran": True, "command": "x", "runner": "y"})
-    context = build_context_for(story_target, harness_root, run_dir)
+    context = build_context_for(
+        story_target, harness_root, run_dir,
+        clean_clone_result=(run_dir / ARTIFACT).read_text(encoding="utf-8"))
     assert "clean_clone_result" in context
     assert "x" in context["clean_clone_result"]
 
@@ -1579,7 +1623,8 @@ def test_every_prompt_still_renders_with_no_leftover_placeholder(
         assert "{{" not in context_assembler.render(template, context), prompt_file
 
 
-def build_context_for(target_root: Path, harness_root: Path, run_dir: Path) -> dict:
+def build_context_for(target_root: Path, harness_root: Path, run_dir: Path,
+                      **passed) -> dict:
     config = harness_config.load_config(target_root)
     rules = harness_config.load_rules(harness_root)
     story_text = (
@@ -1595,6 +1640,7 @@ def build_context_for(target_root: Path, harness_root: Path, run_dir: Path) -> d
         rules=rules,
         workflow=WORKFLOW,
         retry_count=0,
+        **passed,
     )
 
 
@@ -1606,8 +1652,8 @@ def build_context_for(target_root: Path, harness_root: Path, run_dir: Path) -> d
 MUTANTS = {
     # The check itself removed.
     "a coordinator that never runs the check": (
-        '                clean_clone = stage.get("clean_clone") or {}',
-        "                clean_clone = {}",
+        '        clone_declaration = stage.get("clean_clone") or {}',
+        "        clone_declaration = {}",
     ),
     # A tree copy rather than a commit: the story is present as pending
     # edits, so a test reading git history never sees it. Since story-284 the

@@ -96,8 +96,7 @@ WORKFLOW = conftest.build_workflow(
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
-        clean_clone={"result": conftest.CLEAN_CLONE_RESULT,
-                     "retry_stage": conftest.StageRef(0)},
+        clean_clone={"result": conftest.CLEAN_CLONE_RESULT},
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
@@ -201,7 +200,8 @@ def test_greet_again():
 '''
 
 #: The file the tester creates during the run, in its broken form: the
-#: defect a clean-clone or verification failure sends the retry to repair.
+#: defect a failed verification sends the retry to repair, whether the
+#: verifier read it off a red fresh-clone run or found it itself.
 #: This is story-018's shape, reduced.
 TEST_NEW_BROKEN = '''\
 from app import shout

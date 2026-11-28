@@ -116,9 +116,9 @@ import story_parser
 
 import test_a_check_that_could_not_run_is_run_again_on_resume as rerun
 import test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision as decided
-import test_a_red_suite_reaches_the_verifier as red
 import test_a_run_whose_agent_cannot_log_in_pauses as login
 import test_capacity_pause as capacity
+import test_coordinator_runs_the_suite as suite
 import test_escalation_resume as resume
 import test_inspection_findings_reach_the_story as inspected
 import test_one_defect_found_on_several_attempts_is_filed_once as filed_once
@@ -510,24 +510,23 @@ def test_the_record_says_why_the_earlier_entry_stopped_from_its_own_stop(
 
 def test_the_record_names_an_outstanding_suite_failure_where_its_record_now_is(
         tmp_path, told):
-    """The red-suite module's run: the declaring stage leaves the suite red,
-    the verdict over it passes, and the run escalates at the end with the
-    failure outstanding. Resumed, the record names the failure in a clause of
-    its own, by the stage that left it, at the path the resume moved its
-    retained record to — where that record now is. A run escalated with no
-    failure outstanding, resumed the same way, carries no such clause."""
-    harness_root = conftest.materialize_workflow(
-        red.WORKFLOW, tmp_path / "red-harness", prompts=red.PROMPTS)
-    target = red.build_suite_target(tmp_path / "red-target",
-                                    workflow=red.WORKFLOW["name"])
-    plan = {red.DECLARING: [red.BROKEN], red.BETWEEN: [red.BROKEN],
-            red.JUDGING: [red.BROKEN]}
-    code, _, run_dir = red.drive(target, harness_root, plan, [red.PASSES])
+    """The fresh-clone module's run: the authoring stage leaves the suite red,
+    the fresh-clone run before the verifier's turn fails and is handed to the
+    verifier, the verdict over it passes, and the run escalates at the end
+    with the failure outstanding. Resumed, the record names the failure in a
+    clause of its own, by the stage the red run was recorded on, at the path
+    the resume moved its retained record to — where that record now is. A
+    run escalated with no failure outstanding, resumed the same way, carries
+    no such clause."""
+    harness_root = suite.materialize(suite.WORKFLOW, tmp_path / "red-harness")
+    target = suite.build_suite_target(tmp_path / "red-target")
+    plan = suite.plan_touching_nothing_after([suite.BROKEN])
+    code, _, run_dir = suite.drive(target, harness_root, plan)
     assert code == 2
-    outstanding = red.state_of(run_dir)["unshadowed_suite_failure"]
+    outstanding = suite.state_of(run_dir)["unshadowed_suite_failure"]
     assert outstanding
 
-    red.drive(target, harness_root, plan, [red.PASSES])
+    suite.drive(target, harness_root, plan)
     record = (run_dir / story_coordinator.resume_record_file(1)).read_text(
         encoding="utf-8")
     moved_to = str(story_coordinator.entry_dir(run_dir, 1).relative_to(run_dir)
@@ -704,15 +703,15 @@ class RerunRecording(KeepsPrompts, rerun.Runner):
 
 def test_a_re_run_of_a_check_that_could_not_run_writes_no_record(
         tmp_path, make, monkeypatch):
-    """A run never re-entered, stopped because the suite run after its first
-    stage could not start, resumed once the machine is fixed: the check is run
-    again in place, without that stage's turn and with no entry opened, so no
-    record is written and the stages after it render the field as empty. The
-    inspection is replaced as the unrun-check module replaces it, so nothing
-    reaches a model."""
+    """A run never re-entered, stopped because the suite census after its
+    first stage could not be taken, resumed once the machine is fixed: the
+    check is run again in place, without that stage's turn and with no entry
+    opened, so no record is written and the stages after it render the field
+    as empty. The inspection is replaced as the unrun-check module replaces
+    it, so nothing reaches a model."""
     monkeypatch.setattr(story_inspection, "inspect_before_stage",
                         lambda *args, **keywords: None)
-    stop = rerun.SUITE_RUN_STOP
+    stop = rerun.CENSUS_STOP
     subject = make("rerun")
     subject.harness = conftest.materialize_workflow(
         rerun.WORKFLOW, tmp_path / "rerun-harness",

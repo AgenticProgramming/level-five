@@ -189,14 +189,14 @@ the current run and identify which files need validation. Author validation
 that exercises the story's acceptance criteria, and record what you wrote.
 
 This stage executes no test command, and the Bash guard denies one. The
-coordinator runs the configured command as a subprocess after your turn
-ends and reads its exit status; its record of that run is the answer.
+coordinator runs the configured command once per pass, in a fresh clone with
+the story committed, before the verifier's turn, and reads its exit status;
+its record of that run is the answer.
 
-A red suite does not bring this stage back. The coordinator records the
-outstanding failure, the run advances to the stages after this one, and the
-verifier judges the tree and decides where the work goes — so a suite you
-leave red is judged by another stage rather than handed back to you, and this
-turn is not repeated on this attempt to repair it. That costs the run a failed
+A red suite does not bring this stage back. The coordinator hands the failure
+to the verifier, which judges the tree and decides where the work goes — so a
+suite you leave red is judged by another stage rather than handed back to
+you, and this turn is not repeated on this attempt to repair it. That costs the run a failed
 verdict and a recommended retry, with the attempt archived and recorded in the
 run's retry history.
 
@@ -228,11 +228,12 @@ produced or the record it wrote rather than judged, and it says why the stage
 is running again:
 {{self_route_result}}
 
-Suite run result — the coordinator's record of the configured test command,
-run as a subprocess after a stage's turn ended. Its exit code is the
+Clean-clone result — the coordinator's record of the latest whole-suite
+run, made once in a fresh clone with the story committed before the verifier's
+turn; absent before the run's first verification. Its exit code is the
 whole-suite verdict, and output_path names the file holding that run's whole
 combined output, which is where a failure early in a long run survives:
-{{suite_run_result}}
+{{clean_clone_result}}
 
 Correction pass — present only when you are running because a passing
 verification recorded findings it judges correct, too small to fail the run,
@@ -245,8 +246,9 @@ the suite must pass unchanged. No retry was spent and the verdict still stands:
 Repair pass — present only when you are running because a passing
 verification recorded findings it judges correct, too small to fail the run,
 and fixable by one stage in the file each names. The coordinator wrote it, not
-an agent; its statement says whether the suite was also run in a fresh clone
-on that verdict, and says it passed there only where it was run. Each finding
+an agent; its statement says whether the verification that routed it was
+also given a run of the suite in a fresh clone, and says it passed there only
+where it was run. Each finding
 names the stage its category resolved to; make the correction each of your
 findings names, in the file it names, and nothing else — those files are yours
 to change for this pass, and an edit to any other governed file is undone

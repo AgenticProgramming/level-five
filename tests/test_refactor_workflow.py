@@ -170,13 +170,25 @@ def test_no_refactor_stage_is_governed_on_the_tests_directory_by_the_shared_deri
     assert set(refactor) <= set(story)
 
 
-def test_the_refactor_implementer_declares_the_census_and_the_suite_run():
-    """The third proxy in their place, and the suite still gated in the tree
-    the stage left."""
+def test_the_refactor_implementer_declares_the_census_and_no_working_tree_run():
+    """The third proxy in their place. Since story-286 the suite is gated once,
+    in a fresh clone before the verifier's turn, so the implementer declares no
+    working-tree run, and no stage of this workflow declares a key the harness
+    retired. The control is the same check over a copy of the implementer with
+    the working-tree run declared on it again, which reports that stage."""
     assert REFACTOR_WRITER["suite_census"]["result"]
     assert REFACTOR_WRITER["suite_census"]["baseline"]
     assert TESTS_DIR in REFACTOR_WRITER["suite_census"]["paths"]
-    assert REFACTOR_WRITER["suite_run"]["result"]
+    assert story_coordinator.RETIRED_SUITE_RUN_KEY not in REFACTOR_WRITER
+    assert story_coordinator.retired_declaration_problems(REFACTOR_STAGES) == []
+
+    planted = json.loads(json.dumps(REFACTOR_STAGES))
+    planted[0][story_coordinator.RETIRED_SUITE_RUN_KEY] = {
+        "result": REFACTOR_WRITER["suite_census"]["result"]}
+    problems = story_coordinator.retired_declaration_problems(planted)
+    assert len(problems) == 1, problems
+    assert REFACTOR_WRITER["name"] in problems[0]
+    assert story_coordinator.RETIRED_SUITE_RUN_KEY in problems[0]
 
 
 def test_the_declaration_names_the_configured_tests_directory_by_token():
@@ -517,21 +529,108 @@ def test_a_refactor_run_creating_and_modifying_tests_completes(
     assert census["permitted"] is True
 
 
-def test_that_run_still_gates_the_suite_where_the_stage_left_it_and_in_a_clone(
+#: The key a stage declares the fresh-clone run under, read off the
+#: coordinator's table of the checks a resume re-runs, and the record the
+#: refactor workflow's declaration names, read off that declaration.
+CLEAN_CLONE_KEY = story_coordinator.UNRUN_CHECKS[
+    story_coordinator.UNRUN_CLEAN_CLONE][0]
+REFACTOR_CLEAN_CLONE = story_coordinator.clean_clone_artifact(REFACTOR_STAGES)
+assert REFACTOR_CLEAN_CLONE, "the refactor workflow declares no fresh-clone run"
+
+
+def test_that_run_gates_the_suite_once_in_a_clone_before_the_verifier(
         tmp_path, deployed_harness):
-    """Dropping the two declarations dropped no suite run. The obligation
-    moved to the coordinator; it did not lapse."""
+    """Dropping the two declarations dropped no suite run: the refactor run is
+    given one whole-suite run, in a fresh clone, announced before the
+    verifier's turn and passing over the stage's edits — and one record of it,
+    the canonical record the declaration names and the retained copy kept for
+    that verification, which is the same record."""
     target = build_target(tmp_path, REFACTOR["name"])
     assert run(target, deployed_harness, refactor_edit)[0] == 0
 
     run_dir = run_dir_of(target)
-    gated = json.loads((run_dir / REFACTOR_WRITER["suite_run"]["result"]).read_text(
-        encoding="utf-8"))
-    clean = json.loads(
-        (run_dir / REFACTOR_STAGES[-1]["clean_clone"]["result"]).read_text(
-            encoding="utf-8"))
-    assert gated["ran"] is True and gated["exit_code"] == 0
+    verifier = REFACTOR_STAGES[-1]["name"]
+    retained = story_coordinator.retained_suite_result_file(
+        REFACTOR_CLEAN_CLONE, verifier, 1, 1)
+    clean = json.loads((run_dir / REFACTOR_CLEAN_CLONE).read_text(encoding="utf-8"))
     assert clean["ran"] is True and clean["exit_code"] == 0
+    assert json.loads((run_dir / retained).read_text(encoding="utf-8")) == clean
+    stem = Path(REFACTOR_CLEAN_CLONE).stem
+    assert sorted(path.name for path in run_dir.glob(f"{stem}*.json")) == sorted(
+        {REFACTOR_CLEAN_CLONE, retained})
+
+    history = json.loads(
+        (run_dir / "execution-history.json").read_text(encoding="utf-8"))
+    # The census announces its own clones under the implementer, with its own
+    # wording and its own trigger; the fresh-clone run is the one announced
+    # under the verifier, opening with the words the coordinator declares.
+    announced = [entry for entry in history
+                 if entry["event"] == "suite-rerun-started"
+                 and entry.get("stage") == verifier]
+    (started,) = [entry["sequence"] for entry in history
+                  if entry["event"] == "stage-started"
+                  and entry.get("stage") == verifier]
+    assert len(announced) == 1, announced
+    assert announced[0]["message"].startswith(
+        story_coordinator.FRESH_CLONE_OPENING)
+    assert announced[0]["sequence"] < started
+
+
+@pytest.fixture
+def renamed_record_harness(tmp_path) -> tuple[Path, str]:
+    """The shipped harness, copied, with the refactor workflow's fresh-clone
+    record renamed to one nothing in the harness spells — so a stage told the
+    record under that name was told it off the declaration."""
+    root = tmp_path / "renamed-record-harness"
+    ignore = shutil.ignore_patterns("__pycache__")
+    for directory in ("workflows", "prompts", "rules", "schemas"):
+        shutil.copytree(REPO_ROOT / directory, root / directory, ignore=ignore,
+                        copy_function=story_coordinator.copy_with_current_access_time)
+    renamed = "renamed-refactor-fresh-clone-result.json"
+    path = root / "workflows" / "refactor-workflow.json"
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    for stage in raw["stages"]:
+        if CLEAN_CLONE_KEY in stage:
+            stage[CLEAN_CLONE_KEY]["result"] = renamed
+    write_json(path, raw)
+    return root, renamed
+
+
+def test_a_refactor_stage_told_the_suite_result_is_told_the_declared_record(
+        tmp_path, renamed_record_harness):
+    """Criterion 14's refactor half, driven through the shipped prompts: every
+    stage of this workflow whose prompt carries the suite record, and that
+    takes its turn after the fresh-clone run, is handed that run's record,
+    read off the declaration — the renamed one, while nothing is written under
+    the name the workflow ships."""
+    harness, renamed = renamed_record_harness
+    placeholder = "{{clean_clone_result}}"
+    told = [stage["name"] for stage in REFACTOR_STAGES
+            if placeholder in (PROMPTS / stage["prompt"]).read_text(
+                encoding="utf-8")]
+    verifier = REFACTOR_STAGES[-1]["name"]
+    assert verifier in told, told
+
+    target = build_target(tmp_path, REFACTOR["name"])
+    code, runner = run(target, harness, refactor_edit)
+    assert code == 0, why_it_stopped(target)
+
+    run_dir = run_dir_of(target)
+    record = (run_dir / renamed).read_text(encoding="utf-8")
+    assert not (run_dir / REFACTOR_CLEAN_CLONE).exists()
+    history = json.loads(
+        (run_dir / "execution-history.json").read_text(encoding="utf-8"))
+    (ran_at,) = [entry["sequence"] for entry in history
+                 if entry["event"] == "clean-clone-passed"]
+    after = {entry["stage"] for entry in history
+             if entry["event"] == "stage-started" and entry["sequence"] > ran_at}
+    assert verifier in after, after
+    for stage in told:
+        prompt = (run_dir / story_coordinator.prompt_file(stage, 1, 0)).read_text(
+            encoding="utf-8")
+        assert placeholder not in prompt, stage
+        if stage in after:
+            assert record.strip() in prompt, stage
 
 
 def test_a_refactor_run_that_weakens_the_suite_is_refused_by_the_census(

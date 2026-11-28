@@ -391,7 +391,7 @@ def build_context(
     self_route_result: str | None = None,
     correction_pass_result: str | None = None,
     repair_pass_result: str | None = None,
-    suite_run_result: str | None = None,
+    clean_clone_result: str | None = None,
     revert_check_result: str | None = None,
     inspection_findings: str | None = None,
     resume_record: str | None = None,
@@ -440,14 +440,19 @@ def build_context(
         "verification_result": _read(run_dir / "verification-result.json"),
         "latest_verifier_finding": latest_verifier_finding(run_dir),
         "retry_guidance": _read(run_dir / "retry-guidance.json"),
-        # A clean-clone retry has no verifier finding behind it — the verifier
-        # passed — so this is how the retried implementer receives the
-        # evidence, rather than the coordinator fabricating retry-guidance.json.
-        "clean_clone_result": _read(run_dir / "clean-clone-result.json"),
+        # The coordinator's own record of the latest fresh-clone run — the one
+        # whole-suite run a pass makes, before the verifier's turn: the exit
+        # status of a subprocess it owns, or the earlier passing run it reused,
+        # rather than an agent's assertion about a run it made itself. Passed
+        # in for the reason the records below are — the artifact's name is
+        # declared on the verifier's clean_clone, which is the coordinator's to
+        # read, and this module names no workflow-declared artifact — and
+        # defaulted to None so a call that omits it renders no run.
+        "clean_clone_result": clean_clone_result,
         # What the coordinator computed about the claims a document gained in
         # this run: an added claim about another story that nothing reachable
-        # from the run's base could support or refute. Read here beside the
-        # clean-clone record because it is the same kind of thing — a fact the
+        # from the run's base could support or refute. Read here because it is
+        # the same kind of thing as the fresh-clone record above — a fact the
         # coordinator computed rather than an agent's judgement — and because
         # the stage that decides what to do about it is the one that judges the
         # documenter's work. Absent renders as None, which is what a stage
@@ -501,21 +506,14 @@ def build_context(
         # coordinator's to compose. Defaulted to None so a call that omits it
         # renders exactly what it rendered before.
         "correction_pass_result": correction_pass_result,
-        # A stage the workflow re-entered because a passing verdict, and the
-        # clean-clone check on it, carried repairable findings is told so by
+        # A stage the workflow re-entered because a passing verdict, whose
+        # verification was given a passing fresh-clone run, carried repairable
+        # findings is told so by
         # the coordinator's own record of that pass — the findings each with
         # the stage its category resolved to. Passed in for the reason the
         # correction-pass record beside it is, and defaulted to None so a call
         # that omits it renders exactly what it rendered before.
         "repair_pass_result": repair_pass_result,
-        # The coordinator's own record of the suite it ran after a stage's turn
-        # ended: the exit status of a subprocess it owns, rather than an
-        # agent's assertion about a run it made itself. Passed in for the
-        # reason the two records above it are — the artifact's name is
-        # declared on a workflow stage, which is the coordinator's to read —
-        # and defaulted to None so a call that omits it renders exactly what it
-        # rendered before.
-        "suite_run_result": suite_run_result,
         "retry_state": retry_state,
         # The command this stage may run to ask about its own required
         # outputs, resolved here so the harness-layer partial can carry it.

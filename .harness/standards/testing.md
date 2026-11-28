@@ -1,6 +1,6 @@
 # Testing Standards
 
-- Tests live in `tests/` and run with `.venv/bin/python -m pytest tests/ -q -n auto`. The harness's own gates — the revert check, the coordinator's suite run and the clean-clone check — run the command `test_command` in `.harness/config.yaml` names, so running that command is running what a gate runs; the command written here runs the same suite and is not a copy of the configured one, which can carry options of its own. `-n auto` reads the machine's core count rather than naming a number.
+- Tests live in `tests/` and run with `.venv/bin/python -m pytest tests/ -q -n auto`. The harness's own gates — the revert check and the clean-clone check — run the command `test_command` in `.harness/config.yaml` names, so running that command is running what a gate runs; the command written here runs the same suite and is not a copy of the configured one, which can carry options of its own. `-n auto` reads the machine's core count rather than naming a number.
 - The dependencies that command needs are declared in `requirements-dev.txt`, and it must be installed into both `.venv` and `.venv310` — the interpreter a developer runs the suite in and the one `verification_runner` names. Installed into only the first, the local suite is green and the clean-clone check dies on an unrecognized argument.
 - Deterministic coordinator logic (routing, state transitions, context assembly, rule enforcement) must be covered by unit tests that never invoke a model.
 - Agent invocation is isolated behind `agent_runner.py` so tests can substitute a fake runner.

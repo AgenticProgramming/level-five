@@ -890,9 +890,13 @@ MUTATIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
          "declared = config.get(TIMEOUT_KEY)",
          "declared = None"),
     ),
+    # story-286 moved the coordinator's read into `configured_test_command`,
+    # the one reading the fresh-clone check and the revert check share, so a
+    # target configuring none is stopped rather than raising. The anchor
+    # follows the read; the proof is unmoved.
     "test_command": (
         ("orchestration/story_coordinator.py",
-         'config["test_command"]',
+         '(config or {}).get("test_command")',
          HARDCODED_TEST_COMMAND),
         ("orchestration/context_assembler.py",
          'config.get("test_command")',
@@ -990,10 +994,10 @@ def build_harness(tmp_path: Path) -> Path:
     `prompts/`, `rules/` and `schemas/` are the shipped ones, copied rather
     than symlinked so nothing here can reach back into this repository.
     `workflows/` carries the shipped definition under the configured name,
-    with every suite-executing check removed — the clean-clone check, the
-    revert check and the declared suite run each run the configured
-    `test_command`, which in this fixture is deliberately not a command that
-    exists — and with one extra stage no shipped workflow defines.
+    with every suite-executing check removed — the clean-clone check and the
+    revert check each run the configured `test_command`, which in this
+    fixture is deliberately not a command that exists — and with one extra
+    stage no shipped workflow defines.
     """
     root = tmp_path / "xyzzy-harness"
     ignore = shutil.ignore_patterns("__pycache__")
@@ -1008,7 +1012,6 @@ def build_harness(tmp_path: Path) -> Path:
     for stage in shipped["stages"]:
         stage.pop("clean_clone", None)
         stage.pop("revert_check", None)
-        stage.pop("suite_run", None)
     shipped["stages"].append({
         "name": AUDIT_STAGE,
         "prompt": "documenter.md",
@@ -3322,3 +3325,118 @@ def test_a_key_the_schema_does_not_declare_refuses_the_run(tmp_path):
     assert run.code == 1
     assert run.stages == []
     assert not run.run_dir.exists()
+
+
+# --------------------------------------------------------------------------
+# A target configuring no test command is stopped at whichever check it meets
+#
+# story-286: both checks that run the whole suite read the command through
+# one reading, which answers why there is none rather than raising. A run
+# reaching either check on such a target stops as a check that could not run,
+# naming the missing setting and leaving the record a resume re-runs from.
+# --------------------------------------------------------------------------
+
+
+def the_test_command_key() -> str:
+    """The configured key the shared reading reads, found by asking that
+    reading which declared key it answers to rather than typed here."""
+    found = [key for key in sorted(DECLARED)
+             if not story_coordinator.configured_test_command(
+                 {key: "a-command"})[1]]
+    assert len(found) == 1, found
+    return found[0]
+
+
+def the_suite_runs():
+    """The shared whole-run fixtures, imported where they are used: the
+    throwaway harness the mutation cases above run in carries only
+    `COPIED_TESTS`, so a module-level import would stop this module importing
+    there."""
+    import test_coordinator_runs_the_suite as suite
+    return suite
+
+
+#: Which check a run of each workflow reaches first: the revert check, on the
+#: authoring stage's governed edit, ahead of the fresh-clone run before the
+#: verifier; or the fresh-clone run, under a workflow declaring no revert check.
+FIRST_CHECK = {
+    "the-revert-check": ("ALL_RUNS", story_coordinator.UNRUN_REVERT_CHECK),
+    "the-fresh-clone-check": ("WORKFLOW", story_coordinator.UNRUN_CLEAN_CLONE),
+}
+
+
+def a_run_reaching(tmp_path: Path, first: str, *, configured: bool):
+    """One run of the shared fixture target under the workflow whose first
+    check is `first`, its test command configured or removed from its
+    configuration."""
+    suite = the_suite_runs()
+    workflow = getattr(suite, FIRST_CHECK[first][0])
+    target = suite.build_suite_target(tmp_path / f"{first}-target",
+                                      workflow=workflow["name"])
+    if not configured:
+        key = the_test_command_key()
+        path = target / ".harness" / "config.yaml"
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        kept = [line for line in lines if not line.startswith(f"{key}:")]
+        assert len(kept) == len(lines) - 1, f"the target configured no {key}"
+        path.write_text("".join(kept), encoding="utf-8")
+        conftest.commit_setup(target, "a target configuring no test command")
+        assert key not in harness_config.load_config(target)
+    harness = suite.materialize(workflow, tmp_path / f"{first}-harness")
+    code, runner, run_dir = suite.drive(target, harness, workflow=workflow)
+    return suite, workflow, code, runner, run_dir
+
+
+def record_of_check(workflow: dict, check: str, run_dir: Path) -> Path:
+    """Where the check the stop names writes its record, off the declaration."""
+    if check == story_coordinator.UNRUN_REVERT_CHECK:
+        return run_dir / next(stage["revert_check"]["result"]
+                              for stage in workflow["stages"]
+                              if "revert_check" in stage)
+    return run_dir / story_coordinator.clean_clone_artifact(workflow["stages"])
+
+
+@pytest.mark.parametrize("first", sorted(FIRST_CHECK))
+def test_a_target_configuring_no_test_command_stops_at_the_first_check(
+        tmp_path, first):
+    """The run returns rather than raising, escalated at the check it reached
+    first, naming the missing setting in the reason the shared reading
+    composes; the check's record says it could not run and why; the state
+    carries the record of the unrun check a resume re-runs from; and the
+    verifier is never invoked. The control is the same run with the command
+    configured, below."""
+    suite, workflow, code, runner, run_dir = a_run_reaching(
+        tmp_path, first, configured=False)
+    check = FIRST_CHECK[first][1]
+    missing = story_coordinator.configured_test_command({})[1]
+    state = suite.state_of(run_dir)
+    record = suite.read_json(record_of_check(workflow, check, run_dir))
+
+    assert code != 0
+    assert state["status"] == "escalated"
+    assert the_test_command_key() in missing
+    assert missing in story_coordinator.escalation_reason(run_dir)
+    assert state["unrun_check"][story_coordinator.UNRUN_CHECK] == check
+    assert record["ran"] is False
+    assert record["reason"] == missing
+    assert runner.calls == [suite.AUTHORING]
+    assert "clean-clone-passed" not in suite.events_of(run_dir)
+
+
+@pytest.mark.parametrize("first", sorted(FIRST_CHECK))
+def test_the_same_run_with_a_test_command_configured_passes_that_check(
+        tmp_path, first):
+    """The control: the two runs differ in the one configured key, and with
+    it present the check the other stopped at runs, the verifier is invoked
+    and the run completes with no unrun check recorded."""
+    suite, workflow, code, runner, run_dir = a_run_reaching(
+        tmp_path, first, configured=True)
+    check = FIRST_CHECK[first][1]
+    state = suite.state_of(run_dir)
+
+    assert code == 0
+    assert state["status"] == "completed"
+    assert not state["unrun_check"]
+    assert suite.read_json(record_of_check(workflow, check, run_dir))["ran"] is True
+    assert runner.calls == suite.STAGE_NAMES
+    assert "clean-clone-passed" in suite.events_of(run_dir)

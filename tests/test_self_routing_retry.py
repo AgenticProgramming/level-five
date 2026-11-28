@@ -154,8 +154,7 @@ WORKFLOW = conftest.build_workflow(
         max_self_routes=1,
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
-        clean_clone={"result": conftest.CLEAN_CLONE_RESULT,
-                     "retry_stage": conftest.StageRef(0)},
+        clean_clone={"result": conftest.CLEAN_CLONE_RESULT},
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
@@ -1698,29 +1697,37 @@ def test_a_clean_clone_that_cannot_run_still_escalates_at_a_budgeted_stage(
     assert "could not run" in escalation_reason(target_root)
     assert "nowhere/python" in escalation_reason(target_root)
     assert self_route_traces(target_root) == []
-    assert runner.calls.count(CLEAN_CLONE_STAGE["name"]) == 1
+    # The run is made before the judging stage's turn, so a run that could
+    # not be made stops the story before that turn is taken at all.
+    assert runner.calls.count(CLEAN_CLONE_STAGE["name"]) == 0
+    assert runner.calls == STAGE_NAMES[:-1]
 
 
-def test_a_failing_clean_clone_with_retries_exhausted_still_escalates(
+def test_a_red_clean_clone_handed_to_a_budgeted_stage_still_stops_at_the_ceiling(
     tmp_path, budgeted_clean_clone,
 ):
-    """The other clean-clone escalation: the suite fails where the code ships
-    and the retry ceiling has been reached. It is the *retry* budget that is
-    exhausted, and the stage's own budget does not extend it."""
+    """The suite fails where the code ships on every verification, and each
+    red run is handed to the budgeted judging stage, whose failed verdicts
+    spend the retry budget until the ceiling is reached. It is the *retry*
+    budget that is exhausted, and the stage's own budget does not extend it:
+    no red run takes a self-route."""
     harness, workflow = budgeted_clean_clone
     target_root = build_target(tmp_path / "clean-clone-failing",
                                workflow=workflow["name"],
                                test_command=FAILING_TEST_COMMAND)
 
-    verdicts = [failing(n) for n in range(1, RULES["max_retries"] + 1)] + [PASS]
+    verdicts = [failing(n) for n in range(1, RULES["max_retries"] + 2)]
     code, runner = drive(target_root, harness, verdicts=verdicts,
                          workflow=workflow)
 
     assert code == 2
     reason = escalation_reason(target_root)
-    assert "clean-clone check failed and retries are exhausted" in reason
+    assert "retries are exhausted" in reason
     assert state_of(target_root)["retry_count"] == RULES["max_retries"]
     assert self_route_traces(target_root) == []
+    verifications = runner.calls.count(CLEAN_CLONE_STAGE["name"])
+    assert verifications == RULES["max_retries"] + 1
+    assert len(events_of(target_root, "clean-clone-failed")) == verifications
 
 
 # --------------------------------------------------------------------------

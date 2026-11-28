@@ -14,9 +14,9 @@ What it holds, section by section:
   * the record: when the clean-clone check's suite ran, its record carries the
     tree the suite ran against in the clone, that tree's fingerprint and the
     runner's version line; a check whose suite did not run carries none of
-    them; neither the revert check's record nor the declared suite run's
-    gains any of them; and a runner that never answers its version is killed
-    at the bound with every process it started;
+    them; the revert check's record gains none of them; and a runner that
+    never answers its version is killed at the bound with every process it
+    started;
   * the fingerprint: git's tree hash with the history, run and log directories
     left out — equal for trees differing only inside them, different for trees
     differing anywhere else, leaving nothing out for a directory configured at
@@ -43,8 +43,8 @@ this module builds, with a command that records what it was handed.
 
 Every absence asserted here is shown able to fail: "a check whose suite did not
 run records none of the three" sits beside the check that ran on the same
-target, which records all three; "the revert check and the suite run gain no
-field" sits beside the clean-clone record the same key search finds them in;
+target, which records all three; "the revert check gains no field" sits
+beside the clean-clone record the same key search finds them in;
 "the command was not invoked" for each refusing condition sits beside the same
 scenario before that one change, which invokes it; "nothing was said" with no
 command configured sits beside the same scenario configured, which says one
@@ -92,8 +92,13 @@ import suite_pass
 from test_an_inspection_records_what_it_cost import (  # noqa: F401 - no_model
     FIXTURE_RULES,                                    # is an autouse guard
     STORY_ID,
+    Runner as InspectionRunner,
     WORKFLOW as RUNS_WORKFLOW,
     no_model,
+)
+from test_coordinator_runs_the_suite import (
+    FAILED as HUB_FAILED,
+    GUIDANCE as HUB_GUIDANCE,
 )
 from test_a_completed_run_pushes_its_branch import (
     a_completed_run,
@@ -638,11 +643,11 @@ def keys_anywhere(value) -> set[str]:
     return set()
 
 
-def test_the_revert_check_and_the_declared_suite_run_record_none_of_them(
-        target_root, tmp_path, patient):
-    """Neither run is of the final tree in a fresh clone — one reverts the
-    stage's edits, the other runs in the working tree — so neither record may
-    read as a pass of what a run pushes."""
+def test_the_revert_check_records_none_of_them(target_root, tmp_path, patient):
+    """The revert check's run is not of the final tree — it reverts the
+    stage's edits — so its record may not read as a pass of what a run
+    pushes. The fresh-clone check is the only whole-suite run of the tree as
+    it stands, so its record alone carries the three."""
     checked = a_checked_target(target_root, tmp_path)
     # The control: the key search finds the three in the clean-clone record.
     assert set(WHAT_WAS_TESTED) <= keys_anywhere(checked.check())
@@ -654,15 +659,11 @@ def test_the_revert_check_and_the_declared_suite_run_record_none_of_them(
     reverted = story_coordinator.revert_check(
         checked.run_dir, checked.target, checked.config,
         "xyzzy-revert-check.json", ("src/app.py",), baseline, stage_name=STAGE)
-    suite_run = story_coordinator.suite_run_check(
-        checked.run_dir, checked.target, checked.config, "xyzzy-suite-run.json",
-        stage_name=STAGE, attempt=1, try_number=1)
 
     assert reverted.result.ran is True
-    assert suite_run.ran is True
-    for written in ("xyzzy-revert-check.json", "xyzzy-suite-run.json"):
-        record = json.loads((checked.run_dir / written).read_text(encoding="utf-8"))
-        assert set(WHAT_WAS_TESTED).isdisjoint(keys_anywhere(record)), written
+    record = json.loads((checked.run_dir / "xyzzy-revert-check.json").read_text(
+        encoding="utf-8"))
+    assert set(WHAT_WAS_TESTED).isdisjoint(keys_anywhere(record))
 
 
 # --------------------------------------------------------------------------
@@ -933,6 +934,33 @@ def test_each_condition_says_a_reason_of_its_own(tmp_path):
     assert scenario.asked() == []
 
 
+def test_a_reused_record_is_published_wherever_the_record_it_copies_would_be(
+        tmp_path):
+    """A verification given an earlier passing run's record, rather than a run
+    of its own, leaves the canonical record a copy of that run's with the
+    place it was reused from added. The publication decides on it as it does
+    on the record it copies: published where that one is, and refused by each
+    condition that refuses that one."""
+    scenario = a_scenario(tmp_path)
+    reused_from = story_coordinator.retained_suite_result_file(ARTIFACT, STAGE, 1, 1)
+    published: dict[tuple[str, bool], tuple[int, int]] = {}
+    for case in ["", *sorted(REFUSING)]:
+        for reused in (False, True):
+            scenario.reset()
+            if reused:
+                scenario.record = {**scenario.record, "reused_from": reused_from}
+                scenario.write_record()
+            if case:
+                REFUSING[case](scenario)
+            before = len(scenario.asked())
+            said = scenario.publish()
+            published[(case, reused)] = (len(scenario.asked()) - before, len(said))
+
+    assert published[("", True)] == published[("", False)] == (1, 1)
+    for case in sorted(REFUSING):
+        assert published[(case, True)] == published[(case, False)] == (0, 1), case
+
+
 #: What the failing command says on stderr. This module's words, so a line
 #: carrying them carries the command's own account of why.
 COMMAND_WORDS = "xyzzy: the tracker refused this status"
@@ -1041,17 +1069,27 @@ def test_the_pass_command_runs_through_the_item_commands_invocation(
 # --------------------------------------------------------------------------
 
 
+#: The category the derived workflow's verifying stage routes a failed verdict
+#: on. This module's own input, so the verdict below can name it.
+ROUTE = "xyzzy-the-work"
+
+
 def with_the_clean_clone_check(workflow: dict) -> dict:
     """The push module's workflow, its verifying stage declaring the check.
 
     The one declaration this module is about, added to a definition it did not
-    write: a failure routes to the first stage, as a retry must route back.
+    write, so the fresh-clone run is made before each verification. A failed
+    verdict routes back to the first stage, so a run can reach a second
+    verification of the tree the first one judged.
     """
     derived = copy.deepcopy(workflow)
     verifying = next(stage for stage in derived["stages"]
                      if stage["name"] == STAGE)
-    verifying["clean_clone"] = {"result": ARTIFACT,
-                                "retry_stage": derived["stages"][0]["name"]}
+    verifying["clean_clone"] = {"result": ARTIFACT}
+    verifying.setdefault("schemas", {})[conftest.RETRY_GUIDANCE] = "retry-guidance"
+    verifying.setdefault("on_failure", {})["retry_routing"] = {ROUTE: {
+        "stage": derived["stages"][0]["name"],
+        "when": "the behaviour the story asked for is missing"}}
     return derived
 
 
@@ -1075,9 +1113,11 @@ def questions(recorder) -> list[tuple[str, dict]]:
 
 
 def a_publishing_run(tmp_path, harness, monkeypatch, capsys, name, *,
-                     during=None, refusing: bool = False):
+                     during=None, refusing: bool = False, runner_for=None):
     """One completed run of a target configuring a pass command that records
-    what it is handed — and, where `refusing`, then exits saying it refused."""
+    what it is handed — and, where `refusing`, then exits saying it refused.
+    `runner_for` builds the stage runner from the target's root, where the
+    run's stages are to do something other than pass once."""
     recorder = an_item_command(tmp_path, name)
     target = a_target(tmp_path, name,
                       configured={COMMAND_KEY: str(recorder.path)})
@@ -1088,7 +1128,8 @@ def a_publishing_run(tmp_path, harness, monkeypatch, capsys, name, *,
         recorder.path.write_text(
             script[:-len("exit 0\n")] + f"echo '{COMMAND_WORDS}' >&2\nexit 3\n",
             encoding="utf-8")
-    ran = a_completed_run(target, harness, monkeypatch, capsys, during=during)
+    ran = a_completed_run(target, harness, monkeypatch, capsys, during=during,
+                          runner=runner_for(target.root) if runner_for else None)
     return ran, recorder
 
 
@@ -1117,6 +1158,65 @@ def test_a_completed_run_hands_the_command_the_commit_its_remote_now_holds(
     assert len([line for line in ran.err.splitlines()
                 if question["tree"] in line]) == 1
     assert tree_bytes(root) == ran.watch.files_after
+
+
+#: A verdict failing the work on the route the derived workflow declares, and
+#: the guidance it is written with — the suite's own shapes, retargeted.
+FAILED_ONCE = {**HUB_FAILED, "retry_target": ROUTE}
+
+
+class FailsItsFirstVerdict(InspectionRunner):
+    """The inspection module's runner, whose first verdict fails the work and
+    routes it back to the writing stage.
+
+    The writing stage writes the same source on both of its turns, so the
+    second verification judges a tree with the fingerprint of the tree the
+    first one's passing run tested — the tree a reuse is for.
+    """
+
+    def __call__(self, prompt, *, stage, cwd=None, **rest):
+        first_verdict = stage == STAGE and STAGE not in self.calls
+        result = super().__call__(prompt, stage=stage, cwd=cwd, **rest)
+        if first_verdict:
+            write(self.run_dir / conftest.VERIFICATION_RESULT,
+                  json.dumps(FAILED_ONCE))
+            write(self.run_dir / conftest.RETRY_GUIDANCE, json.dumps(HUB_GUIDANCE))
+        return result
+
+
+def test_a_completed_run_whose_final_verification_reused_a_pass_publishes_it(
+        tmp_path, publishing_harness, monkeypatch, capsys):
+    """The pass the final verification was given is the earlier run's, reused
+    for the same tree, and it is published for the pushed commit exactly as a
+    run made for that verification would have been. The control is the
+    completed run above, whose one verification was given a run of its own."""
+    ran, recorder = a_publishing_run(tmp_path, publishing_harness, monkeypatch,
+                                     capsys, "reused",
+                                     runner_for=FailsItsFirstVerdict)
+    root = ran.target.root
+    run_dir = ran.target.run_dir
+    history = json.loads((run_dir / "execution-history.json").read_text(
+        encoding="utf-8"))
+
+    assert ran.code == 0, ran.err
+    assert [entry["stage"] for entry in history
+            if entry["event"] == "stage-started"].count(STAGE) == 2
+    # One run made, before the first verification; the second reused it.
+    assert [entry["stage"] for entry in history
+            if entry["event"] == "suite-rerun-started"] == [STAGE]
+    record = json.loads((run_dir / ARTIFACT).read_text(encoding="utf-8"))
+    assert record["reused_from"] == story_coordinator.retained_suite_result_file(
+        ARTIFACT, STAGE, 1, 1)
+    assert record["ran"] is True and record["exit_code"] == 0
+    [(remote_tip, question)] = questions(recorder)
+    assert question["commit"] == ran.target.tip() == ran.target.remote_tip()
+    assert remote_tip == question["commit"]
+    assert question["tree"] == tree_of(root, question["commit"])
+    assert question["tested_tree"] == record["tree"]
+    assert question.get("runner_version") == record.get("runner_version")
+    assert suite_pass.fingerprint(
+        root, question["tree"], target_root=root,
+        config=harness_config.load_config(root)) == record["fingerprint"]
 
 
 def test_a_completed_run_whose_push_did_not_land_publishes_nothing(

@@ -1,16 +1,18 @@
-"""Independent validation for story-084: a rerun keeps the output that explains it.
+"""A red run keeps the output that explains it, whatever runs after it.
 
-What a red suite left behind used to point its reader at a file the rerun then
-wrote over. This story keeps every suite run the coordinator makes: the
-canonical pair at the run-directory root keeps its present meaning exactly — the
-most recent run — and beside it each run writes a pair keyed by the stage, the
-attempt and the try, so no run's evidence is written over by the run after it.
+What a red suite left behind used to point its reader at a file the next run
+then wrote over. Since story-084 every suite run the coordinator makes keeps its
+evidence: the canonical record at the run-directory root keeps its meaning — the
+most recent run — and beside it each run writes a pair keyed so that no run's
+evidence is written over by the run after it. Since story-286 the one such run
+is the fresh-clone run made before each new verification, so the pair is keyed
+by the verifying stage, the attempt and the verification the run was made for,
+and the canonical record names the output kept beside that pair.
 
-Since story-137 the reader pointed at that evidence is the events log rather
-than a self-route record: a red suite is carried forward to the verifier, and
-the line written where that advance is decided names the retained pair. The
-keying is unchanged and so is what survives; a red-then-green story is now two
-attempts rather than two tries of one, because what brings the declaring stage
+The reader pointed at a red run's evidence is the events log: the line that
+hands the red run to the verifier names the retained pair, and the outstanding
+failure in state names the same two paths. A red-then-green story is two
+attempts with a verification each, because what brings the authoring stage
 back is the retry the verifier's verdict routes.
 
 The subject is *what a finished run directory holds*, so almost nothing here is
@@ -29,36 +31,35 @@ this mechanism rather than its subject.
 
 Every absence asserted here carries a demonstration that it can fail:
 
-  * "the canonical record does not point at a retained output, and a retained
-    record does not point at the canonical one" is asserted as two equalities
-    against the file beside each record, with both pointers followed and the two
-    records required to differ in the run they describe — so a pair of pointers
-    that had collapsed onto one file would redden;
-  * "a retained run of the failing turn is not the run that ended the story"
-    sits beside the canonical record from the same run directory, which is the
-    passing one;
-  * "the carry-forward line carries no more than the one-line summary" sits
-    beside the retained output file it cites, which does hold the line the
-    message lacks — so the absence is about the message rather than about a
-    marker that was never printed;
+  * "no retained record points at another run's output" is asserted as an
+    equality against the file beside each record, with every pointer followed
+    and the two runs' records required to differ in the run they describe — so
+    a pair of pointers that had collapsed onto one file would redden;
+  * "a retained run of the failing verification is not the run that ended the
+    story" sits beside the canonical record from the same run directory, which
+    is the passing one;
+  * "the hand-off line carries no more than the one-line summary" sits beside
+    the retained output file it cites, which does hold the line the message
+    lacks — so the absence is about the message rather than about a marker that
+    was never printed;
+  * "the second verification is not told the red run" sits beside the first
+    verification, which is;
   * "no coordinator decision reads a retained file" is a run whose retained
     files are deleted at the end of every turn, routing identically to the run
     that keeps them, and it sits beside the same deletion applied to the
-    stage's declared required outputs, which changes the routing entirely;
-  * "a workflow declaring no suite run writes neither pair" sits beside the
-    identical run under the declaring workflow, which writes both;
-  * "the revert check and the clean-clone check gained no retained pair" sits
-    beside the suite run in the same run directory, which has one;
+    authoring stage's declared required outputs, which changes the routing
+    entirely;
+  * "a workflow declaring no clean-clone check writes no pair" sits beside the
+    identical run under the declaring workflow, which writes one;
+  * "the revert check gained no retained pair" sits beside the fresh-clone run
+    in the same run directory, which has one;
   * "no orchestration module spells a retained filename" sits beside the same
     scan over that source with one planted in it, and beside those filenames
     being what a driven run actually wrote;
-  * "a resume does not write over the interrupted attempt's retained runs" —
+  * "a resume does not write over the interrupted entry's retained runs" —
     every byte of them found again under the entry the resume opened — sits
     beside the root copies of those same names, which the resumed run *did*
-    write over, so the survival is a fact about the archive.
-
-`.harness/docs/ARCHITECTURE.md` is not asserted on: this story's plan assigns it
-to the documenter, the stage that runs after this one.
+    write over, so the survival is a fact about the move.
 """
 import json
 from pathlib import Path
@@ -69,9 +70,11 @@ import story_coordinator
 
 from test_self_routing_retry import git, write
 from test_coordinator_runs_the_suite import (  # noqa: F401 - fixtures by name
+    AUTHORING,
     BROKEN,
-    DECLARING,
+    CLEAN_CLONE_ARTIFACT,
     EARLY_MARKER,
+    EVERY_RUN_ARTIFACTS,
     FAILED,
     MORE_THAN_ANY_RUN_TAKES,
     PASS,
@@ -79,17 +82,16 @@ from test_coordinator_runs_the_suite import (  # noqa: F401 - fixtures by name
     REPO_ROOT,
     STORY_ID,
     SUITE_ARTIFACT,
-    THREE_ARTIFACTS,
     UNRUNNABLE_COMMAND,
     VERIFYING,
     WORKFLOW,
     Runner,
-    all_three_run,
-    carried_forward_run,
-    carry_forward_lines,
     drive,
     events_of,
+    every_run,
     green_run,
+    handed_on_lines,
+    handed_on_run,
     harness_root,
     make_target,
     never_repaired_run,
@@ -104,7 +106,7 @@ from test_coordinator_runs_the_suite import (  # noqa: F401 - fixtures by name
     without_the_declaration,
 )
 
-DECLARING_STAGE = next(s for s in WORKFLOW["stages"] if s["name"] == DECLARING)
+AUTHORING_STAGE = next(s for s in WORKFLOW["stages"] if s["name"] == AUTHORING)
 
 ORCHESTRATION_MODULES = sorted((REPO_ROOT / "orchestration").glob("*.py"))
 # Otherwise the scan parametrized over these could quietly collect nothing.
@@ -125,14 +127,15 @@ COORDINATOR_SOURCE = (
 # --------------------------------------------------------------------------
 
 
-def retained_result(try_number, stage=DECLARING, attempt=1,
-                    artifact=SUITE_ARTIFACT) -> str:
+def retained_result(verification, attempt=1, artifact=SUITE_ARTIFACT) -> str:
+    """The retained record of the run one verification was given."""
     return story_coordinator.retained_suite_result_file(
-        artifact, stage, attempt, try_number)
+        artifact, VERIFYING, attempt, verification)
 
 
-def retained_output(try_number, **kwargs) -> str:
-    return story_coordinator.suite_output_file(retained_result(try_number, **kwargs))
+def retained_output(verification, **kwargs) -> str:
+    return story_coordinator.suite_output_file(
+        retained_result(verification, **kwargs))
 
 
 def canonical_output(artifact: str = SUITE_ARTIFACT) -> str:
@@ -156,33 +159,27 @@ def retained_names(run_dir: Path, artifact: str = SUITE_ARTIFACT) -> list[str]:
                   for path in Path(run_dir).glob(pattern))
 
 
-def tries_present(run_dir: Path, name_of, count: int) -> set[int]:
-    """Which of the first `count` try numbers `name_of` finds a file for.
-
-    A set rather than an assertion so the prompts' keys and the retained runs'
-    keys can be compared to each other rather than each to a literal.
-    """
-    return {try_number for try_number in range(count)
-            if (Path(run_dir) / name_of(try_number)).is_file()}
-
-
 def attempts_present(run_dir: Path, name_of, count: int) -> set[int]:
     """Which of the first `count` attempt numbers `name_of` finds a file for.
 
-    The companion to `tries_present`, and since story-137 the one a red-then-
-    green story is read by: a red suite is carried forward rather than
-    re-entering the declaring stage, so the second suite run of that stage is
-    the retry's rather than a second try of the same attempt.
+    A set rather than an assertion so the prompts' keys and the retained runs'
+    keys can be compared to each other rather than each to a literal.
     """
     return {attempt for attempt in range(1, count + 1)
             if (Path(run_dir) / name_of(attempt)).is_file()}
 
 
-def pair_of_attempt(attempt: int) -> list[str]:
-    """The two names one attempt's first suite run of the declaring stage
-    retains, through the coordinator's own helpers rather than spelled here."""
-    return [retained_result(0, attempt=attempt),
-            retained_output(0, attempt=attempt)]
+def pair_of(verification: int, attempt: int) -> list[str]:
+    """The two names one verification's run retains, through the
+    coordinator's own helpers rather than spelled here."""
+    return [retained_result(verification, attempt=attempt),
+            retained_output(verification, attempt=attempt)]
+
+
+#: The red-then-green story's two verifications, as (verification, attempt):
+#: the red run the first verification was given, in the first attempt, and the
+#: green run the second was given, in the attempt the verifier's retry began.
+RED, GREEN = (1, 1), (2, 2)
 
 
 # --------------------------------------------------------------------------
@@ -190,60 +187,65 @@ def pair_of_attempt(attempt: int) -> list[str]:
 # --------------------------------------------------------------------------
 
 
-def test_both_suite_runs_are_readable_when_the_run_ends(carried_forward_run):
+def test_both_suite_runs_are_readable_when_the_run_ends(handed_on_run):
     """The story's central guarantee: each run's result record and each run's
     whole combined output, still there after the run that followed."""
-    _, _, run_dir = carried_forward_run
+    _, _, run_dir = handed_on_run
 
-    for attempt in (1, 2):
-        record, output = (run_dir / name for name in pair_of_attempt(attempt))
+    for verification, attempt in (RED, GREEN):
+        record, output = (run_dir / name
+                          for name in pair_of(verification, attempt))
         assert record.is_file(), record.name
         assert output.is_file(), output.name
         assert EARLY_MARKER in output.read_text(encoding="utf-8")
 
 
-def test_each_retained_run_holds_the_verdict_of_the_turn_it_judged(
-    carried_forward_run,
+def test_each_retained_run_holds_the_verdict_of_the_tree_it_tested(
+    handed_on_run,
 ):
     """The two runs are distinguishable, which is what makes the survival above
-    worth anything: the first turn left the suite red and the second repaired
+    worth anything: the first pass left the suite red and the retry repaired
     it, and the retained records say exactly that."""
-    _, _, run_dir = carried_forward_run
-    assert record_of(run_dir, retained_result(0, attempt=1))["exit_code"] == 1
-    assert record_of(run_dir, retained_result(0, attempt=2))["exit_code"] == 0
+    _, _, run_dir = handed_on_run
+    assert record_of(run_dir, retained_result(*RED))["exit_code"] == 1
+    assert record_of(run_dir, retained_result(*GREEN))["exit_code"] == 0
 
 
-def test_the_retained_runs_are_keyed_by_the_prompt_files_own_attempt_number(
-    carried_forward_run,
+def test_the_retained_runs_are_keyed_by_the_verifiers_attempt_and_verification(
+    handed_on_run,
 ):
-    """The invocation's prompt and the suite run judging that turn share a key,
-    so the two can be read together. Compared as sets of attempt numbers
-    against each other rather than against literals: what has to hold is that
-    they agree."""
-    _, runner, run_dir = carried_forward_run
-    invocations = len(runner.prompts[DECLARING])
-    # One more than were taken, so a retained run keyed past the last prompt
-    # would show up as a disagreement rather than going unlooked-for.
-    horizon = invocations + 1
+    """The verifier's prompt and the run that verification was given share the
+    attempt, so the two can be read together, and each verification has a run
+    of its own. Compared as sets against each other rather than against
+    literals: what has to hold is that they agree."""
+    _, runner, run_dir = handed_on_run
+    verifications = len(runner.prompts[VERIFYING])
+    # One more than were taken, so a retained run keyed past the last
+    # verification would show up as a disagreement rather than going
+    # unlooked-for.
+    horizon = verifications + 1
 
     prompts = attempts_present(
-        run_dir, lambda n: story_coordinator.prompt_file(DECLARING, n), horizon)
-    retained = attempts_present(
-        run_dir, lambda n: retained_result(0, attempt=n), horizon)
+        run_dir, lambda n: story_coordinator.prompt_file(VERIFYING, n), horizon)
+    retained = {(verification, attempt)
+                for verification in range(1, horizon + 1)
+                for attempt in range(1, horizon + 1)
+                if (run_dir / retained_result(verification, attempt)).is_file()}
 
-    assert prompts == retained == set(range(1, invocations + 1))
-    assert 1 in retained, "the first suite run of a story is attempt 1"
+    assert prompts == {attempt for _, attempt in retained}
+    assert {verification for verification, _ in retained} == set(
+        range(1, verifications + 1))
+    assert len(retained) == verifications
+    assert RED in retained, "the first run of a story is verification 1"
 
 
-def test_the_carry_forward_line_cites_the_run_it_was_caused_by(
-    carried_forward_run,
-):
+def test_the_hand_off_line_cites_the_run_it_was_caused_by(handed_on_run):
     """The whole point of the keying, read the way a human reads it: follow the
     paths the events log names and arrive at the failing run — in a run whose
     later suite run passed."""
-    _, _, run_dir = carried_forward_run
-    (line,) = carry_forward_lines(run_dir)
-    cited_record, cited_output = pair_of_attempt(1)
+    _, _, run_dir = handed_on_run
+    (line,) = handed_on_lines(run_dir)
+    cited_record, cited_output = pair_of(*RED)
 
     assert cited_record in line["message"]
     assert str(run_dir / cited_output) in line["message"]
@@ -260,64 +262,59 @@ def test_the_carry_forward_line_cites_the_run_it_was_caused_by(
 # --------------------------------------------------------------------------
 
 
-def test_every_record_of_a_two_run_story_names_the_output_beside_it(
-    carried_forward_run,
+def test_every_record_of_a_two_run_story_names_the_output_of_its_own_run(
+    handed_on_run,
 ):
-    """Both pointers followed, in both directions: the canonical record names
-    the canonical output and each retained record names its own, so neither
-    points at the other's. The two are required to describe different runs,
-    which is what a collapsed pair could not do."""
-    _, _, run_dir = carried_forward_run
+    """Every pointer followed: each retained record names the output kept
+    beside it, and the canonical record — the latest run's — names the latest
+    run's retained output, so no record points at another run's. The two runs'
+    records are required to differ, which is what a collapsed pair could not
+    do."""
+    _, _, run_dir = handed_on_run
     canonical = record_of(run_dir)
 
-    assert canonical["output_path"] == str(run_dir / canonical_output())
-    for attempt in (1, 2):
-        result, output = pair_of_attempt(attempt)
+    for verification, attempt in (RED, GREEN):
+        result, output = pair_of(verification, attempt)
         record = record_of(run_dir, result)
         assert record["output_path"] == str(run_dir / output)
         assert Path(record["output_path"]).is_file()
+    assert canonical["output_path"] == str(run_dir / pair_of(*GREEN)[1])
 
-    failing = record_of(run_dir, retained_result(0, attempt=1))
+    failing = record_of(run_dir, retained_result(*RED))
     assert failing["output_path"] != canonical["output_path"]
     assert failing["exit_code"] != canonical["exit_code"]
 
 
-def test_the_canonical_pair_still_holds_the_most_recent_run(carried_forward_run):
-    """The compatibility guarantee: every existing reader of these two names
-    sees what it saw before this story — the run that happened last."""
-    _, _, run_dir = carried_forward_run
-    canonical = record_of(run_dir)
-    latest = record_of(run_dir, retained_result(0, attempt=2))
-
-    assert (run_dir / canonical_output()).is_file()
-    assert canonical["exit_code"] == latest["exit_code"] == 0
-    assert canonical["output_tail"] == latest["output_tail"]
+def test_the_canonical_record_is_the_most_recent_runs(handed_on_run):
+    """The compatibility guarantee: every existing reader of the canonical name
+    — the completion's publication among them — sees the run that tested the
+    tree the last verification judged."""
+    _, _, run_dir = handed_on_run
+    assert record_of(run_dir) == record_of(run_dir, retained_result(*GREEN))
+    assert record_of(run_dir)["exit_code"] == 0
 
 
-def test_the_verifier_is_still_given_the_canonical_record(carried_forward_run):
-    """What the rendered context carries is unmoved: the canonical record as it
-    stood when that verification began, and the canonical output path in it.
+def test_each_verification_is_told_the_record_of_its_own_run(handed_on_run):
+    """What the rendered context carries: the canonical record as it stood
+    when that verification began, which names the output retained for that
+    verification's run.
 
-    Since story-137 that is the *failing* record on the verification the red
-    suite advanced into, which is the whole point of carrying it forward, and
-    the passing one on the verification after the retry. Neither carries a
-    retained name — the retention is evidence a reader follows from the events
-    log, not something rendered into a prompt — and the control for that
-    absence is the carry-forward line, which does name both.
+    So the verification the red run was handed to is told the red record and
+    the path to its whole output, and the verification after the retry is told
+    the green one and not the red one's output — the control for that absence
+    is the first verification, which carries it.
     """
-    _, _, run_dir = carried_forward_run
+    _, _, run_dir = handed_on_run
     over_the_failure = rendered_prompt(run_dir, VERIFYING, 1)
     over_the_repair = rendered_prompt(run_dir, VERIFYING, 2)
-    failing_result, failing_output = pair_of_attempt(1)
+    _, failing_output = pair_of(*RED)
+    _, passing_output = pair_of(*GREEN)
 
-    assert str(run_dir / canonical_output()) in over_the_failure
     assert '"exit_code": 1' in over_the_failure
+    assert str(run_dir / failing_output) in over_the_failure
     assert '"exit_code": 0' in over_the_repair
-    assert failing_result not in over_the_failure
-    assert str(run_dir / failing_output) not in over_the_failure
-    (line,) = carry_forward_lines(run_dir)
-    assert failing_result in line["message"]
-    assert str(run_dir / failing_output) in line["message"]
+    assert str(run_dir / passing_output) in over_the_repair
+    assert str(run_dir / failing_output) not in over_the_repair
 
 
 # --------------------------------------------------------------------------
@@ -327,18 +324,18 @@ def test_the_verifier_is_still_given_the_canonical_record(carried_forward_run):
 
 def test_a_story_with_a_single_suite_run_writes_the_retained_pair(green_run):
     """The common case has the same shape as the uncommon one: the retention is
-    not conditional on a self-route having happened."""
+    not conditional on a red run or a retry having happened."""
     code, runner, run_dir = green_run
     assert code == 0
-    assert runner.calls.count(DECLARING) == 1
+    assert runner.calls.count(VERIFYING) == 1
     assert not self_route_records(run_dir)
 
-    assert (run_dir / retained_result(0)).is_file()
-    assert (run_dir / retained_output(0)).is_file()
-    assert record_of(run_dir, retained_result(0))["exit_code"] == 0
+    assert (run_dir / retained_result(1)).is_file()
+    assert (run_dir / retained_output(1)).is_file()
+    assert record_of(run_dir, retained_result(1))["exit_code"] == 0
     # Exactly the one pair: the run made one suite run and kept one.
     assert retained_names(run_dir) == sorted(
-        [retained_result(0), retained_output(0)])
+        [retained_result(1), retained_output(1)])
 
 
 def test_a_run_that_could_not_start_the_command_keeps_a_pair_too(
@@ -351,10 +348,10 @@ def test_a_run_that_could_not_start_the_command_keeps_a_pair_too(
     code, _, run_dir = drive(target, harness_root)
 
     assert code == 2
-    for record in (record_of(run_dir), record_of(run_dir, retained_result(0))):
+    for record in (record_of(run_dir), record_of(run_dir, retained_result(1))):
         assert record["ran"] is False
         assert "output_path" not in record
-    assert not (run_dir / retained_output(0)).exists()
+    assert not (run_dir / retained_output(1)).exists()
 
 
 # --------------------------------------------------------------------------
@@ -362,19 +359,18 @@ def test_a_run_that_could_not_start_the_command_keeps_a_pair_too(
 # --------------------------------------------------------------------------
 
 
-def test_the_carry_forward_line_is_a_summary_and_not_the_output(
-    carried_forward_run,
-):
-    """Only the path moved. What events.log carries is one line naming the exit
-    status and where the evidence is, and it is *not* the whole output — which
-    the file it points at is, so the absence is about the line rather than
-    about content the suite never printed."""
-    _, _, run_dir = carried_forward_run
-    (line,) = carry_forward_lines(run_dir)
+def test_the_hand_off_line_is_a_summary_and_not_the_output(handed_on_run):
+    """What events.log carries is one line naming the exit status and where the
+    evidence is, and it is *not* the whole output — which the file it points
+    at is, so the absence is about the line rather than about content the
+    suite never printed."""
+    _, _, run_dir = handed_on_run
+    (line,) = handed_on_lines(run_dir)
     message = line["message"]
-    result, output = pair_of_attempt(1)
+    result, output = pair_of(*RED)
 
-    assert f"exited {record_of(run_dir, result)['exit_code']}" in message
+    assert str(record_of(run_dir, result)["exit_code"]) in message
+    assert result in message
     assert "\n" not in message
     assert EARLY_MARKER not in message
     assert EARLY_MARKER in (run_dir / output).read_text(encoding="utf-8")
@@ -389,10 +385,10 @@ class SweepingRunner(Runner):
     """The fixture's runner, with a sweep at the end of every turn.
 
     Every file in the run directory matching one of the patterns is removed
-    once the stage's turn has ended and before the coordinator's suite run for
-    that turn — so at the moment any decision could consult one, there is
-    nothing to consult. Deleting rather than corrupting, because a decision
-    that read a missing file would fail loudly rather than quietly agreeing.
+    once the stage's turn has ended — so at every moment after a turn a
+    decision could consult one, there is nothing to consult. Deleting rather
+    than corrupting, because a decision that read a missing file would fail
+    loudly rather than quietly agreeing.
     """
 
     def __init__(self, target_root, plan=None, verdicts=None, workflow=None,
@@ -410,10 +406,10 @@ class SweepingRunner(Runner):
         return result
 
 
-#: The declared required outputs of the stage that declares the suite run, read
-#: off the workflow rather than written here. Sweeping these is the control:
-#: they are files the coordinator demonstrably does decide on.
-REQUIRED_GLOBS = tuple(story_coordinator.required_artifacts(DECLARING_STAGE))
+#: The declared required outputs of the authoring stage, read off the workflow
+#: rather than written here. Sweeping these is the control: they are files the
+#: coordinator demonstrably does decide on.
+REQUIRED_GLOBS = tuple(story_coordinator.required_artifacts(AUTHORING_STAGE))
 
 RED_THEN_GREEN = plan_touching_nothing_after([BROKEN, REPAIR])
 RED_THEN_GREEN_VERDICTS = [FAILED, PASS]
@@ -445,12 +441,12 @@ def sweep_run(target: Path, harness: Path, patterns) -> tuple:
 
 
 def test_deleting_every_retained_file_changes_no_routing_decision(
-    make_target, harness_root, carried_forward_run,
+    make_target, harness_root, handed_on_run,
 ):
     """The absence, held as behaviour rather than argued from source: a run
-    whose retained files are gone the moment they are written takes exactly the
+    whose retained files are gone as soon as a turn ends takes exactly the
     route the run that keeps them takes."""
-    code, runner, run_dir = carried_forward_run
+    code, runner, run_dir = handed_on_run
     kept = routing_of(code, runner, run_dir)
 
     target = make_target("swept-retained")
@@ -461,14 +457,14 @@ def test_deleting_every_retained_file_changes_no_routing_decision(
 
 
 def test_the_same_deletion_of_a_routed_on_file_changes_the_run(
-    make_target, harness_root, carried_forward_run,
+    make_target, harness_root, handed_on_run,
 ):
     """The control beside it. The same runner, the same plan, the same moment
-    in the turn — and applied to the stage's declared required outputs, which
-    the coordinator does decide on, the run goes somewhere else entirely. So
-    the identity above is a fact about retained files rather than about a sweep
-    that could never have mattered."""
-    code, runner, run_dir = carried_forward_run
+    in the turn — and applied to the authoring stage's declared required
+    outputs, which the coordinator does decide on, the run goes somewhere else
+    entirely. So the identity above is a fact about retained files rather than
+    about a sweep that could never have mattered."""
+    code, runner, run_dir = handed_on_run
     kept = routing_of(code, runner, run_dir)
 
     target = make_target("swept-required")
@@ -482,16 +478,17 @@ def test_the_same_deletion_of_a_routed_on_file_changes_the_run(
 
 
 # --------------------------------------------------------------------------
-# A workflow declaring no suite run writes neither pair
+# A workflow declaring no clean-clone check writes no pair
 # --------------------------------------------------------------------------
 
 
-def test_a_workflow_declaring_no_suite_run_writes_neither_pair(
+def test_a_workflow_declaring_no_clean_clone_check_writes_no_pair(
     make_target, tmp_path,
 ):
-    """Exactly as it wrote neither file before: the declaration is the switch,
-    and the retained pair is behind the same switch as the canonical one."""
-    harness, workflow = without_the_declaration(tmp_path, "no-suite-run-retained")
+    """The declaration is the switch, and the retained pair is behind the same
+    switch as the canonical record."""
+    harness, workflow = without_the_declaration(
+        tmp_path, "no-clean-clone-retained")
     stage = workflow["stages"][0]["name"]
     target = make_target("undeclared-retained", workflow=workflow["name"])
     code, _, run_dir = drive(target, harness, {stage: [BROKEN]},
@@ -509,47 +506,51 @@ def test_the_identical_run_under_the_declaring_workflow_writes_both(
     """The control beside it: same runner, same plan, same target shape, and
     the declaration is the only difference."""
     target = make_target("declared-retained-control")
-    _, _, run_dir = drive(target, harness_root, {DECLARING: [BROKEN]})
+    _, _, run_dir = drive(target, harness_root, {AUTHORING: [BROKEN]})
 
     assert (run_dir / SUITE_ARTIFACT).is_file()
-    assert (run_dir / canonical_output()).is_file()
     assert retained_names(run_dir) != []
 
 
 # --------------------------------------------------------------------------
-# The other two coordinator suite runs are untouched
+# The revert check is untouched
 # --------------------------------------------------------------------------
 
 
-#: The suite run's artifact, and the revert check's and the clean-clone check's,
-#: off the fixture that declares all three.
-SUITE_RUN_ARTIFACT, REVERT_ARTIFACT, CLEAN_CLONE_ARTIFACT = THREE_ARTIFACTS
+#: The revert check's artifact, off the fixture that declares both of the
+#: coordinator's whole-suite runs.
+REVERT_ARTIFACT = next(artifact for artifact in EVERY_RUN_ARTIFACTS
+                       if artifact != CLEAN_CLONE_ARTIFACT)
 
 
-@pytest.mark.parametrize("artifact", [REVERT_ARTIFACT, CLEAN_CLONE_ARTIFACT])
-def test_the_other_two_checks_write_what_they_wrote_under_the_names_they_used(
-    all_three_run, artifact,
-):
-    """Neither the revert check nor the clean-clone check is what this story is
-    about. Each still writes one record and one output at the run root, the
-    record still names the output beside it, and neither gained a retained
-    pair — each runs once per run and overwrites nothing."""
-    code, _, run_dir = all_three_run
-    record = record_of(run_dir, artifact)
+def test_the_revert_check_writes_what_it_wrote_under_the_name_it_used(every_run):
+    """The revert check is not what the retention is about. It still writes
+    one record and one output at the run root, the record still names the
+    output beside it, and it gained no retained pair — it runs on its own
+    trigger and overwrites nothing."""
+    code, _, run_dir = every_run
+    record = record_of(run_dir, REVERT_ARTIFACT)
 
     assert code == 0
-    assert record["output_path"] == str(run_dir / canonical_output(artifact))
+    assert record["output_path"] == str(
+        run_dir / canonical_output(REVERT_ARTIFACT))
     assert Path(record["output_path"]).is_file()
-    assert retained_names(run_dir, artifact) == []
+    assert retained_names(run_dir, REVERT_ARTIFACT) == []
 
 
-def test_the_suite_run_in_that_same_directory_does_have_one(all_three_run):
+def test_the_fresh_clone_run_in_that_same_directory_does_have_one(every_run):
     """The control for the absence above: the same scan, over the same run
-    directory, for the one check this story keyed — so an empty result there is
-    a fact about those two checks rather than about where the scan looked."""
-    _, _, run_dir = all_three_run
-    assert retained_names(run_dir, SUITE_RUN_ARTIFACT) != []
-    assert SUITE_RUN_ARTIFACT not in (REVERT_ARTIFACT, CLEAN_CLONE_ARTIFACT)
+    directory, for the run the retention keys — so an empty result there is a
+    fact about the revert check rather than about where the scan looked. Its
+    canonical record names the output retained beside the pair."""
+    _, _, run_dir = every_run
+    kept = [retained_result(1, artifact=CLEAN_CLONE_ARTIFACT),
+            retained_output(1, artifact=CLEAN_CLONE_ARTIFACT)]
+
+    assert retained_names(run_dir, CLEAN_CLONE_ARTIFACT) == sorted(kept)
+    assert record_of(run_dir, CLEAN_CLONE_ARTIFACT)["output_path"] == str(
+        run_dir / kept[1])
+    assert CLEAN_CLONE_ARTIFACT != REVERT_ARTIFACT
 
 
 # --------------------------------------------------------------------------
@@ -557,12 +558,11 @@ def test_the_suite_run_in_that_same_directory_does_have_one(all_three_run):
 # --------------------------------------------------------------------------
 
 
-#: The four names one suite run of the fixture's workflow writes. Every one of
-#: them is built from the artifact the *workflow* declares, so finding any of
-#: them written into the harness's own source would mean a name had been
-#: spelled there instead of derived.
-DERIVED_NAMES = (SUITE_ARTIFACT, canonical_output(),
-                 retained_result(0), retained_output(0))
+#: The three names one fresh-clone run of the fixture's workflow writes. Every
+#: one of them is built from the artifact the *workflow* declares, so finding
+#: any of them written into the harness's own source would mean a name had
+#: been spelled there instead of derived.
+DERIVED_NAMES = (SUITE_ARTIFACT, retained_result(1), retained_output(1))
 
 
 def names_spelled_in(source: str) -> list[str]:
@@ -580,7 +580,7 @@ def test_no_orchestration_module_spells_a_retained_or_canonical_name(module):
     assert names_spelled_in(module.read_text(encoding="utf-8")) == []
 
 
-def test_a_run_nevertheless_writes_all_four_of_those_names(green_run):
+def test_a_run_nevertheless_writes_every_one_of_those_names(green_run):
     """The other half of the absence: the names are not missing from the source
     because nothing writes them. A run writes every one of them, from the
     declaration alone."""
@@ -589,23 +589,25 @@ def test_a_run_nevertheless_writes_all_four_of_those_names(green_run):
         assert (run_dir / name).is_file(), name
 
 
+#: A whole line the coordinator carries, which a planted name is put beside:
+#: the split the fresh-clone run's reuse makes of the configured command.
+PLANT_ANCHOR = "\n    argv = command_words.split(test_command)\n"
+
+
 def test_the_same_scan_reports_a_name_planted_in_that_source():
     """The control: the same scan over the same source with a retained filename
     written into it reports it."""
-    # Anchored on a whole line the coordinator still carries: the split a
-    # suite run makes of its configured command, which since story-279 goes
-    # through the platform layer's command_words rather than shlex.
+    assert PLANT_ANCHOR in COORDINATOR_SOURCE, "the anchor line is gone"
     planted = COORDINATOR_SOURCE.replace(
-        "\n    argv = command_words.split(command)\n",
-        f'\n    _planted = "{retained_result(0)}"\n'
-        f'    argv = command_words.split(command)\n',
+        PLANT_ANCHOR,
+        f'\n    _planted = "{retained_result(1)}"{PLANT_ANCHOR}',
         1)
     assert planted != COORDINATOR_SOURCE
-    assert names_spelled_in(planted) == [retained_result(0)]
+    assert names_spelled_in(planted) == [retained_result(1)]
 
 
 # --------------------------------------------------------------------------
-# A resume does not write over the interrupted attempt's retained runs
+# A resume does not write over the interrupted entry's retained runs
 # --------------------------------------------------------------------------
 
 
@@ -624,63 +626,64 @@ def contents_at_root(run_dir: Path, names: list[str]) -> dict[str, bytes]:
 def interrupted_attempt_of(runner: Runner) -> int:
     """Which attempt the escalated run was in when it stopped.
 
-    Every invocation of the declaring stage in that run is an attempt of its
-    own now, the red suite being carried forward rather than re-entering it, so
-    the count of invocations is the attempt number the resume will re-enter
-    under. Derived rather than written down, so a change to the retry ceiling
-    moves it.
+    Every verification in that run is an attempt of its own, the verifier's
+    failed verdict routing a retry each time, so the count of verifications is
+    the attempt the run stopped in. Derived rather than written down, so a
+    change to the retry ceiling moves it.
     """
-    return runner.calls.count(DECLARING)
+    return runner.calls.count(VERIFYING)
 
 
-def test_the_interrupted_attempt_wrote_a_retained_pair_per_suite_run(
+def test_the_interrupted_run_wrote_a_retained_pair_per_verification(
     never_repaired_run,
 ):
     """The premise the resume case rests on: the run that escalated made a
-    suite run per invocation and kept every one of them."""
+    fresh-clone run per verification and kept every one of them, each keyed by
+    the attempt it was made in and the verification it was made for."""
     code, runner, run_dir = never_repaired_run
     assert code == 2
     assert state_of(run_dir)["status"] == "escalated"
     assert attempts_present(
-        run_dir, lambda n: retained_result(0, attempt=n),
+        run_dir, lambda n: retained_result(n, attempt=n),
         MORE_THAN_ANY_RUN_TAKES) == set(
             range(1, interrupted_attempt_of(runner) + 1))
 
 
-def test_a_resume_does_not_write_over_the_interrupted_attempts_retained_runs(
+def test_a_resume_does_not_write_over_the_interrupted_runs_retained_pairs(
     never_repaired_run, target_root, harness_root,
 ):
-    """The archive happens before the resumed stage's first suite run lands on
-    those names, so every byte of the interrupted attempt is still findable
-    afterwards — while the root copies of those same names now hold the
-    resumed run, which is what makes the survival a fact about the archive.
+    """The move happens before the resumed run's first fresh-clone run lands on
+    those names, so every byte of the interrupted entry's runs is still
+    findable afterwards — while the root copies of those same names now hold
+    the resumed run, which is what makes the survival a fact about the move.
 
     Every retained name at the root is watched rather than the last attempt's
     alone: the entry the resume opens zeroes the counters, so a run that had
-    reached its third attempt lands back on attempt one and the names of every
-    attempt before it are names the resumed run could reach.
+    reached its third verification lands back on verification one and the
+    names of every verification before it are names the resumed run could
+    reach.
     """
     _, _, run_dir = never_repaired_run
     before = contents_at_root(run_dir, retained_names(run_dir))
-    assert before, "the interrupted attempt retained nothing to write over"
+    assert before, "the interrupted run retained nothing to write over"
 
     ready_to_resume(target_root)
-    resumed = Runner(target_root, {DECLARING: [REPAIR]})
+    resumed = Runner(target_root, {AUTHORING: [REPAIR]})
     code = story_coordinator.run_story(
-        STORY_ID, harness_root, target_root, resumed, DECLARING)
+        STORY_ID, harness_root, target_root, resumed, AUTHORING)
     assert code == 0
 
     for name, content in before.items():
         survivors = [path for path in run_dir.rglob(name)
                      if path.read_bytes() == content]
         # Somewhere other than the run root, because the root is exactly where
-        # the resumed run's own first suite run lands.
+        # the resumed run's own first fresh-clone run lands.
         assert any(path.parent != run_dir for path in survivors), (
             f"{name} was not kept anywhere but the root the resume writes on")
 
-    # The control: the root copy the resumed run's own suite run lands on was
-    # written over, so the survival above is a fact about the archive.
-    landed = retained_result(0, attempt=1)
+    # The control: the root copy the resumed run's own fresh-clone run lands on
+    # was written over, so the survival above is a fact about the move.
+    landed = retained_result(1, attempt=1)
     assert (run_dir / landed).read_bytes() != before[landed]
     assert record_of(run_dir, landed)["exit_code"] == 0
 
@@ -695,7 +698,7 @@ def test_the_resume_discovery_functions_name_the_retained_pairs(
     _, runner, run_dir = never_repaired_run
     stages = WORKFLOW["stages"]
     interrupted = interrupted_attempt_of(runner)
-    names = set(pair_of_attempt(interrupted))
+    names = set(pair_of(interrupted, interrupted))
     assert names <= set(retained_names(run_dir))
 
     assert names <= set(story_coordinator.interrupted_attempt_artifacts(
@@ -708,13 +711,13 @@ def test_those_functions_report_none_of_them_without_the_declaration(
     never_repaired_run,
 ):
     """The control: the same two functions, over the same directory holding the
-    same files, with the suite-run declaration removed from the stage list —
+    same files, with the clean-clone declaration removed from the stage list —
     so what they report comes off the workflow rather than off a name shape
     written into them."""
     _, _, run_dir = never_repaired_run
     bare = json.loads(json.dumps(WORKFLOW["stages"]))
     for stage in bare:
-        stage.pop("suite_run", None)
+        stage.pop("clean_clone", None)
     names = set(retained_names(run_dir))
     assert names
 

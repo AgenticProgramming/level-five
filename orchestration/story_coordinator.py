@@ -56,8 +56,8 @@ answered per sense by the table beside `_SENSES`. A stage confined by
 work: the edits are undone by the same restore the refusal uses, kept under
 the same discarded directory, and recorded as permitted with a `routed` key
 naming the confinement, under an event kind of their own. The tree then lacks
-work it needs, which is what the next suite run turns red on and delivers to
-the verifier to route. A create-restricted stage's necessary modification is
+work it needs, which is what the fresh-clone run before the verifier's turn
+turns red on and delivers to the verifier to route. A create-restricted stage's necessary modification is
 still permitted and left standing exactly as before.
 """
 from __future__ import annotations
@@ -221,13 +221,15 @@ class RunState:
     #: loads and reads as no recorded workflow — which resolves exactly as a
     #: fresh run does.
     workflow: str = ""
-    #: The declared suite run that failed and has not been superseded: the
+    #: The fresh-clone run that failed and has not been superseded: the
     #: stage, the attempt, the try, the recorded scope, the exit code, and the
     #: retained result and output paths of that run — everything a refusal has
     #: to name, so the failure is reconstructable from state.json alone. Written
-    #: where a declared suite run fails and the run advances, so the failure is
-    #: outstanding from the moment it happens, and cleared only by a later green
-    #: run — declared or clean-clone — whose recorded scope shadows it. A resume
+    #: where the fresh-clone run made before the verifier's turn fails, so the
+    #: failure is outstanding from the moment it is handed to the verifier, and
+    #: cleared only by a later green fresh-clone run whose recorded scope
+    #: shadows it. A state file an older harness wrote may hold one its
+    #: working-tree suite run recorded; it is read the same way. A resume
     #: does not clear it: it is
     #: evidence that a failure is unrepaired rather than a live allowance, so it
     #: is restored with the rest of the state while the live counters beside it
@@ -243,23 +245,52 @@ class RunState:
     #: field above, so a state file written before it existed loads and reads
     #: as no failure outstanding.
     unshadowed_suite_failure: dict = field(default_factory=dict)
-    #: The check after a stage that could not run, when that is why the run
-    #: stopped: which check it was, the stage whose work it was checking, and
-    #: which of that stage's conditional artifacts the stage's turn wrote —
-    #: the one answer the pre-turn snapshot gave, which exists only in memory
-    #: and is made of file times a fresh checkout rewrites. Written onto the
-    #: state at the stop, in the save `_escalate` makes, by
-    #: `record_unrun_check`. A resume of a run carrying it re-runs that check
-    #: and the ones after it without invoking the stage's agent, where the
-    #: story and the branch are exactly as the stop left it, and is not put to
-    #: the nothing-has-changed guard; otherwise it re-enters the stage and the
-    #: record is removed. On a re-run it is removed, with a save, as soon as
-    #: the check it names answers — including where that check finds nothing
-    #: to decide — and in every other way the re-run's first iteration can end
-    #: without it answering: before the loop enters another stage or re-runs
-    #: this one, when the loop ends, and in any stop but that check failing to
-    #: run again, which writes it afresh. A check that ran and failed writes
-    #: none.
+    #: The fresh-clone run the current verification was given: the retained
+    #: record and output it names, whether it passed, the fingerprint of the
+    #: tree it tested, the verification it was made or reused for, and the
+    #: retained record it was reused from where it was reused. Written where
+    #: a new verification begins, read where the verdict is judged and where a
+    #: verifier re-running its own turn in place is given the same run. Empty
+    #: in a state file written before it existed, which makes the run.
+    verification_run: dict = field(default_factory=dict)
+    #: Every passing fresh-clone run this story has made: the fingerprint of
+    #: the tree it tested, the command and runner it ran under, and its
+    #: retained record and output. A verification whose tree has one of these
+    #: fingerprints under the same command and runner reuses that run rather
+    #: than running the suite again. A red run is never recorded here. A
+    #: resume repoints each entry's paths as it repoints the outstanding
+    #: failure's, because the retained pair moves with the entry it closes.
+    passing_runs: list = field(default_factory=list)
+    #: The retry category and destination that routed the attempt now running,
+    #: for each stage of that attempt to be told. Set where a retry is routed,
+    #: cleared where a correction or repair pass routes, and reset with the
+    #: retry count on a re-entry, so every way of continuing the attempt — the
+    #: in-place wait, a later process after a pause, a re-run of a check that
+    #: could not run — reads the same route off the state. Empty in a state
+    #: file written before it existed, which renders no route.
+    routed_category: str = ""
+    routed_stage: str = ""
+    #: The check that could not run, when that is why the run stopped: which
+    #: check it was, the stage it belongs to, and which of that stage's
+    #: conditional artifacts the stage's turn wrote — the one answer the
+    #: pre-turn snapshot gave, which exists only in memory and is made of file
+    #: times a fresh checkout rewrites. Written onto the state at the stop, in
+    #: the save `_escalate` makes, by `record_unrun_check`. A resume of a run
+    #: carrying it, where the story and the branch are exactly as the stop left
+    #: it, re-runs that check and is not put to the nothing-has-changed guard;
+    #: otherwise it re-enters the stage and the record is removed. A check run
+    #: after its stage's turn is re-run with the ones after it, without
+    #: invoking the stage's agent. The clean-clone check runs before the
+    #: verifier's turn, so the verifier has done nothing at that stop, and its
+    #: re-run takes the verifier's turn once the check has answered, invoking
+    #: the verifier's agent and no earlier stage's; a re-entry of the verifier
+    #: runs it before that turn. On a re-run it is removed, with a save, as
+    #: soon as the check it names answers — including where that check finds
+    #: nothing to decide — and in every other way the re-run's first iteration
+    #: can end without it answering: before the loop enters another stage or
+    #: re-runs this one, when the loop ends, and in any stop but that check
+    #: failing to run again, which writes it afresh. A check that ran and
+    #: failed writes none.
     #: Defaulted, so a state file written before it existed loads as carrying
     #: none and resumes exactly as it always did.
     unrun_check: dict = field(default_factory=dict)
@@ -895,21 +926,65 @@ def stage_exception_problems(story: dict, stages: list[dict]) -> list[str]:
     return problems
 
 
-def _clean_clone_route(stage: dict) -> context_assembler.RetryRoute | None:
-    """The route a clean-clone failure on this stage takes, if it declares one.
+#: The declaration key the working-tree suite run used to be declared under,
+#: and the key on the clean-clone declaration that used to name where a red
+#: fresh-clone run retried to. Both are retired: the fresh-clone run before
+#: the judging stage's turn is the one whole-suite run a pass makes, and a red
+#: run is handed to the judging stage rather than routed. A workflow still
+#: declaring either is refused before a run starts, naming the stage and the
+#: key, because a definition naming a mechanism the harness no longer has
+#: would otherwise be read as asking for it and silently get nothing.
+RETIRED_SUITE_RUN_KEY = "suite_run"
+RETIRED_CLEAN_CLONE_RETRY_KEY = "retry_stage"
 
-    The clean-clone declaration names both artifacts of that check — the
-    result it writes and the stage a failure routes to — so one key still
-    turns the whole check on and its route is held to the same pre-flight as
-    the categories the verifier chooses between. It is not one of those
-    categories: nothing chooses it, so it carries no `when` and is never
-    rendered into a prompt.
+
+def retired_declaration_problems(stages: list[dict]) -> list[str]:
+    """What a workflow declares that the fresh-clone run before verification retired.
+
+    A stage declaring the working-tree suite run, a clean-clone declaration
+    naming a retry destination, and a clean-clone declaration on any stage but
+    the one that judges the work — the run is made before that stage's turn
+    and its record is that stage's evidence, so on any other stage it would
+    be a check no turn reads. Each problem names the stage and the key.
     """
-    declaration = stage.get("clean_clone")
-    if not isinstance(declaration, dict) or "retry_stage" not in declaration:
-        return None
-    return context_assembler.RetryRoute(
-        stage["name"], "clean_clone", declaration["retry_stage"], ""
+    problems = []
+    for position, stage in enumerate(stages, start=1):
+        name = stage.get("name")
+        if RETIRED_SUITE_RUN_KEY in stage:
+            problems.append(
+                f"stage {position} ('{name}') declares '{RETIRED_SUITE_RUN_KEY}', "
+                f"which the harness no longer reads: the whole suite runs once "
+                f"per pass, in a fresh clone before {VERIFYING_STAGE}'s turn, "
+                f"under that stage's clean_clone declaration"
+            )
+        clean_clone = stage.get("clean_clone")
+        if clean_clone is None:
+            continue
+        if name != VERIFYING_STAGE:
+            problems.append(
+                f"stage {position} ('{name}') declares 'clean_clone', which only "
+                f"the stage that judges the work ('{VERIFYING_STAGE}') may "
+                f"declare: the run is made before that stage's turn"
+            )
+        if isinstance(clean_clone, dict) and RETIRED_CLEAN_CLONE_RETRY_KEY in clean_clone:
+            problems.append(
+                f"stage {position} ('{name}') declares "
+                f"'{RETIRED_CLEAN_CLONE_RETRY_KEY}' on its clean_clone "
+                f"declaration, which the harness no longer reads: a red "
+                f"fresh-clone run is handed to the verifier, whose verdict "
+                f"routes by the category of the defect"
+            )
+    return problems
+
+
+def _refuse_retired_declarations(workflow: dict, problems: list[str]) -> int:
+    """Refuse a workflow declaring a suite run or a clean-clone route the harness retired."""
+    return refuse(
+        f"Workflow '{workflow['name']}' declares what the harness no longer "
+        f"reads:",
+        problems,
+        "Remove those keys from the workflow definition before running a story "
+        "under it.",
     )
 
 
@@ -927,15 +1002,11 @@ def retry_routing_problems(stages: list[dict]) -> list[str]:
     declares the route routes *forward*, which would carry the run past the
     verification that sent it back — the retry would never be checked.
 
-    Both the retry_routing entries and the clean-clone route are held to it.
-    No category name and no destination is written here; both come off the
-    loaded workflow definition.
+    The retry_routing entries are held to it. No category name and no
+    destination is written here; both come off the loaded workflow definition.
     """
     names = [stage["name"] for stage in stages]
     declared = list(context_assembler.retry_routes(stages))
-    declared += [
-        route for route in map(_clean_clone_route, stages) if route is not None
-    ]
     problems = []
     for route in declared:
         if route.stage not in names:
@@ -1626,11 +1697,11 @@ def set_history_past_bound(counts: dict[str, int], bound: object = None) -> None
 # entry it starts is. The checks and the inspection do the same work on every
 # occurrence and keep one estimate each.
 #
-# Time nests, and every estimate says how. The suite run a stage declares, the
-# revert check's whole-suite run and the suite census are part of the stage
-# whose clock is running when they start; and the inspection before its stage,
-# the inspection after a completed story and the clean-clone check after a
-# passing verdict come on top of the stages. Nothing waits for another run's
+# Time nests, and every estimate says how. The revert check's whole-suite run
+# and the suite census are part of the stage whose clock is running when they
+# start; and the inspection before its stage, the inspection after a completed
+# story and the fresh-clone run before the verifier's turn come on top of the
+# stages. Nothing waits for another run's
 # suite, so no wait is left out of any stage's time. Stage records written
 # while runs of one repository took turns at the suite (from story-233's merge
 # until story-241's) left that wait out of their duration and carry it beside
@@ -1707,6 +1778,10 @@ CONTINUED_RUN_STATUSES = ("escalated", "paused")
 #: The fixed operation names for the checks and the inspection. A stage's
 #: operation is its own name, so it is not spelled here.
 CLEAN_CLONE_OPERATION = "clean-clone"
+#: The working-tree suite run a stage used to declare. No run makes one now;
+#: the name is kept so the duration records and events already written under
+#: it are still read as a check's rather than as a stage's, and a story they
+#: record still counts toward the whole-story estimate.
 SUITE_RUN_OPERATION = "suite-run"
 REVERT_CHECK_OPERATION = "revert-check"
 SUITE_CENSUS_OPERATION = "suite-census"
@@ -1999,8 +2074,8 @@ ON_TOP_OF_STAGES = "on top of the stages' time"
 #: The stage whose clock is running and the estimate its start line rendered,
 #: or None where no stage's clock is running. Set by the start line, cleared
 #: by the entry that completes the stage and at the top of every loop
-#: iteration — so the inspection before a stage, the clean-clone check after
-#: a passing verdict and the inspection after a completed story are announced
+#: iteration — so the inspection before a stage, the fresh-clone run before
+#: the verifier's turn and the inspection after a completed story are announced
 #: while no stage is running — and at the start of every run. Read by
 #: `estimate_nesting` alone; nothing routes on it.
 _running_stage: tuple[str, float | None] | None = None
@@ -2185,8 +2260,8 @@ def whole_story_totals(
     since no run waits — spans its duration. A
     record of the same story that is not a stage record and lies within such a
     span — `_lies_within`, allowing for whole-second timestamps — adds nothing,
-    because its time is already in the stage's: the suite run a stage
-    declares, the revert check and the census inside their stages, and the
+    because its time is already in the stage's: the working-tree suite run a
+    stage once declared, the revert check and the census inside their stages, and the
     inspection inside a verifier record made before the inspection was moved
     ahead of its stage. Every stage record is added, its duration alone, so
     the wait is in no total. The first of `stage_names` classifies
@@ -4557,9 +4632,10 @@ def interrupted_attempt_artifacts(
     the interrupted attempt's own self-routes wrote. Those names cannot be
     derived from the workflow alone — the count that produced them is live state
     the resume has already discarded — so when the run directory is given they
-    are read off it by self_route_artifacts. The retained suite-run pairs that
-    attempt wrote are keyed by the same discarded count and are read off the
-    directory beside them, by retained_suite_artifacts. The run directory is
+    are read off it by self_route_artifacts. The retained fresh-clone run
+    pairs that attempt wrote are keyed by the verification count, which the
+    resume discards too, and are read off the directory beside them, by
+    retained_suite_artifacts. The run directory is
     optional so a caller asking only what the workflow declares gets exactly
     what it got before.
     """
@@ -4575,18 +4651,18 @@ def interrupted_attempt_artifacts(
 def retained_suite_artifacts(
     run_dir: Path, stages: list[dict], attempt: int | str
 ) -> list[str]:
-    """The retained suite-run pairs one attempt left behind.
+    """The retained fresh-clone run pairs one attempt left behind.
 
-    Read off the run directory for the reason self_route_artifacts is: the try
-    number keying them is the self-route count, which is live state a resume has
-    already zeroed, so nothing records how high it reached. The globs come from
+    Read off the run directory for the reason self_route_artifacts is: the
+    number keying each is the verification it was made for, which a resume
+    zeroes, so nothing records how high it reached. The globs come from
     retained_suite_result_file and suite_output_file — the same functions that
-    write the names, with the try wildcarded — so what is found cannot drift
-    from what was written, and the artifact comes off the workflow's own
-    suite-run declaration rather than from a literal. A workflow declaring no
-    suite run has no such names, and this reports none.
+    write the names, with the number wildcarded — so what is found cannot
+    drift from what was written, and the artifact comes off the workflow's own
+    clean-clone declaration rather than from a literal. A workflow declaring
+    no clean-clone check has no such names, and this reports none.
     """
-    declared = suite_run_declaration(stages).get("result")
+    declared = clean_clone_artifact(stages)
     if not declared:
         return []
     names: list[str] = []
@@ -4642,8 +4718,8 @@ def entry_artifacts(run_dir: Path, stages: list[dict]) -> list[str]:
 
     Everything at the run root whose name is keyed by retry_count or by
     verification_iterations: the attempt-numbered prompts, the try-suffixed
-    prompts and self-route records those attempts wrote, the retained suite-run
-    pairs those attempts wrote, the pre-stage inspection records those attempts
+    prompts and self-route records those attempts wrote, the retained
+    fresh-clone run pairs those verifications wrote, the pre-stage inspection records those attempts
     wrote, the verification iteration files, and the
     attempts/ directory. Zeroing the counters puts the next attempt back on
     attempt 1 and iteration 1, so these are exactly the names an entry has to
@@ -4654,7 +4730,7 @@ def entry_artifacts(run_dir: Path, stages: list[dict]) -> list[str]:
     way self_route_artifacts already discovers what a discarded count wrote, so
     discovery cannot drift from writing; the stage names come off the loaded
     workflow, and the retained pairs through retained_suite_artifacts, which
-    reads the artifact off the workflow's own suite-run declaration. The
+    reads the artifact off the workflow's own clean-clone declaration. The
     attempts directory is derived from attempt_dir for the same reason. Names
     are run-relative, so a move keeps each one's position beneath the run
     directory rather than flattening it.
@@ -4715,10 +4791,11 @@ def repoint_outstanding_failure(
     """The outstanding-failure record, following the move a resume just made.
 
     The record names the failure's retained result and output — result_path
-    run-relative, output_path absolute, as the suite-run check writes them —
+    run-relative, output_path absolute, as the fresh-clone check writes them —
     and every line composed from it afterwards names those paths: the
     carry-forward note, the note a clean-clone pass clears it with, and the
-    end-of-run refusal. A resume moves the retained pair under the entry
+    end-of-run refusal. Each passing run on `RunState.passing_runs` names its
+    retained pair under the same two keys and is repointed through here too. A resume moves the retained pair under the entry
     directory it opens, so a record left as it was would point at paths that
     no longer hold the files. This returns the record with both paths
     repointed to where the pair now stands, in the forms they already take,
@@ -4758,6 +4835,34 @@ def repoint_outstanding_failure(
             output_name = ""
         if output_name in moved:
             repointed["output_path"] = str(opened / output_name)
+    return repointed
+
+
+def repoint_passing_run(
+    passing: dict, moved: list[str], opened: Path, run_dir: Path
+) -> dict:
+    """One `RunState.passing_runs` entry, following the move a resume just made.
+
+    The entry names its retained pair twice: at its top level, which
+    `repoint_outstanding_failure` repoints, and inside the copy of the run's
+    record it carries, which a reuse hands a later verification. Both are
+    repointed together, so a verification reusing the run after a resume is
+    handed the output where it now stands. The copy's output_path is moved
+    only where it named the same file the top level named before the move.
+    Pure over its inputs, and returns the entry unchanged where nothing of it
+    moved.
+    """
+    repointed = repoint_outstanding_failure(passing, moved, opened, run_dir)
+    if repointed is passing:
+        return passing
+    record = passing.get("record")
+    before = passing.get("output_path") or ""
+    after = repointed.get("output_path") or ""
+    if (
+        isinstance(record, dict) and before and after != before
+        and record.get("output_path") == before
+    ):
+        repointed["record"] = {**record, "output_path": after}
     return repointed
 
 
@@ -4996,8 +5101,8 @@ def append_retry_record(
     which the caller has already narrowed to what *this* attempt wrote — a
     conditional artifact is never cleared from the run root, so an attempt that
     wrote none would otherwise inherit an earlier attempt's. It is omitted when
-    the attempt produced none — a clean-clone failure reroutes after a passing
-    verdict, which writes no guidance at all — following the
+    the attempt produced none — a retry routed by a verdict that wrote no
+    guidance — following the
     optional-by-absence convention the history schema already uses.
 
     The file is created here, at the first retry, and never in advance: a run
@@ -5306,9 +5411,9 @@ class CleanCloneResult:
     that tree with the harness's record directories left out (see
     `suite_pass.fingerprint`), and the first line the runner printed when asked
     its version there. Only `clean_clone_check` fills them in, and only where
-    the suite ran, so the revert check's record — which embeds this one — and
-    the declared suite run's record keep the shape they have. Each is absent
-    where it could not be read.
+    the suite ran, so the revert check's record — which embeds this one —
+    keeps the shape it has. Each is absent where it could not be read; a
+    reused record carries the earlier run's.
 
     `duration_seconds` is the one field the written record does not carry. It
     is how long the run took, measured by the check around the work its
@@ -5332,6 +5437,11 @@ class CleanCloneResult:
     tree: str | None = None
     fingerprint: str | None = None
     runner_version: str | None = None
+    #: Where this record was reused from: the retained record of the earlier
+    #: passing run, in this story, that tested a tree with this tree's
+    #: fingerprint under the same command and runner. Absent on a record of a
+    #: run that was made.
+    reused_from: str | None = None
 
     def as_record(self) -> dict:
         record: dict = {
@@ -5349,6 +5459,7 @@ class CleanCloneResult:
             "tree": self.tree,
             "fingerprint": self.fingerprint,
             "runner_version": self.runner_version,
+            "reused_from": self.reused_from,
         }
         record.update({key: value for key, value in optional.items() if value is not None})
         return record
@@ -5851,8 +5962,8 @@ def _announcement(message: str, cost: str, *, estimate: float | None = None) -> 
     what the wait is worth beside it, so a reader watching a console does not
     read a wait as a fault — which is the one reading a silence always admits.
     The lines composed here are the suite runs the coordinator makes — the
-    suite run a stage declares, the revert check's whole-suite run and the
-    nomination selector it may make instead, and the clean-clone check — the
+    fresh-clone run before a verification, and the revert check's whole-suite
+    run and the nomination selector it may make instead — the
     suite census, the inspection in both of its positions, and the outbox
     sweep's opening line. Each passes a cost
     clause, so each says what its wait is worth; a step added later carries
@@ -5867,8 +5978,8 @@ def _announcement(message: str, cost: str, *, estimate: float | None = None) -> 
     by `estimate_nesting`'s words: while a stage's clock is running they name
     that stage, say this time is part of it and repeat the estimate its start
     line gave, and while none is running they say this time comes on top of
-    the stages — "(Estimated run time: 4 minutes; part of the tester stage's
-    time, which its start line estimated at 30 minutes)". Without an estimate
+    the stages — "(Estimated run time: 4 minutes; part of the implementer
+    stage's time, which its start line estimated at 30 minutes)". Without an estimate
     the line is the message, the separator and the cost clause, exactly what
     it rendered before estimates existed, so a fresh target announces nothing
     invented. The estimate is a report and never a bound.
@@ -5935,18 +6046,25 @@ def _suite_rerun_started(
     *,
     cost: str = "this takes as long as a suite run",
     operation: str | None = None,
+    opening: str | None = None,
 ) -> None:
     """Announce a check that is about to re-run the configured test command.
+
+    `opening`, where given, is the whole message in place of "re-running the
+    suite" and the phrase: the fresh-clone run before a verification is the
+    one whole-suite run of a pass rather than a re-run, so it opens
+    `FRESH_CLONE_OPENING` and continues only with the estimate or the cost
+    clause. Every other caller's wording is unchanged.
 
     `operation` names the timed operation the check is, when it is one, and is
     what the estimate is read under: a check with enough history announces the
     figure in place of its cost clause, and one without announces the clause
     exactly as before. The nomination selector names none, because it states a
     bound rather than a guess and is not timed. The figure says whether the
-    check's time is part of a stage, through `_announcement`: the suite run a
-    stage declares, the revert check and the census run while their stage's
-    clock is running and are part of it, and the clean-clone check runs after
-    the verdict that completed the verifier and comes on top of the stages.
+    check's time is part of a stage, through `_announcement`: the revert check
+    and the census run while their stage's clock is running and are part of
+    it, and the fresh-clone run is made before the verifier's start line and
+    comes on top of the stages.
 
     Every stage says it has started before it works. A check that re-runs the
     whole suite said nothing at all, so the console sat silent for the length
@@ -5978,7 +6096,7 @@ def _suite_rerun_started(
     append_event(
         run_dir,
         _announcement(
-            f"re-running the suite {phrase}", cost,
+            opening if opening else f"re-running the suite {phrase}", cost,
             estimate=duration_estimate(operation),
         ),
         kind="suite-rerun-started",
@@ -6108,22 +6226,24 @@ def outbox_sweep_started(run_dir: Path, attempts: int) -> None:
 
 
 def suite_failure_carried_forward_note(outstanding: dict) -> str:
-    """What the events log says where a red suite advances instead of routing back.
+    """What the events log says where a green run leaves an earlier failure standing.
 
     A red suite says the tree is broken and says nothing about which stage
-    broke it, so the coordinator records the failure and advances; the verifier
-    is where the failure is judged, from the routing table it already reads.
-    Without this line the run would appear to advance on a passing suite, which
-    is the one thing a reader of events.log must not conclude here — so the
-    message names the declaring stage, the exit code, and the retained record
-    and output the failure left behind, all off the outstanding-failure record
+    broke it, so the coordinator records the failure and hands it to the
+    verifier, which judges it from the routing table it already reads. A later
+    passing run whose recorded scope is narrower than the failure's does not
+    clear it, and without this line the run would appear to go on over a
+    passing suite, which is the one thing a reader of events.log must not
+    conclude here — so the message names the stage the failure was recorded
+    at, the exit code, and the retained record and output the failure left
+    behind, all off the outstanding-failure record
     rather than off a second reading of the run. The paths it names are
     current: a resume that moves the retained pair repoints the record to
     follow it (repoint_outstanding_failure), so this line, composed on a
     resumed run, still names paths that hold the files.
 
-    This composes the line and does not append it. Both routes that carry a
-    failure forward append it with the generic `note` kind, and the kind is
+    This composes the line and does not append it. The route that carries a
+    failure forward appends it with the generic `note` kind, and the kind is
     spelled in `run_story` alone, where every other note in this run's stream
     is spelled: one kind, one emitting function. `note` rather than a kind of
     its own because a kind has to be declared in the history schema, which a
@@ -6133,10 +6253,9 @@ def suite_failure_carried_forward_note(outstanding: dict) -> str:
     where one did.
     """
     return (
-        f"the suite the coordinator ran after {outstanding.get('stage')} exited "
-        f"{outstanding.get('exit_code')}; carrying the failure forward to the "
-        f"next stage rather than re-entering {outstanding.get('stage')}, for "
-        f"the verifier to judge. Its record is "
+        f"the suite failure recorded at {outstanding.get('stage')} (exit code "
+        f"{outstanding.get('exit_code')}) still stands after this run; it is "
+        f"carried forward for the verifier to judge. Its record is "
         f"{outstanding.get('result_path')} and its output is "
         f"{outstanding.get('output_path')}"
     )
@@ -6147,18 +6266,13 @@ def suite_failure_shadowed_by_clean_clone_note(outstanding: dict) -> str:
 
     The clean-clone check runs the configured command in a fresh clone with the
     story committed, and where it exits zero at a scope no narrower than the
-    outstanding failure's it shadows that failure on the same terms a green
-    declared run does. Whichever path clears the field, the clear is a routing
-    decision — it is what lets the run complete — so it is recorded on both
-    paths and is reconstructable from events.log as well as from state.json:
+    outstanding failure's it shadows that failure. The clear is a routing
+    decision — it is what lets the run complete — so it is recorded and is
+    reconstructable from events.log as well as from state.json:
     the line names the failure that was cleared, off the outstanding-failure
     record rather than off a second reading of the run, in the shape the
-    carry-forward line takes. `suite_failure_shadowed_by_declared_rerun_note`
-    is this composer's sibling for the other path, a declared rerun that
-    passes at a scope no narrower than the failure's; the two differ only in
-    which run they say did the clearing. The route this line was written for
-    is a run resumed at the verifier, and the resume moves the retained pair
-    under its entry directory before the verifier runs; the record's paths
+    carry-forward line takes. A resume moves the retained pair under its
+    entry directory before the next verification; the record's paths
     follow that move (repoint_outstanding_failure), so the pair this line
     names is where a reader finds it.
 
@@ -6176,35 +6290,50 @@ def suite_failure_shadowed_by_clean_clone_note(outstanding: dict) -> str:
     )
 
 
-def suite_failure_shadowed_by_declared_rerun_note(outstanding: dict) -> str:
-    """What the events log says where a declared rerun clears an outstanding failure.
+def reused_fresh_clone_note(reused_from: str) -> str:
+    """What the events log says where a verification reuses an earlier passing run.
 
-    The suite the coordinator runs after the declaring stage's turn, where it
-    exits zero at a scope no narrower than the outstanding failure's, shadows
-    that failure and clears the field. The reason the clear is written down is
-    the one `suite_failure_shadowed_by_clean_clone_note` gives, and it is not
-    specific to either path: the clear is a routing decision, it lets the run
-    complete, and so it is reconstructable from events.log as well as from
-    state.json. Without this line the only trace of a declared clear was the
-    absence of a carry-forward line after the rerun's announcement, and a
-    reader had to infer the clear from that absence and from state.json no
-    longer carrying the field. The line names the failure that was cleared —
-    its stage, its exit code, and the retained record and output it left
-    behind — off the outstanding-failure record rather than off a second
-    reading of the run, in the shape its sibling and the carry-forward line
-    take; the paths it names are current for the reason theirs are.
-
-    This composes the line and does not append it; `run_story` appends it with
-    the generic `note` kind and the declaring stage's name, where every other
-    note in a run's stream is spelled, and for the reason the carry-forward
-    line is a note rather than a kind of its own.
+    The suite was not run for this verification: the tree it judges has the
+    fingerprint an earlier passing run of this story tested, under the same
+    command and runner, so that run's record stands for it. The line names
+    the retained record reused, so a reader can find the run the verdict was
+    given. Composed here and appended in `run_story` with the generic `note`
+    kind, for the reason the carry-forward line is.
     """
     return (
-        f"a declared suite rerun passed at a scope no narrower than the suite "
-        f"failure outstanding since {outstanding.get('stage')} exited "
-        f"{outstanding.get('exit_code')}; that failure is cleared. Its record "
-        f"was {outstanding.get('result_path')} and its output was "
-        f"{outstanding.get('output_path')}"
+        f"the suite was not run for this verification: the tree it judges "
+        f"is the tree an earlier passing fresh-clone run tested, under the "
+        f"same command and runner, so that run is reused. Its record is "
+        f"{reused_from}"
+    )
+
+
+def kept_fresh_clone_set_aside_note(
+    kept: dict, fingerprint: str | None
+) -> str:
+    """What the events log says where a verifier entered in place sets aside
+    the fresh-clone run its verification was given.
+
+    That run stands only for the tree whose fingerprint it recorded. Where the
+    tree as it now stands has another, or either fingerprint cannot be read,
+    the run is set aside and the verification is given the check as a new
+    verification is. The line says which of those it was and names the kept
+    run's retained record, so a reader can find the run set aside. Composed
+    here and appended in `run_story` with the generic `note` kind, for the
+    reason the reuse line is.
+    """
+    if not fingerprint:
+        why = "the fingerprint of the tree as it now stands could not be read"
+    elif not kept.get("fingerprint"):
+        why = "that run recorded no fingerprint of the tree it tested"
+    else:
+        why = "the tree has changed since that run tested it"
+    return (
+        f"the fresh-clone run this verification was given is set aside, "
+        f"because {why}, so it does not stand for the tree the verifier is "
+        f"about to judge; the verification is given the check as a new "
+        f"verification is. The run set aside has its record at "
+        f"{kept.get('result_path')}"
     )
 
 
@@ -6215,8 +6344,28 @@ def clean_clone_check(
     artifact: str,
     *,
     stage_name: str,
+    retained: str | None = None,
+    reusable: Iterable[dict] = (),
 ) -> CleanCloneResult:
     """Run the check in a scratch directory and record what it did.
+
+    The run made before a verification. `retained` names where this run's
+    record and output are also kept, keyed by the verification so no later
+    run or resume writes over a red run's evidence; the canonical record at
+    `artifact` always describes the run, made or reused, that tested the tree
+    the verification judges, which is what the completion's suite-pass
+    publication reads.
+
+    `reusable` is the story's earlier passing runs. Where one of them tested a
+    tree with this tree's fingerprint — `suite_pass.fingerprint`, the one way
+    a tested tree is named, at check time, at reuse time and at publish time —
+    under the same configured command and runner, its record is given back,
+    saying it was reused and from where, and the suite is not run. A
+    fingerprint that cannot be read, or that matches none, runs the suite.
+
+    A target configuring no test command is a check that could not run,
+    recorded with the reason naming the missing setting, read through the
+    same `configured_test_command` the revert check reads it through.
 
     The clone is built under a temporary directory outside the target
     repository and removed once the run of the suite completes, whatever its
@@ -6239,12 +6388,32 @@ def clean_clone_check(
     record theirs, so the caller escalates through the route every unrun
     clean-clone check takes.
     """
+    test_command, missing = configured_test_command(config)
+    if missing:
+        result = CleanCloneResult(
+            ran=False, command="", runner="", scope=(), reason=missing,
+        )
+        _write_text(
+            run_dir / artifact, json.dumps(result.as_record(), indent=2) + "\n"
+        )
+        return result
+    reused = _reused_run(target_root, config, test_command, reusable)
+    if reused is not None:
+        _write_text(
+            run_dir / artifact, json.dumps(reused.as_record(), indent=2) + "\n"
+        )
+        if retained:
+            _write_text(
+                run_dir / retained,
+                json.dumps(reused.as_record(), indent=2) + "\n",
+            )
+        return reused
     _suite_rerun_started(
         run_dir,
         stage_name,
         artifact,
-        "in a fresh clone with the story committed, to check that it still "
-        "passes where the code ships",
+        "",
+        opening=FRESH_CLONE_OPENING,
         operation=CLEAN_CLONE_OPERATION,
     )
     # Timed from here — after the announcement, around the work the
@@ -6254,10 +6423,10 @@ def clean_clone_check(
     try:
         result = run_clean_clone(
             target_root,
-            config["test_command"],
+            test_command,
             config.get("verification_runner"),
             scratch,
-            output_path=run_dir / suite_output_file(artifact),
+            output_path=run_dir / suite_output_file(retained or artifact),
             # The configured test command as configured: the coordinator
             # narrows it by nothing here.
             scope=(),
@@ -6276,8 +6445,8 @@ def clean_clone_check(
         # already takes, rather than ending with a traceback and no stop.
         result = CleanCloneResult(
             ran=False,
-            command=config["test_command"],
-            runner=config.get("verification_runner") or config["test_command"],
+            command=test_command,
+            runner=config.get("verification_runner") or test_command,
             scope=(),
             reason=f"the clone could not be built: {error}",
         )
@@ -6285,11 +6454,120 @@ def clean_clone_check(
         shutil.rmtree(scratch, ignore_errors=True)
     if result.ran:
         result = replace(result, duration_seconds=_measured(started))
+    # The clone was removed above, so the path it was built at names nothing
+    # a reader could open; the record says what was tested by its tree and
+    # fingerprint instead.
     _write_text(
         run_dir / artifact,
         json.dumps(result.as_record(), indent=2) + "\n"
     )
+    if retained:
+        _write_text(
+            run_dir / retained,
+            json.dumps(result.as_record(), indent=2) + "\n"
+        )
     return result
+
+
+#: How the fresh-clone run's start is announced: what follows it is only the
+#: estimate the history holds, or the cost clause where it holds too little.
+FRESH_CLONE_OPENING = "running the suite"
+
+
+def configured_test_command(config: dict | None) -> tuple[str, str]:
+    """The configured test command, or why there is none.
+
+    The one reading of `test_command` the two checks that run the whole
+    suite share — the fresh-clone run before a verification and the revert
+    check — so a target configuring none is stopped by either as a check that
+    could not run, naming the missing setting, rather than raising. The
+    command comes back as configured, never with a fallback.
+    """
+    command = (config or {}).get("test_command")
+    if isinstance(command, str) and command.strip():
+        return command, ""
+    return "", (
+        "the target configures no test_command in .harness/config.yaml, so "
+        "there is no suite to run; configure test_command and run the story "
+        "again"
+    )
+
+
+def tree_fingerprint(target_root: Path, config: dict | None) -> str | None:
+    """The fingerprint the fresh-clone run would record for the tree as it now
+    stands, or None where it cannot be read.
+
+    The tree is committed in a scratch clone exactly as the run would commit
+    it, and named by `suite_pass.fingerprint` there — the one name a tested
+    tree has — so what a reuse compares and what an in-place verifier entry
+    compares its kept run against are the same reading. The clone, the tree
+    or the fingerprint failing to be read answers None, and the scratch
+    directory is removed whatever happens.
+    """
+    scratch = Path(tempfile.mkdtemp(prefix="l5-clean-clone-probe-"))
+    try:
+        clone = scratch / "clone"
+        _build_clone(target_root, clone)
+        tree = suite_pass.tree_of(clone, "HEAD")
+        return (
+            suite_pass.fingerprint(clone, tree, target_root=target_root,
+                                   config=config)
+            if tree else None
+        ) or None
+    except (RuntimeError, OSError, ValueError):
+        # A probe that cannot be built is a fingerprint that cannot be read:
+        # the caller treats the tree as untested, and the run's own clone
+        # reports whatever failed.
+        return None
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _reused_run(
+    target_root: Path, config: dict, test_command: str, reusable: Iterable[dict]
+) -> CleanCloneResult | None:
+    """An earlier passing run that tested a tree with this tree's fingerprint, or None.
+
+    The tree is committed in a scratch clone exactly as the run would commit
+    it, and named by `suite_pass.fingerprint` there, so a reuse compares the
+    one name a tested tree has. Only a run made under the same configured
+    command and runner is reused. Anything that cannot be read — the clone,
+    the tree, the fingerprint — answers None, so the suite runs.
+    """
+    candidates = [run for run in reusable if isinstance(run, dict)]
+    if not candidates:
+        return None
+    argv = command_words.split(test_command)
+    runner = config.get("verification_runner") or argv[0]
+    command = command_words.join([runner, *argv[1:]])
+    fingerprint = tree_fingerprint(target_root, config)
+    if not fingerprint:
+        return None
+    for run in reversed(candidates):
+        record = run.get("record") or {}
+        if (
+            run.get("fingerprint") == fingerprint
+            and record.get("command") == command
+            and record.get("runner") == runner
+            and record.get("exit_code") == 0
+        ):
+            return CleanCloneResult(
+                ran=True,
+                command=record["command"],
+                runner=record["runner"],
+                scope=tuple(record.get("scope") or ()),
+                exit_code=0,
+                output_tail=record.get("output_tail"),
+                # The run's own output_path, which a resume repoints when it
+                # moves the retained pair, before the copy in its record,
+                # which was written where the pair first stood.
+                output_path=run.get("output_path") or record.get("output_path"),
+                tree=record.get("tree"),
+                fingerprint=record.get("fingerprint"),
+                runner_version=record.get("runner_version"),
+                reused_from=run.get("result_path"),
+            )
+    return None
 
 
 def _with_what_was_tested(
@@ -6336,40 +6614,31 @@ def _clean_clone_passed(
 
 def _clean_clone_failed(
     run_dir: Path,
-    stage: dict,
+    stage_name: str,
     artifact: str,
-    destination: str,
-    retry_count: int,
-    max_retries: int,
+    outstanding: dict,
     duration_seconds: float | None,
 ) -> None:
-    """The reroute event, at module level rather than inline.
+    """The red run's event: the failure is handed to the verifier.
 
-    Not only for reading length. tests/test_execution_history.py proves its
-    own non-vacuity by deleting the first `retry_decision="retry",` line at the
-    verification-failed branch's indentation; an inline clean-clone branch
-    nests deeper, its own line contains that same indented text, and it sits
-    earlier in the file, so the mutation would silently land here instead of
-    where it was aimed.
-
-    `duration_seconds` is the check's own — how long the suite took in the
-    clone — not the stage's, so the entry is an observation of the clean-clone
-    operation the cross-run duration log can record.
+    It records no retry decision, because the coordinator takes none on the
+    run's result: the verifier is given the run's record and its verdict
+    routes by the category of the defect it reports. It names the retained
+    record and output, off the outstanding-failure record, so the evidence is
+    findable from the log. `duration_seconds` is the check's own — how long
+    the suite took in the clone — carried under the clean-clone operation, so
+    the duration log records a red run as it records a green one.
     """
     append_event(
         run_dir,
-        f"clean-clone suite failed; retry {retry_count} of {max_retries} "
-        f"rerouted to {destination}",
+        f"clean-clone suite failed with exit code "
+        f"{outstanding.get('exit_code')}; the failure is handed to the "
+        f"verifier to judge. Its record is {outstanding.get('result_path')} "
+        f"and its output is {outstanding.get('output_path')}",
         kind="clean-clone-failed",
-        stage=stage["name"],
+        stage=stage_name,
         artifacts=[artifact],
         **_timing(CLEAN_CLONE_OPERATION, duration_seconds),
-        retry_decision="retry",
-        retry_stage=destination,
-        retry_reason=(
-            "the suite failed in a clean clone with the story committed and "
-            "the retry ceiling was not reached"
-        ),
     )
 
 
@@ -6391,54 +6660,11 @@ def _clean_clone_failures(output: str) -> str:
     return "; ".join(failures)
 
 
-# --------------------------------------------------------------------------
-# The suite run a stage declares
-#
-# A stage that authors validation used to run the target's whole suite inside
-# its own turn. On a target whose suite outlasts the agent tool's per-call
-# ceiling that cannot work: the command is forced into the background, the
-# stage polls, and the turn ends on a result that only arrives if the turn
-# continues. It is arithmetic rather than misbehaviour — the command cannot
-# complete inside one call.
-#
-# The other whole-suite runs in a cycle are coordinator subprocesses, and
-# neither has ever failed that way, because a subprocess cannot end its turn.
-# So this is a third one: the stage authors and records, and the coordinator
-# runs the configured test command after the turn ends and reads its exit
-# status. Zero advances; non-zero brings the stage back in place.
-#
-# It is declared on a stage rather than written into the orchestration, the
-# way revert_check, clean_clone, claim_support and correction_pass are, so a
-# target whose stage should keep running its own suite declares nothing and is
-# left exactly as it is.
-#
-# The exit status is the whole of what the coordinator reads. Nothing here
-# parses the output for a count of tests, a framework's summary line or a list
-# of failing names: that would be a contract on the target's test framework,
-# which is the assumption the harness spent two stories removing.
-
-
-def suite_run_declaration(stages: list[dict]) -> dict:
-    """The workflow's suite-run declaration, wherever a stage carries it.
-
-    Read off the loaded definition rather than looked up by stage name, in the
-    shape `correction_pass_declaration` established, so a workflow that moves
-    the declaration is followed and one that declares it nowhere disables the
-    mechanism entirely. The first declaration wins; a definition carrying two
-    would be declaring one mechanism twice.
-    """
-    for stage in stages:
-        declaration = stage.get("suite_run")
-        if declaration:
-            return declaration
-    return {}
-
-
 def inspection_declaration(stages: list[dict]) -> dict:
     """The workflow's pre-stage inspection declaration: the first stage's that
     carries one.
 
-    Read off the loaded definition in the shape `suite_run_declaration` and
+    Read off the loaded definition in the shape
     `correction_pass_declaration` established, so a workflow that declares
     none behaves exactly as it did before the key existed and is inspected
     once, after the story completes.
@@ -6486,178 +6712,6 @@ def inspection_declaration(stages: list[dict]) -> dict:
         if declaration:
             return declaration
     return {}
-
-
-def suite_run_check(
-    run_dir: Path,
-    target_root: Path,
-    config: dict,
-    artifact: str,
-    *,
-    stage_name: str,
-    attempt: int,
-    try_number: int,
-) -> CleanCloneResult:
-    """Run the target's configured test command in its own working tree.
-
-    No clone: the question this asks is whether the suite passes where the
-    stage left the tree, which is exactly the run the stage used to make
-    itself. The record it writes is shaped like the other two suite runs'
-    because it is the same fact — a command, the executable it ran under, an
-    exit status, the tail and the path to the whole output.
-
-    The announcement is made here rather than at the call site, so it cannot
-    happen without the check running: removing the `suite_run` declaration
-    silences the announcement and the result together. `stage_name` is
-    required and keyword-only for the reason `clean_clone_check`'s is — a
-    defaulted argument would let a later call site silence the announcement by
-    omission.
-
-    The configured command is run exactly as written, with no substitution of
-    its first word. `verification_runner` is deliberately not read here: that
-    key exists so the clean-clone check can exercise an environment other than
-    the one the developer works in and find an incompatibility before CI does,
-    and this run is *in* the tree the developer works in — it is the run the
-    stage used to make for itself, made where the stage would have made it.
-    The record's `runner` is therefore the command's own first word.
-
-    A target that configures no test command has nothing to run, which is
-    reported as a check that did not run rather than as a pass; nothing is
-    announced on that path, because nothing is about to take a suite run's
-    worth of time.
-
-    Every path here records an empty scope: this run is the configured test
-    command as configured, and the coordinator narrows it by nothing. That
-    says nothing about what the configured command covers.
-
-    Two pairs are written, not one. The canonical pair at the run-directory
-    root keeps its present meaning exactly — the most recent run — so every
-    reader that already knows those names reads what it read before. Beside it
-    a pair keyed by the stage, the attempt and the try is written through
-    `retained_suite_result_file`, so no run's evidence is written over by the
-    run after it: a self-route caused by a red suite points its reader at a
-    path that still holds what that self-route saw. Each record's `output_path`
-    names the output file beside it rather than the other pair's, and the
-    result returned names the retained output, so the self-route record and the
-    statement it hands the re-running stage cite what survives.
-
-    `attempt` and `try_number` are required and keyword-only for the reason
-    `stage_name` is: a defaulted argument would let a call site write an unkeyed
-    run by omission, which is the overwrite this keying exists to remove.
-    """
-    command = config.get("test_command")
-    if not command:
-        return CleanCloneResult(
-            ran=False,
-            command="",
-            runner="",
-            scope=(),
-            reason=(
-                "the target configures no test_command, so there is no suite "
-                "for the coordinator to run"
-            ),
-        )
-
-    retained = retained_suite_result_file(artifact, stage_name, attempt, try_number)
-    argv = command_words.split(command)
-    runner = argv[0]
-    named = command_words.join(argv)
-
-    # The whole suite starts here, whether or not another run of the same
-    # repository is running its own: suites share the machine's cores.
-    _suite_rerun_started(
-        run_dir,
-        stage_name,
-        artifact,
-        "in the target's own working tree, because the stage that authors "
-        "the validation no longer runs it",
-        operation=SUITE_RUN_OPERATION,
-    )
-    # Timed around the command alone — after the announcement — so the figure
-    # is the suite's own.
-    started = time.monotonic()
-    try:
-        result = subprocess.run(
-            argv,
-            cwd=target_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-    except OSError as error:
-        decided = CleanCloneResult(
-            ran=False,
-            command=named,
-            runner=runner,
-            scope=(),
-            reason=f"the configured test command could not be run: {error}",
-        )
-        canonical_output = None
-    else:
-        output = result.stdout + result.stderr
-        # The whole output is written twice, beside each record that points at
-        # it, so following either record's own pointer reaches that record's
-        # run rather than the other pair's file.
-        canonical_output = _write_suite_output(
-            run_dir / suite_output_file(artifact), output
-        )
-        decided = CleanCloneResult(
-            ran=True,
-            command=named,
-            runner=runner,
-            scope=(),
-            exit_code=result.returncode,
-            output_tail=output[-CLEAN_CLONE_OUTPUT_TAIL:],
-            output_path=_write_suite_output(
-                run_dir / suite_output_file(retained), output
-            ),
-            duration_seconds=_measured(started),
-        )
-    # One record, written twice with each copy's output_path repointed at the
-    # output file beside it, in the shape _archive_companion_output already uses
-    # for an archived record. The returned result carries the retained pointer,
-    # so a caller citing it cites the path the next run will not write over.
-    retained_record = decided.as_record()
-    canonical_record = dict(retained_record)
-    if canonical_output is None:
-        canonical_record.pop("output_path", None)
-    else:
-        canonical_record["output_path"] = canonical_output
-    _write_text(
-        run_dir / artifact,
-        json.dumps(canonical_record, indent=2) + "\n"
-    )
-    _write_text(
-        run_dir / retained,
-        json.dumps(retained_record, indent=2) + "\n"
-    )
-    return decided
-
-
-def _suite_run_completed(
-    run_dir: Path, stage_name: str, artifact: str, ran: CleanCloneResult
-) -> None:
-    """The declared suite run's completion event, whatever it exited with.
-
-    The run had no completion kind of its own: a green suite fell through to
-    the advance and a red one to the carry-forward note, so the only thing that
-    said how long it took was the gap between two stamps. This entry carries the
-    exit code in its message and the run's own duration beside the operation
-    name, which is what the cross-run duration log records the observation
-    from. It decides nothing — the exit code is read where it always was — and
-    it is spelled by this one function on the terms `_suite_rerun_started`'s
-    docstring states.
-    """
-    append_event(
-        run_dir,
-        f"the suite the {stage_name} stage declares finished with exit code "
-        f"{ran.exit_code}",
-        kind="suite-run-completed",
-        stage=stage_name,
-        artifacts=[artifact],
-        **_timing(SUITE_RUN_OPERATION, ran.duration_seconds),
-    )
 
 
 # --------------------------------------------------------------------------
@@ -8335,12 +8389,22 @@ def revert_check(
     on screen saying work was in progress — hidden by position rather than by
     design, and the silence would reappear the moment it moved.
     """
-    command = config["test_command"]
-    runner = config.get("verification_runner") or command_words.split(command)[0]
+    command, missing = configured_test_command(config)
+    runner = config.get("verification_runner") or (
+        command_words.split(command)[0] if command else ""
+    )
     resolved = baseline if baseline is not None and baseline.is_dir() else None
     decided_by_nomination: Nomination | None = None
 
-    if reference_problem:
+    if missing:
+        # A target configuring no test command has no suite to revert
+        # against, read through the one reading the fresh-clone run shares,
+        # so the check reaches no verdict naming the missing setting.
+        resolved = None
+        result = CleanCloneResult(
+            ran=False, command="", runner=runner, scope=(), reason=missing,
+        )
+    elif reference_problem:
         resolved = None
         result = CleanCloneResult(
             ran=False,
@@ -8941,8 +9005,7 @@ def _record_census(run_dir: Path, artifact: str, decided: CensusResult) -> Censu
 def _suite_census_completed(
     run_dir: Path, stage_name: str, artifact: str, census: CensusResult
 ) -> None:
-    """The census's completion event, on the terms `_suite_run_completed`
-    states: the census had no completion kind of its own, this one carries the
+    """The census's completion event: the census had no completion kind of its own, this one carries the
     verdict in its message and the census's own duration beside the operation
     name, and it decides nothing.
     """
@@ -9466,7 +9529,7 @@ def _claim_support_recorded(
 # boundary violation, where retrying the same instructions would produce the
 # same violation again, so boundary violations still escalate — as do schema
 # violations, stage output ownership, the revert check's no-verdict escalation
-# and the clean-clone check's two. The revert check's *refusal* is not on that
+# and the clean-clone check that could not run. The revert check's *refusal* is not on that
 # list and never was a boundary violation of this kind: it is a verdict the
 # check has already proved harmless, so the edits are undone and the run
 # carries on rather than being routed anywhere.
@@ -9586,16 +9649,77 @@ def retained_suite_result_file(
     comes from passing this name to `suite_output_file`, so the output is
     derived from the result rather than shaped a second time.
 
-    The try number is the self-route count the state carries — the same number
-    the prompt file for the invocation this run judges is keyed by — so the
-    prompt a stage was given and the suite run judging that turn share a key
-    rather than two derivations that happen to agree.
+    The try number is the verification the run was made for — the count of
+    verdicts the entry has judged, plus one — so each verification's
+    fresh-clone run keeps a pair of its own, and a red run handed to one
+    verifier is not written over by the run the next verification is given.
 
     A caller may pass `"*"` for the attempt or the try to build the glob over
     what is already written, so discovery and writing share one spelling.
     """
     stem = artifact[: -len(".json")] if artifact.endswith(".json") else artifact
     return f"{stem}-{stage_name}-attempt-{attempt}-try-{try_number}.json"
+
+
+def unclaimed_retained_suite_result_file(
+    run_dir: Path,
+    artifact: str,
+    stage_name: str,
+    attempt: int,
+    verification: int,
+    claimed: Iterable[str] = (),
+) -> str:
+    """The name a fresh-clone run is retained under: the one
+    `retained_suite_result_file` gives for its verification, unless that name
+    is held, and then the same name with a further count after the
+    verification — still found by the glob that discovers every retained pair.
+
+    A verification's run is usually the first made for its number, and takes
+    the name the number alone gives. A later run is made for a number a run
+    the state still records was made for where no verdict was counted in
+    between: an in-place verifier entry whose kept run is set aside; a resume
+    that re-runs the check after the run that replaced a set-aside one could
+    not run, the set-aside run still recorded; and a verifier reached again,
+    by --stage, after a pause in its turn. There the further count is what
+    keeps the recorded run's record and output, a red run's among them, from
+    being written over, and no two recorded runs name one file.
+
+    A name is held where `claimed` — the result and output paths of every run
+    the state records, run-relative or absolute — names its record or its
+    output, or where the run directory holds a record at that name of a check
+    that ran, which a recorded run may have stopped naming without the
+    evidence ceasing to be a run's. A record of a check that could not run
+    tested nothing and is the record the re-run of that check replaces, so it
+    holds nothing, and a re-run at a verification no recorded run holds keeps
+    the name its number gives. A record that cannot be read holds its name.
+    """
+    taken = {run_dir / name for name in claimed if isinstance(name, str) and name}
+
+    def recorded_a_run(name: str) -> bool:
+        record = run_dir / name
+        if not record.is_file():
+            return False
+        try:
+            loaded = json.loads(record.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            return True
+        return not (isinstance(loaded, dict) and loaded.get("ran") is False)
+
+    def held(name: str) -> bool:
+        return (
+            run_dir / name in taken
+            or run_dir / suite_output_file(name) in taken
+            or recorded_a_run(name)
+        )
+
+    name = retained_suite_result_file(artifact, stage_name, attempt, verification)
+    count = 1
+    while held(name):
+        count += 1
+        name = retained_suite_result_file(
+            artifact, stage_name, attempt, f"{verification}-{count}"
+        )
+    return name
 
 
 def prompt_file(stage_name: str, attempt: int, try_number: int | str = 0) -> str:
@@ -9915,10 +10039,9 @@ def self_route(
 # correction-pass declaration names and runs through to verification again.
 #
 # The entry stage is declared rather than derived from a finding's category,
-# and the clean-clone check now runs after the pass rather than before it. Both
-# are story-067's, and the reasoning for each sits where the behaviour is: the
-# declaration at `correction_destination`, the ordering at the verifier branch
-# that reads the two blocks.
+# at `correction_destination`. The pass needs no suite run of its own: the
+# verification it returns to is given a fresh-clone run before the verifier's
+# turn, as every new verification is.
 #
 # That is a retry's shape minus everything a retry spends: no retry_count, no
 # attempts/attempt-N/ archive, no retry-history.json entry, and the verdict
@@ -10248,9 +10371,9 @@ def correction_pass_statement(stage_name: str) -> str:
     self-routes on a line wrap without ever writing the edit's artifacts. The
     constraint is unchanged and is still stated where the verifier reads what
     may go in a correctable finding; what moved is who is asked to establish
-    it, and the answer is the clean-clone check the coordinator runs after the
-    pass, which runs the whole suite in a fresh clone and needs nothing of the
-    stage.
+    it, and the answer is the clean-clone check the coordinator runs before
+    the verification the pass returns to, which runs the whole suite in a
+    fresh clone and needs nothing of the stage.
 
     It also tells the stage what its changed-files record must still name.
     A pass makes no new attempt, and the record is held to every repository
@@ -10271,8 +10394,9 @@ def correction_pass_statement(stage_name: str) -> str:
         f"pass changes prose — a comment, a docstring, a schema description, a "
         f"document — and never behaviour, so nothing you change here may alter "
         f"what any test asserts about the system. You are not asked to "
-        f"establish that: the clean-clone check the coordinator runs after "
-        f"this pass confirms the correction changed no behaviour. The approved "
+        f"establish that: the clean-clone check the coordinator runs before "
+        f"the verification this pass returns to confirms the correction "
+        f"changed no behaviour. The approved "
         f"story artifact is never edited by a correction pass — if a finding "
         f"names it, correct nothing and say so in your own output. If your "
         f"stage keeps a changed-files record, it keeps naming every repository "
@@ -10532,8 +10656,9 @@ def _correction_pass_recorded(
 # resolves to it, for that attempt alone.
 #
 # Because a repair may change behaviour, it is built on a verified tree: it
-# routes only after the clean-clone check on the routing verdict has passed,
-# and the verification it returns to runs the check again. The budget is
+# routes only from a verification whose fresh-clone run passed on the tree as
+# it stands, and the verification it returns to is given a run of its own on
+# the repaired tree. The budget is
 # declared on the verifier stage beside correction_pass, and the declaration
 # carries no stage key because the stage comes off the routing table. Nothing
 # below writes a stage name, a category or an artifact name.
@@ -10625,7 +10750,8 @@ def repair_pass_statement(
     licence to revisit the work.
 
     `clean_clone_checked` selects the opening: the statement says the
-    clean-clone check passed only where one ran on the routing verdict. Under
+    clean-clone check passed only where the routing verification was given a
+    passing one, which is the only verification a repair pass routes from. Under
     a workflow declaring a repair pass and no clean-clone check the tree the
     pass is built on was verified where the verifier stood and nowhere else,
     and the statement says that rather than asserting a check nobody made.
@@ -10668,18 +10794,19 @@ def repair_pass_statement(
         )
     if clean_clone_checked:
         opening = (
-            "The verification passed, and the clean-clone check on that "
-            "verdict passed too."
+            "The verification passed, and the clean-clone check that "
+            "verification was given — the whole suite, run once in a fresh "
+            "clone before it — passed too."
         )
         closing = (
-            " The verification it returns to runs the clean-clone check "
-            "again on the repaired tree."
+            " The verification it returns to is given a clean-clone check of "
+            "its own on the repaired tree."
         )
     else:
         opening = (
-            "The verification passed. No clean-clone check ran on that "
-            "verdict, because this workflow declares none, so the tree this "
-            "pass is built on was verified where the verifier stood and "
+            "The verification passed. No clean-clone check ran for that "
+            "verification, because this workflow declares none, so the tree "
+            "this pass is built on was verified where the verifier stood and "
             "nowhere else."
         )
         closing = ""
@@ -10787,7 +10914,7 @@ def _repair_pass_routed(
     Worded with `routed_among` as the correction-pass event is, so a reader of
     events.log can tell a re-entry spent on the Inspector's reading from one
     spent on the verifier's own. The line says the clean-clone check passed
-    only where one ran on the routing verdict.
+    only where the routing verification was given a passing one.
     """
     checked = (
         "verification passed and the clean-clone check passed"
@@ -11453,9 +11580,10 @@ def abandoned_routed_slugs(
     the accounting does exactly that for every route that ends the run before
     the block it predicted — the findings are recorded as abandoned and no
     spent-budget event fires for them, so the count and the accounting
-    disagree. The clean-clone check was the first such route: it sits between
-    the two blocks and takes a failed check away before the repair block is
-    reached, which is why the repair pass's question is asked **at its block**,
+    disagree. A route between the two blocks was the first such: a
+    roll-back's return to a verification sits there and takes the verdict
+    away before the repair block is reached, as a failed clean-clone check
+    once did, which is why the repair pass's question is asked **at its block**,
     where it amends the accounting the seam above already wrote. Two
     escalations were the second: a malformed verdict and a correctable
     category the routing table does not define each ended the run between the
@@ -11844,20 +11972,10 @@ def judge_rejections(
     attempt: int,
     verdict: dict,
     routed_slugs=(),
-    *,
-    recording: bool = True,
 ) -> dict[str, str]:
     """Record each rejection the verdict makes of a decision the repair pass
     it returned from carried, and return the routed slugs whose decision was
     rejected, each with the ground it is left on.
-
-    The facts and the record of them are separate: with `recording` false
-    nothing is written — no rejection event, no decision record, no note —
-    and the same rejections are returned. That is how a re-run of a
-    clean-clone check, whose replayed verdict was judged and recorded on the
-    run's first pass through it, works the rejections out again so the
-    accounting it writes once the check passes is given the grounds a
-    first-time run gives it, without writing any of them a second time.
 
     The pass the verdict returned from is the live repair pass record, read
     through `_live_pass_record` on the terms every reader of a pass record
@@ -11913,8 +12031,6 @@ def judge_rejections(
             if story_inspection.entry_names_key(finding, slug)
         ]
         if not matched:
-            if not recording:
-                continue
             where = ("the repair pass this verification returned from"
                      if record is not None else
                      "any repair pass this verification returned from")
@@ -11926,8 +12042,7 @@ def judge_rejections(
             )
             continue
         for finding in matched:
-            if recording:
-                _decision_rejected(run_dir, stage_name, finding, reason)
+            _decision_rejected(run_dir, stage_name, finding, reason)
             for routed in routed_slugs:
                 if (isinstance(routed, str) and routed and routed not in rejected
                         and story_inspection.names_a_slug(
@@ -11970,7 +12085,8 @@ def judge_rejections(
 # then is its decision recorded; one that does not is put back to the
 # checkpoint, its decision refused, and its finding sent to the backlog. A
 # decision the returning verification rejects is rolled back the same way, as
-# a commit of its own, before the clean-clone check runs on that verdict.
+# a commit of its own; a passing verdict whose roll-back moved the tree then
+# returns to a verification, whose fresh-clone run tests the rolled-back tree.
 #
 # The commits made here carry a marker of their own, recognised by
 # `mid_run_story`, which neither completion_commits nor escalated_story takes
@@ -12590,8 +12706,7 @@ def check_story_code_repairs(
     checkpoint, once the last stage owning a file of its fix has taken its
     turn, answering "" or the files a put-back git could not make.
 
-    Called after `stage_name`'s own checks and before any suite run declared
-    on it. A fix whose last owning stage is not `stage_name`, and one already
+    Called after `stage_name`'s own checks, before the stage's turn ends. A fix whose last owning stage is not `stage_name`, and one already
     checked, are left alone, so a resumed run checks nothing twice. A repair
     that stands is committed as a commit of its own holding exactly the fix's
     files, and only then is its decision recorded. One that does not — it
@@ -12793,9 +12908,11 @@ def roll_back_rejected_story_code(
     whose decision the verification it returned to rejects, as a commit of its
     own, answering "" or why a roll-back git could not make stops the run.
 
-    Run after `judge_rejections` and before the clean-clone check on the same
-    verdict, so the tree that check clones no longer carries the rejected
-    change. Matched against the live repair pass record by the reading
+    Run after `judge_rejections`, on the verdict that rejects the decision.
+    The fresh-clone run that verdict was given tested the tree with the change
+    in it, so a passing verdict whose roll-back moved the tree returns to a
+    verification, which runs the suite on the tree without the change before
+    the run can complete. Matched against the live repair pass record by the reading
     `judge_rejections` matches by. A fix already rolled back is not rolled
     back again. A rejection of a decision citing an existing source is left
     as it was: its change is the verification's to undo.
@@ -13756,16 +13873,26 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     could-not-run form. Where that stop could commit what the run left: the
     stage's work is kept, resuming runs the check again without the stage's
     agent and is not refused for nothing having changed, and committing,
-    changing the story or naming a stage re-enters the stage instead; it ends
-    with the split every summary ends with, naming its own kind of stop
+    changing the story or naming a stage re-enters the stage instead. The
+    clean-clone check runs before the verifier's turn rather than after a
+    stage, so where the record names it the form says instead that the run
+    stopped before that turn, that the verifier has done nothing and nothing
+    was judged, that the earlier stages' work is kept, that the resume runs
+    the check again and then takes the verifier's turn, invoking its agent and
+    no earlier stage's, and that a re-entry of the verifier runs the check
+    before its turn, while every other check's form says what this paragraph
+    first describes. It ends with the split every summary ends with, naming
+    its own kind of stop
     between that split's two sentences as one more that resumes with nothing
     changed; and where this stop committed nothing, it says first that the
     resume compares the branch against the last escalation commit the run
     made, and that a run none of whose stops has committed re-enters the
     stage. Where that stop could not commit, it says so in place of the
     nothing-to-commit sentence, says the resume re-enters the stage rather
-    than running the check again, and ends with the split naming its own kind
-    of stop through `COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED`. In every
+    than running the check again — for the clean-clone check, a re-entry of
+    the verifier that runs the check before its turn — and ends with the split
+    naming its own kind of stop through
+    `COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED`. In every
     could-not-run form, that the retry count, the spending allowance and the
     entry's spend stay where they are is said only of a resume that runs the
     check again; a resume that re-enters the stage restores both.
@@ -13809,10 +13936,12 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     # branches on the reason's text. The total comes from the record and the
     # entry index rather than from retry_count, which this story made
     # entry-scoped.
-    # A stop because a check after a stage could not run is the one whose
-    # resume may leave the allowance where it is, so it says so in its own
-    # form, chosen from the record and never from the reason's text; every
-    # other escalation's paragraph here is exactly what it was.
+    # A stop because a check could not run — one after a stage's turn, or the
+    # clean-clone check before the verifier's, whose re-run then takes that
+    # turn — is the one whose resume may leave the allowance where it is, so
+    # it says so in its own form, chosen from the record and never from the
+    # reason's text; every other escalation's paragraph here is exactly what
+    # it was.
     unrun = state.unrun_check
     # Only a resume that runs the check again continues this entry; a resume
     # that re-enters the stage — which is what this stop's resume does where
@@ -13883,17 +14012,44 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
         # one whose resume runs the check again: the guard never refuses it
         # for nothing having changed, so the split must not leave it under the
         # sentence saying every other escalation is refused.
-        if state.stop_could_not_commit:
-            blocks.append(
+        # The clean-clone check runs before the verifier's turn rather than
+        # after a stage, so its stop is told as what it is, in both forms
+        # below: the verifier has done nothing and nothing was judged, the
+        # earlier stages' work is what is kept, and the resume runs the check
+        # and then takes the verifier's turn — or, re-entering, runs the check
+        # before that turn. Every other check this record names runs after its
+        # stage's turn, and is told as it always was.
+        before_turn = unrun.get(UNRUN_CHECK) == UNRUN_CLEAN_CLONE
+        if before_turn:
+            what_stopped = (
+                f"The run stopped before the {stage_name} stage's turn, after "
+                f"the stages before it had taken theirs, because {words}, "
+                f"which comes before that turn, could not run. The "
+                f"{stage_name} stage has done nothing yet, so nothing was "
+                f"judged. The work of the stages before it is kept"
+            )
+        else:
+            what_stopped = (
                 f"The {stage_name} stage finished its work and nothing about "
                 f"that work was judged: the run stopped because {words} could "
-                f"not run. That work is kept, uncommitted. "
+                f"not run. That work is kept"
+            )
+        if state.stop_could_not_commit:
+            re_entry = (
+                f"re-enters the {stage_name} stage, restoring the allowance, "
+                f"and that re-entry runs {words} before the {stage_name} "
+                f"stage's turn"
+                if before_turn
+                else f"re-enters the {stage_name} stage, which takes its turn "
+                f"again and restores the allowance, rather than running "
+                f"{words} again"
+            )
+            blocks.append(
+                f"{what_stopped}, uncommitted. "
                 f"{UNRUN_STOP_COULD_NOT_COMMIT} Fix what the Reason "
                 f"section names first, and commit on branch {state.branch} "
                 f"what the resumed run should start from. Then "
-                f"`{resume_command(state.story_id)}` re-enters the "
-                f"{stage_name} stage, which takes its turn again and restores "
-                f"the allowance, rather than running {words} again; "
+                f"`{resume_command(state.story_id)}` {re_entry}; "
                 f"`--stage <stage>` enters somewhere else. "
                 + _which_stops_resume_unchanged(
                     COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED
@@ -13909,17 +14065,29 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
         committed_nothing = (
             "" if state.escalation_commit else UNRUN_STOP_COMMITTED_NOTHING + " "
         )
+        if before_turn:
+            resumes = (
+                f"runs {words} again on the work as it stands and then takes "
+                f"the {stage_name} stage's turn, invoking its agent and no "
+                f"earlier stage's"
+            )
+            re_entry = (
+                f"restoring the allowance; a re-entry of the {stage_name} "
+                f"stage runs {words} before its turn"
+            )
+        else:
+            resumes = (
+                f"runs {words} again, and the checks after it, on the work as "
+                f"it stands, without invoking the {stage_name} stage's agent"
+            )
+            re_entry = "which takes its turn again and restores the allowance"
         blocks.append(
-            f"The {stage_name} stage finished its work and nothing about that "
-            f"work was judged: the run stopped because {words} could not run. "
-            f"That work is kept and will not be redone. Fix what the Reason "
-            f"section names first. Then `{resume_command(state.story_id)}` runs "
-            f"{words} again, and the checks after it, on the work as it stands, "
-            f"without invoking the {stage_name} stage's agent, and this resume "
-            f"is not refused for nothing having changed. Committing on branch "
-            f"{state.branch}, changing the story artifact, or naming a stage "
-            f"with `--stage <stage>` re-enters the stage instead, which takes "
-            f"its turn again and restores the allowance. "
+            f"{what_stopped} and will not be redone. Fix what the Reason "
+            f"section names first. Then `{resume_command(state.story_id)}` "
+            f"{resumes}, and this resume is not refused for nothing having "
+            f"changed. Committing on branch {state.branch}, changing the story "
+            f"artifact, or naming a stage with `--stage <stage>` re-enters the "
+            f"stage instead, {re_entry}. "
             + committed_nothing
             + _which_stops_resume_unchanged(UNRUN_STOP_RESUMES_UNCHANGED)
         )
@@ -13960,13 +14128,14 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
 
 #: The sentence the could-not-run form of the Recommended Investigation section
 #: puts between the two sentences `_which_stops_resume_unchanged` returns, so
-#: that a stop because a check after its stage could not run is named among the
-#: stops that resume with nothing changed and is not covered by the sentence
-#: saying every other escalation is refused.
+#: that a stop because a check the harness runs could not run — one after its
+#: stage's turn, or the clean-clone check before the verifier's — is named among
+#: the stops that resume with nothing changed and is not covered by the
+#: sentence saying every other escalation is refused.
 UNRUN_STOP_RESUMES_UNCHANGED = (
-    "So does a run stopped, as this one was, because a check after its stage "
-    "could not run, since its resume runs that check again rather than the "
-    "stage."
+    "So does a run stopped, as this one was, because a check the harness runs "
+    "could not run, since its resume runs that check again rather than "
+    "re-entering the stage."
 )
 
 #: The sentence the summary of a stop recorded as `stopped_on_failed_write`
@@ -14132,15 +14301,17 @@ def escalation_reason(run_dir: Path) -> str | None:
     return text.split("## Reason", 1)[1].split("##", 1)[0].strip() or None
 
 
-#: The checks after a stage whose failing to run at all is recorded on the
-#: state, so that resuming runs that check again rather than the stage. Each
-#: name is what the record carries. Beside it, the stage key whose declaration
-#: turns the check on — None for the output schema check, which every stage's
-#: artifacts are put to — and the words a resume and a summary name it by.
+#: The checks whose failing to run at all is recorded on the state, so that
+#: resuming runs that check again rather than the stage. Each name is what the
+#: record carries. Beside it, the stage key whose declaration turns the check
+#: on — None for the output schema check, which every stage's artifacts are
+#: put to — and the words a resume and a summary name it by. The clean-clone
+#: check runs before the verifier's turn rather than after a stage, so its
+#: re-run takes that turn once the check has run. A record naming a check not
+#: here — the working-tree suite run a stage once declared — is re-entered.
 UNRUN_OUTPUT_SCHEMA = "output-schema"
 UNRUN_REVERT_CHECK = "revert-check"
 UNRUN_SUITE_CENSUS = "suite-census"
-UNRUN_SUITE_RUN = "suite-run"
 UNRUN_CLEAN_CLONE = "clean-clone"
 UNRUN_CHECKS: dict[str, tuple[str | None, str]] = {
     UNRUN_OUTPUT_SCHEMA: (
@@ -14150,7 +14321,6 @@ UNRUN_CHECKS: dict[str, tuple[str | None, str]] = {
     ),
     UNRUN_REVERT_CHECK: ("revert_check", "the revert check"),
     UNRUN_SUITE_CENSUS: ("suite_census", "the suite census"),
-    UNRUN_SUITE_RUN: ("suite_run", "the suite run the stage declares"),
     UNRUN_CLEAN_CLONE: ("clean_clone", "the clean-clone check"),
 }
 #: The record's keys, spelled once so its writer and its readers agree.
@@ -14162,7 +14332,9 @@ UNRUN_CONDITIONAL_WRITTEN = "conditional_written"
 def record_unrun_check(
     state: RunState, check: str, stage_name: str, written: list[str]
 ) -> None:
-    """Record on the state that `check` could not run after `stage_name`.
+    """Record on the state that `check` could not run for `stage_name`: after
+    that stage's turn, or, for the clean-clone check, before the verifier's
+    turn, which the check's re-run then takes.
 
     Called at the stop, immediately before `_escalate`, so the save that
     function makes carries it. `written` is which of the stage's conditional
@@ -14559,18 +14731,51 @@ def decide_unrun_check_resume(
         reason = "the run recorded no digest of the story artifact to compare"
     elif state.story_digest != story_digest(story_text):
         reason = "the story artifact has changed since the stop"
+    elif check not in UNRUN_CHECKS:
+        reason = f"the harness no longer runs {words}"
     elif not declares_unrun_check(stages, stage_name, check):
         reason = (
             f"the loaded workflow no longer declares {words} on {stage_name}"
         )
     else:
         reason = branch_moved_since_escalation(state, target_root, config)
+    if reason and check == UNRUN_CLEAN_CLONE:
+        # A clean-clone stop came before the verifier's turn, so no turn of
+        # that verification was taken to take again. Its re-entry runs the
+        # check before the verifier's turn unless the workflow no longer
+        # declares it, which is decided here whatever reason sent the run to
+        # re-enter, so a --stage beside a workflow that dropped the check is
+        # told the check does not run.
+        if declares_unrun_check(stages, stage_name, check):
+            note = (
+                f"; re-entering {stage_name} with its allowance restored, and "
+                f"that re-entry runs {words} before {stage_name}'s turn, "
+                f"because {reason}"
+            )
+        else:
+            note = (
+                f"; re-entering {stage_name} with its allowance restored, "
+                f"rather than re-running {words}, because {reason}"
+            )
+        return UnrunCheckResume(False, note + _entered_note(entry), entry)
     if reason:
         return UnrunCheckResume(
             False,
             f"; re-entering {stage_name}, whose turn is taken again with its "
             f"allowance restored, rather than re-running {words}, because "
             f"{reason}" + _entered_note(entry),
+            entry,
+        )
+    # The clean-clone check runs before the verifier's turn, so its re-run
+    # takes that turn once the check has answered, and the note says so
+    # rather than that the stage's agent is not invoked.
+    if check == UNRUN_CLEAN_CLONE:
+        return UnrunCheckResume(
+            True,
+            f"; re-running {words} on the work as it stands and then taking "
+            f"{stage_name}'s turn, because that check could not run before "
+            f"the turn and the story and the branch are exactly as the run "
+            f"left them",
             entry,
         )
     return UnrunCheckResume(
@@ -14625,8 +14830,10 @@ def unchanged_since_escalation(
     rather than here, so this function's text and its three comparisons stay as
     they are. So is a run carrying the record of a check that could not run,
     decided there from the record and never from the escalation's reason: its
-    resume runs that check again rather than the stage, so nothing needs to
-    have changed for it to be useful.
+    resume runs that check again rather than re-entering the stage — a check
+    after its stage's turn without that stage's agent, and the clean-clone
+    check before the verifier's turn, which its re-run then takes — so nothing
+    needs to have changed for it to be useful.
 
     The branch comparison is `branch_moved_since_escalation`, the one the
     decision to re-run a check also makes: the tip must be the very commit the
@@ -15415,8 +15622,10 @@ def _escalate(
     reader: a resume can then tell whether the harness itself has changed
     since.
 
-    A stop because a check after a stage could not run writes its record on
-    the state just before calling this, and says so with `keeps_unrun_check`.
+    A stop because a check could not run — one after a stage's turn, or the
+    clean-clone check before the verifier's, whose re-run takes that turn —
+    writes its record on the state just before calling this, and says so with
+    `keeps_unrun_check`.
     Every other stop removes any such record before the state is saved: on a
     re-run whose recorded check has not yet answered, a stop of another kind
     is not that check failing to run again, and the record it would otherwise
@@ -16201,7 +16410,7 @@ def resume_record(
     lines.append(f"The run re-entered at {entry.stage}, {entry.source}.")
     if outstanding:
         lines.append(
-            f"A suite failure is outstanding: the declared suite run after "
+            f"A suite failure is outstanding: the fresh-clone run before "
             f"{outstanding.get('stage')} on attempt {outstanding.get('attempt')} "
             f"failed, and its retained record is "
             f"{outstanding.get('result_path')} with its output at "
@@ -18565,6 +18774,14 @@ def run_story(
     if routing_problems:
         return _refuse_bad_routing(workflow, routing_problems)
 
+    # A workflow declaring the retired working-tree suite run, a retry route
+    # on its clean-clone check, or that check on a stage that does not judge
+    # the work, is refused here with the other definition checks, before the
+    # run creates anything.
+    retired_problems = retired_declaration_problems(stages)
+    if retired_problems:
+        return _refuse_retired_declarations(workflow, retired_problems)
+
     # The same pre-flight for the other budget the definition declares. A
     # max_self_routes that is not a count cannot be spent, and every run under
     # that definition carries the defect.
@@ -18853,17 +19070,20 @@ def run_story(
     # collision to collide with and no escalation for the guard to establish
     # sameness against.
     #
-    # Nor does a run that stopped because a check after a stage could not run,
-    # where the record of that stop is honoured: the decision below re-runs
-    # that check, and the ones after it, on the stage's work as it stands,
-    # without the stage's turn. Such a re-run continues the run in place, as a
-    # paused one does — it archives no attempt and opens no entry, so neither
-    # collision refusal protects anything it writes — and it is never refused
-    # for nothing having changed. It is taken only where no --stage was given,
-    # the story artifact is the one the run read, the branch is exactly as the
-    # stop left it and the workflow still declares the recorded check on that
-    # stage; otherwise the run is re-entered as any resume is, and the note the
-    # resumed line carries says why.
+    # Nor does a run that stopped because a check could not run, where the
+    # record of that stop is honoured: the decision below re-runs that check
+    # on the work as it stands. A check after a stage's turn is re-run with
+    # the ones after it, without that turn; the clean-clone check runs before
+    # the verifier's turn, so its re-run then takes that turn, invoking the
+    # verifier's agent and no earlier stage's. Such a re-run continues the run
+    # in place, as a paused one does — it archives no attempt and opens no
+    # entry, so neither collision refusal protects anything it writes — and it
+    # is never refused for nothing having changed. It is taken only where no
+    # --stage was given, the story artifact is the one the run read, the
+    # branch is exactly as the stop left it and the workflow still declares
+    # the recorded check on that stage; otherwise the run is re-entered as any
+    # resume is — a re-entry of the verifier running the clean-clone check
+    # before its turn — and the note the resumed line carries says why.
     resume_attempt: int | None = None
     resume_entry: int | None = None
     unrun_resume = decide_unrun_check_resume(
@@ -19053,9 +19273,9 @@ def run_story(
         # harness was invoked from, for the reason the log directory below is
         # created: a fresh worktree holds tracked files alone, and an
         # interpreter the target configures inside its own tree is gitignored
-        # and therefore not there. Without it the coordinator's own suite run
-        # resolves a relative first word against a directory that has no such
-        # file, and the clean-clone check's runner resolves to nothing.
+        # and therefore not there. Without it the clean-clone check's and the
+        # revert check's runner resolves a relative first word against a
+        # directory that has no such file, and so resolves to nothing.
         #
         # Guarded on the run root not being the invoked tree rather than on
         # run_root.create, so a resume into a worktree cut before story-119
@@ -19313,6 +19533,21 @@ def run_story(
         state.unshadowed_suite_failure = repoint_outstanding_failure(
             state.unshadowed_suite_failure, moved, opened, run_dir
         )
+        # The passing fresh-clone runs a later verification may reuse name
+        # retained pairs the same way, and the same move takes them, so each
+        # is repointed on the same terms. The run the stopped verification was
+        # given ends with the entry: the re-entry's verification is a new one
+        # and is given a run of its own, which may be one of these reused.
+        state.passing_runs = [
+            repoint_passing_run(each, moved, opened, run_dir)
+            if isinstance(each, dict) else each
+            for each in state.passing_runs
+        ]
+        state.verification_run = {}
+        # The route the stopped attempt was given is reset with the retry
+        # count, because the re-entry starts an attempt no retry routed.
+        state.routed_category = ""
+        state.routed_stage = ""
         # The cost allowance is a live counter and resets where the other live
         # counters reset. The rule it conforms to is the one they already
         # follow: a counter is policy and is reset by the decision to continue,
@@ -19608,18 +19843,20 @@ def run_story(
     # suite, so nothing else is left out of it.
     stage_started_at: float | None = None
 
-    # What routed the attempt now running, for the stage receiving it to read.
-    # Set where a retry is routed and read where the next stage's context is
+    # What routed the attempt now running, for the stage receiving it to read,
+    # is kept on the state — `state.routed_category` and `state.routed_stage`
+    # — so a pause, a stopped check or a crash continued in a fresh process
+    # gives the stage it re-enters the route it was given. Set where a retry
+    # is routed, cleared where a correction or repair pass is, reset with the
+    # retry count on a re-entry, and read where every stage's context is
     # assembled; the values themselves come off the loaded workflow.
-    routed_category: str | None = None
-    routed_stage: str | None = None
 
     # The fixes a routed correction pass, repair pass or retry carries are
     # noted on the state, `state.fix_to_start`, where it is routed, and
     # recorded as started only once the stage it enters has passed the run
     # ceiling check below. Recorded where the start happens rather than
-    # corrected at each place the run can leave, so a failed clean-clone
-    # check, an escalation, the ceiling stopping the run first and a crash
+    # corrected at each place the run can leave, so a clean-clone check that
+    # could not run, an escalation, the ceiling stopping the run first and a crash
     # all leave the fix not started without any of them having to say so —
     # and, being saved, the note survives a stop, so a resumed entry that
     # takes the stage past the ceiling records the start against the entry
@@ -19696,6 +19933,11 @@ def run_story(
         if state.resume_record_stage and name != state.resume_record_stage:
             state.resume_record_stage = ""
         state.current_stage = name
+        # Read before it is reset: whether this iteration re-runs the stage's
+        # own turn in place — a self-route, or a pause continued at the stage
+        # it paused in — which is the one entry of the verifier that keeps the
+        # fresh-clone run its verification was given.
+        entering_in_place = self_routed
         if not self_routed:
             state.self_route_count = 0
             state.bookkeeping_self_route_count = 0
@@ -19707,6 +19949,191 @@ def run_story(
         _stage_clock_stopped()
 
         attempt = state.retry_count + 1
+
+        # The one whole-suite run a pass makes: the configured test command in
+        # a fresh clone with the story committed, made before the verifier's
+        # turn on every new verification — after the documenter, a retry, a
+        # correction or repair pass, a roll-back's return, or a resume — so
+        # the verifier judges a tree whose suite has run, and nothing after
+        # its verdict runs the suite again. It sits above the verifier's
+        # pre-stage inspection and its start line, so its announcement comes
+        # first and its time is on top of the stages. A verifier re-running
+        # its own turn in place — a self-route, the wait in one process, or a
+        # later l5-run continuing a pause — keeps the run its verification was
+        # given only where the tree still is the tree that run tested: its
+        # fingerprint, taken as a reuse takes it, is readable and equal to the
+        # one the run recorded, so no suite runs. Otherwise the kept run is set
+        # aside, with a note naming its retained record, and the verification
+        # is given the check as a new verification is — a reuse or a run,
+        # replacing the kept run. A re-run of this check, after a stop where
+        # it could not run, is a new verification: the check runs again and
+        # then the verifier's turn is taken, the stop's record cleared once the
+        # check has answered.
+        #
+        # Every run is retained under the name its verification number gives,
+        # unless a run the state records — the run this verification was
+        # given, a passing run a later verification may reuse, or the
+        # outstanding failure — already holds it, or the run directory holds a
+        # record there of a check that ran. Then it takes a further count
+        # after the number. That is the in-place set-aside, the resume's
+        # re-run of the check after a set-aside's replacement could not run,
+        # and a verifier reached again by --stage after a pause in its turn:
+        # each makes a second run for a number no verdict was counted past, and
+        # the further count keeps the first run's pair, a red run's included,
+        # as it was. A record of a check that could not run holds nothing, so
+        # a plain re-run of that check keeps its number's name.
+        #
+        # A tree whose fingerprint matches an earlier passing run of this
+        # story, under the same command and runner, reuses that run's record
+        # rather than running the suite again; a red run is never reused. A
+        # red run is not routed by the coordinator: it is recorded as the
+        # outstanding failure and handed to the verifier, whose verdict routes
+        # by the category of the defect it reports. A check that could not
+        # run stops the run, recorded so a resume runs it again.
+        clone_declaration = stage.get("clean_clone") or {}
+        clone_artifact = (
+            clone_declaration.get("result") if name == VERIFYING_STAGE else None
+        )
+        keeps_run = False
+        if (
+            clone_artifact and rerun is None
+            and entering_in_place and state.verification_run
+        ):
+            current = tree_fingerprint(target_root, config)
+            keeps_run = bool(current) and (
+                current == state.verification_run.get("fingerprint")
+            )
+            if not keeps_run:
+                append_event(
+                    run_dir,
+                    kept_fresh_clone_set_aside_note(
+                        state.verification_run, current
+                    ),
+                    kind="note",
+                    stage=name,
+                )
+        if clone_artifact and (
+            skip_to == UNRUN_CLEAN_CLONE if rerun is not None
+            else not keeps_run
+        ):
+            verification = state.verification_iterations + 1
+            recorded_runs = [
+                state.verification_run,
+                *state.passing_runs,
+                state.unshadowed_suite_failure,
+            ]
+            retained = unclaimed_retained_suite_result_file(
+                run_dir, clone_artifact, name, attempt, verification,
+                claimed=[
+                    path
+                    for run in recorded_runs if isinstance(run, dict)
+                    for path in (run.get("result_path"), run.get("output_path"))
+                ],
+            )
+            clean = clean_clone_check(
+                run_dir, target_root, config, clone_artifact,
+                stage_name=name, retained=retained,
+                reusable=state.passing_runs,
+            )
+            if not clean.ran:
+                record_unrun_check(state, UNRUN_CLEAN_CLONE, name, [])
+                return _escalate(
+                    run_dir,
+                    state,
+                    f"the clean-clone check could not run: {clean.reason}",
+                    target_root=target_root,
+                    harness_root=harness_root,
+                    keeps_unrun_check=True,
+                )
+            if rerun is not None:
+                # The check answered, so the run is past the stop: the
+                # verifier's turn is taken as on any new verification.
+                rerun = clear_unrun_check(run_dir, state)
+                skip_to, rerun_conditional = None, None
+            output_path = (
+                clean.output_path
+                or str(run_dir / suite_output_file(retained))
+            )
+            state.verification_run = {
+                "verification": verification,
+                "attempt": attempt,
+                "result_path": retained,
+                "output_path": output_path,
+                "passed": clean.exit_code == 0,
+                "exit_code": clean.exit_code,
+                "fingerprint": clean.fingerprint,
+                "reused_from": clean.reused_from,
+            }
+            if clean.exit_code == 0:
+                if clean.reused_from is None and clean.fingerprint:
+                    state.passing_runs.append({
+                        "fingerprint": clean.fingerprint,
+                        "result_path": retained,
+                        "output_path": output_path,
+                        "record": clean.as_record(),
+                    })
+                save_state(run_dir, state)
+                if clean.reused_from is not None:
+                    append_event(
+                        run_dir,
+                        reused_fresh_clone_note(clean.reused_from),
+                        kind="note",
+                        stage=name,
+                    )
+                _clean_clone_passed(
+                    run_dir, name, clone_artifact, clean.duration_seconds
+                )
+                if state.unshadowed_suite_failure:
+                    # A run that exited zero supersedes the outstanding
+                    # failure only where its recorded scope is no narrower
+                    # than the failure's, decided by suite_run_shadows over
+                    # the recorded scopes and never by recency.
+                    outstanding = state.unshadowed_suite_failure
+                    if suite_run_shadows(
+                        clean.scope, outstanding.get("scope", [])
+                    ):
+                        state.unshadowed_suite_failure = {}
+                        # Saved at the decision, so a crash between here and
+                        # the run's end cannot leave a failure recorded that a
+                        # shadowing pass has superseded.
+                        save_state(run_dir, state)
+                        append_event(
+                            run_dir,
+                            suite_failure_shadowed_by_clean_clone_note(
+                                outstanding
+                            ),
+                            kind="note",
+                            stage=name,
+                        )
+                    else:
+                        append_event(
+                            run_dir,
+                            suite_failure_carried_forward_note(outstanding),
+                            kind="note",
+                            stage=name,
+                        )
+            else:
+                # The failure is outstanding from the moment it is met, and
+                # handed to the verifier with the run's record: a red suite
+                # says the tree is broken and nothing about which stage broke
+                # it, which is the verifier's to judge from the routing table
+                # it already reads. Everything a later refusal has to name is
+                # written here, so the failure is reconstructable from
+                # state.json alone.
+                state.unshadowed_suite_failure = {
+                    "stage": name,
+                    "attempt": attempt,
+                    "try": verification,
+                    "scope": list(clean.scope),
+                    "exit_code": clean.exit_code,
+                    "result_path": retained,
+                    "output_path": output_path,
+                }
+                save_state(run_dir, state)
+                _clean_clone_failed(
+                    run_dir, name, clone_artifact,
+                    state.unshadowed_suite_failure, clean.duration_seconds,
+                )
 
         # A stage that declares an inspection is preceded by one: the Inspector
         # reads what this attempt has produced, and its findings about the files
@@ -19752,11 +20179,15 @@ def run_story(
         # where the stage's own work begins. The stage is still the run's
         # recorded current stage while it runs: that was saved above.
         #
-        # A re-run's first iteration takes none of the stage's turn: the turn
-        # was taken before the stop, so there is no inspection call — the
-        # attempt's findings are on record — no start line, no clock, no run
-        # ceiling comparison, no prompt and no runner call. The stage's
-        # completion, when it comes, then carries no duration.
+        # A re-run's first iteration of a check after a stage's turn takes
+        # none of that turn: the turn was taken before the stop, so there is
+        # no inspection call — the attempt's findings are on record — no start
+        # line, no clock, no run ceiling comparison, no prompt and no runner
+        # call. The stage's completion, when it comes, then carries no
+        # duration. The clean-clone check runs before the verifier's turn, so
+        # its re-run has nothing of that turn behind it: the check, above,
+        # clears the re-run once it answers, and the verifier's turn — its
+        # inspection included — is then taken as on any new verification.
         inspection_findings = None
         declaration = stage.get("inspection") or {}
         declared_inspection = declaration.get("result")
@@ -19866,19 +20297,20 @@ def run_story(
                 repair_record.text if repair_record is not None else None
             )
 
-            # The coordinator's record of the suite it ran after some stage's turn
-            # ended. Read back off the artifact rather than passed along in memory,
-            # for the reason the two records above are, and named off the
-            # workflow's own declaration wherever a stage carries it, so no stage
-            # name and no artifact name is written here. It renders as None for
-            # every stage of a run under a workflow that declares no suite run, and
-            # for the stages that run before the first one.
-            suite_run_result = None
-            declared_suite = suite_run_declaration(stages).get("result")
-            if declared_suite:
-                record = run_dir / declared_suite
+            # The coordinator's record of the latest fresh-clone run — the one
+            # whole-suite run a pass makes, before the verifier's turn. Read
+            # back off the artifact rather than passed along in memory, for
+            # the reason the two records above are, and named off the
+            # verifier's own clean_clone declaration, so no stage name and no
+            # artifact name is written here. It renders as None under a
+            # workflow that declares no clean-clone check, and for every stage
+            # that runs before the run's first verification.
+            clean_clone_result = None
+            declared_clone = clean_clone_artifact(stages)
+            if declared_clone:
+                record = run_dir / declared_clone
                 if record.is_file():
-                    suite_run_result = record.read_text(encoding="utf-8")
+                    clean_clone_result = record.read_text(encoding="utf-8")
 
             # What every revert check this run has reached decided, read back off
             # the artifacts rather than passed along in memory, and named off each
@@ -19921,13 +20353,13 @@ def run_story(
                     rules=rules,
                     workflow=workflow,
                     retry_count=state.retry_count,
-                    retry_category=routed_category,
-                    retry_stage=routed_stage,
+                    retry_category=state.routed_category or None,
+                    retry_stage=state.routed_stage or None,
                     allowed_tools=stage_tools,
                     self_route_result=self_route_result,
                     correction_pass_result=correction_pass_result,
                     repair_pass_result=repair_pass_result,
-                    suite_run_result=suite_run_result,
+                    clean_clone_result=clean_clone_result,
                     revert_check_result="\n".join(revert_records) or None,
                     inspection_findings=inspection_findings,
                     resume_record=(
@@ -20675,9 +21107,9 @@ def run_story(
                 # same discarded directory, and recorded as permitted with a
                 # `routed` key beside the reverted block, so the tree carries
                 # on lacking work that belongs to another stage — which is what
-                # the suite run after the authoring stage, and the clean-clone
-                # check after the verifier, turn red on and deliver to the
-                # verifier to route. No sense is compared here.
+                # the fresh-clone run before the verifier's turn turns red on
+                # and delivers to the verifier to route. No sense is compared
+                # here.
                 if decided.permitted is None:
                     record_unrun_check(
                         state, UNRUN_REVERT_CHECK, name,
@@ -20858,145 +21290,6 @@ def run_story(
                 duration_seconds=elapsed(),
             )
 
-        # The suite run a stage declares, run here because the stage that
-        # authors validation cannot run a command longer than its own turn. It
-        # sits below the required-output, freshness and schema checks, so a
-        # stage that produced nothing is not charged a suite run, and above the
-        # advance, so the workflow moves on only over a green suite. The
-        # declaration is read off the loaded stage dict, so no stage name
-        # appears here and a workflow declaring it nowhere runs the stage
-        # exactly as it ran before this existed.
-        suite_run = stage.get("suite_run") or {}
-        suite_artifact = suite_run.get("result")
-        if skip_to == UNRUN_SUITE_RUN:
-            skip_to = None
-        if suite_artifact and skip_to is None:
-            # The attempt and the try key the pair this run retains. The try is
-            # the same self_route_count the prompt for the invocation this run
-            # judges was keyed by, so the two share a key by construction.
-            ran = suite_run_check(
-                run_dir,
-                target_root,
-                config,
-                suite_artifact,
-                stage_name=name,
-                attempt=attempt,
-                try_number=state.self_route_count,
-            )
-            retained_suite = retained_suite_result_file(
-                suite_artifact, name, attempt, state.self_route_count
-            )
-            if not ran.ran:
-                # A check that could not run permits nothing, as the
-                # clean-clone check's own could-not-run path already decides.
-                record_unrun_check(
-                    state, UNRUN_SUITE_RUN, name,
-                    conditional_answer(conditional),
-                )
-                return _escalate(
-                    run_dir,
-                    state,
-                    f"the suite run declared on {name} could not run: "
-                    f"{ran.reason}",
-                    target_root=target_root,
-                    harness_root=harness_root,
-                    keeps_unrun_check=True,
-                    duration_seconds=elapsed(),
-                )
-            if rerun is not None:
-                rerun = clear_unrun_check(run_dir, state)
-            # The run's completion, said before its exit code is acted on, so
-            # how long it took is recorded whether it was green or red.
-            _suite_run_completed(run_dir, name, suite_artifact, ran)
-            if ran.exit_code != 0:
-                # The failure is outstanding from the moment it happens, and it
-                # is written here — where the failure is met — rather than in a
-                # second place that could disagree with this one. Its shape and
-                # its values are what this block wrote before the failure
-                # started being carried forward rather than routed back: the
-                # stage, the attempt, the try, the recorded scope, the exit
-                # code, and the retained result and output paths.
-                # Everything a later refusal has to name comes off the run
-                # just made and the retained paths already computed above, so
-                # the failure is reconstructable from state.json alone.
-                state.unshadowed_suite_failure = {
-                    "stage": name,
-                    "attempt": attempt,
-                    "try": state.self_route_count,
-                    "scope": list(ran.scope),
-                    "exit_code": ran.exit_code,
-                    "result_path": retained_suite,
-                    "output_path": ran.output_path or "",
-                }
-                # The failure is carried forward rather than attributed. A red
-                # suite says the tree is broken and says nothing about which
-                # stage broke it, which is a judgement the coordinator is not
-                # able to make — and for the stage that authors validation it
-                # is backwards by construction, since that stage may only
-                # change files under the tests directory and is the one stage
-                # forbidden to fix the usual cause. So the run advances to the
-                # next stage, no self-route is taken and no retry is spent, and
-                # the failure reaches the verifier, which already reads the
-                # workflow's retry_routing table and already writes back a
-                # category the coordinator routes on. The harness gains no
-                # judgement source and no category: the judgement moves to the
-                # agent that was always making judgements of this kind. What
-                # stops a run that nothing superseded the failure for is the
-                # refusal at the end of this function.
-                append_event(
-                    run_dir,
-                    suite_failure_carried_forward_note(
-                        state.unshadowed_suite_failure
-                    ),
-                    kind="note",
-                    stage=name,
-                )
-                save_state(run_dir, state)
-            elif state.unshadowed_suite_failure:
-                # A green suite is the more recent result, which is not by
-                # itself a reason to supersede the failure before it: a rerun
-                # narrowed until the answer is convenient establishes nothing
-                # about what it stopped running. The pass supersedes the
-                # failure only when it ran at least as much, by the recorded
-                # scopes alone.
-                outstanding = state.unshadowed_suite_failure
-                if suite_run_shadows(ran.scope, outstanding.get("scope", [])):
-                    state.unshadowed_suite_failure = {}
-                    # Saved where the decision is made rather than at the next
-                    # stage's start, so a crash between the two cannot leave a
-                    # failure recorded that a shadowing pass has superseded.
-                    save_state(run_dir, state)
-                    # Recorded after the save, as the clean-clone block records
-                    # its clear: the clear is a routing decision on either
-                    # path, so it is reconstructable from events.log and not
-                    # only from the field's absence in state.json. The line
-                    # names the failure that was cleared, off the record read
-                    # before the field was emptied.
-                    append_event(
-                        run_dir,
-                        suite_failure_shadowed_by_declared_rerun_note(
-                            outstanding
-                        ),
-                        kind="note",
-                        stage=name,
-                    )
-                else:
-                    # What stands is the suite failure, and a standing red
-                    # suite never re-enters the authoring stage by any path:
-                    # this route advances too, leaving the outstanding failure
-                    # in state for the verifier to judge and for the
-                    # end-of-run refusal to stop the run on if nothing
-                    # supersedes it. The event names the *original* failure's
-                    # stage, exit code and retained pair rather than this
-                    # rerun's, because that is the failure a reader has to be
-                    # pointed at.
-                    append_event(
-                        run_dir,
-                        suite_failure_carried_forward_note(outstanding),
-                        kind="note",
-                        stage=name,
-                    )
-
         # The coordinator has finished its checks on what this stage left, so
         # this turn of the stage is over: its reference is marked ended, and
         # the stage's next invocation — a pass entering it, a retry, a later
@@ -21011,19 +21304,14 @@ def run_story(
         end_turn(run_dir, name)
 
         if name == VERIFYING_STAGE:
-            # A re-run of the clean-clone check reaches here with the verdict
-            # already recorded: everything below up to that check is the
-            # recording of the verdict — its archive and count, its refusals,
-            # its rejections, its accounting, its passing event — and was done
-            # when the verdict was first judged. So the verdict is read again
-            # for what the check and the blocks after it are decided from, and
-            # none of that is recorded a second time.
-            replaying = skip_to == UNRUN_CLEAN_CLONE
+            # Every verdict reaching here is one the verifier's turn just
+            # wrote: the fresh-clone run is made before that turn, so a re-run
+            # of that check takes the turn after it and its verdict is judged
+            # here as any other is, recorded once.
             verdict = json.loads((run_dir / "verification-result.json").read_text(encoding="utf-8"))
-            if not replaying:
-                state.verification_iterations += 1
-                archive = run_dir / "verification" / f"iteration-{state.verification_iterations}.json"
-                _write_text(archive, json.dumps(verdict, indent=2) + "\n")
+            state.verification_iterations += 1
+            archive = run_dir / "verification" / f"iteration-{state.verification_iterations}.json"
+            _write_text(archive, json.dumps(verdict, indent=2) + "\n")
             # Every finding the pre-stage inspection routed to this story, and
             # every finding the checking stage raised itself that the run
             # leaves, is accounted for below on every verdict of the attempt,
@@ -21107,11 +21395,7 @@ def run_story(
             postponement = postponed_repairs(
                 run_dir, stage, state, attempt, verdict, routed_named
             )
-            if (
-                postponement.unanswered
-                and verdict.get("status") == "passed"
-                and not replaying
-            ):
+            if postponement.unanswered and verdict.get("status") == "passed":
                 if not sent_back_for_postponed(run_dir, name, state, attempt):
                     unanswered = [
                         f"{key} ({postponement.findings[key].get('location')})"
@@ -21178,7 +21462,7 @@ def run_story(
                 )
             extensions = decision_check(extensions, routes, routed_named,
                                         story_code=story_code)
-            for refused in extensions.refused if not replaying else ():
+            for refused in extensions.refused:
                 if isinstance(refused, RefusedDecision):
                     _decision_refused(run_dir, name, refused)
                 else:
@@ -21231,7 +21515,7 @@ def run_story(
             correction_routing = None
             if verdict.get("status") == "passed":
                 # A malformed verdict stops before the correction pass routes
-                # and before the clean-clone check spends a suite run on it:
+                # and before a repair pass or completion is decided on it:
                 # the categories of both kinds of finding are held to the
                 # routing table, and a path of either kind that ends in a
                 # slash — a directory where the rule grants one file — is
@@ -21306,10 +21590,10 @@ def run_story(
             # here only because the block above has already made every refusal
             # that stood between this point and the correction block, so what
             # that block will do with its allowance is settled. The repair pass
-            # is not asked about here: the clean-clone check sits between the
-            # two blocks and a failed check takes the retry route, so an
-            # abandonment predicted here would be recorded against a pass the
-            # run never reached. It is recorded in the repair block instead,
+            # is not asked about here: a roll-back's return to a verification
+            # sits between the two blocks and takes the verdict away from the
+            # repair block, so an abandonment predicted here would be recorded
+            # against a pass the run never reached. It is recorded in the repair block instead,
             # where the allowance is met.
             abandoned: dict = {}
             if declared_inspection:
@@ -21332,18 +21616,17 @@ def run_story(
             # accounting both run before the passed and failed routing. The
             # change itself is not undone here: that is the verification's
             # own job, with the routes it already has.
-            # A replayed verdict's rejections are worked out again and not
-            # recorded again, so the accounting a re-run writes is given the
-            # grounds a first-time run is given.
             rejected = judge_rejections(
                 run_dir, name, stages, state, attempt, verdict, routed_named,
-                recording=not replaying,
             )
             # The exception to the paragraph above: a rejected decision that
             # rests on the story's own code is rolled back here, by the
             # coordinator, to the checkpoint taken before its repair pass, as a
-            # commit of its own — before the clean-clone check runs on this
-            # verdict, so the tree it clones no longer carries the change. The
+            # commit of its own. The fresh-clone run this verdict was given
+            # tested the tree with the change in it, so where the roll-back
+            # moves the branch a passing verdict is not the last word: the run
+            # returns to a verification, whose own run tests the tree without
+            # the change, rather than routing a repair pass or completing. The
             # coordinator can undo it because the checkpoint says exactly what
             # the tree was. A roll-back git cannot make stops the run naming
             # the files and saying which step failed: where the files could
@@ -21353,9 +21636,11 @@ def run_story(
             # held them and only the commit is missing. A rejection of a
             # decision citing an existing source is left to the verification,
             # as before.
-            unrolled = "" if replaying else roll_back_rejected_story_code(
+            before_roll_back = _revision(target_root)
+            unrolled = roll_back_rejected_story_code(
                 run_dir, target_root, stages, state, attempt, name, verdict
             )
+            rolled_back = _revision(target_root) != before_roll_back
             if unrolled:
                 return _escalate(
                     run_dir,
@@ -21366,6 +21651,20 @@ def run_story(
                     duration_seconds=elapsed(),
                     verifier_outcome=verdict.get("status"),
                 )
+            if rolled_back:
+                # The run this verification was given tested the tree before
+                # the roll-back, so it is no longer the run of the tree as it
+                # stands and ends here, whichever way the verdict goes. The next
+                # verifier turn — a retry's verification, a return to
+                # verification, or the verifier re-running its own turn in place
+                # on a failed verdict — then finds no run kept for it and is
+                # given a fresh-clone run or a reuse of the rolled-back tree.
+                # That run is keyed by the next verification number, so the
+                # retained pair the earlier run left is not written over. Saved
+                # at once, so a stop before the next turn resumes on the same
+                # terms.
+                state.verification_run = {}
+                save_state(run_dir, state)
             routed_slugs: tuple = ()
             # What the accounting is told about this verdict, gathered once
             # and handed to both calls below — this one, and the repair
@@ -21432,13 +21731,12 @@ def run_story(
                         ),
                     ),
                 }
-                if not replaying:
-                    story_inspection.account_after_verdict(
-                        run_dir, target_root, config or {}, harness_root,
-                        state.story_id, artifact=declared_inspection,
-                        attempt=attempt, verdict=verdict,
-                        abandoned=abandoned, **accounting_facts,
-                    )
+                story_inspection.account_after_verdict(
+                    run_dir, target_root, config or {}, harness_root,
+                    state.story_id, artifact=declared_inspection,
+                    attempt=attempt, verdict=verdict,
+                    abandoned=abandoned, **accounting_facts,
+                )
                 routed_slugs = story_inspection.routed_slugs(
                     run_dir, declared_inspection, attempt
                 )
@@ -21469,63 +21767,43 @@ def run_story(
                     run_dir, guidance_met_unnamed_note(comparison), stage=name
                 )
             if verdict.get("status") == "passed":
-                if not replaying:
-                    took = elapsed()
-                    append_event(
-                        run_dir,
-                        "verification passed",
-                        kind="verification-passed",
-                        stage=name,
-                        artifacts=outputs,
-                        duration_seconds=took,
-                        # The verifier's completion is this entry rather than a
-                        # stage-completed one, so its operation — its own name,
-                        # as every stage's is — travels here for the duration
-                        # log; a re-run started no clock, so neither travels.
-                        operation=name if took is not None else None,
-                        verifier_outcome=verdict["status"],
-                    )
-                # This entry completes the verifier, so what is announced after
-                # it — the clean-clone check — comes on top of the stages.
+                took = elapsed()
+                append_event(
+                    run_dir,
+                    "verification passed",
+                    kind="verification-passed",
+                    stage=name,
+                    artifacts=outputs,
+                    duration_seconds=took,
+                    # The verifier's completion is this entry rather than a
+                    # stage-completed one, so its operation — its own name,
+                    # as every stage's is — travels here for the duration
+                    # log; a re-run started no clock, so neither travels.
+                    operation=name if took is not None else None,
+                    verifier_outcome=verdict["status"],
+                )
+                # This entry completes the verifier, so nothing announced
+                # after it is part of the verifier's time.
                 _stage_clock_stopped()
 
-                # The two blocks below are read in this order — correction
-                # first, clean-clone second — and the order is story-067's,
-                # reversing the one story-055 chose deliberately. What it buys
-                # is one suite run instead of two: a pass that routes skips the
-                # check here and meets it on the verification the pass returns
-                # to, so a run taking a correction runs the whole suite in a
-                # fresh clone once rather than on both sides of an edit that
-                # changes only words. What it costs is that the correction is
-                # performed on a tree not yet known clean-clone-good, so a
-                # pre-existing clean-clone failure is discovered one stage
-                # later than it used to be, with the pass already spent on it.
-                #
-                # That trade holds only while a correction changes prose and
-                # never behaviour. If a pass is ever allowed to change what the
-                # code does, the correction would be built on an unverified
-                # tree and story-055's order — check first, then correct — has
-                # to be restored rather than reasoned about again.
-                #
-                # A run that routes no pass reaches the check exactly where it
-                # reached it before: the correction block falls through when
-                # the findings are absent, when the declaration is absent, or
-                # when the budget is spent.
+                # Nothing after a passing verdict runs the suite. The verdict
+                # was given the fresh-clone run made before this verification,
+                # so the blocks below route on a verdict that already judged
+                # the tree as it stands: a correction pass, a return to a
+                # verification where a roll-back above moved the tree, a
+                # repair pass, or completion. Each pass returns to a new
+                # verification, which is given a run of its own.
 
                 # A finding too small to fail the run has somewhere to go.
                 # Read on a passing verdict, because a failed verdict already
                 # routes and the correction travels in the retry guidance it
-                # writes. Both names come off the one declaration, exactly as
-                # clean_clone's do, so removing that key disables the whole
-                # mechanism with no change here and the same verdict completes
-                # the run as it did before this existed. The declaration, the
-                # findings and where a pass would enter were all read above,
-                # where the refusals this block would otherwise have made are
-                # now made. A clean-clone re-run is past this block already:
-                # the verdict it replays reached the check, so whatever this
-                # block did with it — nothing, or a spent allowance recorded —
-                # was done and is not done again.
-                if correction_artifact and findings and not replaying:
+                # writes. Both names come off the one declaration, so removing
+                # that key disables the whole mechanism with no change here
+                # and the same verdict completes the run as it did before this
+                # existed. The declaration, the findings and where a pass would
+                # enter were all read above, where the refusals this block
+                # would otherwise have made are now made.
+                if correction_artifact and findings:
                     routing = correction_routing
                     # The allowance and the number through the two readings the
                     # record of what a spent one abandons is decided by, so the
@@ -21574,7 +21852,7 @@ def run_story(
                         # The passing verdict that routed this wrote no
                         # guidance, so none is in force for the verification
                         # the pass runs back into. Cleared here for the same
-                        # reason the clean-clone reroute clears it: a stale
+                        # reason a retry routed without guidance clears it: a stale
                         # guidance read as in force would subject a
                         # verification to a check about an attempt it is not
                         # judging.
@@ -21604,175 +21882,69 @@ def run_story(
                         # untouched, archive_attempt is not reached, and no
                         # retry-history entry is appended. The pass is not a
                         # retry, so it names no retry category and no retry
-                        # destination; what the stage is told comes off the
-                        # record just written. The clean-clone check below is
-                        # not run for this verdict — it runs on the one the
-                        # pass returns to.
-                        routed_category, routed_stage = None, None
+                        # destination — the route is cleared off the state and
+                        # saved at the next stage's start, before any agent is
+                        # invoked; what the stage is told comes off the record
+                        # just written. The verification the pass returns to
+                        # is given a fresh-clone run of its own.
+                        state.routed_category, state.routed_stage = "", ""
                         index = stage_names.index(routing.stage)
                         continue
 
-                # The verdict passed where the verifier stood; run the suite
-                # once more where the code ships, and put the outcome to the
-                # outstanding failure below, since the declared suite may
-                # still be red here. The artifact name comes off the loaded
-                # workflow definition, so removing that declaration disables
-                # the check with no change here.
-                # Both names come off the one declaration: the result the
-                # check writes and the stage a failure routes to. One key
-                # still turns the whole check on, so removing the declaration
-                # disables it with no change here.
-                clean_clone = stage.get("clean_clone") or {}
-                artifact = clean_clone.get("result")
-                if skip_to == UNRUN_CLEAN_CLONE:
-                    skip_to = None
-                if artifact:
-                    clean = clean_clone_check(
-                        run_dir, target_root, config, artifact, stage_name=name
+                # A roll-back above moved the branch, so the tree the fresh-
+                # clone run tested is not the tree as it stands: the run
+                # returns to a verification, whose own run tests the tree
+                # without the rolled-back change, rather than routing a repair
+                # pass on, or completing over, a tree no run has tested. A
+                # correction pass routed above has already returned the run to
+                # one by way of the stage it entered.
+                if rolled_back:
+                    append_event(
+                        run_dir,
+                        "the roll-back after this passing verdict moved the "
+                        "branch, so the tree its fresh-clone run tested is not "
+                        "the tree as it stands; returning to a verification, "
+                        "which runs the suite on the rolled-back tree",
+                        stage=name,
                     )
-                    if not clean.ran:
-                        record_unrun_check(
-                            state, UNRUN_CLEAN_CLONE, name,
-                            conditional_answer(conditional),
-                        )
-                        return _escalate(
-                            run_dir,
-                            state,
-                            f"the clean-clone check could not run: {clean.reason}",
-                            target_root=target_root,
-                            harness_root=harness_root,
-                            keeps_unrun_check=True,
-                            duration_seconds=elapsed(),
-                        )
-                    if rerun is not None:
-                        rerun = clear_unrun_check(run_dir, state)
-                    if clean.exit_code != 0:
-                        failures = _clean_clone_failures(clean.output_tail or "")
-                        if state.retry_count >= rules["max_retries"]:
-                            return _escalate(
-                                run_dir,
-                                state,
-                                f"the clean-clone check failed and retries are "
-                                f"exhausted: {failures}",
-                                target_root=target_root,
-                                harness_root=harness_root,
-                                duration_seconds=elapsed(),
-                                retry_decision="escalate",
-                                retry_reason=(
-                                    f"the retry ceiling of {rules['max_retries']} "
-                                    f"was reached"
-                                ),
-                            )
-                        # The same retry path a failed verification takes:
-                        # archive above the increment, so the attempt number
-                        # names the attempt that just ended.
-                        destination = clean_clone["retry_stage"]
-                        archive_attempt(
-                            run_dir, archivable_artifacts(stages), state.retry_count + 1
-                        )
-                        entry = append_retry_record(
-                            run_dir,
-                            state.retry_count + 1,
-                            destination,
-                            verdict,
-                            # On a re-run the stage's turn was taken before
-                            # the stop, so what it wrote is the answer the
-                            # stop recorded rather than a fresh snapshot.
-                            conditional_answer(conditional),
-                        )
-                        # A retry routed with no guidance this attempt wrote
-                        # leaves none in force, so the verification that
-                        # follows is not subjected to the defective-guidance
-                        # check. This is that path: a clean-clone failure
-                        # follows a passing verdict, which writes no guidance
-                        # at all. Taken off the same freshness-checked view
-                        # the retry-history entry was built from rather than
-                        # read back out of the run root, so a stale guidance
-                        # can never be read as in force.
-                        state.guidance_in_force = guidance_entries(
-                            entry.get("guidance")
-                        )
-                        state.retry_count += 1
-                        save_state(run_dir, state)
-                        _clean_clone_failed(
-                            run_dir,
-                            stage,
-                            artifact,
-                            destination,
-                            state.retry_count,
-                            rules["max_retries"],
-                            clean.duration_seconds,
-                        )
-                        # A clean-clone failure carries no category: nothing
-                        # chose it, the declaration names the route outright.
-                        routed_category, routed_stage = None, destination
-                        index = stage_names.index(destination)
-                        continue
-                    _clean_clone_passed(
-                        run_dir, name, artifact, clean.duration_seconds
-                    )
-                    if state.unshadowed_suite_failure:
-                        # A check that ran and exited zero is put to the same
-                        # rule a green declared run is put to, on the same
-                        # terms: it supersedes the outstanding failure only
-                        # where its recorded scope is no narrower than the
-                        # failure's, decided by suite_run_shadows over the
-                        # recorded scopes and never by recency. A check that
-                        # did not run escalated above and clears nothing.
-                        # Without this a run resumed past the declaring stage
-                        # could pass every check and still be refused at the
-                        # end of the workflow, because the declared-run block
-                        # is the only other place the field is cleared and a
-                        # resume entering here never reaches it. Decided here,
-                        # where the exit code is read, rather than inside
-                        # clean_clone_check — mirroring the declared run, whose
-                        # check does not touch the field either.
-                        outstanding = state.unshadowed_suite_failure
-                        if suite_run_shadows(
-                            clean.scope, outstanding.get("scope", [])
-                        ):
-                            state.unshadowed_suite_failure = {}
-                            # Saved at the decision, so a crash between here
-                            # and the run's end cannot leave a failure recorded
-                            # that a shadowing pass has superseded.
-                            save_state(run_dir, state)
-                            append_event(
-                                run_dir,
-                                suite_failure_shadowed_by_clean_clone_note(
-                                    outstanding
-                                ),
-                                kind="note",
-                                stage=name,
-                            )
-                        else:
-                            # The same carry-forward the declared block
-                            # appends: the failure stands, pointed at by its
-                            # own retained pair, for the end-of-run refusal.
-                            append_event(
-                                run_dir,
-                                suite_failure_carried_forward_note(outstanding),
-                                kind="note",
-                                stage=name,
-                            )
+                    continue
 
                 # A finding about the story's own change whose fix is not to
                 # the words alone has somewhere to go, and it goes there only
-                # once the tree is known clean-clone-good. This block sits
-                # below the clean-clone check deliberately, where the
-                # correction block sits above it: a repair may change
-                # behaviour, so it is built on a verified tree and the
-                # verification it returns to runs the check again on the
-                # repaired one. A verdict whose clean-clone check failed has
-                # already taken the retry route above and never reaches here.
-                # Both names come off the declaration, so removing the key
-                # disables the whole mechanism with no change here. Whether a
-                # clean-clone check ran on this verdict is read off the
-                # clean_clone declaration above and recorded on the pass
-                # record, so the statement the entered stage reads says the
-                # check passed only where it did; the block does not gate on
-                # that declaration, because a workflow declaring no check has
-                # no check to wait for.
-                if repair_artifact and repairable:
+                # from a verification whose fresh-clone run passed on the tree
+                # as it stands: a repair may change behaviour, so it is built
+                # on a tested tree, and the verification it returns to is
+                # given a run of its own on the repaired one. The correction
+                # block sits above this one because a correction changes only
+                # words. Both names come off the declaration, so removing the
+                # key disables the whole mechanism with no change here. Whether
+                # the verification was given a passing run is read off the
+                # state's record of that run and recorded on the pass record,
+                # so the statement the entered stage reads says the check
+                # passed only where it did; a workflow declaring no clean-clone
+                # check has no run to wait for, so the block routes there on
+                # the verdict alone. A verdict that passed over a red run
+                # routes no repair: its findings stay with the verdict, and the
+                # outstanding failure stops the run at its end.
+                clone_declared = bool(
+                    (stage.get("clean_clone") or {}).get("result")
+                )
+                clean_clone_checked = bool(
+                    clone_declared and state.verification_run.get("passed")
+                )
+                repair_held = bool(repair_artifact and repairable
+                                   and clone_declared
+                                   and not clean_clone_checked)
+                if repair_held:
+                    append_event(
+                        run_dir,
+                        "the repairable findings this verdict names are not "
+                        "routed to a repair pass, because the fresh-clone run "
+                        "this verification was given did not pass on the tree "
+                        "as it stands",
+                        stage=name,
+                    )
+                if repair_artifact and repairable and not repair_held:
                     routing = repair_destination(repairable, routes, stage_names)
                     if routing.unknown:
                         # Above the budget comparison, for the reason the
@@ -21805,9 +21977,10 @@ def run_story(
                     spent = pass_allowance_spent(repair, repairable,
                                                  state.repair_pass_count)
                     # A pass carrying an accepted decision resting on the
-                    # story's own code has its checkpoint taken here — after
-                    # the clean-clone check on this verdict and before the pass
-                    # record is written, so the record can name it — and a
+                    # story's own code has its checkpoint taken here — on the
+                    # tree this verification's fresh-clone run tested and
+                    # before the pass record is written, so the record can
+                    # name it — and a
                     # checkpoint git cannot make refuses that decision while
                     # the rest of the pass routes. A pass carrying no such
                     # decision makes no commit and is routed exactly as before.
@@ -21824,10 +21997,10 @@ def run_story(
                         )
                         # And the accounting is amended here, where the
                         # allowance was met, rather than from a prediction made
-                        # above the clean-clone check: a verdict whose check
-                        # failed took the retry route above and never arrives,
-                        # so nothing is recorded as abandoned by a pass the run
-                        # did not reach. The accounting for this attempt was
+                        # earlier: a verdict that routed a correction pass, or
+                        # returned to a verification after a roll-back, never
+                        # arrives, so nothing is recorded as abandoned by a
+                        # pass the run did not reach. The accounting for this attempt was
                         # written above with these findings read as acted on —
                         # the verdict named them for a pass — so the rule is
                         # applied again to the same verdict with the same facts
@@ -21858,7 +22031,6 @@ def run_story(
                                 )
                     elif routing.resolved:
                         state.repair_pass_count += 1
-                        clean_clone_checked = bool(artifact)
                         carrying_decisions = [
                             finding for finding in routing.resolved
                             if decision_of(finding) is not None
@@ -21938,7 +22110,7 @@ def run_story(
                         # retry-history entry is appended. The pass names no
                         # retry category and no retry destination; what each
                         # stage is told comes off the record just written.
-                        routed_category, routed_stage = None, None
+                        state.routed_category, state.routed_stage = "", ""
                         index = stage_names.index(routing.stage)
                         continue
             elif verdict.get("retry_recommended") and not target:
@@ -22164,6 +22336,10 @@ def run_story(
                 # guidance clears it rather than inheriting the run root's.
                 state.guidance_in_force = guidance_entries(entry.get("guidance"))
                 state.retry_count += 1
+                # The route the retry takes, saved with the count, so every
+                # stage of the attempt — in this process or a later one — is
+                # told what routed it.
+                state.routed_category, state.routed_stage = target, destination
                 save_state(run_dir, state)
                 append_event(
                     run_dir,
@@ -22198,7 +22374,6 @@ def run_story(
                         run_dir, state, destination,
                         artifact=declared_inspection, attempt=attempt,
                         findings=story_inspection.verdict_entries(verdict))
-                routed_category, routed_stage = target, destination
                 index = stage_names.index(destination)
                 continue
             elif verdict.get("retry_recommended"):
@@ -22249,14 +22424,15 @@ def run_story(
         rerun = clear_unrun_check(run_dir, state)
 
     if state.unshadowed_suite_failure:
-        # A run must not reach completion carrying a declared suite failure
-        # nothing has superseded. The suite-run block records a failure and
-        # advances — it attributes nothing and refuses nothing — and the
-        # clean-clone block above clears the failure where its check ran and
-        # exited zero at a scope no narrower than the failure's. So what
-        # arrives here with one outstanding is a run whose verifying stage
-        # declares no clean-clone check, or whose check did not run, or whose
-        # check passed at a scope narrower than the failure's. This refusal is
+        # A run must not reach completion carrying a suite failure nothing
+        # has superseded. The fresh-clone run before the verifier's turn
+        # records a failure and hands it to the verifier — the coordinator
+        # attributes nothing and routes nothing on it — and a later run that
+        # exits zero at a scope no narrower than the failure's clears it. So
+        # what arrives here with one outstanding is a run whose verifier
+        # passed a verification over a red run, or one whose last passing run
+        # was narrower than the failure's, or a state an older harness wrote
+        # under a workflow that no longer runs the check. This refusal is
         # what stops such a run completing, escalating naming the failure
         # that still stands. It costs no suite run: the verdict is read off
         # state.json. The record and output the reason names are where they
@@ -22270,8 +22446,9 @@ def run_story(
             state,
             (
                 f"the workflow ended with a suite failure still outstanding: the "
-                f"suite the coordinator ran after {outstanding.get('stage')} "
-                f"exited {outstanding.get('exit_code')} and no later run shadowed "
+                f"suite the coordinator ran in a fresh clone before "
+                f"{outstanding.get('stage')} exited "
+                f"{outstanding.get('exit_code')} and no later run shadowed "
                 f"it; its record is {outstanding.get('result_path')} and its "
                 f"output is {outstanding.get('output_path')}"
             ),

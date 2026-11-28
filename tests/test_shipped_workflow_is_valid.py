@@ -23,6 +23,9 @@ pre-flight, before a run spends a stage on a definition that cannot work:
   * `self_route_problems` — every declared self-route budget is a count;
   * `retry_routing_problems` — every declared route names a stage the workflow
     defines, and one that sits before the stage declaring the route;
+  * `retired_declaration_problems` — no stage declares the working-tree suite
+    run, no fresh-clone declaration names a retry destination, and the
+    fresh-clone check is declared on no stage but the one that judges;
   * `cost_ceiling_problems` — every declared cost ceiling, at the workflow
     level and on each stage, is a non-negative number that is not a bool;
   * `effort_problems` — every declared effort, on a stage and on a stage's
@@ -36,8 +39,12 @@ Each is asserted clean against what this repository ships *and* shown to report
 a definition that violates it, because "the shipped workflow has no problems"
 is an absence assertion: it passes just as happily against a validator that has
 stopped looking. The violating definitions come from the builder in
-`tests/conftest.py`, never from a mutated copy of the shipped one, so a control
-here is a statement about the validator rather than about today's deployment.
+`tests/conftest.py`, so a control here is a statement about the validator
+rather than about today's deployment. The one exception is the retired-key
+sweep, whose built controls sit beside the others and which is also shown
+reporting each retired key planted in a copy of every shipped definition: the
+keys it looks for are ones those definitions carried until story-286, so a
+copy carrying one again is exactly the regression the sweep is for.
 """
 import ast
 import inspect
@@ -169,17 +176,74 @@ def test_retry_routing_problems_reports_a_route_that_points_forward():
     assert "does not sit before it" in problems[0]
 
 
-def test_retry_routing_problems_reports_a_clean_clone_route_on_the_same_terms():
-    """The clean-clone route is not one of the categories the verifier chooses
-    between, and is held to the same two checks anyway."""
-    stages = build_workflow(
-        workflow_stage(),
-        workflow_stage(clean_clone={"result": "result.json",
-                                    "retry_stage": "no-such-stage"}),
-    )["stages"]
-    problems = story_coordinator.retry_routing_problems(stages)
+#: The key a stage declares the fresh-clone run under, read off the
+#: coordinator's table of the checks a resume re-runs rather than spelled here.
+CLEAN_CLONE_KEY = story_coordinator.UNRUN_CHECKS[
+    story_coordinator.UNRUN_CLEAN_CLONE][0]
+
+
+def judging_stage(**extra) -> dict:
+    """The stage that judges, declaring the fresh-clone run before its turn."""
+    return workflow_stage(name=conftest.VERIFYING_STAGE,
+                          **{CLEAN_CLONE_KEY: {"result": "result.json"}},
+                          **extra)
+
+
+#: Built definitions carrying one retired declaration each, and the position
+#: of the stage the problem has to name. The fresh-clone retry route used to be
+#: held to the routing table's two checks; since story-286 any route on that
+#: declaration is the problem, whatever it names, as are the working-tree run
+#: and a fresh-clone check declared on a stage that does not judge.
+RETIRED = {
+    "the-working-tree-run": (
+        lambda: build_workflow(
+            workflow_stage(**{story_coordinator.RETIRED_SUITE_RUN_KEY:
+                              {"result": "suite-result.json"}}),
+            judging_stage()),
+        0, story_coordinator.RETIRED_SUITE_RUN_KEY),
+    "a-retry-stage-on-the-fresh-clone-check": (
+        lambda: build_workflow(
+            workflow_stage(),
+            workflow_stage(
+                name=conftest.VERIFYING_STAGE,
+                **{CLEAN_CLONE_KEY: {
+                    "result": "result.json",
+                    story_coordinator.RETIRED_CLEAN_CLONE_RETRY_KEY:
+                        StageRef(0)}})),
+        1, story_coordinator.RETIRED_CLEAN_CLONE_RETRY_KEY),
+    "a-fresh-clone-check-on-a-stage-that-does-not-judge": (
+        lambda: build_workflow(
+            workflow_stage(**{CLEAN_CLONE_KEY: {"result": "result.json"}}),
+            workflow_stage(name=conftest.VERIFYING_STAGE)),
+        0, CLEAN_CLONE_KEY),
+}
+
+
+@pytest.mark.parametrize("case", sorted(RETIRED))
+def test_retired_declaration_problems_reports_each_retired_key_naming_the_stage(
+    case,
+):
+    """Each retired declaration is one problem, naming the stage and the key it
+    declared."""
+    build, position, key = RETIRED[case]
+    stages = build()["stages"]
+    problems = story_coordinator.retired_declaration_problems(stages)
     assert len(problems) == 1, problems
-    assert "clean_clone" in problems[0]
+    assert stages[position]["name"] in problems[0]
+    assert key in problems[0]
+
+
+def test_retired_declaration_problems_accepts_a_fresh_clone_check_on_the_judging_stage():
+    """The companion the parametrization needs: a definition declaring the
+    fresh-clone run on the stage that judges, with no retry route on it and no
+    working-tree run anywhere, has no problem — and neither has one declaring
+    no fresh-clone run at all."""
+    declared = build_workflow(workflow_stage(), judging_stage())["stages"]
+    assert CLEAN_CLONE_KEY in declared[-1]
+    assert story_coordinator.retired_declaration_problems(declared) == []
+    undeclared = build_workflow(
+        workflow_stage(), workflow_stage(name=conftest.VERIFYING_STAGE))["stages"]
+    assert story_coordinator.retired_declaration_problems(undeclared) == []
 
 
 def test_retry_routing_problems_accepts_a_route_that_points_backwards():
@@ -187,8 +251,7 @@ def test_retry_routing_problems_accepts_a_route_that_points_backwards():
         workflow_stage(),
         workflow_stage(retry_routing={"a-category": {"stage": StageRef(0),
                                                      "when": "always"}},
-                       clean_clone={"result": "result.json",
-                                    "retry_stage": StageRef(0)}),
+                       clean_clone={"result": "result.json"}),
     )["stages"]
     assert story_coordinator.retry_routing_problems(stages) == []
 
@@ -313,9 +376,63 @@ def test_every_shipped_definition_is_well_formed(name):
     assert stages, name
     assert story_coordinator.self_route_problems(stages) == [], name
     assert story_coordinator.retry_routing_problems(stages) == [], name
+    assert story_coordinator.retired_declaration_problems(stages) == [], name
     assert story_coordinator.cost_ceiling_problems(definition) == [], name
     assert story_coordinator.effort_problems(definition) == [], name
     assert definition["name"] == name
+
+
+def planted_retired_keys(definition: dict) -> dict[str, tuple[dict, str, str]]:
+    """Copies of `definition`, each carrying one retired declaration again,
+    with the stage name and key the problem has to report.
+
+    The working-tree run is planted on the first stage, where a definition
+    carried it before story-286 if it authored its validation there; the retry
+    route on the judging stage's own fresh-clone declaration, to the first
+    stage, the shape every shipped definition carried; and that declaration
+    moved onto the first stage.
+    """
+    stages = definition["stages"]
+    first = stages[0]["name"]
+    judging = next(index for index, stage in enumerate(stages)
+                   if CLEAN_CLONE_KEY in stage)
+
+    def copy() -> dict:
+        return json.loads(json.dumps(definition))
+
+    working_tree = copy()
+    working_tree["stages"][0][story_coordinator.RETIRED_SUITE_RUN_KEY] = {
+        "result": "suite-result.json"}
+    routed = copy()
+    routed["stages"][judging][CLEAN_CLONE_KEY][
+        story_coordinator.RETIRED_CLEAN_CLONE_RETRY_KEY] = first
+    moved = copy()
+    moved["stages"][0][CLEAN_CLONE_KEY] = moved["stages"][judging].pop(
+        CLEAN_CLONE_KEY)
+    return {
+        "working-tree": (working_tree, first,
+                         story_coordinator.RETIRED_SUITE_RUN_KEY),
+        "routed": (routed, stages[judging]["name"],
+                   story_coordinator.RETIRED_CLEAN_CLONE_RETRY_KEY),
+        "moved": (moved, first, CLEAN_CLONE_KEY),
+    }
+
+
+@pytest.mark.parametrize("name", sorted(shipped_definitions()))
+def test_the_retired_key_sweep_reports_each_key_planted_in_a_shipped_definition(
+    name,
+):
+    """The control for the clean `retired_declaration_problems` sweep above,
+    over every shipped definition: the same check over a copy carrying one of
+    the keys story-286 retired reports it, naming the stage and the key."""
+    planted = planted_retired_keys(shipped_definitions()[name])
+    assert planted, name
+    for case, (definition, stage, key) in planted.items():
+        problems = story_coordinator.retired_declaration_problems(
+            definition["stages"])
+        assert len(problems) == 1, (name, case, problems)
+        assert stage in problems[0], (name, case)
+        assert key in problems[0], (name, case)
 
 
 @pytest.mark.parametrize("name", sorted(shipped_definitions()))
@@ -956,11 +1073,16 @@ def test_this_deployment_declares_a_clean_clone_check_and_a_revert_check():
     the check is what brings the stage baseline with it. So the two lists are
     asserted to agree rather than the check being counted, and each declaring
     stage is asserted to name a baseline of its own to restore from.
+
+    The clean-clone check is the one whole-suite run a pass makes, before the
+    judging stage's turn, so it is declared on that stage alone and names the
+    record it writes; since story-286 it names no retry destination, which the
+    retired-key sweep above holds.
     """
-    clean_clone = [stage for stage in SHIPPED_STAGES if "clean_clone" in stage]
-    assert clean_clone, "this deployment declares a clean-clone check on no stage"
+    clean_clone = [stage for stage in SHIPPED_STAGES if CLEAN_CLONE_KEY in stage]
+    assert [stage["name"] for stage in clean_clone] == [conftest.VERIFYING_STAGE]
     for stage in clean_clone:
-        assert stage["clean_clone"]["retry_stage"] in SHIPPED_NAMES, stage["name"]
+        assert str(stage[CLEAN_CLONE_KEY].get("result", "")).strip(), stage["name"]
 
     declaring = [stage["name"] for stage in SHIPPED_STAGES
                  if "revert_check" in stage]

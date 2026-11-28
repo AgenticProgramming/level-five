@@ -231,23 +231,19 @@ WORKFLOW = with_both_allowances(inspected.WORKFLOW)
 
 
 def with_a_clean_clone_check(definition: dict) -> dict:
-    """`definition` with a clean-clone check declared on the stage that judges,
-    routing a failure to the definition's first stage.
+    """`definition` with a clean-clone check declared on the stage that judges.
 
     The same probe idiom again, for the one thing the definition above cannot
-    say: the check sits between the correction block and the repair block, and
-    a failed check takes the retry route before the repair block is reached.
-    Without a check declared there is no *between* for a run to be routed out
-    of, so what a pass the run never reached leaves recorded could not be
-    driven at all. The destination is read off the definition rather than
-    written, as every other stage name here is.
+    say: the fresh-clone run before each verification, whose red result holds
+    a repair pass back from the verdict passed over it. Without a check
+    declared there is no run to be red, so what a pass the run never reached
+    leaves recorded could not be driven at all.
     """
     built = json.loads(json.dumps(definition))
     for stage in built["stages"]:
         if "repair_pass" not in stage:
             continue
-        stage["clean_clone"] = {"result": conftest.CLEAN_CLONE_RESULT,
-                                "retry_stage": built["stages"][0]["name"]}
+        stage["clean_clone"] = {"result": conftest.CLEAN_CLONE_RESULT}
     return built
 
 
@@ -1288,14 +1284,14 @@ def failing_the_check_on(monkeypatch, which: int) -> list:
 @pytest.fixture
 def the_check_failed(checked_target, checked_harness, tmp_path, filings,
                      monkeypatch):
-    """A run whose repair allowance is spent and whose clean-clone check fails
-    on the verdict that would have met it.
+    """A run whose repair allowance is spent and whose fresh-clone run is red
+    before the verification that would have met it.
 
     The first verdict asks for the routed finding to be repaired and the pass
-    routes, spending the allowance. The verdict that pass returns to asks
-    again, and the check on it fails — so the run takes the retry route above
-    the repair block and never reaches the block where the spent allowance is
-    met. Its second attempt passes plainly and the run completes.
+    routes, spending the allowance. The run before the verification that pass
+    returns to is red, and that verdict asks again — so the repair is held
+    back, the run never reaches the block where the spent allowance is met,
+    and the run is refused at its end with the failure outstanding.
     """
     checks = failing_the_check_on(monkeypatch, 2)
     run = inspected.drive(
@@ -1303,23 +1299,24 @@ def the_check_failed(checked_target, checked_harness, tmp_path, filings,
         verdicts=[asking_for_a_repair(), asking_for_a_repair(),
                   inspected.PASS],
         name="the-check-failed")
-    assert run.code == 0
-    assert run.state["status"] == "completed"
-    # The premises: the allowance really was spent, the run really was sent
-    # back, and the suite the real check ran was green every time — so what
-    # routed the verdict away is the substituted exit code and not a red tree.
+    assert run.code == 2
+    assert run.state["status"] == "escalated"
+    # The premises: the allowance really was spent, no retry was taken, and
+    # the suite the real check ran was green every time — so what held the
+    # verdict back is the substituted exit code and not a red tree.
     assert run.state["repair_pass_count"] == ALLOWANCE
-    assert run.state["retry_count"] == 1
-    assert [one.ran for one in checks] == [True, True, True]
-    assert [one.exit_code for one in checks] == [0, 0, 0]
+    assert run.state["retry_count"] == 0
+    assert [one.ran for one in checks] == [True, True]
+    assert [one.exit_code for one in checks] == [0, 0]
     return run
 
 
 def test_a_verdict_whose_check_failed_abandons_nothing(the_check_failed):
     """The verdict named a routed finding for a repair with that allowance
-    already spent, and the check between the two blocks routed it away — so the
-    run never reached the block that meets the allowance, and nothing anywhere
-    records the finding as abandoned by a pass the run did not reach."""
+    already spent, over a red fresh-clone run that holds the repair back — so
+    the run never reached the block that meets the allowance, and nothing
+    anywhere records the finding as abandoned by a pass the run did not
+    reach."""
     run = the_check_failed
     recorded = inspected.accounting(run, 1)
     assert recorded["abandoned_slugs"] == []
@@ -1328,16 +1325,15 @@ def test_a_verdict_whose_check_failed_abandons_nothing(the_check_failed):
     assert [one for one in story_coordinator.load_history(run.run_dir)
             if ABANDONED in one] == []
     assert abandonment_records(run) == []
-    assert named_in(report_of(run), "abandoned") == {}
-    # And the route it took instead, so the silence above is the failed check
-    # deciding: the check failed, and no spent-allowance record was written.
-    kinds = [one["event"] for one in story_coordinator.load_history(run.run_dir)]
+    # And the route it took instead, so the silence above is the red run
+    # deciding: the run failed, the repair was held back, and the outstanding
+    # failure stopped the run.
+    history = story_coordinator.load_history(run.run_dir)
+    kinds = [one["event"] for one in history]
     assert CLEAN_CLONE_FAILED in kinds
-    assert REPAIR_RECORDED not in kinds
-    # The finding is not lost for it: the later attempt's verdict left it, and
-    # the account says it is going to the backlog like any other left finding.
-    assert set(named_in(report_of(run), "backlog")) == {FOR_REPAIR["slug"]}
-    assert dispositions(report_of(run)) == {"backlog"}
+    assert [one for one in history
+            if "not routed to a repair pass" in one["message"]]
+    assert run.state["unshadowed_suite_failure"]
 
 
 @pytest.fixture

@@ -352,13 +352,12 @@ naming it, or decline it by name in declined_findings with your reason. A
 returning verification that leaves one unanswered is sent back once to
 answer it, and a repair still unanswered after that is treated as declined
 without a reason and filed rather than fixed. The returning verification is
-the one the clean-clone check runs on, and a repair pass routed from it is
-built on the tree that check verified. A repair pass is
-routed only after
-the clean-clone check on your verdict has passed where the workflow declares
-one, because a repair may change behaviour and is built on a verified tree,
-and the verification it returns to runs the check
-again. A repair pass is not a licence to revisit the work: it carries the
+given a clean-clone check of its own before its turn, and a repair pass routed
+from it is built on the tree that check verified. A repair pass is routed only
+from a verification whose clean-clone check passed on the tree as it stands,
+where the workflow declares one, because a repair may change behaviour and is
+built on a verified tree, and the verification it returns to is given a check
+of its own on the repaired tree. A repair pass is not a licence to revisit the work: it carries the
 findings and the corrections and nothing else. Do not record one against the
 approved story artifact either: nothing rewrites that mid-run, and the stage
 the pass enters at is instructed to leave it alone, so such a finding has
@@ -465,15 +464,23 @@ acceptance criteria while preserving accepted workflow behavior. Read the
 repository directly, and run whichever tests confirm the evidence you
 need: {{test_command}}
 
-The whole suite has already been run by the coordinator, as a subprocess
-after the stage that authored the validation ended its turn, and it is run
-again in a fresh clone after your verdict. Running all of it here confirms
-nothing those two do not, and it takes long enough that a stage which starts
-it late in its turn can end the turn still waiting for it. Run the modules
-the story touched; take the whole-suite verdict from the injected suite run
-result — its exit code — and read the file its output_path names when you
-need more than the tail it carries. test-results.json is the authoring
-stage's record of what it wrote, not an account of a run it made.
+The coordinator ran the whole suite once for this verification, before your
+turn: the configured test command, as a subprocess in a fresh clone of the
+repository with the story committed — its code and its documents, the
+documenter's edits included — under the verification runner the target
+configures, not in the working tree and not under the developer's
+interpreter. Where the injected clean-clone record carries
+reused_from, the suite was not run again: the tree you are judging is the one
+an earlier passing run of this story tested, under the same command and
+runner, and that run's record is the one you are given. Nothing runs the suite
+after your verdict, so that record is the whole-suite evidence the run has.
+Running all of it here confirms nothing it does not, and it takes long enough
+that a stage which starts it late in its turn can end the turn still waiting
+for it. Still run the modules the story touched; take the whole-suite verdict
+from the injected clean-clone record — its exit code — and read the file its
+output_path names when you need more than the tail it carries.
+test-results.json is the authoring stage's record of what it wrote, not an
+account of a run it made.
 
 A non-zero exit code in that record is a failing verdict and not a finding.
 Elsewhere this prompt says a finding can be correct and still not fail a run,
@@ -557,11 +564,13 @@ Implementation summary:
 Test results (the authoring stage's record of the validation it wrote):
 {{test_results}}
 
-Suite run result — the coordinator's record of the configured test command,
-run as a subprocess after the authoring stage's turn ended. Its exit code is
-the whole-suite verdict, and output_path names the file holding that run's
-whole combined output, where a failure early in a long run survives the tail:
-{{suite_run_result}}
+Clean-clone result — the coordinator's record of the configured test
+command, run once for this verification as a subprocess in a fresh clone with
+the story committed, before your turn, or of the earlier passing run it
+reused where reused_from names one. Its exit code is the whole-suite verdict,
+and output_path names the file holding that run's whole combined output,
+where a failure early in a long run survives the tail:
+{{clean_clone_result}}
 
 Inspection of this story's own change — the Inspector's reading of the diff
 this attempt produced, made before you were entered and supplied to you as
@@ -644,8 +653,9 @@ they were routed to. This is not a retry: no retry budget was spent and the
 verdict that routed it still stands as passed:
 {{correction_pass_result}}
 
-Repair pass — present only when a passing verdict of this run, and the
-clean-clone check on it, carried repairable findings and the workflow
+Repair pass — present only when a passing verdict of this run, whose
+verification was given a passing clean-clone check, carried repairable
+findings and the workflow
 re-entered to act on them. The coordinator wrote it, not an agent, and it
 names the findings each with the stage its category resolved to. This is not
 a retry: no retry budget was spent and the verdict that routed it still stands
@@ -672,11 +682,12 @@ choice is about code the story's branch added, whether the record's
 `story_code` says its repair stood against the checkpoint or was undone and
 why, and whether the decision takes anything away from what was approved.
 Rejecting such a decision rolls it back — the coordinator puts its fix's files
-back to the checkpoint as a commit of its own before the clean-clone check
-runs on this verification — so restore nothing yourself; its finding is left
-as for any rejected decision. A repair the record says was undone already
-had its decision refused, and is not yours to reject. The clean-clone check runs again on this
-verification:
+back to the checkpoint as a commit of its own, and where your verdict passes
+the run returns to a verification whose clean-clone check runs on the
+rolled-back tree — so restore nothing yourself; its finding is left as for any
+rejected decision. A repair the record says was undone already had its
+decision refused, and is not yours to reject. The clean-clone check this
+verification was given ran on the tree the repair pass left:
 {{repair_pass_result}}
 
 Retry state:

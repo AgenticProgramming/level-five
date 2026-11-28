@@ -11,9 +11,11 @@ One reorder, three consequences, and this module holds all three:
     prompt through the injection story-028 landed rather than through any prose
     in a template; and a failing verdict naming it re-enters at that stage.
   * **what the reorder buys.** The verifier is handed the documenter's output,
-    and the clean-clone check — which runs on the verifier's passing verdict —
-    clones a tree that already holds the documenter's edits. That second one is
-    story-043 reduced to a fixture: a documenter wrote a sentence naming a
+    and the fresh-clone run the coordinator makes before the verifier's turn —
+    after the documenter's, and ahead of any inspection the verifier declares —
+    clones a tree that already holds the documenter's edits, so the verifier
+    judges the code and the documents together by its result. That second one
+    is story-043 reduced to a fixture: a documenter wrote a sentence naming a
     `tests/` module the same story deleted, the suite rejected it, and the run
     completed anyway because the check had already passed minutes before.
 
@@ -65,6 +67,9 @@ red under the order this story replaced:
   * "a documented claim the suite rejects ends the run" sits beside the same
     documenter under the old order, where the run completes with a red
     suite — which is what story-043 shipped;
+  * "a run whose check cannot start pays for no inspection" sits beside the
+    same definition with a runnable check, where the inspection is made after
+    the run and before the verifier's start line;
   * "the reordered workflow has no routing problems" sits beside the same
     check over the old order with the route left in place, which reports the
     documentation route by name;
@@ -89,8 +94,13 @@ import agent_runner
 import context_assembler
 import harness_config
 import story_coordinator
+import story_inspection
 from agent_runner import AgentResult
 import conftest
+
+# The pre-stage inspection is declared and its Inspector faked the way the
+# module whose subject it is does both, so a change to either reddens both.
+import test_inspection_findings_reach_the_story as inspected
 
 REPO_ROOT = Path(story_coordinator.__file__).resolve().parents[1]
 
@@ -120,8 +130,7 @@ WORKFLOW = conftest.build_workflow(
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
-        clean_clone={"result": conftest.CLEAN_CLONE_RESULT,
-                     "retry_stage": conftest.StageRef(0)},
+        clean_clone={"result": conftest.CLEAN_CLONE_RESULT},
         retry_routing={
             "code-defect": {
                 "stage": conftest.StageRef(0),
@@ -896,19 +905,25 @@ def test_under_the_previous_order_the_clean_clone_lacked_them(
                           / ARCHITECTURE_DOC).read_text(encoding="utf-8")
 
 
-def test_the_check_runs_after_the_documenter_and_before_the_run_completes(
+def test_the_check_runs_after_the_documenter_and_before_the_verifier_starts(
     target, harness_root,
 ):
+    """The fresh-clone run is announced and passes after the documenter's turn
+    and before the verifier's start line, and nothing runs the suite after the
+    verdict."""
     runner = Runner(target)
     assert story_coordinator.run_story(
         STORY_ID, harness_root, target, runner) == 0
 
     events = [(e["event"], e.get("stage")) for e in history_of(target)]
     documented = events.index(("stage-completed", DOCUMENTING))
-    passed = events.index(("verification-passed", VERIFYING))
+    announced = events.index(("suite-rerun-started", VERIFYING))
     clean = events.index(("clean-clone-passed", VERIFYING))
+    started = events.index(("stage-started", VERIFYING))
+    passed = events.index(("verification-passed", VERIFYING))
     completed = events.index(("story-completed", None))
-    assert documented < passed < clean < completed
+    assert documented < announced < clean < started < passed < completed
+    assert events.count(("suite-rerun-started", VERIFYING)) == 1
 
 
 def test_under_the_previous_order_the_check_ran_before_the_documenter(
@@ -942,12 +957,16 @@ def test_a_documented_claim_the_suite_rejects_now_ends_the_run(
     tmp_path, harness_root,
 ):
     """story-043's case: the documenter writes a sentence naming a tests/
-    module the same story deleted. The clean-clone check now sees it, and
-    the run escalates rather than completing."""
+    module the same story deleted. The fresh-clone run before the verifier's
+    turn sees it, the red run is handed to the verifier, and the verifier's
+    verdict — naming the documentation category — routes the retry back to the
+    documenter rather than to the implementer. The sentence stays, so every
+    verification is given a red run and the run escalates rather than
+    completing."""
     root = build_target(tmp_path / "story-043-target",
                         test_command=rejecting_command())
     sentence = f"Validation for this lives in {DELETED_MODULE}."
-    runner = Runner(root, documented=sentence)
+    runner = Runner(root, [failing(DOC_CATEGORY)], documented=sentence)
 
     assert story_coordinator.run_story(
         STORY_ID, harness_root, root, runner) == 2
@@ -958,10 +977,17 @@ def test_a_documented_claim_the_suite_rejects_now_ends_the_run(
     record = json.loads((run_dir / conftest.CLEAN_CLONE_RESULT).read_text(
         encoding="utf-8"))
     assert record["ran"] is True and record["exit_code"] != 0
-    # It ended on the check rather than on some other refusal: the run spent
-    # its retries on the clean-clone route before escalating.
+    # It ended on the verdicts over the red runs: every verification was
+    # handed a red run, and every retry the verdicts spent went to the stage
+    # their category names, so the implementer ran once.
+    verifications = runner.calls.count(VERIFYING)
     assert state_of(root)["retry_count"] == MAX_RETRIES
+    assert verifications == MAX_RETRIES + 1
     assert runner.calls.count(DOCUMENTING) == MAX_RETRIES + 1
+    assert runner.calls.count(WRITING) == 1
+    kinds = [e["event"] for e in history_of(root)]
+    assert kinds.count("clean-clone-failed") == verifications
+    assert "clean-clone-passed" not in kinds
 
 
 def test_a_documented_claim_the_suite_accepts_completes_the_run(
@@ -1002,3 +1028,151 @@ def test_under_the_previous_order_the_same_claim_completed_the_run(
     assert subprocess.run(
         ["sh", "-c", f"grep -q {DELETED_MODULE} {ARCHITECTURE_DOC}"],
         cwd=conftest.run_root_for(root, STORY_ID)).returncode == 0
+
+
+# --------------------------------------------------------------------------
+# The documenter's edits are in the tree the fresh-clone run tests
+# --------------------------------------------------------------------------
+
+
+def documented_command() -> str:
+    """A suite that passes only where the architecture document holds the
+    sentence the documenting stage writes by default."""
+    return f"sh -c 'grep -q {DOC_MARKER} {ARCHITECTURE_DOC}'"
+
+
+def test_a_suite_only_the_documenters_edit_makes_green_passes_before_the_verdict(
+    tmp_path, harness_root,
+):
+    """The documenter writes the sentence the suite needs, and the run made
+    before the verifier's turn passes on it — so the clone the run tested held
+    the documenter's edit. The control is the same suite with the documenter
+    writing another sentence: that run is red, handed to the verifier, and the
+    run is refused at its end."""
+    root = build_target(tmp_path / "documented-green",
+                        test_command=documented_command())
+    assert story_coordinator.run_story(
+        STORY_ID, harness_root, root, Runner(root)) == 0
+    record = json.loads((run_dir_of(root) / conftest.CLEAN_CLONE_RESULT)
+                        .read_text(encoding="utf-8"))
+    assert record["ran"] is True and record["exit_code"] == 0
+    kinds = [e["event"] for e in history_of(root)]
+    assert "clean-clone-passed" in kinds
+    assert "clean-clone-failed" not in kinds
+
+    other = build_target(tmp_path / "documented-red",
+                         test_command=documented_command())
+    assert story_coordinator.run_story(
+        STORY_ID, harness_root, other,
+        Runner(other, documented="The harness runs stages in order.")) == 2
+    record = json.loads((run_dir_of(other) / conftest.CLEAN_CLONE_RESULT)
+                        .read_text(encoding="utf-8"))
+    assert record["ran"] is True and record["exit_code"] != 0
+    events = [(e["event"], e.get("stage")) for e in history_of(other)]
+    assert events.index(("clean-clone-failed", VERIFYING)) < \
+        events.index(("stage-started", VERIFYING))
+
+
+# --------------------------------------------------------------------------
+# The run comes ahead of an inspection the verifier declares
+# --------------------------------------------------------------------------
+
+
+def with_an_inspection_before_the_verifier(workflow: dict, *, name: str) -> dict:
+    """`workflow` with the inspection module's pre-stage inspection declared
+    on the verifying stage, read off that module's own definition."""
+    built = json.loads(json.dumps(workflow))
+    built["name"] = name
+    for stage in built["stages"]:
+        if stage["name"] == VERIFYING:
+            stage["inspection"] = dict(inspected.DECLARATION)
+    return built
+
+
+INSPECTED_WORKFLOW = with_an_inspection_before_the_verifier(
+    WORKFLOW, name="documents-inspects-verifies")
+
+
+@pytest.fixture
+def inspected_harness(tmp_path: Path) -> Path:
+    return inspected.materialize(INSPECTED_WORKFLOW,
+                                 tmp_path / "inspected-harness")
+
+
+def inspected_target(root: Path, *extra: str) -> Path:
+    """This module's target under the inspecting definition, with the source
+    directory the inspection module declares — so the story's change is
+    inside an inspected scope — the cap on its scope that module configures,
+    and any further configuration lines given."""
+    build_target(root, workflow=INSPECTED_WORKFLOW["name"])
+    config = root / ".harness" / "config.yaml"
+    lines = [f"source_dirs:\n  - {inspected.SOURCE_DIR}\n",
+             f"{story_inspection.MAX_FILES_KEY}: {inspected.ROOMY_CAP}\n",
+             *extra]
+    config.write_text(config.read_text(encoding="utf-8") + "".join(lines),
+                      encoding="utf-8")
+    git(root, "commit", "-q", "-am", "the inspected scope")
+    return root
+
+
+def drive_inspected(root: Path, harness: Path, tmp_path: Path, monkeypatch):
+    """One run under the inspecting definition, with the inspection module's
+    fake Inspector standing in for the agent runner."""
+    journal = tmp_path / f"{root.name}-journal.txt"
+    inspector = inspected.Inspector(root, journal)
+    monkeypatch.setattr(agent_runner, "run_agent", inspector)
+    runner = Runner(root)
+    code = story_coordinator.run_story(
+        STORY_ID, harness, root, runner, sleep=lambda _seconds: None)
+    return code, runner, inspector
+
+
+def test_the_run_follows_the_documenter_and_precedes_the_inspection_and_the_verifier(
+    tmp_path, inspected_harness, monkeypatch,
+):
+    """Under a verifier declaring a pre-stage inspection, the fresh-clone run
+    is made after the documenter's turn, and its announcement and result come
+    before the inspection's announcement and the verifier's start line."""
+    root = inspected_target(tmp_path / "inspected-target")
+    code, runner, inspector = drive_inspected(
+        root, inspected_harness, tmp_path, monkeypatch)
+
+    assert code == 0, runner.calls
+    assert len(inspector.invocations) == 1
+    events = [(e["event"], e.get("stage")) for e in history_of(root)]
+    kinds = [kind for kind, _ in events]
+    documented = events.index(("stage-completed", DOCUMENTING))
+    announced = events.index(("suite-rerun-started", VERIFYING))
+    clean = events.index(("clean-clone-passed", VERIFYING))
+    inspecting = kinds.index("inspection-started")
+    started = events.index(("stage-started", VERIFYING))
+    assert documented < announced < clean < inspecting < started
+
+
+def test_a_run_that_cannot_start_stops_before_an_inspection_is_paid_for(
+    tmp_path, inspected_harness, monkeypatch,
+):
+    """The same definition with a verification runner that does not exist: the
+    check could not run, so the story stops there — recorded as the unrun
+    clean-clone check on the verifier — with no inspection announced, no
+    Inspector invoked and no verifier turn. The run above, whose check could
+    run, is the control: the same readings find the inspection there."""
+    root = inspected_target(tmp_path / "unstartable-target",
+                            "verification_runner: .venv999/bin/python\n")
+
+    code, runner, inspector = drive_inspected(
+        root, inspected_harness, tmp_path, monkeypatch)
+
+    assert code == 2
+    record = json.loads((run_dir_of(root) / conftest.CLEAN_CLONE_RESULT)
+                        .read_text(encoding="utf-8"))
+    assert record["ran"] is False
+    unrun = state_of(root)["unrun_check"]
+    assert unrun[story_coordinator.UNRUN_CHECK] == \
+        story_coordinator.UNRUN_CLEAN_CLONE
+    assert unrun[story_coordinator.UNRUN_STAGE] == VERIFYING
+    assert DOCUMENTING in runner.calls
+    assert VERIFYING not in runner.calls
+    assert inspector.invocations == []
+    assert "inspection-started" not in [e["event"] for e in history_of(root)]
+

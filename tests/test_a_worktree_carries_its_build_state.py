@@ -67,10 +67,10 @@ import worktrees
 
 # The coordinator-driven runs are tests/test_coordinator_runs_the_suite.py's:
 # a target whose configured command is a real script, a built workflow whose
-# declaring stage runs the suite and whose verifying stage runs the clean
-# clone, and a fake runner that drives both. Reused rather than copied so a
-# regression in that machinery reddens both files.
-from test_coordinator_runs_the_suite import (BROKEN, DECLARING, FAILED,
+# verifying stage is preceded by the fresh-clone run, and a fake runner that
+# drives both stages. Reused rather than copied so a regression in that
+# machinery reddens both files.
+from test_coordinator_runs_the_suite import (AUTHORING, BROKEN, FAILED,
                                              PROMPTS, SENTINEL, STORY_ID,
                                              SUITE_ARTIFACT,
                                              UNRUNNABLE_COMMAND, WORKFLOW,
@@ -90,8 +90,10 @@ COORDINATOR_PATH = Path(story_coordinator.__file__)
 #
 # Two directories rather than one, because a target configures two commands
 # that may name two environments: the first word of `test_command`, which the
-# coordinator's own suite run invokes in the tree the run works in, and
-# `verification_runner`, which the clean-clone check substitutes for it. Names
+# fresh-clone run resolves under the tree the run works in where no
+# `verification_runner` is configured, and `verification_runner`, which the
+# fresh-clone run substitutes for it where one is. Either is resolved under
+# the run's tree and linked from there into the clone. Names
 # no real toolchain uses, so a machine that happens to have a `.venv` cannot
 # make one of these assertions pass for the wrong reason.
 # --------------------------------------------------------------------------
@@ -590,18 +592,23 @@ def test_removing_the_worktree_leaves_the_source_directory_intact(
 
 
 def build_probe_target(root: Path, *, test_command: str = SUITE_COMMAND,
-                       verification_runner: str = RUNNER_INTERPRETER,
+                       verification_runner: str | None = RUNNER_INTERPRETER,
                        install: tuple[str, ...] = (SUITE_INTERPRETER,
                                                    RUNNER_INTERPRETER)) -> Path:
     """The reused suite target, with tree-relative interpreters configured.
 
     The interpreters are installed after every commit, under roots the
     committed `.gitignore` names, so the tree the run is invoked from has them
-    and a worktree cut from it does not.
+    and a worktree cut from it does not. A `verification_runner` of None
+    configures none, so the fresh-clone run starts the configured command's
+    own first word, resolved under the run's tree.
     """
     build_suite_target(root, test_command=test_command)
     write(root / ".gitignore", ignoring(SUITE_ROOT, RUNNER_ROOT, ABSENT_ROOT))
-    configure(root, verification_runner=verification_runner)
+    if verification_runner is None:
+        conftest.commit_setup(root, "ignore the interpreters this target names")
+    else:
+        configure(root, verification_runner=verification_runner)
     for relative in install:
         install_interpreter(root, relative)
     return root
@@ -635,10 +642,22 @@ def linked_run(probe_target, harness_root):
     return drive(probe_target, harness_root)
 
 
-def test_the_coordinators_suite_run_ran_and_reports_an_exit_code(linked_run):
+@pytest.fixture
+def command_run(make_probe_target, harness_root):
+    """A run whose target configures no `verification_runner`, so the
+    fresh-clone run starts the configured command as configured: its
+    tree-relative first word resolved under the run's worktree, where only
+    the linking can have put it."""
+    target = make_probe_target("command-resolves", verification_runner=None)
+    assert "verification_runner" not in harness_config.load_config(target)
+    return drive(target, harness_root)
+
+
+def test_the_coordinators_suite_run_ran_and_reports_an_exit_code(command_run):
     """The story's first criterion: a run, with a status, rather than a report
-    that the configured test command could not be run."""
-    code, _, run_dir = linked_run
+    that the configured test command could not be run — observed through the
+    fresh-clone run's record, the one whole-suite run a pass makes."""
+    code, _, run_dir = command_run
     record = record_of(run_dir)
 
     assert code == 0
@@ -646,6 +665,7 @@ def test_the_coordinators_suite_run_ran_and_reports_an_exit_code(linked_run):
     assert record["exit_code"] == 0
     assert "reason" not in record
     assert record["command"] == SUITE_COMMAND
+    assert record["runner"] == command_words.split(SUITE_COMMAND)[0]
     assert state_of(run_dir)["status"] == "completed"
 
 
@@ -656,7 +676,7 @@ def test_the_clean_clone_check_resolves_the_configured_runner_and_runs(
     resolves under the run root rather than reporting that it is not an
     executable that exists there."""
     _, _, run_dir = linked_run
-    record = read_json(run_dir / conftest.CLEAN_CLONE_RESULT)
+    record = record_of(run_dir)
 
     assert record["ran"] is True
     assert record["runner"] == RUNNER_INTERPRETER
@@ -716,18 +736,16 @@ def test_an_escalating_runs_commit_contains_no_linked_path(
     """The other end a run stops at. An escalation commits the tree the run
     stopped in, so it is the second place a linked path could reach a branch.
 
-    The run escalates on a verdict that fails past the retry ceiling. A red
-    declared suite alone no longer gets it there: since story-159 the verifying
-    stage's repair of the sentinel makes the clean-clone check pass, and that
-    pass shadows the failure the declared run left, so the run completes. The
-    verdict is what stops it, and the repair still happens, which is what puts
-    the sentinel in the commit.
+    The run escalates on a verdict that fails past the retry ceiling. The
+    first fresh-clone run is red and handed to the verifier, whose turn
+    repairs the sentinel, so the later runs are green; the verdict is what
+    stops the run, and the repair is what puts the sentinel in the commit.
 
     The same control as above: the escalation commit carries the paths the run
     did write, and the same reading finds them.
     """
     code, _, run_dir = drive(probe_target, harness_root,
-                             {DECLARING: [BROKEN] * 3}, verdicts=[FAILED])
+                             {AUTHORING: [BROKEN] * 3}, verdicts=[FAILED])
     run_root = conftest.run_root_for(probe_target, STORY_ID)
     paths = committed_paths(run_root, "HEAD")
 
@@ -797,12 +815,16 @@ def test_a_command_whose_root_is_absent_reports_what_it_reported_before(
 
     Compared against that report rather than against a literal: the same run
     driven with a command whose executable does not exist anywhere produces the
-    same clause, so what is asserted is that the two paths still meet.
+    same clause, so what is asserted is that the two paths still meet. Neither
+    target configures a `verification_runner`, so the fresh-clone run starts
+    each configured command's own first word.
     """
     unlinkable = make_probe_target("unlinkable",
-                                   test_command=UNLINKABLE_COMMAND)
+                                   test_command=UNLINKABLE_COMMAND,
+                                   verification_runner=None)
     absent = make_probe_target("absent-executable",
-                               test_command=UNRUNNABLE_COMMAND)
+                               test_command=UNRUNNABLE_COMMAND,
+                               verification_runner=None)
 
     code, _, unlinkable_dir = drive(unlinkable, harness_root)
     _, _, absent_dir = drive(absent, harness_root)
@@ -831,7 +853,7 @@ def test_an_unlinkable_runner_reports_what_the_clean_clone_check_reported_before
     target = make_probe_target("unlinkable-runner",
                                verification_runner=ABSENT_INTERPRETER)
     code, _, run_dir = drive(target, harness_root)
-    record = read_json(run_dir / conftest.CLEAN_CLONE_RESULT)
+    record = record_of(run_dir)
 
     assert record["ran"] is False
     assert record["runner"] == ABSENT_INTERPRETER
@@ -866,17 +888,26 @@ def coordinator_without_the_linking(tmp_path: Path):
         name="coordinator_without_the_linking", tmp_path=tmp_path)
 
 
+@pytest.mark.parametrize("verification_runner", [
+    pytest.param(RUNNER_INTERPRETER, id="the-configured-runner"),
+    pytest.param(None, id="the-configured-commands-own-first-word"),
+])
 def test_reverting_the_linking_leaves_the_run_unable_to_run_the_suite(
-    probe_target, harness_root, coordinator_without_the_linking,
+    make_probe_target, harness_root, coordinator_without_the_linking,
+    verification_runner,
 ):
     """The story's non-vacuity: with the linking gone the worktree has no
-    interpreter, the configured command's relative first word resolves against
-    a directory with no such file, and the run escalates on a command that
-    could not be run.
+    interpreter, so the fresh-clone run's first word — the configured runner,
+    or the configured command's own relative first word where no runner is
+    configured — resolves against a directory with no such file, and the run
+    escalates on a command that could not be run.
 
-    The control is `linked_run`, which is the same target, the same harness and
-    the same fake runner under today's coordinator, and completes.
+    The controls are `linked_run` and `command_run`, the same targets, the
+    same harness and the same fake runner under today's coordinator, which
+    complete.
     """
+    probe_target = make_probe_target("linking-reverted",
+                                     verification_runner=verification_runner)
     runner = Runner(probe_target)
     code = coordinator_without_the_linking.run_story(
         STORY_ID, harness_root, probe_target, runner)

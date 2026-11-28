@@ -634,35 +634,36 @@ REPAIR_THEN_PASS = [reported.asking_for_a_repair(), PASS]
 RAISED_ONCE = [[FOR_REPAIR], []]
 
 
-def test_a_repair_the_clean_clone_check_took_the_run_away_from_is_not_repaired(
+def test_a_repair_a_red_run_held_back_is_not_repaired(
         checked, tmp_path, filings, monkeypatch):
-    """The verdict asks for the routed finding to be repaired and the
-    clean-clone check on it fails, so the run takes the retry route and the
-    repair pass is never routed. The accounting still says the verdict named
-    the finding, and records its fix as never started, so the readers do not
-    count it acted on. The next attempt's inspection does not raise it again,
-    so within the stretch that attempt's reading supersedes it: the finding is
-    neither named as repaired nor filed. The run below, identical but for the
-    check passing, is the control."""
+    """The fresh-clone run before the verification is red, and the verdict
+    passes over it asking for the routed finding to be repaired. A repair
+    pass is routed only from a verification given a passing run, so it is
+    held back, and the run is refused at its end with the failure still
+    outstanding. The accounting still says the verdict named the finding, and
+    records its fix as never started, so the readers do not count it acted on
+    and nothing names it as repaired or files it. The run below, identical but
+    for the run passing, is the control."""
     checks = reported.failing_the_check_on(monkeypatch, 1)
     run = drive(*checked("check-failed"), tmp_path, per_attempt=RAISED_ONCE,
                 verdicts=REPAIR_THEN_PASS, name="check-failed")
-    assert run.code == 0
-    assert run.state["status"] == "completed"
-    assert run.state["retry_count"] == 1
+    assert run.code == 2
+    assert run.state["status"] == "escalated"
+    assert run.state["retry_count"] == 0
     assert run.state["repair_pass_count"] == 0
-    # The premise: the suite the real check ran was green both times, so what
-    # routed the verdict away is the substituted exit code.
-    assert [one.exit_code for one in checks] == [0, 0]
+    assert run.state["unshadowed_suite_failure"]
+    # The premise: the suite the real check ran was green, so what held the
+    # repair back is the substituted exit code.
+    assert [one.exit_code for one in checks] == [0]
     assert CLEAN_CLONE_FAILED in kinds(run)
 
     recorded = inspected.accounting(run, 1)
     assert recorded["acted_on_slugs"] == [FOR_REPAIR["slug"]]
     assert owed(recorded) == [FOR_REPAIR["slug"]]
     assert story_inspection.acted_on_slugs(run.run_dir, ARTIFACT, 1) == ()
-    assert FOR_REPAIR["slug"] not in named_anywhere(run)
-    assert FOR_REPAIR["slug"] not in reported.account_section(
-        reported.report_of(run))
+    # A refused run writes no completion report, so nothing names the finding
+    # as repaired; the control below completes and writes one that does.
+    assert not (run.run_dir / reported.COMPLETION_REPORT).exists()
     assert filings == []
 
 

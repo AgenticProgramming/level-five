@@ -132,7 +132,8 @@ and fixable in the words alone. The coordinator wrote it, not an agent. Correct
 the words each finding names and nothing else: this changes prose and never
 behaviour, so nothing you change for it may alter what any test asserts. You
 are not asked to establish that — the clean-clone check the coordinator runs
-after the pass confirms the correction changed no behaviour. The files the
+before the verification the pass returns to confirms the correction changed no
+behaviour. The files the
 findings name are yours to change for this pass, and the architecture documents
 always are. An edit to any other file is put to the revert check after your
 turn ends and undone whether or not the suite needs it, as the confinement
@@ -146,8 +147,9 @@ retry was spent and the verdict still stands:
 Repair pass — present only when you are running because a passing
 verification recorded findings it judges correct, too small to fail the run,
 and fixable by one stage in the file each names. The coordinator wrote it, not
-an agent; its statement says whether the suite was also run in a fresh clone
-on that verdict, and says it passed there only where it was run. Each finding
+an agent; its statement says whether the verification that routed it was
+also given a run of the suite in a fresh clone, and says it passed there only
+where it was run. Each finding
 names the stage its category resolved to; make the correction each of your
 findings names, in the file it names, and nothing else — those files are yours
 to change for this pass, and an edit to any other governed file is undone

@@ -134,14 +134,20 @@ MUTATION_REASON = (
 # rather than a reuse: nothing about this is repaired by reaching for Edit. The
 # stage is redirected at the answer it already has, because a denial that only
 # refuses invites working around it, and a turn spent probing the guard costs
-# more than the suite run it replaced.
+# more than the suite run it replaced. Not every stage denied the suite is shown
+# the run's record — the documenter's prompt carries none — so the reason says
+# where the record is when the stage has one and what follows when it has none,
+# rather than telling every denied stage its prompt holds a record.
 SUITE_REASON = (
     "This stage runs no test command, and this is the target's configured one: "
-    "{found}. The answer is already being computed for you. The coordinator "
-    "runs that same command as a subprocess after your turn ends and reads its "
-    "exit status, and it injects its record of that run — with the path to the "
-    "run's whole output — into your prompt as the suite-run record. Read that "
-    "record rather than running the suite here."
+    "{found}. The answer is computed for you. The coordinator runs that same "
+    "command once per pass, as a subprocess in a fresh clone with the story "
+    "committed, before the verifier's turn, and reads its exit status. Where "
+    "your prompt carries a clean-clone record, the coordinator put its latest "
+    "record of that run — with the path to the run's whole output — into your "
+    "prompt there: read that record rather than running the suite here. Where "
+    "your prompt carries none, the verifier is given the run's record and "
+    "judges its result, so nothing in your turn needs the suite run here."
 )
 
 

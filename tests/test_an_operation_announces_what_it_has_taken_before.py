@@ -33,7 +33,10 @@ around it:
     none: a figure derived from the history, today's wording where the
     history is absent or too thin, the window bounded by timestamp rather
     than by file order, and the same routing either way;
-  * every timed operation leaving exactly one record per occurrence, the
+  * every timed operation leaving exactly one record per occurrence, a red
+    fresh-clone run as well as a green one, the fresh-clone run announced
+    in its own opening words before the verifier's start line while the
+    revert check and the census announce as they did, the
     inspection in whichever position the workflow runs it, the untimed ones
     leaving none, and the nomination selector's permission reaching the log
     that records what happened and not the one that records how long it
@@ -753,15 +756,15 @@ def test_a_seeded_log_changes_the_announcement_text_and_nothing_else(
 # Every timed operation leaves one record per occurrence
 # ==========================================================================
 
-#: The workflow of `tests/test_coordinator_runs_the_suite.py`'s all-three
+#: The workflow of `tests/test_coordinator_runs_the_suite.py`'s every-run
 #: fixture with the suite census declared on the same stage, so one run makes
-#: every timed check: the revert check's whole-suite fallthrough, the census
-#: and the declared suite run on the writing stage, and the clean-clone check
-#: after the verdict. The post-story inspection is turned on in the target.
+#: every timed check: the revert check's whole-suite fallthrough and the
+#: census inside the writing stage, and the fresh-clone run before the
+#: verifier's turn. The post-story inspection is turned on in the target.
 CENSUS_ARTIFACT = "census-probe-result.json"
 
 EVERY_TIMED = conftest.build_workflow(
-    suite.declaring_stage(
+    suite.authoring_stage(
         may_not_create=(suite.GOVERNED_PREFIX,),
         revert_check={"result": suite.REVERT_ARTIFACT,
                       "baseline": "stage-baseline"},
@@ -782,12 +785,14 @@ CENSUS_SCRIPT = 'import json\nprint(json.dumps({"constant": 1}))\n'
 CENSUS_SCRIPT_REL = "census.py"
 
 #: What the run's every timed operation is recorded under, derived from the
-#: fixture's stage names and the coordinator's fixed names for the rest.
+#: fixture's stage names and the coordinator's fixed names for the rest. The
+#: suite-run operation is not among them: it names the working-tree suite run
+#: an older harness made, and records under it are history a run reads rather
+#: than writes.
 EVERY_OPERATION = sorted([
     TIMED_WRITING, TIMED_VERIFYING,
     story_coordinator.REVERT_CHECK_OPERATION,
     story_coordinator.SUITE_CENSUS_OPERATION,
-    story_coordinator.SUITE_RUN_OPERATION,
     story_coordinator.CLEAN_CLONE_OPERATION,
     story_coordinator.INSPECTION_OPERATION,
 ])
@@ -936,28 +941,49 @@ def test_no_entry_of_any_other_kind_reaches_the_log(every_timed):
 
 def test_a_check_with_enough_history_announces_the_figure_and_the_others_do_not(
         every_timed):
-    """The standing claim at the checks: the clean-clone check, seeded with
+    """The standing claim at the checks: the fresh-clone run, seeded with
     enough observations, announces the figure in place of its clause; the
-    three checks with none announce with the clause they had; the inspection,
-    seeded under a minute, says seconds.
+    revert check and the census, with none, announce with the clause they
+    had and in the words they had; the inspection, seeded under a minute,
+    says seconds.
 
-    Both figures are announced after the verdict that completed the last
-    stage, so each says its time comes on top of the stages — the words read
-    from where the coordinator declares them."""
+    The fresh-clone run is announced after the writing stage completed and
+    before the verifier's start line, and the inspection after the completed
+    story, so each says its time comes on top of the stages — the words read
+    from where the coordinator declares them. The fresh-clone line opens with
+    the words the coordinator declares for it and carries nothing else but
+    the figure."""
     _, run_dir = every_timed
-    reruns = [e for e in history_in(run_dir) if e["event"] == SUITE_RERUN_KIND]
-    assert len(reruns) == 4, [e["message"] for e in reruns]
+    entries = history_in(run_dir)
+    reruns = [e for e in entries if e["event"] == SUITE_RERUN_KIND]
     clean = [e for e in reruns if e["artifacts"] == [CLEAN_CLONE_ARTIFACT]]
     others = [e for e in reruns if e["artifacts"] != [CLEAN_CLONE_ARTIFACT]]
-    assert len(clean) == 1 and len(others) == 3
+    assert len(clean) == 1, [e["message"] for e in reruns]
+    assert sorted(artifact for e in others for artifact in e["artifacts"]) == \
+        sorted([suite.REVERT_ARTIFACT, CENSUS_ARTIFACT]), \
+        [e["message"] for e in reruns]
 
-    assert figure_clause_of(clean[0]["message"]) == \
+    [announced] = clean
+    assert figure_clause_of(announced["message"]) == \
         "(Estimated run time: 4 minutes)"
-    assert nesting_of(clean[0]["message"]) == ON_TOP
-    assert "; this takes " not in clean[0]["message"]
+    assert nesting_of(announced["message"]) == ON_TOP
+    assert without_clause(announced["message"]) == \
+        story_coordinator.FRESH_CLONE_OPENING
+    assert "; this takes " not in announced["message"]
+    position = entries.index(announced)
+    verifier_started = next(
+        index for index, entry in enumerate(entries)
+        if entry["event"] == STAGE_STARTED
+        and entry.get("stage") == TIMED_VERIFYING)
+    writing_completed = max(
+        index for index, entry in enumerate(entries)
+        if entry.get("operation") == TIMED_WRITING)
+    assert writing_completed < position < verifier_started
     for entry in others:
         assert clause_of(entry["message"]) is None, entry["message"]
         assert "; this takes " in entry["message"], entry["message"]
+        assert entry["message"].startswith("re-running the suite "), \
+            entry["message"]
 
     [inspecting] = [e for e in history_in(run_dir)
                     if e["event"] == INSPECTION_KIND]
@@ -975,6 +1001,59 @@ def test_the_run_wrote_its_own_records_beneath_the_seeded_ones(every_timed):
     seeded = [r for r in records if r["story_id"] != STORY_ID]
     assert len(seeded) == len(CHECK_OBSERVATIONS) + len(INSPECTION_OBSERVATIONS)
     assert records[:len(seeded)] == seeded
+
+
+# ==========================================================================
+# A red fresh-clone run is recorded as a green one is
+# ==========================================================================
+
+#: The two outcomes of a fresh-clone run, as the run's own input produces
+#: them: the first verification below is given a red run and the second a
+#: green one.
+CLEAN_CLONE_OUTCOMES = ("clean-clone-failed", "clean-clone-passed")
+
+
+def test_a_red_fresh_clone_run_leaves_a_duration_record_as_a_green_one_does(
+        tmp_path, no_model):
+    """The suite module's run whose first verification is given a red run
+    and whose second a green one: both leave a record under the clean-clone
+    operation, each carrying the duration its own event carried, so the log
+    the next fresh-clone run is estimated from holds red runs as well as
+    green.
+
+    The control is the projection itself: the red run's event with its
+    timing fields taken off writes no record, so the record above is there
+    because the red run's event carries the duration, and not because the
+    log takes every event of the kind."""
+    target = suite.build_suite_target(tmp_path / "red-then-green")
+    harness = suite.materialize(suite.WORKFLOW,
+                                tmp_path / "red-then-green-harness")
+    code, runner, run_dir = suite.drive(
+        target, harness,
+        suite.plan_touching_nothing_after([suite.BROKEN, suite.REPAIR]),
+        verdicts=[suite.FAILED, suite.PASS])
+    assert code == 0 and runner.calls.count(suite.VERIFYING) == 2
+    assert no_model.calls == 0
+
+    outcomes = [entry for entry in history_in(run_dir)
+                if entry["event"] in CLEAN_CLONE_OUTCOMES]
+    assert tuple(entry["event"] for entry in outcomes) == CLEAN_CLONE_OUTCOMES
+    for entry in outcomes:
+        assert entry["operation"] == story_coordinator.CLEAN_CLONE_OPERATION
+        assert isinstance(entry["duration_seconds"], (int, float))
+
+    recorded = [record["duration_seconds"]
+                for record in this_runs_records(target)
+                if record["operation"] == story_coordinator.CLEAN_CLONE_OPERATION]
+    assert recorded == [entry["duration_seconds"] for entry in outcomes]
+
+    red = outcomes[0]
+    untimed = {key: value for key, value in red.items()
+               if key not in ("operation", "duration_seconds")}
+    assert story_coordinator.history_record(
+        red, [], STORY_ID, DECLARATION) is not None
+    assert story_coordinator.history_record(
+        untimed, [], STORY_ID, DECLARATION) is None
 
 
 # ==========================================================================

@@ -160,7 +160,7 @@ def test_shipped_schemas_require_the_fields_the_coordinator_routes_on():
     assert {"status", "retry_recommended"} <= set(
         schema_validator.load_schema("verification-result")["required"])
     # The authoring stage records what it wrote; the whole-suite verdict is an
-    # exit code the coordinator records in suite-run-result.json, which no
+    # exit code the coordinator records in its clean-clone record, which no
     # stage is asked to satisfy. So what this artifact must carry is the count
     # of tests authored, not a status the stage would have had to run a suite
     # to know.

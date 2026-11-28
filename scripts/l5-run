@@ -68,7 +68,11 @@ be built, and the like — is the exception, when no --stage is given and the
 story artifact and the story branch are exactly as the run left them: the
 resume runs that check again, and the checks after it, on the stage's work
 as it stands, without invoking the stage's agent, and is not refused for
-nothing having changed, so fixing the machine is enough. It continues the
+nothing having changed, so fixing the machine is enough. The fresh-clone
+check is the one check made before a stage rather than after one: it runs
+the whole suite once before the verifier's turn, so a resume of a stop
+there runs it again and then takes the verifier's turn, re-running no
+earlier stage and no earlier check. It continues the
 run in place, as a paused run does, with the retry count and spending
 allowance where they were. Committing on the branch, changing the story or
 naming a stage with --stage re-enters the stage instead, and the resume

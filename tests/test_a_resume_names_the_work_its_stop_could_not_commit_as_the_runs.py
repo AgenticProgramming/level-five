@@ -961,8 +961,8 @@ def test_a_stop_that_recorded_a_check_that_could_not_run_is_re_entered_over_that
 
     The control is the same stop in a second target, with the record taken off
     its state: the comparison answers sameness, and the resume runs the check
-    again with no agent invoked, its resumed line saying so and not carrying
-    the reason."""
+    again and then takes only the verifier's turn the check comes before, its
+    resumed line saying so and not carrying the reason."""
     stopped_unrun_over_the_developers_commit(target_root, harness, capsys, tmp_path)
     why = comparison_of(target_root)
     assert why
@@ -984,7 +984,7 @@ def test_a_stop_that_recorded_a_check_that_could_not_run_is_re_entered_over_that
     rerun_resume = stops.run(other, harness, stops.Runner(other), capsys)
 
     assert rerun_resume.code == 0, rerun_resume.err
-    assert rerun_resume.runner.calls == []
+    assert rerun_resume.runner.calls == [VERIFYING]
     line = resumed_line(other)
     assert "re-running" in line
     assert why not in line

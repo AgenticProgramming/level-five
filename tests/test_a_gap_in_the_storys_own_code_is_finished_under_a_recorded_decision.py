@@ -28,8 +28,10 @@ The subjects, in the order the criteria state them:
   * **the repair that stands** and **the repair that does not**, driven under
     the fake runner against story-219's decided-repair fixture, over a target
     whose base holds older code the story builds beside;
-  * **the roll-back of a rejected decision**, before the clean-clone check on
-    the verdict that rejected it;
+  * **the roll-back of a rejected decision**, after which the verification
+    the run is next given — the one a passing verdict returns to, the one
+    the correction pass it routes returns to, or the verifier re-running its
+    own turn in place — is given a fresh-clone run of the rolled-back tree;
   * **the commits** the coordinator makes partway through, which neither the
     completion nor the escalation recognition takes, one event each, and none
     made twice when the same check or roll-back is asked again;
@@ -80,6 +82,9 @@ input produced the opposite:
     the run carrying one, which makes them;
   * a rejected decision citing a source, whose change stays, sits beside the
     same rejection of a decision on the story's own code, which is rolled back;
+  * a roll-back whose verdict routes a correction pass, noting no return to a
+    verification of its own, sits beside the roll-back whose verdict routes
+    none, whose return is noted;
   * "nothing is checked or rolled back twice" sits beside the same call over
     the record as it stood before the first, which does it again;
   * "the mid-run commits are neither a completion nor an escalation" sits
@@ -103,6 +108,7 @@ from __future__ import annotations
 
 import difflib
 import inspect
+import fnmatch
 import json
 import subprocess
 from pathlib import Path
@@ -781,15 +787,17 @@ class StoryRunner(inspected.Runner):
         return result
 
 
-def materialize_checking(root: Path) -> Path:
+def materialize_checking(root: Path, *, self_routes: int = 0) -> Path:
     """story-219's decided-repair workflow with a clean-clone check declared
     on the judging stage, written where a run finds it with the templates that
-    render the repair pass record."""
+    render the repair pass record. `self_routes`, where given, is the
+    self-route budget the judging stage declares."""
     workflow = decided.deciding_workflow()
     for stage in workflow["stages"]:
         if stage.get("inspection"):
-            stage["clean_clone"] = {"result": conftest.CLEAN_CLONE_RESULT,
-                                    "retry_stage": WRITING}
+            stage["clean_clone"] = {"result": conftest.CLEAN_CLONE_RESULT}
+            if self_routes:
+                stage["max_self_routes"] = self_routes
     built = inspected.materialize(workflow, root, rules=decided.RULES)
     for stage in workflow["stages"]:
         (built / "prompts" / stage["prompt"]).write_text(
@@ -799,10 +807,12 @@ def materialize_checking(root: Path) -> Path:
 
 def drive(tmp_path: Path, name: str, verdicts, *, repairs=(),
           findings=None, on_first_entry=None,
-          materialize=decided.materialize) -> inspected.Run:
+          materialize=decided.materialize, runner_class=None,
+          module=story_coordinator) -> inspected.Run:
     """One run of story-219's decided-repair fixture over a target whose base
     holds the older code. The inspection routes the one finding unless the
-    caller says otherwise."""
+    caller says otherwise; the runner is `StoryRunner` and the coordinator the
+    working tree's unless the caller names others."""
     target = inspected.build_target(tmp_path / f"{name}-target",
                                     workflow=decided.WORKFLOW_NAME)
     write(target, CHANGED, OLDER_TEXT)
@@ -813,10 +823,10 @@ def drive(tmp_path: Path, name: str, verdicts, *, repairs=(),
         target, journal,
         findings=[decided.ROUTED_FINDING] if findings is None else list(findings))
     agent_runner.run_agent = inspector
-    runner = StoryRunner(target, journal, verdicts, repairs=repairs,
-                         on_first_entry=on_first_entry)
-    code = story_coordinator.run_story(STORY_ID, harness, target, runner,
-                                       sleep=lambda _seconds: None)
+    runner = (runner_class or StoryRunner)(
+        target, journal, verdicts, repairs=repairs, on_first_entry=on_first_entry)
+    code = module.run_story(STORY_ID, harness, target, runner,
+                            sleep=lambda _seconds: None)
     return inspected.Run(code, target, journal, inspector, runner)
 
 
@@ -1289,17 +1299,20 @@ def test_a_run_carrying_no_such_decision_makes_no_commit_of_its_own(
 
 
 # ==========================================================================
-# A rejected decision is rolled back before the clean-clone check
+# A rejected decision is rolled back, and the run returns to a verification
+# of the rolled-back tree
 # ==========================================================================
 
 
-def clean_clone_snapshots(monkeypatch) -> list[tuple[str, str]]:
+def clean_clone_snapshots(monkeypatch, module=story_coordinator
+                          ) -> list[tuple[str, str]]:
     """What the changed file held in the run's tree each time a clone was
     built from it, with the name of the record that run was written under —
     the clone is the branch tip with the uncommitted work applied, so the tree
-    at that moment is what the clone holds."""
+    at that moment is what the clone holds. Watched in `module`, the
+    coordinator the run is driven through."""
     seen: list[tuple[str, str]] = []
-    real = story_coordinator.run_clean_clone
+    real = module.run_clean_clone
 
     def watching(target_root, *args, **keywords):
         output = keywords.get("output_path")
@@ -1307,52 +1320,270 @@ def clean_clone_snapshots(monkeypatch) -> list[tuple[str, str]]:
                      (Path(target_root) / CHANGED).read_text(encoding="utf-8")))
         return real(target_root, *args, **keywords)
 
-    monkeypatch.setattr(story_coordinator, "run_clean_clone", watching)
+    monkeypatch.setattr(module, "run_clean_clone", watching)
     return seen
 
 
 def checked_on_each_verdict(seen) -> list[str]:
-    """The snapshots taken for the clean-clone check, one per passing
-    verdict, in order."""
-    name = story_coordinator.suite_output_file(conftest.CLEAN_CLONE_RESULT)
-    return [text for written, text in seen if written == name]
+    """What the changed file held at each fresh-clone run made before a
+    verification, in order: the runs whose output is kept under the judging
+    stage's retained record, named by the coordinator's own functions with the
+    attempt and the verification wildcarded."""
+    pattern = story_coordinator.suite_output_file(
+        story_coordinator.retained_suite_result_file(
+            conftest.CLEAN_CLONE_RESULT, conftest.VERIFYING_STAGE, "*", "*"))
+    return [text for written, text in seen if fnmatch.fnmatch(written, pattern)]
 
 
 @pytest.fixture
 def rolled_back(tmp_path, monkeypatch):
     """The central run, under the workflow declaring a clean-clone check on
     the judging stage, with the verification the pass returns to rejecting
-    the decision. Answers the run and what the changed file held at each
-    clean-clone check."""
+    the decision. That verdict passes, so the roll-back after it returns the
+    run to a verification of the rolled-back tree, which passes in turn.
+    Answers the run and what the changed file held at each fresh-clone run."""
     seen = clean_clone_snapshots(monkeypatch)
     run = drive(tmp_path, "rolled-back",
-                [standing_verdict(), decided.rejecting(SLUG)],
+                [standing_verdict(), decided.rejecting(SLUG), PASS],
                 repairs=[ON_A_STORY_LINE], materialize=materialize_checking)
     assert run.code == 0
     assert run.state["status"] == "completed"
     return run, checked_on_each_verdict(seen)
 
 
-def test_a_rejected_decision_on_the_storys_own_code_is_rolled_back_first(
+def test_a_rejected_decision_on_the_storys_own_code_returns_the_run_to_a_verification(
         rolled_back, tmp_path, monkeypatch):
-    """The fix's file is back as the checkpoint held it before the clean-clone
-    check runs on the verdict that rejected it. The same rejection of a
-    decision citing a source leaves the repair in place for that verification
-    to undo, as before: its clone holds the repair."""
+    """Each verification is given a fresh-clone run of the tree it judges: the
+    story's text, the repaired text the rejecting verification judged, and —
+    after the roll-back that verdict caused — the story's text again, in a
+    verification the run returned to rather than completing from the verdict
+    that rejected the decision. The same rejection of a decision citing a
+    source leaves the repair in place, rolls nothing back and returns to no
+    verification: two runs, the last holding the repair."""
     run, checked_texts = rolled_back
-    assert checked_texts[-1] == STORY_TEXT
+    assert checked_texts == [STORY_TEXT, ON_A_STORY_LINE, STORY_TEXT]
     assert in_tree(run) == STORY_TEXT
+    returned = [entry for entry in events(run, "note")
+                if "returning to a verification" in entry["message"]]
+    assert len(returned) == 1
 
     seen = clean_clone_snapshots(monkeypatch)
     citing = drive(tmp_path, "citing-rejected",
                    [standing_verdict(decided.CHOSEN), decided.rejecting(SLUG)],
                    repairs=[ON_A_STORY_LINE], materialize=materialize_checking)
     assert citing.code == 0
-    assert checked_on_each_verdict(seen)[-1] == ON_A_STORY_LINE
+    assert checked_on_each_verdict(seen) == [STORY_TEXT, ON_A_STORY_LINE]
+    assert [entry for entry in events(citing, "note")
+            if "returning to a verification" in entry["message"]] == []
     assert in_tree(citing) == ON_A_STORY_LINE
     assert mid_run_commits(citing) == []
     assert events(citing, ROLLED_BACK) == []
     assert len(events(citing, decided.DECISION_REJECTED)) == 1
+
+
+#: The rejecting verdict of `rolled_back`, also carrying a correctable
+#: finding, so the verdict that causes the roll-back routes a correction pass.
+REJECTING_AND_CORRECTING = decided.rejecting(
+    SLUG, {**PASS, "correctable_findings": [dict(inspected.CORRECTABLE_FINDING)]})
+
+
+def test_a_roll_back_on_a_verdict_routing_a_correction_pass_returns_through_the_pass(
+        tmp_path, monkeypatch):
+    """The rejecting verdict carries a correctable finding too. The roll-back
+    is made, then the correction pass that verdict routes, and the
+    verification the pass returns to is given a fresh-clone run of the
+    rolled-back tree before its turn: the pass is the run's way back to a
+    verification, so no return of its own is noted, no second repair pass is
+    routed, and the run completes only from the verification after the pass,
+    on a passing run of the tree as it stands. The control for "no return
+    noted" is `rolled_back`, whose rejecting verdict routes no pass and whose
+    return the same reading finds noted once."""
+    seen = clean_clone_snapshots(monkeypatch)
+    run = drive(tmp_path, "rolled-back-through-a-correction",
+                [standing_verdict(), REJECTING_AND_CORRECTING, PASS],
+                repairs=[ON_A_STORY_LINE], materialize=materialize_checking)
+    assert run.code == 0
+    assert run.state["status"] == "completed"
+    assert checked_on_each_verdict(seen) == [STORY_TEXT, ON_A_STORY_LINE,
+                                             STORY_TEXT]
+    assert in_tree(run) == STORY_TEXT
+
+    (rolled,) = events(run, ROLLED_BACK)
+    (corrected,) = events(run, decided.CORRECTION_ROUTED)
+    starts = [entry for entry in events(run, "stage-started")
+              if entry["stage"] == JUDGING]
+    runs = [entry for entry in events(run, "suite-rerun-started")
+            if entry["stage"] == JUDGING]
+    assert len(starts) == len(runs) == 3
+    # The roll-back, the correction pass, then the returning verification's
+    # own run, before its turn.
+    assert starts[1]["sequence"] < rolled["sequence"] < corrected["sequence"] \
+        < runs[2]["sequence"] < starts[2]["sequence"]
+    assert [entry for entry in events(run, "note")
+            if "returning to a verification" in entry["message"]] == []
+    assert run.state["repair_pass_count"] == 1
+    assert run.state["verification_run"]["passed"] is True
+    assert run.state["verification_run"]["verification"] == \
+        run.state["verification_iterations"]
+
+
+class MeetingRunner(StoryRunner):
+    """`StoryRunner`, whose judging stage, on a turn its verdict list holds a
+    callable for, writes the verdict that callable builds from the guidance in
+    force, after the sibling runner has written its own. The sibling answers
+    every entry in force unmet; this lets a verdict report them met."""
+
+    def __call__(self, prompt, *, stage, cwd=None, **declared):
+        build = None
+        if stage == JUDGING and self.verdicts and callable(self.verdicts[0]):
+            build = self.verdicts[0]
+            self.verdicts[0] = build([])
+        result = super().__call__(prompt, stage=stage, cwd=cwd, **declared)
+        if build is not None:
+            inspected._write(self.run_dir / conftest.VERIFICATION_RESULT,
+                             build(conftest.guidance_in_force(self.run_dir)))
+        return result
+
+
+def failing_on_met_guidance(entries: list[str]) -> dict:
+    """A failed verdict rejecting the decision, reporting every entry of the
+    guidance in force met and placing its blocking issue under one of them:
+    the verdict the verifier re-runs its own turn in place for."""
+    failed = {**inspected.failing_into(CATEGORY),
+              "guidance_outcomes": conftest.echo_guidance(entries, unmet=None)}
+    return conftest.placing_issues_under(decided.rejecting(SLUG, failed), entries)
+
+
+#: The repair pass's clearing of the guidance in force as it routes, taken
+#: out. Through the shipped routing no verification that a live repair pass
+#: returns to has guidance in force, because the pass clears it, so a failed
+#: verdict there never re-runs the verifier in place on defective guidance;
+#: with the clearing gone, the guidance a retry wrote is still in force when
+#: that verification fails. This is how the in-place re-run after a roll-back
+#: is reached, and the one change made to reach it.
+REPAIR_KEEPS_THE_GUIDANCE = (
+    "                        # the pass runs back into.\n"
+    "                        state.guidance_in_force = []\n",
+    "                        # the pass runs back into.\n")
+
+#: The roll-back's ending of the run its verification was given, taken out:
+#: with it gone, the verifier re-running its turn in place after a roll-back
+#: enters still holding the run of the tree before it, which the in-place
+#: entry's fingerprint comparison then sets aside unless that is taken out
+#: too.
+ROLL_BACK_KEEPS_THE_RUN = (
+    "                state.verification_run = {}\n"
+    "                save_state(run_dir, state)\n"
+    "            routed_slugs: tuple = ()\n",
+    "                pass\n"
+    "            routed_slugs: tuple = ()\n")
+
+#: The in-place entry's comparison of the tree's fingerprint with the kept
+#: run's, taken out: with it gone, a verifier re-running its turn in place
+#: keeps the run its verification was given whatever tree it now judges. The
+#: roll-back's ending of that run and this comparison each keep the re-run
+#: after a roll-back from judging by the run of the tree before it, so the
+#: control takes out both.
+IN_PLACE_KEEPS_THE_RUN = (
+    "            keeps_run = bool(current) and (\n"
+    "                current == state.verification_run.get(\"fingerprint\")\n"
+    "            )\n",
+    "            keeps_run = True\n")
+
+
+def rerun_after_a_roll_back(tmp_path: Path, monkeypatch, name: str,
+                            replacements) -> tuple:
+    """A retry whose guidance stays in force, a passing verdict routing the
+    decided repair, then a failed verdict rejecting the decision on guidance
+    it reports met — so the roll-back is made and the verifier re-runs its
+    turn in place — and a pass. Answers the run and what the changed file
+    held at each fresh-clone run, by the output each run wrote."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    module = conftest.load_mutant(
+        Path(story_coordinator.__file__), replacements,
+        name=f"mutant_roll_back_{name.replace('-', '_')}", tmp_path=tmp_path)
+    seen = clean_clone_snapshots(monkeypatch, module)
+    run = drive(tmp_path, name,
+                [inspected.failing_into(CATEGORY), standing_verdict(),
+                 failing_on_met_guidance, PASS],
+                repairs=[STORY_TEXT, ON_A_STORY_LINE],
+                materialize=lambda root: materialize_checking(root, self_routes=1),
+                runner_class=MeetingRunner, module=module)
+    return run, seen
+
+
+def answers_since(run, sequence: int, until: int) -> list[str]:
+    """The fresh-clone answers made under the judging stage between two
+    points of the run's history: a run's announcement, or a reuse note."""
+    reuse = story_coordinator.reused_fresh_clone_note("")
+    return [entry["event"] for entry in story_coordinator.load_history(run.run_dir)
+            if sequence < entry["sequence"] < until
+            and entry.get("stage") == JUDGING
+            and (entry["event"] == "suite-rerun-started"
+                 or (entry["event"] == "note"
+                     and entry["message"].startswith(reuse)))]
+
+
+def test_a_verifier_re_running_in_place_after_a_roll_back_is_given_a_run_of_the_rolled_back_tree(
+        tmp_path, monkeypatch):
+    """The failed verdict's roll-back moves the branch, and the verifier
+    re-runs its turn in place on the defective guidance. That re-run judges
+    the rolled-back tree, so it is given a fresh-clone run or a reuse of that
+    tree, made after the roll-back and before its start: the run it is given
+    is not the run of the tree before the roll-back, whose retained record is
+    left as that run wrote it.
+
+    The control is the same run under a coordinator with both of the
+    safeguards that keep the re-run off the stale run taken out: the
+    roll-back's ending of the run its verification was given, and the in-place
+    entry's comparison of the tree's fingerprint with that run's, so the entry
+    keeps its run whatever the tree's fingerprint. Under it nothing is made
+    between the roll-back and the re-run, which is given the run of the tree
+    before the roll-back."""
+    run, seen = rerun_after_a_roll_back(
+        tmp_path / "ends", monkeypatch, "re-run-after-a-roll-back",
+        [REPAIR_KEEPS_THE_GUIDANCE])
+    assert run.code == 0, run.messages
+    assert run.state["status"] == "completed"
+    assert in_tree(run) == STORY_TEXT
+    (rolled,) = events(run, ROLLED_BACK)
+    (rerouted,) = [entry for entry in events(run, "self-routed")
+                   if entry["stage"] == JUDGING]
+    re_run_start = [entry for entry in events(run, "stage-started")
+                    if entry["stage"] == JUDGING][-1]
+    assert rolled["sequence"] < rerouted["sequence"] < re_run_start["sequence"]
+    assert len(answers_since(run, rolled["sequence"],
+                             re_run_start["sequence"])) == 1
+
+    # What each passing run tested, by the output it wrote; the run made over
+    # the repair the verdict rejected is the one before the roll-back.
+    tested = {Path(written).name: text for written, text in seen}
+    passing = run.state["passing_runs"]
+    before = [entry for entry in passing
+              if tested.get(Path(entry["output_path"]).name) == ON_A_STORY_LINE]
+    assert len(before) == 1
+    kept = run.state["verification_run"]
+    assert kept["passed"] is True
+    assert kept["fingerprint"] != before[0]["fingerprint"]
+    assert kept["fingerprint"] in [
+        entry["fingerprint"] for entry in passing
+        if tested.get(Path(entry["output_path"]).name) == STORY_TEXT]
+    assert kept["result_path"] != before[0]["result_path"]
+    assert json.loads((run.run_dir / before[0]["result_path"]).read_text(
+        encoding="utf-8"))["fingerprint"] == before[0]["fingerprint"]
+
+    kept_run, kept_seen = rerun_after_a_roll_back(
+        tmp_path / "keeps", monkeypatch, "re-run-keeping-the-run",
+        [REPAIR_KEEPS_THE_GUIDANCE, ROLL_BACK_KEEPS_THE_RUN,
+         IN_PLACE_KEEPS_THE_RUN])
+    (rolled,) = events(kept_run, ROLLED_BACK)
+    re_run_start = [entry for entry in events(kept_run, "stage-started")
+                    if entry["stage"] == JUDGING][-1]
+    assert answers_since(kept_run, rolled["sequence"],
+                         re_run_start["sequence"]) == []
+    kept_tested = {Path(written).name: text for written, text in kept_seen}
+    assert kept_tested[Path(kept_run.state["verification_run"][
+        "output_path"]).name] == ON_A_STORY_LINE
 
 
 def test_the_roll_back_is_a_commit_of_its_own_and_the_rejection_is_recorded(

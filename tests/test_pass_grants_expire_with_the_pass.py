@@ -1,5 +1,5 @@
-"""A pass's grant ends with the pass, and a malformed verdict stops before the
-expensive part.
+"""A pass's grant ends with the pass, and a malformed verdict stops before any
+pass is spent.
 
 A passing verdict that records small findings it wants fixed re-runs part of
 the workflow: a correction pass for fixes to the words alone, a repair pass
@@ -12,8 +12,9 @@ through the sibling module's fixture rather than argued from source:
     the correction record the returning verifier is handed — rather than
     forgetting them;
   * a category the routing table does not define, in either kind, and a
-    path ending in a slash, in either kind, escalate before the clean-clone
-    check spends a suite run and before any pass record is written;
+    path ending in a slash, in either kind, escalate after the one suite run
+    the coordinator made before that verification, with none after it, and
+    before any pass record is written;
   * every pass record carries both pass counts at the moment it was
     written, and a record is live only while its attempt and both counts
     still match the state's — so a grant made by one pass ends when a pass
@@ -21,9 +22,9 @@ through the sibling module's fixture rather than argued from source:
     while it is live; and, since story-255, only in the entry that wrote it,
     or on the first attempt of an entry a resume carried it into, a record
     saying nothing of its entry being read as the first entry's;
-  * the repair record says whether a clean-clone check ran on the routing
-    verdict, and the statement the entered stage reads says the check passed
-    only where it did;
+  * the repair record says whether the routing verification was given a
+    passing clean-clone check, and the statement the entered stage reads says
+    the check passed only where it did;
   * a repairable finding under a path the execution rules block for every
     stage is refused before the pass is routed, with or without a
     scope_extension, and accounted as declined with that bound as its
@@ -35,12 +36,14 @@ through the sibling module's fixture rather than argued from source:
 
 Every absence asserted here carries a demonstration that it can fail:
 
-  * "no clean-clone event and no pass record for a malformed verdict" sits
-    beside the same verdict with the defect removed, which runs the check
-    and writes the record;
-  * "the clean-clone command was never invoked" is read off a log the
-    configured command itself appends to, and sits beside a routed run whose
-    log does hold an invocation from a fresh clone;
+  * "no suite run or clean-clone event after a malformed verdict's turn, and
+    no pass record" sits beside the same verdict with the defect removed,
+    whose returning verification is given a check after that turn and which
+    writes the record;
+  * "the clean-clone command was invoked once, for the one verification" is
+    read off a log the configured command itself appends to, and sits beside
+    a routed run over a repaired tree whose log holds a second invocation
+    from a fresh clone, made for the verification the pass returned to;
   * "no grant event at the re-entered stage's later invocation" sits beside
     the grant event at the invocation the pass made, in the same run, and
     beside the same file being reverted at the later invocation — an edit the
@@ -109,10 +112,14 @@ from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
     paragraph_containing,
     without_the_permitted_divergence,
 )
+from test_coordinator_runs_the_suite import runs_before_each_verification
 from test_repair_pass import (  # noqa: F401 - the fixtures the runs configure
     BEHAVIOUR_CATEGORY,
     BEHAVIOUR_FINDING,
+    CHECK_GIVEN,
+    CHECK_OF_ITS_OWN,
     CLEAN_CLONE_PASSED,
+    NO_CHECK,
     CORRECTABLE,
     CORRECTABLE_FINDING,
     CORRECTION_ARTIFACT,
@@ -161,6 +168,7 @@ from test_repair_pass import (  # noqa: F401 - the fixtures the runs configure
     run_dir_of,
     shipped_prompts,
     shipped_verifier_prompts,
+    suite_events_after_the_first_verifier_turn,
     the_named_file,
     the_named_file_again,
     write,
@@ -190,10 +198,18 @@ STAGE_STARTED = "stage-started"
 THE_REMOVED_CLAUSE = "suite also passed where the code ships"
 SLOT_OPENING = "Repair pass — present only"
 
-#: What the repair statement says when a clean-clone check ran, and must not
-#: say when none did.
-CHECK_PASSED = "clean-clone check on that verdict passed"
-CHECK_AGAIN = "runs the clean-clone check again"
+#: What the repair statement says when the routing verification was given a
+#: passing clean-clone check, and must not say when none was: that the check
+#: was that verification's and passed, and that the verification the pass
+#: returns to is given one of its own. The sibling's phrases, so the two
+#: modules read the statement one way.
+CHECK_PASSED = CHECK_GIVEN
+CHECK_AGAIN = CHECK_OF_ITS_OWN
+
+#: What the statement says, rendered into the entered stage's prompt, where
+#: the workflow declares no check: that none ran for the routing
+#: verification.
+NO_CHECK_FOR_IT = f"{NO_CHECK} for that verification"
 
 #: The retry allowance the runs below are driven under. The module's own: the
 #: runs that route a retry route exactly one, so what they need is an
@@ -394,15 +410,16 @@ def test_the_returning_verifier_is_handed_the_deferred_findings(both_kinds_run):
 
 
 # --------------------------------------------------------------------------
-# A malformed verdict escalates before the clean-clone check
+# A malformed verdict escalates after the one run its verification was given
 # --------------------------------------------------------------------------
 
 
-def assert_escalated_before_the_check(run, naming: str) -> None:
+def assert_escalated_after_the_one_run(run, naming: str) -> None:
     """What every malformed verdict has in common: the run escalated naming
-    the defect, no clean-clone event of any kind was appended, no pass routed,
-    no pass record of either kind was written, and nothing a retry spends was
-    spent."""
+    the defect; its one verification was given one clean-clone run before
+    the verifier's turn, which passed, and no suite run and no clean-clone
+    event followed that turn; no pass routed, no pass record of either kind
+    was written, and nothing a retry spends was spent."""
     code, runner, run_dir = run
     assert code == 2
     assert runner.calls == STAGE_NAMES
@@ -413,7 +430,9 @@ def assert_escalated_before_the_check(run, naming: str) -> None:
     assert naming in (run_dir / "escalation-summary.md").read_text(
         encoding="utf-8")
     events = events_of(run_dir)
-    assert clean_clone_events(run_dir) == []
+    assert runs_before_each_verification(history_of(run_dir)) == [1]
+    assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED]
+    assert suite_events_after_the_first_verifier_turn(run_dir) == []
     assert CORRECTION_ROUTED not in events
     assert ROUTED not in events
     assert not correction_record_path(run_dir).exists()
@@ -430,10 +449,11 @@ def test_a_defined_correctable_beside_an_undefined_repairable_escalates(
 ):
     """The verdict that used to take the correction pass and silently forget
     its repairable half: now it stops naming the unknown category, before the
-    correction pass routes and before the check runs."""
+    correction pass routes and after the one run its verification was
+    given."""
     run = drive(target_root, harness_root,
                 [both_kinds(CORRECTABLE_FINDING, repairable=(UNKNOWN_FINDING,))])
-    assert_escalated_before_the_check(run, UNDECLARED_CATEGORY)
+    assert_escalated_after_the_one_run(run, UNDECLARED_CATEGORY)
     _, _, run_dir = run
     assert "repairable" in history_of(run_dir)[-1]["message"]
 
@@ -442,13 +462,19 @@ def test_the_same_verdict_with_the_category_defined_routes_and_runs_the_check(
     both_kinds_run,
 ):
     """Control for the absences above: with the repairable finding's category
-    defined the correction pass routes, its record is written and the
-    clean-clone check runs after it."""
+    defined the correction pass routes, its record is written, and the
+    verification it returns to is given a clean-clone check after the pass —
+    which the reading that found nothing after a malformed verdict's turn
+    finds here."""
     _, _, run_dir = both_kinds_run
     events = events_of(run_dir)
     assert CORRECTION_ROUTED in events
-    assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED]
-    assert events.index(CORRECTION_ROUTED) < events.index(CLEAN_CLONE_PASSED)
+    assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED, CLEAN_CLONE_PASSED]
+    assert CLEAN_CLONE_PASSED in suite_events_after_the_first_verifier_turn(
+        run_dir)
+    second_check = events.index(CLEAN_CLONE_PASSED,
+                                events.index(CLEAN_CLONE_PASSED) + 1)
+    assert events.index(CORRECTION_ROUTED) < second_check
     assert correction_record_path(run_dir).is_file()
 
 
@@ -468,29 +494,34 @@ def clone_invocations(log: Path) -> list[str]:
             if "l5-clean-clone-" in line]
 
 
-def test_an_undefined_repairable_category_never_invokes_the_clean_clone_command(
+def test_an_undefined_repairable_category_invokes_the_clean_clone_command_once(
     target_root, harness_root, tmp_path,
 ):
+    """The configured command ran once, from a fresh clone, for the one
+    verification the malformed verdict came from, and never after it."""
     log = tmp_path / "invocations.txt"
     configure(target_root, test_command=cwd_logging_command(log))
     run = drive(target_root, harness_root, [repairing(UNKNOWN_FINDING)])
-    assert_escalated_before_the_check(run, UNDECLARED_CATEGORY)
-    assert clone_invocations(log) == []
+    assert_escalated_after_the_one_run(run, UNDECLARED_CATEGORY)
+    assert len(clone_invocations(log)) == 1
 
 
-def test_the_same_command_is_invoked_from_a_clone_when_the_verdict_routes(
-    target_root, harness_root, tmp_path,
+def test_the_same_command_is_invoked_again_when_the_verdict_routes_a_repair(
+    governed_target, harness_root, tmp_path,
 ):
-    """Control: the identical command under a well-formed verdict is invoked
-    from inside a fresh clone, so the empty list above is the escalation's
-    doing and not a log nothing writes to."""
+    """Control: the identical command under a well-formed verdict whose pass
+    repairs the file its finding names is invoked from a fresh clone once
+    for each verification — the second for the repaired tree the pass
+    returned to — so the single invocation above is the escalation's doing
+    and not a log that could hold no second one."""
     log = tmp_path / "invocations.txt"
-    configure(target_root, test_command=cwd_logging_command(log))
-    code, _, run_dir = drive(target_root, harness_root,
-                             [repairing(BEHAVIOUR_FINDING), PASS])
+    configure(governed_target, test_command=cwd_logging_command(log))
+    code, _, run_dir = drive(governed_target, harness_root,
+                             [repairing(BEHAVIOUR_FINDING), PASS],
+                             edits=[None, the_named_file])
     assert code == 0
-    assert clone_invocations(log) != []
-    assert CLEAN_CLONE_PASSED in events_of(run_dir)
+    assert len(clone_invocations(log)) == 2
+    assert runs_before_each_verification(history_of(run_dir)) == [1, 1]
 
 
 DIRECTORY_SHAPED_REPAIRABLE = {**BEHAVIOUR_FINDING, "path": "docs/",
@@ -504,7 +535,7 @@ def test_a_repairable_path_ending_in_a_slash_escalates_naming_the_path(
 ):
     run = drive(target_root, harness_root,
                 [repairing(DIRECTORY_SHAPED_REPAIRABLE)])
-    assert_escalated_before_the_check(run, DIRECTORY_SHAPED_REPAIRABLE["path"])
+    assert_escalated_after_the_one_run(run,DIRECTORY_SHAPED_REPAIRABLE["path"])
     _, _, run_dir = run
     assert "trailing slash" in history_of(run_dir)[-1]["message"]
 
@@ -514,23 +545,25 @@ def test_a_correctable_path_ending_in_a_slash_escalates_naming_the_path(
 ):
     run = drive(target_root, harness_root,
                 [correcting(DIRECTORY_SHAPED_CORRECTABLE)])
-    assert_escalated_before_the_check(run, DIRECTORY_SHAPED_CORRECTABLE["path"])
+    assert_escalated_after_the_one_run(run,DIRECTORY_SHAPED_CORRECTABLE["path"])
 
 
 def test_a_directory_shaped_path_among_both_kinds_escalates_too(
     target_root, harness_root,
 ):
     """The verdict that would otherwise route the correction pass: the slash
-    on its repairable half stops it before the pass and before the check."""
+    on its repairable half stops it before the pass, after the one run its
+    verification was given."""
     run = drive(target_root, harness_root,
                 [both_kinds(CORRECTABLE_FINDING,
                             repairable=(DIRECTORY_SHAPED_REPAIRABLE,))])
-    assert_escalated_before_the_check(run, DIRECTORY_SHAPED_REPAIRABLE["path"])
+    assert_escalated_after_the_one_run(run,DIRECTORY_SHAPED_REPAIRABLE["path"])
 
 
 def test_the_same_findings_without_the_slash_route(target_root, harness_root):
     """Control: the identical finding naming one file routes, writes its
-    record and runs the check — so the escalations above are the slash's."""
+    record and its returning verification is given a check — so the
+    escalations above are the slash's."""
     one_file = {**DIRECTORY_SHAPED_REPAIRABLE, "path": "docs/page.md"}
     code, _, run_dir = drive(target_root, harness_root,
                              [repairing(one_file), PASS])
@@ -582,7 +615,7 @@ def test_a_slash_terminated_path_under_the_blocked_prefix_escalates_rather_than_
     slash-less SEALED_PLAIN runs below, which are refused with an event and
     complete, are the control."""
     run = drive(target_root, sealed_harness, [repairing(SEALED_DIRECTORY)])
-    assert_escalated_before_the_check(run, SEALED_DIRECTORY["path"])
+    assert_escalated_after_the_one_run(run,SEALED_DIRECTORY["path"])
     _, _, run_dir = run
     assert events_of_kind(run_dir, EXTENSION_REFUSED) == []
     assert "trailing slash" in history_of(run_dir)[-1]["message"]
@@ -594,7 +627,7 @@ def test_a_slash_terminated_path_the_restriction_governs_escalates_rather_than_r
     """The same for an extension the restriction bound would refuse: the
     slash stops the run before the bounds are asked."""
     run = drive(target_root, sealed_harness, [repairing(RESTRICTED_DIRECTORY)])
-    assert_escalated_before_the_check(run, RESTRICTED_DIRECTORY["path"])
+    assert_escalated_after_the_one_run(run,RESTRICTED_DIRECTORY["path"])
     _, _, run_dir = run
     assert events_of_kind(run_dir, EXTENSION_REFUSED) == []
     assert "trailing slash" in history_of(run_dir)[-1]["message"]
@@ -1094,7 +1127,8 @@ def test_a_correction_record_is_not_rendered_into_the_repair_pass_that_follows(
 
 
 # --------------------------------------------------------------------------
-# The repair record says whether a clean-clone check ran
+# The repair record says whether the routing verification was given a passing
+# clean-clone check
 # --------------------------------------------------------------------------
 
 
@@ -1106,7 +1140,8 @@ def test_the_statement_is_conditional_on_the_flag():
     assert CHECK_AGAIN in checked
     assert CHECK_PASSED not in unchecked
     assert CHECK_AGAIN not in unchecked
-    assert "No clean-clone check ran" in unchecked
+    assert NO_CHECK_FOR_IT in unchecked
+    assert NO_CHECK not in checked
     # What both say, whatever the flag.
     for statement in (checked, unchecked):
         assert WRITING in statement
@@ -1147,18 +1182,20 @@ def test_under_no_clean_clone_declaration_the_record_says_none_ran(
     # the file carries it and by a phrase JSON does not escape.
     _, second = runner.prompts[WRITING]
     assert record_path(run_dir).read_text(encoding="utf-8") in second
-    assert "No clean-clone check ran on that verdict" in second
+    assert NO_CHECK_FOR_IT in second
     assert CHECK_PASSED not in second
 
 
 def test_under_the_declaring_workflow_the_record_says_the_check_passed(
     target_root, harness_root,
 ):
-    """Control: the identical verdict under the declaring definition records
-    the check as run and the statement says it passed."""
+    """Control: the identical verdict under the declaring definition, whose
+    verification was given a passing run before it, records the check as
+    passed and the statement says so."""
     code, runner, run_dir = drive(target_root, harness_root,
                                   [repairing(BEHAVIOUR_FINDING), PASS])
     assert code == 0
+    assert clean_clone_events(run_dir)[0] == CLEAN_CLONE_PASSED
     record = record_of(run_dir)
     assert record[CLEAN_CLONE_CHECKED] is True
     assert record["statement"] == story_coordinator.repair_pass_statement(
@@ -1169,7 +1206,7 @@ def test_under_the_declaring_workflow_the_record_says_the_check_passed(
     _, second = runner.prompts[WRITING]
     assert record_path(run_dir).read_text(encoding="utf-8") in second
     assert CHECK_PASSED in second
-    assert "No clean-clone check ran on that verdict" not in second
+    assert NO_CHECK_FOR_IT not in second
 
 
 def writing_stage_prompts() -> list[str]:

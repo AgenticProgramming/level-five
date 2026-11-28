@@ -105,13 +105,11 @@ WORKFLOW = conftest.build_workflow(
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
-        # Routed at a stage *earlier* than the one the first category names, so
-        # a retry routed on that category does not re-enter it. That separation
-        # is what lets an assertion distinguish the two reroutes: a coordinator
-        # sending both to one constant would be visible, and so would guidance
-        # left in force across a reroute that wrote none.
-        clean_clone={"result": CLEAN_CLONE_RESULT,
-                     "retry_stage": conftest.StageRef(0)},
+        # The fresh-clone run made before this stage's turn on every new
+        # verification. It names no stage: a red run is handed to this stage,
+        # whose verdict routes by the category it reports, so the two
+        # categories below are the only routes a retry takes.
+        clean_clone={"result": CLEAN_CLONE_RESULT},
         retry_routing={
             "documentation-defect": {
                 "stage": conftest.StageRef(2),
@@ -139,10 +137,15 @@ assert len(set(DESTINATIONS.values())) == len(CATEGORIES), (
     "two categories route to the same stage, so a coordinator routing every "
     "category to one constant would satisfy the routing runs")
 
-#: The clean-clone declaration names both of its artifacts: the result it
-#: writes and the stage a failure routes to.
-CLEAN_CLONE = VERIFIER_STAGE["clean_clone"]
-CLEAN_CLONE_STAGE = CLEAN_CLONE["retry_stage"]
+#: The key a stage declares the fresh-clone run under, read off the
+#: coordinator's table of the checks a resume re-runs rather than spelled
+#: here, and that declaration as this module's workflow carries it: the record
+#: the run writes, and nothing naming a stage.
+CLEAN_CLONE_KEY = story_coordinator.UNRUN_CHECKS[
+    story_coordinator.UNRUN_CLEAN_CLONE][0]
+CLEAN_CLONE = VERIFIER_STAGE[CLEAN_CLONE_KEY]
+assert story_coordinator.retired_declaration_problems(WORKFLOW["stages"]) == [], (
+    "the workflow every run here drives declares a key the harness retired")
 
 #: The definition this repository deploys, read *only* by the assertions below
 #: whose subject it genuinely is: the check that no name its routing table
@@ -755,22 +758,11 @@ def forward_destination(workflow: dict) -> None:
         CATEGORIES[0]]["stage"] = STAGE_NAMES[-1]
 
 
-def undefined_clean_clone_destination(workflow: dict) -> None:
-    verifier_stage_of(workflow)["clean_clone"]["retry_stage"] = UNDEFINED_STAGE
-
-
-def forward_clean_clone_destination(workflow: dict) -> None:
-    verifier_stage_of(workflow)["clean_clone"]["retry_stage"] = STAGE_NAMES[-1]
-
-
-@pytest.mark.parametrize("name, mutate, offender", [
-    ("undefined-route", undefined_destination, CATEGORIES[0]),
-    ("undefined-clean-clone", undefined_clean_clone_destination, None),
-])
 def test_a_route_to_a_stage_the_workflow_does_not_define_is_refused(
-    tmp_path, capsys, name, mutate, offender,
+    tmp_path, capsys,
 ):
-    harness = probe_harness(tmp_path, name, mutate)
+    name = "undefined-route"
+    harness = probe_harness(tmp_path, name, undefined_destination)
     root = build_target(tmp_path / f"target-{name}", workflow=name)
     runner = Runner(root)
 
@@ -778,20 +770,16 @@ def test_a_route_to_a_stage_the_workflow_does_not_define_is_refused(
 
     message = capsys.readouterr().err
     assert UNDEFINED_STAGE in message
-    if offender is not None:
-        assert offender in message
+    assert CATEGORIES[0] in message
     assert runner.calls == []
     assert created_nothing(root) == []
 
 
-@pytest.mark.parametrize("name, mutate, offender", [
-    ("forward-route", forward_destination, CATEGORIES[0]),
-    ("forward-clean-clone", forward_clean_clone_destination, None),
-])
 def test_a_route_to_a_stage_at_or_after_the_declaring_one_is_refused(
-    tmp_path, capsys, name, mutate, offender,
+    tmp_path, capsys,
 ):
-    harness = probe_harness(tmp_path, name, mutate)
+    name = "forward-route"
+    harness = probe_harness(tmp_path, name, forward_destination)
     root = build_target(tmp_path / f"target-{name}", workflow=name)
     runner = Runner(root)
 
@@ -800,10 +788,139 @@ def test_a_route_to_a_stage_at_or_after_the_declaring_one_is_refused(
     message = capsys.readouterr().err
     assert STAGE_NAMES[-1] in message
     assert "routing forward would skip verification" in message
-    if offender is not None:
-        assert offender in message
+    assert CATEGORIES[0] in message
     assert runner.calls == []
     assert created_nothing(root) == []
+
+
+# --------------------------------------------------------------------------
+# Pre-flight: a workflow declaring what the harness retired refuses the run
+#
+# The clean-clone check's own route went with story-286: a red fresh-clone run
+# is handed to the verifier, and the categories above are the only routes a
+# retry takes. So the cases the clean-clone route used to have here — a
+# destination the workflow does not define, one at or after the declaring
+# stage — are now one case: any `retry_stage` on that declaration is refused,
+# beside the working-tree suite run the same story retired and a fresh-clone
+# declaration on a stage that does not judge.
+# --------------------------------------------------------------------------
+
+
+#: One retired declaration each: the stage carrying it, by its position in
+#: this module's workflow, the key, read off the coordinator's constants or the
+#: workflow's own declaration, and whether the key sits on the stage itself or
+#: inside its fresh-clone declaration. Applying one to a copy of the workflow
+#: and taking it off again are both read from the same entry, so the refused
+#: run and its control differ in exactly that key.
+RETIRED_DECLARATIONS = {
+    "a-stage-declaring-the-working-tree-run": (
+        1, story_coordinator.RETIRED_SUITE_RUN_KEY, None),
+    "a-retry-stage-on-the-fresh-clone-check": (
+        STAGE_NAMES.index(VERIFIER_NAME),
+        story_coordinator.RETIRED_CLEAN_CLONE_RETRY_KEY, CLEAN_CLONE_KEY),
+    "a-fresh-clone-check-on-a-stage-that-does-not-judge": (
+        1, CLEAN_CLONE_KEY, None),
+}
+
+
+def with_retired_declaration(workflow: dict, case: str) -> None:
+    """Give `workflow` the retired declaration `case` names.
+
+    The working-tree run is declared as it was, a record for the coordinator
+    to write; the retry destination is the first stage, the shape every
+    workflow carried before; and the misplaced fresh-clone check is this
+    workflow's own declaration moved off the judging stage, so the run
+    declares one fresh-clone check and it is on the wrong stage.
+    """
+    position, key, inside = RETIRED_DECLARATIONS[case]
+    stage = workflow["stages"][position]
+    if inside is not None:
+        stage[inside][key] = STAGE_NAMES[0]
+    elif key == CLEAN_CLONE_KEY:
+        stage[key] = verifier_stage_of(workflow).pop(CLEAN_CLONE_KEY)
+    else:
+        stage[key] = {"result": f"{stage['name']}-{key}-result.json"}
+
+
+def without_it_again(workflow: dict, case: str) -> None:
+    """Take the key `case` names back off the stage `with_retired_declaration`
+    put it on, and nothing else."""
+    position, key, inside = RETIRED_DECLARATIONS[case]
+    stage = workflow["stages"][position]
+    (stage[inside] if inside is not None else stage).pop(key)
+
+
+@pytest.mark.parametrize("case", sorted(RETIRED_DECLARATIONS))
+def test_a_workflow_declaring_a_retired_key_is_refused_before_anything_is_created(
+    tmp_path, capsys, case,
+):
+    """Criterion 13, driven through `run_story`: the run exits as every other
+    pre-flight refusal does, invokes no stage, leaves no run directory, state,
+    log or branch, and its message is the coordinator's own account of that
+    definition — one line per problem, each naming the stage and the key."""
+    position, key, _ = RETIRED_DECLARATIONS[case]
+    name = f"retired-{case}"
+    harness = probe_harness(
+        tmp_path, name, lambda workflow: with_retired_declaration(workflow, case))
+    loaded = json.loads(
+        (harness / "workflows" / f"{name}.json").read_text(encoding="utf-8"))
+    problems = story_coordinator.retired_declaration_problems(loaded["stages"])
+    root = build_target(tmp_path / f"target-{case}", workflow=name)
+    runner = Runner(root)
+
+    assert story_coordinator.run_story(STORY_ID, harness, root, runner) == 1
+
+    message = capsys.readouterr().err
+    assert len(problems) == 1, problems
+    assert problems[0] in message
+    assert STAGE_NAMES[position] in problems[0]
+    assert key in problems[0]
+    assert runner.calls == []
+    assert created_nothing(root) == []
+
+
+@pytest.mark.parametrize("case", sorted(RETIRED_DECLARATIONS))
+def test_the_same_workflow_without_the_retired_key_runs(tmp_path, case):
+    """The control for the refusal above: the same mutated definition with the
+    one key it was refused for taken off again runs to completion and creates
+    everything the refusal is asserted not to create."""
+    name = f"unretired-{case}"
+
+    def mutate(workflow: dict) -> None:
+        with_retired_declaration(workflow, case)
+        without_it_again(workflow, case)
+
+    harness = probe_harness(tmp_path, name, mutate)
+    root = build_target(tmp_path / f"target-{case}", workflow=name)
+    runner = Runner(root, [PASS])
+
+    assert story_coordinator.run_story(STORY_ID, harness, root, runner) == 0
+    assert runner.calls[-1] == VERIFIER_NAME
+    assert created_nothing(root) != []
+
+
+def test_the_retired_declaration_check_is_what_refuses_it(tmp_path):
+    """The control for which check refuses: with that pre-flight's answer
+    replaced by "no problems", a workflow carrying a retry destination on its
+    fresh-clone check is let through and runs, so the refusal above is that
+    check's rather than the routing table's, which no longer reads the
+    fresh-clone declaration at all."""
+    case = "a-retry-stage-on-the-fresh-clone-check"
+    module = load_mutant(
+        COORDINATOR_PATH,
+        [("retired_problems = retired_declaration_problems(stages)",
+          "retired_problems = []")],
+        name="mutant_coordinator_without_retired_preflight", tmp_path=tmp_path)
+
+    name = "unchecked-retired"
+    harness = probe_harness(
+        tmp_path, name, lambda workflow: with_retired_declaration(workflow, case))
+    root = build_target(tmp_path / "target-unchecked-retired", workflow=name)
+    runner = Runner(root, [PASS])
+
+    assert module.run_story(STORY_ID, harness, root, runner) != 1
+    assert runner.calls
+    assert created_nothing(root) != []
 
 
 def test_the_same_run_under_an_unmutated_workflow_creates_all_of_it(tmp_path):
@@ -874,65 +991,67 @@ def test_the_routing_check_reports_both_problems_against_data(harness_root):
 
 
 # --------------------------------------------------------------------------
-# The clean-clone route comes off the widened declaration
+# A red fresh-clone run is handed to the verifier, whose category routes it
 # --------------------------------------------------------------------------
 
 
-@pytest.fixture
-def failing_clean_clone(tmp_path: Path):
-    """A harness and a target whose suite passes for the stages and fails in
-    the clone, by routing the clean-clone check at a stage that is not the
-    one this repository's workflow declares.
-
-    The destination is deliberately *different* from the shipped one, so a
-    coordinator that routed clean-clone failures to a constant would send the
-    run somewhere else and the assertion would see it.
-    """
-    other = next(name for name in STAGE_NAMES
-                 if name != CLEAN_CLONE_STAGE
-                 and STAGE_NAMES.index(name) < STAGE_NAMES.index(VERIFIER_NAME))
-
-    def mutate(workflow: dict) -> None:
-        verifier_stage_of(workflow)["clean_clone"]["retry_stage"] = other
-
-    harness = probe_harness(tmp_path, "clean-clone-route", mutate)
-    root = build_target(tmp_path / "target-clean-clone",
-                        workflow="clean-clone-route",
-                        test_command="sh -c 'exit 1'")
-    return harness, root, other
+#: A configured suite that fails wherever it runs, so every verification of a
+#: run under it is given a red fresh-clone run.
+FAILING_SUITE = "sh -c 'exit 1'"
 
 
-def test_a_clean_clone_failure_routes_to_the_stage_its_declaration_names(
-    failing_clean_clone,
+@pytest.mark.parametrize("category", CATEGORIES)
+def test_a_red_fresh_clone_run_goes_where_the_verdicts_category_routes_it(
+    tmp_path, harness_root, category,
 ):
-    harness, root, destination = failing_clean_clone
-    assert destination != CLEAN_CLONE_STAGE, "the probe must differ from the default"
-    runner = Runner(root, [PASS])
+    """What replaced the clean-clone check's own route: the run before each
+    verification is red, the verifier's turn is taken over it, and every retry
+    goes to the stage the category its verdict reports names — one category
+    per parametrization, routing to different stages, so a coordinator sending
+    a red run anywhere of its own choosing is caught by one of them. The suite
+    never passes, so the verifier's retries are spent to the ceiling."""
+    destination = DESTINATIONS[category]
+    root = build_target(tmp_path / f"target-red-{category}",
+                        test_command=FAILING_SUITE)
+    runner = Runner(root, [failing(category)])
 
-    # The check fails on every attempt, so the run spends its retries and
-    # escalates on the ceiling — the behaviour it has today, unchanged.
-    assert story_coordinator.run_story(STORY_ID, harness, root, runner) == 2
+    assert story_coordinator.run_story(
+        STORY_ID, harness_root, root, runner) == 2
 
-    retries = routed_retries(root)
-    assert retries, "the clean-clone failure should have routed a retry"
-    assert {entry["retry_stage"] for entry in retries} == {destination}
+    verifications = runner.calls.count(VERIFIER_NAME)
+    assert verifications == MAX_RETRIES + 1
+    for index, stage in enumerate(runner.calls[:-1]):
+        if stage == VERIFIER_NAME:
+            assert runner.calls[index + 1] == destination
+    assert {entry["retry_stage"] for entry in routed_retries(root)} == {destination}
     assert [record["retry_stage"] for record in retry_records_of(root)] == \
         [destination] * MAX_RETRIES
     assert state_of(root)["retry_count"] == MAX_RETRIES
     assert attempt_dirs(root) == [f"attempt-{n}" for n in range(1, MAX_RETRIES + 1)]
     assert (run_dir_of(root) / CLEAN_CLONE_RESULT).is_file()
 
+    # Every verification was given its own red run before its turn, and the
+    # line recording each one routes nothing.
+    red = events(root, "clean-clone-failed")
+    assert len(red) == verifications
+    assert all("retry_decision" not in entry and "retry_stage" not in entry
+               for entry in red)
+    starts = [entry["sequence"] for entry in history_of(root)
+              if entry["event"] == "stage-started"
+              and entry.get("stage") == VERIFIER_NAME]
+    assert all(run["sequence"] < start for run, start in zip(red, starts))
+
 
 def test_removing_the_clean_clone_declaration_disables_the_check(tmp_path):
     """One key turns the whole check on, with no orchestration change.
 
-    The target's test command fails, so a check that ran would reroute and
-    eventually escalate. The run completes instead, writes no result
-    artifact, and records no clean-clone event.
+    The target's test command fails, so a check that ran would leave a red run
+    outstanding and the run would be refused at its end. The run completes
+    instead, writes no result artifact, and records no clean-clone event.
     """
     harness = probe_harness(
         tmp_path, "no-clean-clone",
-        lambda workflow: verifier_stage_of(workflow).pop("clean_clone"))
+        lambda workflow: verifier_stage_of(workflow).pop(CLEAN_CLONE_KEY))
     root = build_target(tmp_path / "target-no-clean-clone",
                         workflow="no-clean-clone", test_command="sh -c 'exit 1'")
     runner = Runner(root, [PASS])
@@ -951,7 +1070,7 @@ def test_the_result_artifact_name_comes_off_the_declaration_too(tmp_path):
     renamed = "renamed-clean-clone-result.json"
 
     def mutate(workflow: dict) -> None:
-        verifier_stage_of(workflow)["clean_clone"]["result"] = renamed
+        verifier_stage_of(workflow)[CLEAN_CLONE_KEY]["result"] = renamed
 
     harness = probe_harness(tmp_path, "renamed-clean-clone", mutate)
     root = build_target(tmp_path / "target-renamed", workflow="renamed-clean-clone")
@@ -1107,15 +1226,15 @@ def test_the_first_attempt_is_told_it_is_not_on_a_retry(target, harness_root):
 #:
 #: The verifying stage is deliberately not here: it is the stage whose verdict
 #: the coordinator reads, not a place any retry is routed to, and the
-#: coordinator has named it since long before this story.
+#: coordinator has named it since long before this story. Nor is a fresh-clone
+#: destination: since story-286 that declaration names no stage, a red run
+#: being handed to the verifier and routed by its verdict's category.
 SHIPPED_VERIFIER_STAGE = next(stage for stage in SHIPPED_WORKFLOW["stages"]
                               if "on_failure" in stage)
 SHIPPED_ROUTES = SHIPPED_VERIFIER_STAGE["on_failure"]["retry_routing"]
 SHIPPED_DESTINATIONS = {category: route["stage"]
                         for category, route in SHIPPED_ROUTES.items()}
-FORBIDDEN = (set(SHIPPED_ROUTES)
-             | set(SHIPPED_DESTINATIONS.values())
-             | {SHIPPED_VERIFIER_STAGE["clean_clone"]["retry_stage"]})
+FORBIDDEN = set(SHIPPED_ROUTES) | set(SHIPPED_DESTINATIONS.values())
 
 
 def hardcoded_names(source: str) -> set[str]:

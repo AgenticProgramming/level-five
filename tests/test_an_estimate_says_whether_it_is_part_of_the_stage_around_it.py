@@ -20,30 +20,33 @@ the words themselves are read from where the coordinator declares them:
   * the composition, called directly — on top with no stage running, part of
     a running stage with and without a figure on its start line, and a line
     with no estimate unchanged either way;
-  * a run driven through every timed operation, the inspection after the
-    completed story among them, every operation seeded so every announcement
-    carries a figure;
+  * a run driven through every timed operation, the fresh-clone run before
+    the verifier's start line and the inspection after the completed story
+    among them, every operation seeded so every announcement carries a
+    figure;
   * a run whose judging stage declares the inspection, retried, so the
     inspection runs before its stage's start line twice;
-  * a run whose declaring stage is retried, so the suite run inside it is
+  * a run whose authoring stage is retried, so the census inside it is
     announced in two entries whose start lines gave two different figures,
-    and each repeats its own;
+    and each repeats its own, while the fresh-clone run before each
+    verification says it comes on top;
   * a run whose stage has no figure while the check inside it has one, and
-    whose last check has none;
+    whose fresh-clone run has none;
   * the words composed in one place, and the record of the running stage
     read by nothing but that composition.
 
 Nothing here reaches a model: the one inspection a completing run makes and
 the pre-stage inspections reach fakes that find nothing they are asked to
-judge. The workflows are the ones the per-operation, suite-run and pre-stage
-inspection modules build, and the histories are seeded through the first of
-those modules' helpers under each run's own target.
+judge. The workflows are the ones the per-operation, coordinator-suite and
+pre-stage inspection modules build, and the histories are seeded through the
+first of those modules' helpers under each run's own target.
 """
 from __future__ import annotations
 
 import pytest
 
 import agent_runner
+import conftest
 import story_coordinator
 
 import test_an_operation_announces_what_it_has_taken_before as estimates
@@ -67,7 +70,7 @@ ON_TOP = story_coordinator.ON_TOP_OF_STAGES
 STORY_ID = estimates.STORY_ID
 STAGE_STARTED = estimates.STAGE_STARTED
 
-SUITE_RUN = story_coordinator.SUITE_RUN_OPERATION
+CENSUS = story_coordinator.SUITE_CENSUS_OPERATION
 CLEAN_CLONE = story_coordinator.CLEAN_CLONE_OPERATION
 
 
@@ -203,8 +206,7 @@ def test_the_derivation_below_reports_a_line_whose_words_disagree_with_its_place
 #: announcement in the every-timed run carries a figure.
 CHECKS_AND_THE_INSPECTION = {
     story_coordinator.REVERT_CHECK_OPERATION: 300.0,
-    story_coordinator.SUITE_CENSUS_OPERATION: 30.0,
-    SUITE_RUN: 240.0, CLEAN_CLONE: 360.0,
+    CENSUS: 30.0, CLEAN_CLONE: 360.0,
     story_coordinator.INSPECTION_OPERATION: 45.0,
 }
 
@@ -226,11 +228,12 @@ def seeded(operations: dict[str, float]) -> list[dict]:
 
 def test_in_a_run_through_every_timed_operation_each_estimate_says_where_it_stands(
         tmp_path, monkeypatch):
-    """The revert check, the census and the declared suite run inside the
-    writing stage; the clean-clone check after the verdict that completes the
-    judging stage; the inspection after the completed story. Each says part
-    of the stage it stands in, repeating that stage's start-line figure, or
-    on top where it stands in none."""
+    """The revert check and the census inside the writing stage; the
+    fresh-clone run after the writing stage completed and before the
+    verifier's start line; the inspection after the completed story. Each
+    says part of the stage it stands in, repeating that stage's start-line
+    figure, or on top where it stands in none — and the fresh-clone run
+    stands in none."""
     monkeypatch.setattr(agent_runner, "run_agent", cross.NoFindings())
     target = estimates.every_timed_target(tmp_path)
     writing, verifying = estimates.TIMED_STAGES
@@ -249,6 +252,9 @@ def test_in_a_run_through_every_timed_operation_each_estimate_says_where_it_stan
     assert len(told) == len(announced), "an announcement carried no figure"
     assert ON_TOP in told
     assert expected_words((writing, WRITING_FIGURE)) in told
+    [fresh_clone] = [entry for entry in announced
+                     if entry.get("artifacts") == [estimates.CLEAN_CLONE_ARTIFACT]]
+    assert estimates.nesting_of(fresh_clone["message"]) == ON_TOP
 
 
 def test_the_inspection_before_its_stage_says_its_time_comes_on_top_on_every_entry(
@@ -274,12 +280,39 @@ def test_the_inspection_before_its_stage_says_its_time_comes_on_top_on_every_ent
         [ON_TOP, ON_TOP]
 
 
+#: The coordinator-suite module's workflow with a suite census declared on
+#: its authoring stage. The census runs inside that stage's clock on every
+#: entry to it, which makes it the step inside a stage below; the fresh-clone
+#: run is made before the verifier's start line, while no stage's clock is
+#: running.
+CENSUS_INSIDE = conftest.build_workflow(
+    suite.authoring_stage(suite_census={
+        "result": estimates.CENSUS_ARTIFACT, "baseline": "stage-baseline",
+        "paths": [suite.GOVERNED_PREFIX]}),
+    suite.verifying_stage(),
+    name="census-inside-a-stage-workflow")
+
+AUTHORING, JUDGING = [stage["name"] for stage in CENSUS_INSIDE["stages"]]
+
+# The premise the plans below rest on: the suite module's runner and plans
+# are keyed by its stage names, which are this workflow's too.
+assert [AUTHORING, JUDGING] == suite.STAGE_NAMES, CENSUS_INSIDE["stages"]
+
+
 def suite_target(tmp_path, name: str, operations: dict[str, list]):
-    """The suite-run module's target and harness, with a history holding
+    """The coordinator-suite module's target, configured with the census its
+    authoring stage declares, and its harness, with a history holding
     `operations` — each a stage's first and later passes, or a check's
     occurrences."""
-    target = suite.build_suite_target(tmp_path / name)
-    harness = suite.materialize(suite.WORKFLOW, tmp_path / f"{name}-harness")
+    target = suite.build_suite_target(tmp_path / name,
+                                      workflow=CENSUS_INSIDE["name"])
+    suite.write(target / estimates.CENSUS_SCRIPT_REL, estimates.CENSUS_SCRIPT)
+    config = target / ".harness" / "config.yaml"
+    census = conftest.interpreter_command(target / estimates.CENSUS_SCRIPT_REL)
+    config.write_text(config.read_text(encoding="utf-8")
+                      + f"census_command: {census}\n", encoding="utf-8")
+    conftest.commit_setup(target, "the census this target takes")
+    harness = suite.materialize(CENSUS_INSIDE, tmp_path / f"{name}-harness")
     records: list[dict] = []
     for offset, (operation, (firsts, laters)) in enumerate(operations.items()):
         records += estimates.passes_of(operation, firsts, laters,
@@ -288,53 +321,69 @@ def suite_target(tmp_path, name: str, operations: dict[str, list]):
     return target, harness
 
 
+def fresh_clone_announcements(entries: list[dict]) -> list[dict]:
+    """The announcements of the fresh-clone run, told apart by the record
+    they carry, which the fixture's declaration names."""
+    return [entry for entry in entries
+            if entry["event"] in ANNOUNCEMENT_KINDS
+            and entry.get("artifacts") == [suite.SUITE_ARTIFACT]]
+
+
 def test_a_step_inside_a_stage_repeats_the_figure_its_own_entrys_start_line_gave(
         tmp_path, no_model):
-    """The declaring stage is entered twice — the retry's entry a later pass,
-    estimated from its own kind — and the suite run inside each entry repeats
-    that entry's figure, so the two say different things; the clean-clone
-    check after the passing verdict says it comes on top."""
+    """The authoring stage is entered twice — the retry's entry a later
+    pass, estimated from its own kind — and the census inside each entry
+    repeats that entry's figure, so the two say different things. Between
+    them, and after the second, the fresh-clone run before each verification
+    says it comes on top: no stage's clock is running while it does."""
     minimum = estimates.MINIMUM
     target, harness = suite_target(tmp_path, "retried", {
-        suite.DECLARING: ([WRITING_FIRST_PASS] * minimum, [180.0] * minimum),
-        suite.VERIFYING: ([JUDGING_FIRST_PASS] * minimum, [60.0] * minimum),
-        SUITE_RUN: ([CHECKS_AND_THE_INSPECTION[SUITE_RUN]] * minimum, []),
+        AUTHORING: ([WRITING_FIRST_PASS] * minimum, [180.0] * minimum),
+        JUDGING: ([JUDGING_FIRST_PASS] * minimum, [60.0] * minimum),
+        CENSUS: ([CHECKS_AND_THE_INSPECTION[CENSUS]] * minimum, []),
         CLEAN_CLONE: ([CHECKS_AND_THE_INSPECTION[CLEAN_CLONE]] * minimum, []),
     })
     code, runner, run_dir = suite.drive(
         target, harness,
         suite.plan_touching_nothing_after([suite.BROKEN, suite.REPAIR]),
-        verdicts=[suite.FAILED, suite.PASS])
-    assert code == 0 and runner.calls.count(suite.DECLARING) == 2
+        verdicts=[suite.FAILED, suite.PASS], workflow=CENSUS_INSIDE)
+    assert code == 0 and runner.calls.count(AUTHORING) == 2
 
-    told = assert_each_says_where_it_stands(history_in(run_dir))
-    inside = [words for words in told if words != ON_TOP]
-    assert inside == [expected_words((suite.DECLARING, WRITING_FIGURE)),
-                      expected_words((suite.DECLARING, "3 minutes"))]
-    assert told[-1] == ON_TOP
+    entries = history_in(run_dir)
+    told = assert_each_says_where_it_stands(entries)
+    assert told == [expected_words((AUTHORING, WRITING_FIGURE)), ON_TOP,
+                    expected_words((AUTHORING, "3 minutes")), ON_TOP]
+    fresh = fresh_clone_announcements(entries)
+    assert len(fresh) == runner.calls.count(JUDGING)
+    for entry in fresh:
+        assert estimates.nesting_of(entry["message"]) == ON_TOP
 
 
 def test_a_step_inside_a_stage_with_no_figure_names_the_stage_and_a_step_without_one_reads_as_before(
         tmp_path, no_model):
-    """Only the suite run has history: the declaring stage's start line is
-    bare, so the suite run inside it names the stage without repeating a
-    figure; the clean-clone check has none, so its line is the message and
-    its cost clause, carrying none of the words."""
+    """Only the census has history: the authoring stage's start line is
+    bare, so the census inside it names the stage without repeating a
+    figure; the fresh-clone run has none, so its line is its opening and its
+    cost clause, carrying none of the words."""
     target, harness = suite_target(tmp_path, "unestimated", {
-        SUITE_RUN: ([CHECKS_AND_THE_INSPECTION[SUITE_RUN]] * estimates.MINIMUM, []),
+        CENSUS: ([CHECKS_AND_THE_INSPECTION[CENSUS]] * estimates.MINIMUM, []),
     })
-    code, _, run_dir = suite.drive(target, harness)
+    code, _, run_dir = suite.drive(target, harness, workflow=CENSUS_INSIDE)
     assert code == 0
 
     entries = history_in(run_dir)
     assert assert_each_says_where_it_stands(entries) == \
-        [PART_OF.format(stage=suite.DECLARING)]
+        [PART_OF.format(stage=AUTHORING)]
     bare = [entry["message"] for entry in entries
             if entry["event"] in ANNOUNCEMENT_KINDS
             and not estimates.clause_of(entry["message"])]
     assert bare, "every announcement carried a figure, so none was read bare"
     for line in bare:
         assert line == story_coordinator._announcement(*line.split("; ", 1))
+    [fresh] = fresh_clone_announcements(entries)
+    assert fresh["message"] in bare
+    assert fresh["message"].split("; ", 1)[0] == \
+        story_coordinator.FRESH_CLONE_OPENING
 
 
 # ==========================================================================

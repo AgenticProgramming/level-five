@@ -19,9 +19,6 @@
         "baseline": "stage-baseline",
         "paths": ["{{tests_dir}}"]
       },
-      "suite_run": {
-        "result": "suite-run-result.json"
-      },
       "schemas": {
         "changed-files.json": "changed-files"
       }
@@ -67,8 +64,7 @@
         "retry-guidance.json": "retry-guidance"
       },
       "clean_clone": {
-        "result": "clean-clone-result.json",
-        "retry_stage": "implementer"
+        "result": "clean-clone-result.json"
       },
       "inspection": {
         "result": "story-inspection-findings.json",
@@ -85,7 +81,7 @@
       "repair_pass": {
         "result": "repair-pass.json",
         "budget": 5,
-        "budget_reason": "Five, raised from two by story-221, and the number guards against runaway processing rather than measuring the work. Since story-221 more of the fixing stays inside the run: a finding whose decision a verification rejected is repaired again under a corrected decision, a finding an earlier verification passed over is repaired when a later one names it, and a repair a correction pass postponed is asked for again on the verification that pass returns to. A request the run has no pass left for is abandoned and filed, which is the outcome that story exists to prevent. Five is a ceiling on a run that keeps finding more, not an estimate of how many passes a run needs, and the run's spending limit still stops one that does. Bounded at all because a repair pass may change behaviour, which is why it carries the findings and no guidance, routes only after the clean-clone check on the routing verdict has passed, and returns to a verification that runs the check again on the repaired tree. The stage comes off the retry_routing table below rather than off this declaration, so a finding is fixed by the stage that owns its file. Nothing reads this key; it records the judgement where a reader of the definition meets the budget."
+        "budget_reason": "Five, raised from two by story-221, and the number guards against runaway processing rather than measuring the work. Since story-221 more of the fixing stays inside the run: a finding whose decision a verification rejected is repaired again under a corrected decision, a finding an earlier verification passed over is repaired when a later one names it, and a repair a correction pass postponed is asked for again on the verification that pass returns to. A request the run has no pass left for is abandoned and filed, which is the outcome that story exists to prevent. Five is a ceiling on a run that keeps finding more, not an estimate of how many passes a run needs, and the run's spending limit still stops one that does. Bounded at all because a repair pass may change behaviour, which is why it carries the findings and no guidance, routes only from a verification whose clean-clone check -- the one whole-suite run a pass makes, in a fresh clone before the verifier's turn -- passed on the tree as it stands, and returns to a verification that is given a check of its own on the repaired tree. The stage comes off the retry_routing table below rather than off this declaration, so a finding is fixed by the stage that owns its file. Nothing reads this key; it records the judgement where a reader of the definition meets the budget."
       },
       "on_failure": {
         "retry_routing": {

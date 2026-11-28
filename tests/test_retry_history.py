@@ -65,11 +65,11 @@ WORKFLOW = conftest.build_workflow(
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
-        # Declared because a clean-clone reroute is one of the two paths that
-        # write a retry entry, and several assertions below are about the
-        # entry that path writes rather than the one a verdict writes.
-        clean_clone={"result": conftest.CLEAN_CLONE_RESULT,
-                     "retry_stage": conftest.StageRef(0)},
+        # Declared because a red fresh-clone run, made before each
+        # verification this declaration turns on, is handed to the verifier
+        # and writes no entry of its own, and an assertion below is about
+        # that absence beside the entry the verdict on it writes.
+        clean_clone={"result": conftest.CLEAN_CLONE_RESULT},
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
@@ -196,10 +196,15 @@ class RetryRunner:
 
     def __init__(self, target_root: Path, verdicts: list[dict],
                  story_id: str = "story-001",
-                 delete_history_each_stage: bool = False):
+                 delete_history_each_stage: bool = False,
+                 silent_on: tuple[int, ...] = ()):
         self.run_dir = conftest.run_dir_for(target_root, story_id)
         self.verdicts = list(verdicts)
         self.delete_history_each_stage = delete_history_each_stage
+        #: The attempts whose failed verdict writes no guidance, so the
+        #: guidance an earlier attempt's verdict wrote is left lying at the
+        #: run root, addressed to an attempt that is over.
+        self.silent_on = silent_on
         self.attempt = 1
         self.calls: list[str] = []
         #: (stage, whether retry-history.json existed when the stage started)
@@ -213,8 +218,8 @@ class RetryRunner:
             path = self.run_dir / ARTIFACT
             if path.is_file():
                 path.unlink()
-        # Both reroute paths return to the same stage, so counting its calls
-        # is the attempt number whichever path routed here.
+        # Every retry returns to the same stage, so counting its calls is the
+        # attempt number.
         self.attempt = max(1, self.calls.count(RETRY_STAGE))
 
         if stage == WRITING:
@@ -244,7 +249,8 @@ class RetryRunner:
             verdict = conftest.answering_guidance(
                 self.verdicts.pop(0), self.run_dir)
             write_json(self.run_dir / conftest.VERIFICATION_RESULT, verdict)
-            if verdict["status"] == "failed":
+            if verdict["status"] == "failed" and \
+                    self.attempt not in self.silent_on:
                 write_json(self.run_dir / GUIDANCE_ARTIFACT,
                            guidance_for(self.attempt))
         elif stage == DOCUMENTING:
@@ -721,16 +727,73 @@ def test_a_run_whose_retry_history_keeps_disappearing_routes_identically(
     # commit each escalation makes on its own branch: these are two copies of
     # one repository, so the two shas differ for a reason that has nothing to
     # do with routing. Compared field by field so a new field is included by
-    # default rather than needing to be added here.
+    # default rather than needing to be added here. Since story-286 the state
+    # also keeps each fresh-clone run's record, whose output path is absolute
+    # and so names the copy it was made in; each state is read with its own
+    # copy's location written out of it, so those records are compared too,
+    # all but the fields `_SET_ASIDE_FROM_A_RUNS_RECORD` names.
     volatile = {"escalation_commit"}
-    assert ({k: v for k, v in read_state(run_dir).items() if k not in volatile}
-            == {k: v for k, v in read_state(control_dir).items()
-                if k not in volatile})
+    ours = _routing_state(_located_alike(run_dir, target_root))
+    theirs = _routing_state(_located_alike(control_dir, control_root))
+    assert ({k: v for k, v in ours.items() if k not in volatile}
+            == {k: v for k, v in theirs.items() if k not in volatile})
     assert _log_messages(run_dir) == _log_messages(control_dir)
+    # The records set aside were there to set aside, and the field naming the
+    # tree a run tested apart from the record directories, which is compared,
+    # agrees between the two copies.
+    assert ours["passing_runs"] and theirs["passing_runs"]
+    for entry in ours["passing_runs"] + theirs["passing_runs"]:
+        assert entry["fingerprint"] == entry["record"]["fingerprint"]
+    assert [entry["fingerprint"] for entry in ours["passing_runs"]] == \
+        [entry["fingerprint"] for entry in theirs["passing_runs"]]
     # And the control run did keep a full history, so the comparison above is
     # between a run missing the artifact and one that had it.
     assert [entry["attempt"] for entry in records_of(control_dir)] \
         == RETRIED_ATTEMPTS
+
+
+#: What a target's own location is replaced by when two copies' states are
+#: compared.
+_THE_TARGET = "<the target>"
+
+
+def _located_alike(run_dir: Path, target_root: Path) -> dict:
+    """The state a run left, with every spelling of its target's location
+    written as one placeholder, so two copies of one repository compare equal
+    where they differ only in where they were made."""
+    text = (run_dir / "state.json").read_text(encoding="utf-8")
+    for spelling in sorted({str(target_root), str(target_root.resolve())},
+                           key=len, reverse=True):
+        text = text.replace(json.dumps(spelling)[1:-1], _THE_TARGET)
+    return json.loads(text)
+
+
+#: The fields of a passing fresh-clone run's record, kept on the state for a
+#: later verification to reuse, that say where a copy of the run was made or
+#: what its record directories held rather than how the run routed. Each is
+#: set aside for the reason beside it; every other field of the record, and
+#: of the state, is compared.
+_SET_ASIDE_FROM_A_RUNS_RECORD = {
+    # A fresh temporary directory each run builds its clone in, so two runs
+    # never name the same one.
+    "clone_path": "the scratch directory the clone was built in",
+    # git's tree hash of the clone's whole tree, the run directory included:
+    # one copy's run directory lost its retry history before every stage, so
+    # the two hashes differ by exactly the artifact this test deletes. The
+    # fingerprint, which is this hash with the record directories left out,
+    # is compared instead.
+    "tree": "the clone's whole tree, record directories included",
+}
+
+
+def _routing_state(state: dict) -> dict:
+    """A state with the fields `_SET_ASIDE_FROM_A_RUNS_RECORD` names taken out
+    of each passing run's kept record, and everything else as it was."""
+    return {**state, "passing_runs": [
+        {**entry, "record": {field: value
+                             for field, value in entry["record"].items()
+                             if field not in _SET_ASIDE_FROM_A_RUNS_RECORD}}
+        for entry in state.get("passing_runs", [])]}
 
 
 def _log_messages(run_dir: Path) -> list[str]:
@@ -818,15 +881,18 @@ MUTANTS = {
     ),
     # The read the guidance fix replaced: the artifacts the workflow declares
     # a stage may write, rather than the ones this attempt actually wrote.
-    # Since story-250 the clean-clone retry reads that answer through
-    # `conditional_answer`, which the clean-clone check's could-not-run block
-    # above it also calls at the same indentation; the comment the retry's
-    # call carries is what makes this anchor that site and no other.
+    # Since story-286 the one path that appends an entry is a verdict's routed
+    # retry, which reads that answer through `conditional_answer`; the checks
+    # that could not run call it too, so the arguments around it — the
+    # destination and the verdict — are what make this anchor that call and
+    # no other.
     "the guidance read off the run root unconditionally": (
-        '                            # stop recorded rather than a fresh snapshot.\n'
-        '                            conditional_answer(conditional),\n',
-        '                            # stop recorded rather than a fresh snapshot.\n'
-        '                            conditional,\n',
+        '                    destination,\n'
+        '                    verdict,\n'
+        '                    conditional_answer(conditional),\n',
+        '                    destination,\n'
+        '                    verdict,\n'
+        '                    conditional,\n',
     ),
 }
 
@@ -892,20 +958,24 @@ def test_an_entry_written_without_a_recommended_retry_is_caught(
 
 
 # --------------------------------------------------------------------------
-# The other path that reroutes: a clean-clone failure
+# A red fresh-clone run writes no entry, and guidance stays with its attempt
 #
-# story-014 added a second rerouting path, after this story was planned. It
-# takes a retry and increments retry_count, so the artifact must agree with
-# state.json there too.
+# story-014 added a second rerouting path, a clean-clone failure after a
+# passing verdict, which took a retry of its own. story-286 removed it: the
+# fresh-clone run is made before each verification and a red one is handed to
+# the verifier, so the one path that appends an entry is a verdict's routed
+# retry. What these assert is what replaced that path — a red run adds no
+# entry, and an attempt whose verdict wrote no guidance carries none, however
+# stale a guidance the run root still holds.
 # --------------------------------------------------------------------------
 
 
 def _make_the_test_command_fail(target_root: Path) -> None:
     """Point the target's configured test command at a command that fails.
 
-    Only the configuration changes; the clean-clone failure below is the real
-    check running the real command in a real clone. The edit is committed so
-    the clone carries it.
+    Only the configuration changes; the red run below is the real check
+    running the real command in a real clone. The edit is committed so the
+    clone carries it.
     """
     config = target_root / ".harness" / "config.yaml"
     config.write_text(
@@ -922,81 +992,107 @@ def _make_the_test_command_fail(target_root: Path) -> None:
     )
 
 
+def _red_runs(run_dir: Path) -> list[dict]:
+    """Every event recording a red fresh-clone run, read by its kind."""
+    history = json.loads(
+        (run_dir / "execution-history.json").read_text(encoding="utf-8"))
+    return [entry for entry in history if entry["event"] == "clean-clone-failed"]
+
+
 @pytest.fixture
-def clean_clone_failing(target_root, harness_root):
-    """A run whose verifications all pass and whose clean-clone check fails."""
+def red_runs_handed_on(target_root, harness_root):
+    """Every verification is given a red fresh-clone run: the first verdict
+    fails and routes a retry, the second passes over its red run, and the run
+    is refused at its end for the failure still outstanding."""
     _make_the_test_command_fail(target_root)
-    runner = RetryRunner(target_root, [PASS] * (MAX_RETRIES + 1))
+    runner = RetryRunner(target_root, [failing_verdict(1), PASS])
     assert story_coordinator.run_story(
         "story-001", harness_root, target_root, runner) == 2
     return runner, run_dir_of(target_root)
 
 
 @pytest.fixture
-def guidance_then_clean_clone_failure(target_root, harness_root):
-    """Attempt 1 fails verification; attempt 2 passes it and fails the clone.
+def guidance_left_lying(target_root, harness_root):
+    """Attempt 1's verdict fails and writes guidance for attempt 2; attempt
+    2's verdict fails and writes none; attempt 3 passes.
 
-    The shape where the two reroute paths meet: guidance exists at the run
-    root, written by the verifier after attempt 1 and addressed to attempt 2,
-    and attempt 2's retry is routed by a check that follows a *passing*
-    verdict, so no guidance was written for the attempt after it.
+    The shape where guidance outlives the attempt it was written for: the
+    conditional artifact is never cleared from the run root, so when attempt
+    2's retry is routed the file lying there is attempt 1's, addressed to an
+    attempt that is over.
     """
-    _make_the_test_command_fail(target_root)
-    runner = RetryRunner(target_root, [failing_verdict(1)] + [PASS] * MAX_RETRIES)
+    runner = RetryRunner(target_root,
+                         [failing_verdict(1), failing_verdict(2), PASS],
+                         silent_on=(2,))
     assert story_coordinator.run_story(
-        "story-001", harness_root, target_root, runner) == 2
+        "story-001", harness_root, target_root, runner) == 0
     return runner, run_dir_of(target_root)
 
 
-def test_a_clean_clone_reroute_is_recorded_like_any_other_retry(
-    clean_clone_failing,
+def test_a_red_run_handed_to_the_verifier_writes_no_entry_of_its_own(
+    red_runs_handed_on,
 ):
-    _, run_dir = clean_clone_failing
+    """Two verifications, each given a red run, and one retry, routed by the
+    first verdict: the history holds that retry's entry and nothing for
+    either red run. The entry the verdict wrote is the control for the
+    absence — the same file, in the same run, does record a retry where one
+    was taken."""
+    runner, run_dir = red_runs_handed_on
     state = read_state(run_dir)
+
+    assert runner.calls.count(VERIFYING) == 2
+    assert len(_red_runs(run_dir)) == 2
     assert state["status"] == "escalated"
-    assert state["retry_count"] == MAX_RETRIES
+    assert state["unshadowed_suite_failure"]["exit_code"] != 0
+    assert state["retry_count"] == 1
     records = records_of(run_dir)
-    assert [entry["attempt"] for entry in records] == RETRIED_ATTEMPTS
+    assert [entry["attempt"] for entry in records] == [1]
     assert len(records) == state["retry_count"]
-    for entry in records:
-        assert (run_dir / entry["archive_directory"]).is_dir()
-        assert entry["retry_stage"] == RETRY_STAGE
+    assert records[0]["retry_stage"] == RETRY_STAGE
+    assert records[0]["blocking_issues"] == failing_verdict(1)["blocking_issues"]
+    assert (run_dir / records[0]["archive_directory"]).is_dir()
+    assert schema_validator.validate(records, HISTORY_SCHEMA) == []
 
 
-def test_a_reroute_after_a_passing_verdict_carries_no_guidance(
-    clean_clone_failing,
+def test_a_retry_whose_verdict_wrote_no_guidance_carries_none(
+    guidance_left_lying,
 ):
-    """Nothing failed the verification, so no guidance was written for the
-    next attempt, and the optional field is absent rather than invented."""
-    _, run_dir = clean_clone_failing
-    assert not (run_dir / GUIDANCE_ARTIFACT).exists()
-    for entry in records_of(run_dir):
-        assert "guidance" not in entry
-        assert entry["blocking_issues"] == []
-    assert schema_validator.validate(records_of(run_dir), HISTORY_SCHEMA) == []
+    """The attempt's verdict wrote no guidance, so the optional field is
+    absent rather than invented, and the history still validates. The entry
+    before it, whose verdict did write guidance, carries it — so the absence
+    is about what attempt 2 wrote rather than about entries that never carry
+    any."""
+    _, run_dir = guidance_left_lying
+    records = records_of(run_dir)
+
+    assert [entry["attempt"] for entry in records] == [1, 2]
+    assert records[0]["guidance"] == guidance_for(1)
+    assert "guidance" not in records[1]
+    assert records[1]["blocking_issues"] == failing_verdict(2)["blocking_issues"]
+    assert schema_validator.validate(records, HISTORY_SCHEMA) == []
 
 
 def test_no_entry_carries_guidance_addressed_to_a_different_attempt(
-    guidance_then_clean_clone_failure,
+    guidance_left_lying,
 ):
     """"The retry guidance written for the following attempt" — and no other.
 
     The guidance at the run root is not cleared between attempts, so it
     outlives the attempt it was written for. Attempt 1 failed verification and
-    its guidance was written for attempt 2; attempt 2 then passed verification
-    and was rerouted by the clean-clone check, which writes no guidance at
-    all. Attempt 2's entry must therefore carry none — the field is optional
-    precisely so an entry can stand without one. Carrying the file that
-    happens to be lying at the root attributes attempt 1's guidance to
-    attempt 2 and tells the documenter, the assist agent and the adjudicator
-    that attempt 3 was instructed to do something nobody asked of it.
+    its guidance was written for attempt 2; attempt 2 then failed again and
+    its verdict wrote none. Attempt 2's entry must therefore carry none — the
+    field is optional precisely so an entry can stand without one. Carrying
+    the file that happens to be lying at the root attributes attempt 1's
+    guidance to attempt 2 and tells the documenter, the assist agent and the
+    adjudicator that attempt 3 was instructed to do something nobody asked of
+    it. The guidance in force for attempt 3 is empty for the same reason.
 
     The fixture stamps each guidance with the attempt it followed, so a
     correct entry for attempt N carries guidance_for(N) or nothing.
     """
-    _, run_dir = guidance_then_clean_clone_failure
+    _, run_dir = guidance_left_lying
     records = records_of(run_dir)
-    assert [entry["attempt"] for entry in records] == RETRIED_ATTEMPTS
+    assert [entry["attempt"] for entry in records] == [1, 2]
     # Attempt 1's entry is the control: guidance was written for the attempt
     # that followed it, and the entry carries exactly that.
     assert records[0]["guidance"] == guidance_for(1)
@@ -1015,19 +1111,20 @@ def test_a_coordinator_that_reads_the_root_guidance_carries_the_stale_one(
     It asserts a field is *not* on an entry, which would read the same way if
     the shape never produced a stale file, if the entry never carried guidance
     at all, or if the check were looking at the wrong entry. So: the same run
-    shape, against a coordinator whose reroute passes the artifacts the
-    workflow declares instead of the ones this attempt actually wrote — the
-    read the fix replaced — and attempt 2's entry does carry attempt 1's
-    guidance, addressed to an attempt nobody wrote it for.
+    shape, against a coordinator whose verdict-routed retry passes the
+    artifacts the workflow declares instead of the ones this attempt actually
+    wrote — the read the fix replaced — and attempt 2's entry does carry
+    attempt 1's guidance, addressed to an attempt nobody wrote it for.
     """
     module = mutant("the guidance read off the run root unconditionally",
                     tmp_path)
-    _make_the_test_command_fail(target_root)
-    runner = RetryRunner(target_root, [failing_verdict(1)] + [PASS] * MAX_RETRIES)
-    assert module.run_story("story-001", harness_root, target_root, runner) == 2
+    runner = RetryRunner(target_root,
+                         [failing_verdict(1), failing_verdict(2), PASS],
+                         silent_on=(2,))
+    assert module.run_story("story-001", harness_root, target_root, runner) == 0
 
     records = records_of(run_dir_of(target_root))
-    assert [entry["attempt"] for entry in records] == RETRIED_ATTEMPTS
+    assert [entry["attempt"] for entry in records] == [1, 2]
     assert records[1]["guidance"] == guidance_for(1)
 
 

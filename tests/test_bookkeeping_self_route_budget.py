@@ -52,12 +52,18 @@ into something this module enforces. What this deployment declares is asserted
 where the shipped definition is the subject, in
 `tests/test_shipped_workflow_is_valid.py`.
 
-The target and the suite the coordinator runs after the declaring stage's turn
-are `tests/test_coordinator_runs_the_suite.py`'s: a script in the target whose
-exit status follows a sentinel file a stage repairs. Reused rather than copied,
-so the target a run here is driven against is the one that module builds. Every
-turn that completes here repairs it, so no run below meets a red suite and none
-of them exercises the route a red suite takes.
+The target and the suite the coordinator runs in a fresh clone before the
+verifier's turn are `tests/test_coordinator_runs_the_suite.py`'s: a script in
+the target whose exit status follows a sentinel file a stage repairs. Reused
+rather than copied, so the target a run here is driven against is the one that
+module builds. Every turn that completes here repairs it, so no run below meets
+a red suite and none of them exercises the route a red suite takes.
+
+The verifying stage declares both budgets too, and a verifier re-running its
+own turn in place, on a self-route of either budget, is given the fresh-clone
+run its verification was given: no suite run is made for the re-run, and its
+prompt carries the same record. A new verification after a retry is the
+control, and is given a run of its own.
 
 Every absence asserted here carries a demonstration that it can fail:
 
@@ -100,9 +106,12 @@ from test_coordinator_runs_the_suite import (  # noqa: E402
     PASS,
     REPAIRED,
     SENTINEL,
-    SUITE_ARTIFACT,
     build_suite_target,
+    history_of,
+    retained_of,
     run_dir_of,
+    runs_before_each_verification,
+    suite_runs_of,
     verifying_stage,
 )
 from test_self_routing_retry import (  # noqa: E402
@@ -137,8 +146,7 @@ BOOKKEEPING_BUDGET = 2
 
 
 def declaring_stage(*, bookkeeping: object = BOOKKEEPING_BUDGET) -> dict:
-    """The stage that authors validation, declares the suite run, and opts into
-    the split.
+    """The stage that authors validation and opts into the split.
 
     `bookkeeping` is what the control varies: passing None builds the same
     stage declaring no bookkeeping budget at all, which is the pre-story shape
@@ -149,7 +157,6 @@ def declaring_stage(*, bookkeeping: object = BOOKKEEPING_BUDGET) -> dict:
         changed_files=conftest.TESTER_CHANGED_FILES,
         max_self_routes=FAILURE_BUDGET,
         max_bookkeeping_self_routes=bookkeeping,
-        suite_run={"result": SUITE_ARTIFACT},
         schemas={conftest.TEST_RESULTS: "test-results",
                  conftest.TESTER_CHANGED_FILES: "changed-files"})
 
@@ -274,7 +281,7 @@ class Runner:
         # The tree the run works in, which since story-117 is a worktree of its
         # own rather than the tree the run was invoked from. The sentinel the
         # target's suite reads has to be repaired there, because that is the
-        # tree the coordinator runs the suite against.
+        # tree the coordinator commits into the clone it runs the suite in.
         self.tree = conftest.run_root_for(target_root)
         self.run_dir = run_dir_of(target_root)
         self.plan = plan or {}
@@ -744,6 +751,101 @@ def test_a_resume_starts_the_resumed_stage_with_both_counters_at_zero(
     assert runner.counts[0] == (DECLARING, 0, 0)
     assert runner.calls.count(DECLARING) == 2
     assert story_coordinator.MISSING_REQUIRED_ARTIFACTS in causes_of(run_dir)
+
+
+# --------------------------------------------------------------------------
+# A verifier re-running its own turn keeps the run its verification was given
+# --------------------------------------------------------------------------
+
+#: The verifying stage's plan under each budget it declares: its first
+#: invocation is re-run in place for a cause that budget pays for — a turn
+#: that died, which spends `max_self_routes`, and a verdict it did not write,
+#: which spends `max_bookkeeping_self_routes` — and its second does the work.
+#: Keyed by the budget's key, read off the coordinator, beside the cause the
+#: re-run is recorded for.
+VERIFIER_RE_RUNS = {
+    BUDGET_KEY: ([DEAD, OK], story_coordinator.AGENT_PROCESS_FAILED),
+    BOOKKEEPING_KEY: ([skip(conftest.VERIFICATION_RESULT), OK],
+                      story_coordinator.MISSING_REQUIRED_ARTIFACTS),
+}
+
+#: What the coordinator writes when the fresh-clone run before a verification
+#: has an answer — made or reused, green or red. The kinds the run's own input
+#: produces.
+FRESH_CLONE_ANSWERS = ("clean-clone-passed", "clean-clone-failed")
+
+
+def answers_before_each_verifier_turn(history: list[dict]) -> list[int]:
+    """How many fresh-clone answers were written before each of the verifier's
+    turns, counted since the turn before it. A reused run writes an answer
+    too, so a check made again for a turn is counted however it was met."""
+    counts: list[int] = []
+    since = 0
+    for entry in history:
+        if entry["event"] in FRESH_CLONE_ANSWERS:
+            since += 1
+        elif entry["event"] == "stage-started" and entry.get("stage") == VERIFYING:
+            counts.append(since)
+            since = 0
+    return counts
+
+
+def prompt_of(run_dir: Path, stage: str, attempt: int, try_number: int) -> str:
+    return (run_dir / story_coordinator.prompt_file(
+        stage, attempt, try_number)).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("budget", sorted(VERIFIER_RE_RUNS))
+def test_a_verifier_re_run_in_place_is_given_the_run_its_verification_was_given(
+    make_target, harness_root, budget,
+):
+    """A verifier whose first turn is re-run in place, on a self-route of
+    either budget, judges one verification: the fresh-clone run is made once,
+    before the first of its turns, and nothing — no run, no reuse — is made
+    before the second, whose prompt carries the record of that same run.
+
+    The control is the test below, where the verifier's second turn is a new
+    verification and the same reading finds an answer made for it."""
+    plan, cause = VERIFIER_RE_RUNS[budget]
+    target_root = make_target(f"verifier-re-run-on-{budget}")
+    code, runner, run_dir = drive(target_root, harness_root, {VERIFYING: plan})
+    history = history_of(run_dir)
+
+    assert code == 0
+    assert runner.calls == [DECLARING, VERIFYING, VERIFYING]
+    assert causes_of(run_dir) == [cause]
+    assert answers_before_each_verifier_turn(history) == [1, 0]
+    assert runs_before_each_verification(history) == [1, 0]
+    assert len(suite_runs_of(target_root)) == 1
+
+    record = (run_dir / retained_of(1, 1)).read_text(encoding="utf-8")
+    assert json.loads(record)["ran"] is True
+    assert record in prompt_of(run_dir, VERIFYING, 1, 0)
+    assert record in prompt_of(run_dir, VERIFYING, 1, 1)
+    assert state_of(run_dir)["verification_run"]["result_path"] == \
+        retained_of(1, 1)
+
+
+def test_a_new_verification_after_a_retry_is_given_a_fresh_clone_answer_of_its_own(
+    make_target, harness_root,
+):
+    """The control for the test above: a failed verdict routes a retry, so
+    the verifier's second turn is a new verification, and the same reading
+    finds an answer — a run, or the reuse of the passing run that tested the
+    same tree — written before it. The turn is given that verification's own
+    record, keyed by the second verification."""
+    target_root = make_target("verifier-after-a-retry")
+    code, runner, run_dir = drive(target_root, harness_root,
+                                  verdicts=[FAILED, PASS])
+    history = history_of(run_dir)
+
+    assert code == 0
+    assert runner.calls == [DECLARING, VERIFYING, DECLARING, VERIFYING]
+    assert answers_before_each_verifier_turn(history) == [1, 1]
+    second = (run_dir / retained_of(2, 2)).read_text(encoding="utf-8")
+    assert second in prompt_of(run_dir, VERIFYING, 2, 0)
+    assert state_of(run_dir)["verification_run"]["result_path"] == \
+        retained_of(2, 2)
 
 
 # --------------------------------------------------------------------------

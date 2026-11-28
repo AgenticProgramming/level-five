@@ -338,7 +338,8 @@ def test_the_correctable_and_repairable_paragraphs_keep_their_bounds(
     """Inverting the default did not loosen what belongs in each route: the
     correctable paragraph still bounds itself to the words alone, the
     repairable one still to one stage in one file, not to prose alone, routed
-    after the clean-clone check, and not a licence to revisit the work."""
+    only from a verification whose clean-clone check — made before that
+    verification's turn — passed, and not a licence to revisit the work."""
     text = prompt.read_text(encoding="utf-8")
     correctable = paragraph_containing(text, CORRECTABLE_PHRASE)
     assert "words alone" in correctable
@@ -349,6 +350,8 @@ def test_the_correctable_and_repairable_paragraphs_keep_their_bounds(
     assert "not to prose alone" in repairable
     assert "spelled exactly as" in repairable
     assert "clean-clone check" in repairable
+    assert "routed only from a verification whose clean-clone check passed" in \
+        repairable
     assert "not a licence to revisit the work" in repairable
     bounds = paragraph_containing(text, CORRECTION_BOUNDS_PHRASE)
     assert "never behaviour" in bounds
@@ -511,6 +514,91 @@ def test_the_red_suite_paragraph_still_says_a_red_suite_is_a_verdict(
     assert "is a failing verdict and not a finding" in text
     assert "neither applies here" in text
     assert "the verdict is failed" in text
+
+
+# ==========================================================================
+# What the coordinator ran for this verification, and what it did not
+# ==========================================================================
+
+
+#: The two paragraphs of the stage layer that tell the verifier about the
+#: whole-suite run, each found by a clause only it carries: the one saying what
+#: the coordinator ran before this turn, and the one saying what a red result
+#: means for the verdict.
+RUN_PASSAGE = "ran the whole suite once"
+RED_RESULT_PASSAGE = "A non-zero exit code in that record"
+
+#: What story-286's criterion requires each verifier prompt to state, each as
+#: the ways the prompt may say it. A statement is made where any of its
+#: wordings is in the two paragraphs.
+WHAT_THE_RUN_PASSAGE_STATES = {
+    "the whole suite, once, for this verification": (
+        "the whole suite once for this verification",),
+    "before the verifier's turn": ("before your turn",),
+    "in a fresh clone": ("in a fresh clone",),
+    "holding the story's code": ("with the story committed",
+                                 "with the change committed"),
+    "and its documents": ("documents",),
+    "under the verification runner": ("verification runner",
+                                      "verification_runner"),
+    "or the earlier passing run reused for this exact tree": (
+        "an earlier passing run of this story tested",),
+    "nothing after the verdict": ("Nothing runs the suite after your verdict",),
+    "not in the working tree": ("not in the working tree",),
+    "not on the developer's interpreter": (
+        "not under the developer's interpreter",
+        "not on the developer's interpreter"),
+    "still run the modules the story touched": (
+        "run the modules the story touched",),
+    "a non-zero exit is a failed verdict": (
+        "A non-zero exit code in that record is a failing verdict",),
+    "routed by the category of the defect that caused it": (
+        "the category the injected routing table gives to the defect you "
+        "judge caused it",),
+}
+
+
+def the_run_passage(text: str) -> str:
+    """The two paragraphs, flowed and joined."""
+    return " ".join(paragraph_containing(text, phrase)
+                    for phrase in (RUN_PASSAGE, RED_RESULT_PASSAGE))
+
+
+def unstated(passage: str) -> list[str]:
+    """Every statement the criterion requires that `passage` does not make.
+    A list rather than an assertion, so the same reading can be made of a
+    passage with a statement cut out of it, which is the control."""
+    return [label for label, wordings in WHAT_THE_RUN_PASSAGE_STATES.items()
+            if not any(wording in passage for wording in wordings)]
+
+
+@pytest.mark.parametrize("prompt", verifier_prompts(), ids=lambda p: p.name)
+def test_each_verifier_prompt_says_what_the_coordinator_ran_and_did_not(
+        prompt: Path):
+    """Criterion 15, over each shipped verifier prompt: what the coordinator
+    ran for this verification — the whole suite once, in a fresh clone holding
+    the story's code and documents, under the verification runner, or the
+    earlier passing run reused for this exact tree — that nothing runs after
+    the verdict, that nothing ran in the working tree or on the developer's
+    interpreter, and that the verifier still runs the modules the story
+    touched, where a non-zero exit is a failed verdict routed by the category
+    of the defect that caused it."""
+    assert unstated(the_run_passage(prompt.read_text(encoding="utf-8"))) == []
+
+
+def test_that_reading_reports_a_statement_cut_out_of_the_passage():
+    """The control for the absence above: over nothing, every statement is
+    reported; and over a shipped passage with the sentence saying nothing runs
+    after the verdict taken out, exactly that statement is."""
+    assert unstated("") == list(WHAT_THE_RUN_PASSAGE_STATES)
+
+    label = "nothing after the verdict"
+    (wording,) = WHAT_THE_RUN_PASSAGE_STATES[label]
+    passage = the_run_passage(verifier_prompts()[0].read_text(encoding="utf-8"))
+    cut = " ".join(one for one in sentences(passage) if wording not in one)
+    assert cut != passage
+    assert label in unstated(cut)
+    assert label not in unstated(passage)
 
 
 # ==========================================================================
