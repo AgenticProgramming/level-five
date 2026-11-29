@@ -303,6 +303,13 @@ def file_and_send(brief: dict, config: dict, target_root: Path,
     return Sent(filing, reason=problem, key=key)
 
 
+def _reason(error: BaseException) -> str:
+    """The system's own words for an error, without the path it repeats."""
+    if isinstance(error, OSError) and error.strerror:
+        return error.strerror
+    return str(error) or type(error).__name__
+
+
 def _named(names: dict[str, str] | None, story_id: str) -> str:
     return (names or {}).get(story_id) or brief_key.story_name(story_id)
 
@@ -355,8 +362,20 @@ def _file_one(process: str, artifact: Path, config: dict, target_root: Path,
                 f"tracker records: {resolved.reason}; {then}"
             )
             return False
-        plan_approval.record_keys(
-            process, [artifact], resolved.key, resolved.label, names=names)
+        try:
+            plan_approval.record_keys(
+                process, [artifact], resolved.key, resolved.label, names=names)
+        except OSError as error:
+            # The brief is on the tracker by now; only its key could not be
+            # written onto the plan. The plan's path is named once, beside
+            # the system's own reason, rather than through str(error), which
+            # on Windows repeats the path with every backslash doubled.
+            print(
+                f"{process}: the brief for {named} landed under "
+                f"{sent.reference}, but its key could not be recorded on the "
+                f"plan {artifact}: {_reason(error)}; {then}"
+            )
+            return False
         if not brief_key.carries_a_key(artifact.read_text(encoding="utf-8")):
             print(f"{process}: the key of the brief for {named} was not recorded; {then}")
             return False

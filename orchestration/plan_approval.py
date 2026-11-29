@@ -113,6 +113,7 @@ import git_remote
 import git_words
 import harness_config
 import item_update
+import launching
 import own_brief
 import plan_commit
 import plan_mandate
@@ -451,7 +452,8 @@ def offer_sentence(harness_root: Path, story_id: str, base: str | None = None) -
     return (
         f"to approve the plan later, run "
         f"{plan_run_offer.run_command(harness_root, story_id, base)} from a "
-        f"terminal; it shows the plan again and asks."
+        f"terminal{launching.where_printed_commands_run()}; it shows the plan "
+        f"again and asks."
     )
 
 
@@ -1595,7 +1597,8 @@ def go_back_sentence(
     """
     command = go_back_command(harness_root, story_id, base, key, invoked_root, config)
     return (
-        f"to go back to the planning session, run {command} from a terminal; it "
+        f"to go back to the planning session, run {command} from a "
+        f"terminal{launching.where_printed_commands_run()}; it "
         f"resumes the same conversation, and the session ends as any planning "
         f"session does."
     )

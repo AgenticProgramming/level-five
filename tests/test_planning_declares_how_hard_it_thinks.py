@@ -750,9 +750,18 @@ def test_the_two_levels_are_not_transposed(session):
         one.level for one in shipped_declarations()}
 
 
+# Observed on a pty, which Windows cannot hand a child. There the streams each
+# invocation is handed are read from the calls, the classifying turn's
+# standard input is checked as the null device in a session at the stand-in
+# terminal, and the classifying turn's output captured and kept is read from
+# the transcript a session at the stand-in terminal leaves.
 @conftest.skipped_on_windows(
     "tests/test_plan_commit.py"
-    "::test_the_session_inherits_every_stream_and_the_classifying_turn_none_read_from_the_calls")
+    "::test_the_session_inherits_every_stream_and_the_classifying_turn_none_read_from_the_calls",
+    "tests/test_workflow_proposal.py"
+    "::test_phase_one_reads_the_null_device_and_the_session_what_it_was_given",
+    "tests/test_workflow_proposal.py"
+    "::test_phase_ones_output_is_kept_after_an_invocation_that_proposed")
 def test_the_streams_of_both_invocations_are_what_they_were(session):
     """The half of "every other argument is unchanged" that no argument list can
     say: the interview still inherits the developer's terminal on all three

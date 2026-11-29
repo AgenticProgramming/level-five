@@ -433,10 +433,10 @@ SYNC_REFERENCE = "https://tracker.example/xyzzy-issue-1"
 #: the path it lives at. A fake written as a shell script is started by naming
 #: its shell, which is what its first line asks for on macOS and Linux and what
 #: Windows, which reads no first line, needs; the path still carries the token.
-ITEM_COMMAND = conftest.shell_command(Path(ITEM_COMMAND_REL))
-PASS_COMMAND = conftest.shell_command(Path(PASS_COMMAND_REL))
-QUERY_COMMAND = conftest.shell_command(Path(QUERY_COMMAND_REL))
-SYNC_COMMAND = conftest.shell_command(Path(SYNC_COMMAND_REL))
+ITEM_COMMAND = conftest.fake_command(Path(ITEM_COMMAND_REL))
+PASS_COMMAND = conftest.fake_command(Path(PASS_COMMAND_REL))
+QUERY_COMMAND = conftest.fake_command(Path(QUERY_COMMAND_REL))
+SYNC_COMMAND = conftest.fake_command(Path(SYNC_COMMAND_REL))
 
 #: Where the fixture keeps its own list of the kinds a brief may be filed
 #: under, and what that list is: the harness's own, read from its file, less

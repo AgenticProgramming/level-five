@@ -108,6 +108,7 @@ import pytest
 import conftest
 import disk_faults
 import launching
+import process_tree
 import story_coordinator
 import harness_config
 import agent_runner
@@ -1153,7 +1154,16 @@ def agent_still_working(*, obeys: bool):
     what a real one never returns from, so it is a failure here rather than a
     hang. Nothing here waits: a wait with a limit on one that will not stop
     answers at once that the limit passed.
+
+    Asking it to stop is what the platform layer's stop of an agent does
+    first, on each system: on macOS and Linux it is terminated, and on
+    Windows its tree is stopped, through `process_tree.stop`, which only the
+    Windows half calls. So the stand-in stands in for that stop too, as
+    `stop_tree`, which the test puts in its place: it ends the stand-in it is
+    handed when its tree is stopped, exactly where terminating it would, and
+    hands any other process to the stop it replaced.
     """
+    real_stop = process_tree.stop
 
     class StillWorking:
         started: list["StillWorking"] = []
@@ -1165,6 +1175,13 @@ def agent_still_working(*, obeys: bool):
             self.returncode = None
             self.stdout = self._working()
             StillWorking.started.append(self)
+
+        @staticmethod
+        def stop_tree(process, *, system=None):
+            if not isinstance(process, StillWorking):
+                return real_stop(process, system=system)
+            process.signals.append("stop")
+            return None
 
         @property
         def alive(self) -> bool:
@@ -1185,7 +1202,8 @@ def agent_still_working(*, obeys: bool):
             self.signals.append("kill")
 
         def wait(self, timeout=None):
-            if "kill" in self.signals or (obeys and "terminate" in self.signals):
+            asked = "terminate" in self.signals or "stop" in self.signals
+            if "kill" in self.signals or (obeys and asked):
                 self.returncode = -1
                 return self.returncode
             if timeout is None:
@@ -1217,6 +1235,7 @@ def test_the_agents_process_has_exited_before_the_run_records_the_stop(
     # makes still starts git.
     monkeypatch.setattr(agent_runner, "subprocess", types.SimpleNamespace(
         **{**vars(subprocess), "Popen": agent}))
+    monkeypatch.setattr(process_tree, "stop", agent.stop_tree)
     log = conftest.log_path_for(target_root, STORY_ID)
     run_dir = run_dir_of(target_root)
     working_at: list[tuple[disk_faults.Write, bool]] = []

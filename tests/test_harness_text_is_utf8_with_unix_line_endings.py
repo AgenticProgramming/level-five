@@ -190,20 +190,114 @@ def text_problems(source: str) -> list[str]:
     return problems
 
 
+#: The definitions a name bound inside is bound for, and no further: each is a
+#: scope of its own, which a definition nested in it also sees.
+SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+
+def _is_relative(node: ast.AST, bound: set[str]) -> bool:
+    """Whether `node` is a relative path: a `relative_to` call, a name bound to
+    one in a scope that sees it, or a `/`-join built on one."""
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "relative_to"):
+        return True
+    if isinstance(node, ast.Name):
+        return node.id in bound
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return _is_relative(node.left, bound)
+    return False
+
+
+def _own_nodes(scope: ast.AST):
+    """Every node inside `scope` that no definition nested in it holds; each
+    nested definition is yielded itself, so it can be read as a scope."""
+    stack = list(ast.iter_child_nodes(scope))
+    while stack:
+        node = stack.pop()
+        yield node
+        if not isinstance(node, SCOPES):
+            stack.extend(ast.iter_child_nodes(node))
+
+
+def _bindings(node: ast.AST) -> tuple[list[str], ast.AST | None]:
+    """The names `node` binds and the value it binds them to, where it binds any."""
+    if isinstance(node, ast.Assign):
+        return ([target.id for target in node.targets
+                 if isinstance(target, ast.Name)], node.value)
+    if isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None \
+            and isinstance(node.target, ast.Name):
+        return [node.target.id], node.value
+    return [], None
+
+
+def _bound_relative(scope: ast.AST, inherited: set[str]) -> set[str]:
+    """`inherited` with every name `scope` binds to a relative path."""
+    bound = set(inherited)
+    while True:
+        grown = set(bound)
+        for node in _own_nodes(scope):
+            names, value = _bindings(node)
+            if value is not None and _is_relative(value, grown):
+                grown.update(names)
+        if grown == bound:
+            return bound
+        bound = grown
+
+
+def _rendered(node: ast.AST) -> ast.AST | None:
+    """What `node` renders as text: the argument of a `str()`, or the value an
+    f-string interpolates. None where it renders nothing."""
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "str" and node.args):
+        return node.args[0]
+    if isinstance(node, ast.FormattedValue):
+        return node.value
+    return None
+
+
 def path_problems(source: str) -> list[str]:
-    """Every relative path in `source` rendered with the system's separator."""
-    problems = []
-    for node in ast.walk(ast.parse(source)):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if (isinstance(func, ast.Name) and func.id == "str" and node.args
-                and isinstance(node.args[0], ast.Call)
-                and isinstance(node.args[0].func, ast.Attribute)
-                and node.args[0].func.attr == "relative_to"):
-            problems.append(f"renders a relative path with the system's separator: "
-                            f"{ast.unparse(node)}")
+    """Every relative path in `source` rendered with the system's separator.
+
+    Rendered by `str()` or interpolated into an f-string, where what is
+    rendered is a `relative_to` call, a name bound from one, or a `/`-join
+    built on either, rather than its `as_posix()`. Each problem opens with the
+    definition it is in, `in <name>:`, which is what an exemption names.
+    """
+    problems: list[str] = []
+
+    def visit(scope: ast.AST, inherited: set[str], where: str) -> None:
+        bound = _bound_relative(scope, inherited)
+        for node in _own_nodes(scope):
+            if isinstance(node, SCOPES):
+                visit(node, bound, getattr(node, "name", "<lambda>"))
+                continue
+            rendered = _rendered(node)
+            if rendered is not None and _is_relative(rendered, bound):
+                shown = (ast.unparse(node) if isinstance(node, ast.Call)
+                         else "f'{" + ast.unparse(rendered) + "}'")
+                problems.append(f"in {where}: renders a relative path with the "
+                                f"system's separator: {shown}")
+
+    visit(ast.parse(source), set(), "<module>")
     return problems
+
+
+#: The renders the separator rule is not held to, by the source and the
+#: definition each is in, with why. Each is one the rule reports, which a test
+#: below shows, so an exemption cannot outlive the render it is for.
+EXEMPT_RENDERS = {
+    ("orchestration/plan_run_offer.py", "_typed_path"): (
+        "the script's path in the command printed for a person to paste, which "
+        "is written in the running system's own form because that is how the "
+        "shell a person types it into reads a path; it is never written into a "
+        "record, an event, a prompt or a git argument"),
+}
+
+
+def exempt(relative: str, problem: str) -> bool:
+    """Whether `problem`, reported in the source at `relative`, is exempt."""
+    return any(relative == source and problem.startswith(f"in {where}:")
+               for source, where in EXEMPT_RENDERS)
 
 
 def harness_sources() -> list[Path]:
@@ -225,10 +319,25 @@ def test_the_rules_read_every_source_directory():
 @pytest.mark.parametrize("rule", [text_problems, path_problems],
                          ids=["encoding and line endings", "separators"])
 def test_the_harness_source_leaves_no_encoding_line_ending_or_separator_to_the_system(rule):
-    problems = [f"{path.relative_to(HARNESS_ROOT).as_posix()}: {problem}"
-                for path in harness_sources()
-                for problem in rule(path.read_text(encoding="utf-8"))]
+    problems = []
+    for path in harness_sources():
+        relative = path.relative_to(HARNESS_ROOT).as_posix()
+        problems += [f"{relative}: {problem}"
+                     for problem in rule(path.read_text(encoding="utf-8"))
+                     if not exempt(relative, problem)]
     assert problems == []
+
+
+@pytest.mark.parametrize("source, where", sorted(EXEMPT_RENDERS))
+def test_each_exempt_render_is_one_the_rule_reports_and_says_why(source, where):
+    # The control for the exemption the assertion above spends: the rule does
+    # report the render, so the exemption is what passes it, and it says why.
+    assert EXEMPT_RENDERS[source, where].strip()
+    reported = path_problems((HARNESS_ROOT / source).read_text(encoding="utf-8"))
+    assert any(problem.startswith(f"in {where}:") for problem in reported), reported
+    assert all(exempt(source, problem) for problem in reported
+               if problem.startswith(f"in {where}:"))
+    assert not exempt("orchestration/elsewhere.py", f"in {where}: anything")
 
 
 PLANTED_TEXT = {
@@ -265,3 +374,68 @@ def test_the_text_rule_passes_what_the_harness_writes_and_reports_its_twin():
 def test_the_separator_rule_reports_a_planted_violation_and_passes_its_twin():
     assert path_problems("str(path.relative_to(root))\n")
     assert path_problems("path.relative_to(root).as_posix()\n") == []
+
+
+#: Each form a relative path was rendered in with the system's separator,
+#: planted, beside its twin written with forward slashes, which passes.
+PLANTED_RENDERS = {
+    "a relative path interpolated into an f-string": (
+        "text = f'kept at {path.relative_to(root)}'\n",
+        "text = f'kept at {path.relative_to(root).as_posix()}'\n"),
+    "a name bound from relative_to, rendered by str": (
+        "def render(path, root):\n"
+        "    relative = path.relative_to(root)\n"
+        "    return str(relative)\n",
+        "def render(path, root):\n"
+        "    relative = path.relative_to(root)\n"
+        "    return relative.as_posix()\n"),
+    "a name bound from relative_to, interpolated into an f-string": (
+        "def render(path, root):\n"
+        "    relative: Path = path.relative_to(root)\n"
+        "    return f'archived under {relative}'\n",
+        "def render(path, root):\n"
+        "    relative: Path = path.relative_to(root)\n"
+        "    return f'archived under {relative.as_posix()}'\n"),
+    "a /-join built from a relative path, rendered by str": (
+        "text = str(path.relative_to(root) / 'entry-1')\n",
+        "text = (path.relative_to(root) / 'entry-1').as_posix()\n"),
+    "a /-join built from a bound name, interpolated into an f-string": (
+        "def render(path, root):\n"
+        "    relative = path.relative_to(root)\n"
+        "    return f'{relative / \"entry-1\"}'\n",
+        "def render(path, root):\n"
+        "    relative = path.relative_to(root)\n"
+        "    return f'{(relative / \"entry-1\").as_posix()}'\n"),
+    "a name bound to a /-join built from one, seen by a nested definition": (
+        "def render(path, root):\n"
+        "    child = path.relative_to(root) / 'entry-1'\n"
+        "    def shown():\n"
+        "        return str(child)\n"
+        "    return shown()\n",
+        "def render(path, root):\n"
+        "    child = path.relative_to(root) / 'entry-1'\n"
+        "    def shown():\n"
+        "        return child.as_posix()\n"
+        "    return shown()\n"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(PLANTED_RENDERS))
+def test_the_separator_rule_reports_each_planted_form_and_passes_its_twin(name):
+    planted, twin = PLANTED_RENDERS[name]
+    assert path_problems(planted), name
+    assert path_problems(twin) == [], name
+
+
+def test_a_name_bound_in_one_definition_is_not_read_in_another():
+    # The rule reads a binding only where it is seen: a parameter of the same
+    # name in another definition is not a relative path, and is not reported,
+    # while the same render inside the binding definition is.
+    source = ("def bind(path, root):\n"
+              "    relative = path.relative_to(root)\n"
+              "    return relative.as_posix()\n\n\n"
+              "def elsewhere(relative):\n"
+              "    return str(relative)\n")
+    assert path_problems(source) == []
+    assert path_problems(source.replace("return relative.as_posix()",
+                                        "return str(relative)"))

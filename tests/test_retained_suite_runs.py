@@ -309,12 +309,16 @@ def test_each_verification_is_told_the_record_of_its_own_run(handed_on_run):
     over_the_repair = rendered_prompt(run_dir, VERIFYING, 2)
     _, failing_output = pair_of(*RED)
     _, passing_output = pair_of(*GREEN)
+    # Each record is handed over as the JSON it is written in, so its path is
+    # looked for as JSON encodes it, which doubles a Windows backslash.
+    failing = json.dumps(str(run_dir / failing_output))[1:-1]
+    passing = json.dumps(str(run_dir / passing_output))[1:-1]
 
     assert '"exit_code": 1' in over_the_failure
-    assert str(run_dir / failing_output) in over_the_failure
+    assert failing in over_the_failure
     assert '"exit_code": 0' in over_the_repair
-    assert str(run_dir / passing_output) in over_the_repair
-    assert str(run_dir / failing_output) not in over_the_repair
+    assert passing in over_the_repair
+    assert failing not in over_the_repair
 
 
 # --------------------------------------------------------------------------

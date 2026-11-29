@@ -186,32 +186,19 @@ def questions_put_to(recorded: Path) -> list[dict]:
     return found
 
 
-def configured(command: str | Path) -> str:
-    """The configured command that runs `command`.
-
-    A fixture script this module wrote is started by naming its shell, which
-    is what its first line asks for on macOS and Linux and what Windows, which
-    reads no first line, needs. A path at which nothing was written, and a
-    command already written as a string, are configured as written. The
-    result is written into the configuration as a JSON string, which YAML
-    reads as the same string, so a command quoted by the system's own rules
-    stays whole.
-    """
-    if isinstance(command, Path) and command.is_file():
-        return conftest.shell_command(command)
-    return str(command)
-
-
-def written(value) -> str:
+def setting(value) -> str:
     """`value` as a configuration line writes it.
 
-    A value opening with a quote, as a command quoted by the system's own
-    rules can, is written as a JSON string, which YAML reads as the same
-    string; YAML would otherwise read the quoted run alone. Anything else is
-    written as it is, so a number stays a number.
+    A number is written as it is, so YAML reads a number. Anything else is a
+    command, written by conftest's rule for a configured command in YAML, so a
+    command quoted by the system's own rules reads back whole.
     """
     text = str(value)
-    return json.dumps(text) if text.startswith(('"', "'")) else text
+    try:
+        float(text)
+    except ValueError:
+        return conftest.yaml_command(text)
+    return text
 
 
 def asking(tmp_path: Path, name: str, command: str | Path,
@@ -227,8 +214,9 @@ def asking(tmp_path: Path, name: str, command: str | Path,
     """
     planning = build_planning(tmp_path, name=name, remote=False)
     config = planning.root / ".harness" / "config.yaml"
-    declared = [f"{COMMAND_KEY}: {json.dumps(configured(command))}"]
-    declared += [f"{key}: {written(value)}" for key, value in settings.items()]
+    declared = [f"{COMMAND_KEY}: "
+                f"{conftest.yaml_command(conftest.fake_command(command))}"]
+    declared += [f"{key}: {setting(value)}" for key, value in settings.items()]
     config.write_text(
         config.read_text(encoding="utf-8") + "\n".join(declared) + "\n",
         encoding="utf-8")
@@ -537,7 +525,8 @@ def refusing_targets(tmp_path: Path) -> dict[str, tuple[Planning, str]]:
         return asking(tmp_path, name, command, **settings)
 
     unconfigured = build_planning(tmp_path, name="unconfigured")
-    nothing_there = tmp_path / "never-written" / "nothing.sh"
+    # Handed over as text, the path itself, which is what cannot be launched.
+    nothing_there = str(tmp_path / "never-written" / "nothing.sh")
     failing = fixture_command(tmp_path / "failing", "exits-non-zero.sh",
                               "echo 'the tracker refused the read' >&2\n"
                               "exit 1\n")

@@ -974,7 +974,7 @@ def test_the_resolved_command_is_composed_for_a_stage(target_root):
     assert words[:2] == [launching.posix_path(word) for word in
                          launching.script_argv(entry_point(HARNESS_ROOT))]
     assert Path(words[1]).is_absolute()
-    assert str(run_dir_of(target_root)) in command
+    assert launching.posix_path(run_dir_of(target_root)) in command
     assert SUBJECT_NAME in command
 
 

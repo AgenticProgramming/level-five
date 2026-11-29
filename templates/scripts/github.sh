@@ -666,6 +666,20 @@ require_tools() {
   command -v jq >/dev/null 2>&1 || "$1" "jq is not on PATH"
 }
 
+# --- jq writes the same bytes on every system ---------------------------
+# Windows' native jq ends each line it writes with CR LF, so every item of a
+# multi-line `jq -r` list but the last would keep a CR the shell does not strip.
+# Its -b writes the bytes as they are. On macOS and Linux -b changes no byte,
+# but a jq too old to know it refuses it, so one probe here decides whether
+# every jq below is run with it. Only a jq the probe shows takes the switch is
+# wrapped. A jq that refuses it is left as the program itself, run plain, and
+# an absent jq fails the probe and is left undefined, so `require_tools`, which
+# asks `command -v jq` and so would find a function of that name, still finds
+# no jq and says it is missing.
+if printf '1' | command jq -b . >/dev/null 2>&1; then
+  jq() { command jq -b "$@"; }
+fi
+
 # --- what makes two field names the same --------------------------------
 # Said once for every lookup that matches a field name. The configured name and
 # the board's name are compared with their spaces removed and their case

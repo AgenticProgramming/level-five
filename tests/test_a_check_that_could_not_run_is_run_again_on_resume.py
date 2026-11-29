@@ -111,6 +111,7 @@ from pathlib import Path
 import pytest
 
 import agent_runner
+import command_words
 import conftest
 import harness_config
 import schema_validator
@@ -376,9 +377,11 @@ def make(tmp_path: Path, harness: Path):
         config = root / ".harness" / "config.yaml"
         text = config.read_text(encoding="utf-8").replace(
             "test_command: echo tests-ok",
-            f"test_command: {conftest.shell_program(machine / SUITE)} --all")
-        text += (f"verification_runner: {conftest.shell_program(machine / RUNNER)}\n"
-                 f"census_command: {conftest.shell_program(machine / CENSUS)}\n")
+            f"test_command: {suite_command(machine)}")
+        text += ("verification_runner: "
+                 f"{conftest.yaml_command(conftest.shell_program(machine / RUNNER))}\n"
+                 "census_command: "
+                 f"{conftest.yaml_command(conftest.shell_program(machine / CENSUS))}\n")
         write(config, text)
         conftest.commit_setup(root, "the target these runs start from")
         subject = Subject(root, machine, harness)
@@ -1122,12 +1125,20 @@ def without_a_test_command(subject: Subject) -> None:
     assert not harness_config.load_config(subject.root).get("test_command")
 
 
+def suite_command(machine: Path) -> str:
+    """The suite command a target here is configured with, as its YAML line
+    writes it: the fake suite on `machine`, asked for every test, joined by the
+    running system's rules, which the harness splits it back by."""
+    return conftest.yaml_command(command_words.join(
+        [str(conftest.shell_program(machine / SUITE)), "--all"]))
+
+
 def with_the_test_command(subject: Subject) -> None:
     """The test command configured again, committed, as a developer fixes the
     setting the stop named."""
     config = subject.root / ".harness" / "config.yaml"
     write(config, config.read_text(encoding="utf-8")
-          + f"test_command: {conftest.shell_program(subject.machine / SUITE)} --all\n")
+          + f"test_command: {suite_command(subject.machine)}\n")
     conftest.commit_setup(subject.root, "configure the test command")
 
 

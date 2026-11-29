@@ -441,8 +441,9 @@ def in_the_earlier_entry(name: str) -> Callable[[Path], Path]:
 
 def earlier_name(run, name: str) -> str:
     """How a record of the earlier entry is named in what the run says: its
-    path from the run directory."""
-    return str(in_the_earlier_entry(name)(run.run_dir).relative_to(run.run_dir))
+    path from the run directory, written with forward slashes on every system
+    as the harness writes every run-relative path."""
+    return in_the_earlier_entry(name)(run.run_dir).relative_to(run.run_dir).as_posix()
 
 
 @contextlib.contextmanager
@@ -1007,7 +1008,7 @@ def test_a_verdict_meeting_such_a_decisions_record_keeps_it_aside_and_accounts_a
     assert decisions.files_set_aside(damaged) == sorted(
         [earlier / FINDINGS_RECORD, kept_file])
     assert (earlier / FINDINGS_RECORD).read_text(encoding="utf-8") == held_before
-    where = str(kept_file.relative_to(damaged))
+    where = kept_file.relative_to(damaged).as_posix()
     for lines in (damaged_printed, every_path.events_log(damaged)):
         [line] = decisions.naming(lines, where)
         assert DECISIONS_RECORD in line
@@ -2397,7 +2398,7 @@ def test_a_left_finding_another_entrys_record_files_is_said_to_be_filed_from_the
         run_dir = two_entries(tmp_path, case, earlier, later)
         path = locate(run_dir)
         path.write_bytes(cut_off(path.read_bytes(), FINDINGS_LIST_FIELDS))
-        record = str(path.relative_to(run_dir))
+        record = path.relative_to(run_dir).as_posix()
         state = story_inspection.read_findings(path.parent, ARTIFACT, FIRST).state
         assert state, situation
         capsys.readouterr()

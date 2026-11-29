@@ -41,25 +41,29 @@ observation reporting the violation it exists to catch:
   * "a session with more than one artifact is not offered approve and run"
     sits beside a single-artifact run on the same kind of terminal, which is;
   * "stdin that is not a terminal exits rather than blocking" sits beside a
-    harness whose menu asks regardless of the terminal and reads from a fifo
-    nothing writes to, where the same invocation is heard asking and a bounded
-    wait then reports the block;
+    harness whose menu asks regardless of the terminal and reads from a pipe
+    the test holds open and never writes to, where the same invocation is
+    heard asking and a bounded wait then reports the block;
   * "the launch passes no capture or redirect argument" sits beside the same
     reading of that call with `capture_output=True` planted in it.
 """
 import ast
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 import conftest
+import machine_load
 import brief_key
 import context_assembler
 import directory_link
@@ -73,6 +77,7 @@ import story_coordinator
 import worktrees
 
 from test_plan_commit import (  # noqa: F401 - fixtures used by name
+    SESSION_WRITE_DEADLINE,
     Planning,
     artifact,
     bare_remote,
@@ -80,7 +85,6 @@ from test_plan_commit import (  # noqa: F401 - fixtures used by name
     make_planning,
     planning,
     remote_refs,
-    wait_for_the_pty_to_say,
     writes,
 )
 
@@ -148,17 +152,17 @@ def can_prompt(stream):
 
 '''
 
-#: The menu's reader, redefined to print its prompt and read from a fifo
-#: nothing writes to, whatever stdin is — the version the terminal check
-#: exists to prevent. With the terminal check above answering yes, the same
-#: /dev/null invocation reaches the menu and blocks there.
+#: The menu's reader, redefined to print its prompt and read standard input
+#: whatever it is — the version the terminal check exists to prevent. With the
+#: terminal check above answering yes, an invocation whose standard input is
+#: no terminal reaches the menu and reads there, and one given a pipe the test
+#: holds open and never writes to blocks there.
 APPROVING_MANDATE = '''
 
 def menu_choice(stream, prompt, answers):
-    import os
+    import sys
     print(prompt, end="", flush=True)
-    with open(os.environ["L5_BLOCK_FIFO"], encoding="utf-8") as blocking:
-        return answers.get(blocking.readline().strip())
+    return answers.get(sys.stdin.readline().strip())
 '''
 
 
@@ -265,26 +269,28 @@ def plan_without_a_terminal(harness: Harness, planning: Planning, *args: str,
         return subprocess.run(
             plan_command(harness, *args),
             cwd=planning.root, env=harness.env(planning, **stub),
-            stdin=devnull, capture_output=True, text=True, timeout=timeout,
+            stdin=devnull, capture_output=True, text=True, encoding="utf-8",
+            timeout=timeout,
         )
 
 
-def start_without_a_terminal(harness: Harness, planning: Planning, *args: str,
-                             **stub) -> subprocess.Popen:
-    """Start l5-plan the way `plan_without_a_terminal` runs it, stdin from
-    /dev/null, without waiting for it: its output comes back on a pipe the
-    caller reads as it is written, so the caller can hear what l5-plan says
-    on its way into a question before deciding anything about the wait.
+def start_on_a_held_pipe(harness: Harness, planning: Planning, *args: str,
+                         **stub) -> subprocess.Popen:
+    """Start l5-plan with stdin a pipe the caller holds open and never writes
+    to, which is no terminal, without waiting for it: its output comes back on
+    a pipe the caller reads as it is written, so the caller can hear what
+    l5-plan says on its way into a question before deciding anything about the
+    wait. A read of that stdin blocks, where a read of the null device
+    `plan_without_a_terminal` gives ends at once.
 
     Started through the platform layer so it can be stopped whole, so the
     caller can end it and anything it started together: on macOS and Linux in
     a session of its own, as it always was."""
-    with open(os.devnull, "rb") as devnull:
-        return process_tree.start(
-            plan_command(harness, *args),
-            cwd=planning.root, env=harness.env(planning, **stub),
-            stdin=devnull, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        )
+    return process_tree.start(
+        plan_command(harness, *args),
+        cwd=planning.root, env=harness.env(planning, **stub),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
 
 
 def run_as_typed(command: str, **options) -> subprocess.CompletedProcess:
@@ -647,8 +653,8 @@ def test_stdin_that_is_not_a_terminal_is_never_prompted_and_exits(
 
 #: How long the control below lets the blocked menu stand before it asks
 #: whether l5-plan returned. It is reached only once l5-plan has said it is at
-#: the menu, so the only thing it bounds is a read from a fifo nothing writes
-#: to, which no machine finishes inside any limit.
+#: the menu, so the only thing it bounds is a read from a pipe the test holds
+#: open and never writes to, which no machine finishes inside any limit.
 BLOCKED_OFFER_LIMIT = 20
 
 #: What l5-plan prints on its way into the menu's read: the prompt beneath the
@@ -656,23 +662,66 @@ BLOCKED_OFFER_LIMIT = 20
 AT_THE_OFFER = PLANNING_PROMPT
 
 
-# The control blocks its menu on a read from a fifo and listens for l5-plan
-# with a selector on its output pipe, and Windows has neither a fifo nor a
-# selector over a pipe. What it controls, that l5-plan without a terminal is
-# never prompted and exits, is checked on Windows by the test it controls.
-@conftest.skipped_on_windows(
-    "tests/test_plan_run_offer.py"
-    "::test_stdin_that_is_not_a_terminal_is_never_prompted_and_exits")
+def hear_on_a_pipe(stream, said: str,
+                   deadline: float = SESSION_WRITE_DEADLINE) -> str:
+    """Read the pipe `stream` until the child has printed `said`, and return
+    all of it.
+
+    The pipe is read on a thread of its own and what it reads is handed back
+    through a queue, so this listens on every system: Windows has no selector
+    over a pipe. A child that did not get there inside `deadline` left the
+    caller's question unasked, which is reported through
+    `machine_load.inconclusive`; a child whose output ended without saying it
+    ended instead of asking, which is a failure, because no amount of load
+    makes a script skip a question.
+    """
+    chunks: queue.Queue = queue.Queue()
+
+    def read() -> None:
+        while True:
+            try:
+                chunk = stream.read1(4096)
+            except (OSError, ValueError):    # the caller closed the pipe
+                chunk = b""
+            chunks.put(chunk)
+            if not chunk:
+                return
+
+    threading.Thread(target=read, daemon=True).start()
+    heard = ""
+    expires = time.monotonic() + deadline
+    while said not in heard:
+        remaining = expires - time.monotonic()
+        if remaining <= 0:
+            machine_load.inconclusive(
+                f"the child never printed {said!r} within {deadline:g}s, so it "
+                f"never reached the point this test acts at; it had said: "
+                f"{heard!r}")
+        try:
+            chunk = chunks.get(timeout=remaining)
+        except queue.Empty:
+            continue
+        if not chunk:
+            raise AssertionError(
+                f"the child ended without printing {said!r}; it said: {heard!r}")
+        heard += chunk.decode(errors="replace")
+    return heard
+
+
 def test_a_bounded_wait_reports_an_offer_that_asks_anyway(tmp_path: Path,
                                                           planning: Planning):
     """The control for the test above.
 
     The harness here carries a terminal check that answers yes whatever stdin
-    is and a menu reader that reads from a fifo nothing ever writes to — the
+    is and a menu reader that reads standard input whatever it is — the
     version the terminal check exists to prevent. The same invocation, given
-    the same /dev/null stdin, is heard offering the menu, and then does not
+    for its standard input a pipe that is no terminal, which the test holds
+    open and never writes to, is heard offering the menu, and then does not
     return, and the bounded wait says so. Without this, "it exited" would be a
-    claim about a wait that has never had anything to wait for.
+    claim about a wait that has never had anything to wait for. A pipe rather
+    than the null device the case is given, because a read there ends at once
+    and would block nothing; and rather than a fifo, which Windows has none
+    of, so the control runs wherever its case does.
 
     The menu is offered before anything is stamped or committed, so the
     observation that the block is at the menu is that nothing was committed.
@@ -685,16 +734,10 @@ def test_a_bounded_wait_reports_an_offer_that_asks_anyway(tmp_path: Path,
         PLAN_RUN_OFFER.read_text(encoding="utf-8") + BLOCKING_OFFER,
         APPROVING_MANDATE,
     )
-    fifo = tmp_path / "never-written"
-    os.mkfifo(fifo)
-    # Held open read-write so opening it does not itself block; nothing is ever
-    # written to it, so the offer's read is what blocks.
-    keep_open = os.open(fifo, os.O_RDWR)
-    process = start_without_a_terminal(blocking, planning, "add a thing",
-                                       L5_STUB_WRITE=wrote(),
-                                       L5_BLOCK_FIFO=str(fifo))
+    process = start_on_a_held_pipe(blocking, planning, "add a thing",
+                                   L5_STUB_WRITE=wrote())
     try:
-        heard = wait_for_the_pty_to_say(process.stdout.fileno(), AT_THE_OFFER)
+        heard = hear_on_a_pipe(process.stdout, AT_THE_OFFER)
         assert offered_now(heard, "story-900"), heard
         # Nothing was committed: the block is at the menu, ahead of the stamp.
         assert planning.git("log", "--all", "--format=%H", "--",
@@ -703,11 +746,11 @@ def test_a_bounded_wait_reports_an_offer_that_asks_anyway(tmp_path: Path,
             process.wait(timeout=BLOCKED_OFFER_LIMIT)
     finally:
         # The whole tree, so the stub session and anything else l5-plan
-        # started go with it.
+        # started go with it; then the pipe the menu was blocked on.
         process_tree.stop(process)
         process.wait()
+        process.stdin.close()
         process.stdout.close()
-        os.close(keep_open)
 
 
 # --------------------------------------------------------------------------
@@ -789,9 +832,11 @@ def test_a_commit_that_fails_returns_1_and_offers_nothing(harness: Harness,
 
 def test_a_push_that_fails_returns_1_and_offers_nothing(tmp_path: Path,
                                                         harness: Harness):
-    """A repository with no remote: the commit is made and the push cannot be."""
+    """A repository with no remote: the commit is made and the push cannot be.
+    l5-plan does not say it pushed, and names the branch the plan is on."""
     remoteless = make_planning(tmp_path / "remoteless")
     assert remoteless.git("remote").stdout.strip() == ""
+    branch = remoteless.planned_branch()
 
     status, output = plan_on_a_terminal(harness, remoteless, "add a thing",
                                         reply=EXITS, L5_STUB_WRITE=wrote())
@@ -799,14 +844,20 @@ def test_a_push_that_fails_returns_1_and_offers_nothing(tmp_path: Path,
     assert status == 1
     assert remoteless.planned_paths() == [".harness/stories/story-900.yaml"]
     assert "push it yourself." in output
+    assert f"{plan_mandate.RECORDED_BY}: pushed {branch} to" not in output, \
+        output
+    assert branch in output, output
     assert not harness.log.exists()
     assert command_for(harness, remoteless, "story-900") not in output
 
     # Control: the same repository given somewhere to push to. The push
-    # succeeds, the offer is made, and the command appears.
+    # succeeds, l5-plan says it pushed, the offer is made, and the command
+    # appears — so the absences above are the failed push's doing.
     bare_remote(tmp_path / "remoteless", remoteless, upstream=True)
     _, control = plan_on_a_terminal(harness, remoteless, "add another thing",
                                     reply=EXITS, L5_STUB_WRITE=wrote("story-901"))
+    assert (f"{plan_mandate.RECORDED_BY}: pushed "
+            f"{remoteless.planned_branch('story-901')} to") in control, control
     assert command_for(harness, remoteless, "story-901") in control
 
 

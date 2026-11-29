@@ -813,7 +813,10 @@ def test_the_verifier_is_given_the_red_runs_record(handed_on_run):
     first_verification = runner.prompts[VERIFYING][0]
 
     assert '"exit_code": 1' in first_verification
-    assert str(retained_output_of(run_dir, 1, 1)) in first_verification
+    # The record is handed over as the JSON it is written in, so its path is
+    # looked for as JSON encodes it, which doubles a Windows backslash.
+    assert json.dumps(str(retained_output_of(run_dir, 1, 1)))[1:-1] in \
+        first_verification
     assert '"exit_code"' not in runner.prompts[AUTHORING][0]
     assert '"exit_code": 1' in rendered_prompt(run_dir, VERIFYING, 1)
 
@@ -1408,7 +1411,8 @@ def test_the_record_reaches_a_rendered_shipped_verifier_prompt(
     assert code == 0
     assert PLACEHOLDER not in prompt
     assert '"exit_code": 0' in prompt
-    assert str(retained_output_of(run_dir, 1, 1)) in prompt
+    # Looked for as the record's JSON encodes it, as above.
+    assert json.dumps(str(retained_output_of(run_dir, 1, 1)))[1:-1] in prompt
 
 
 def test_a_context_built_without_the_record_renders_nothing_there():

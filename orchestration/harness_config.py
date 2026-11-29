@@ -440,6 +440,21 @@ INTERPRETER_VARIABLE = "L5_INTERPRETER"
 DEFAULT_LOGS_DIR = ".harness/logs"
 
 
+def relative_text(path, root) -> str:
+    """`path` relative to `root`, written with forward slashes on every system.
+
+    The one way the harness writes a repository- or run-relative path into
+    text — a record, an event, a message, a prompt or a git argument — so a
+    path reads the same on Windows as on macOS and Linux. A path not beneath
+    `root` is written whole, as the system names it, since there is nothing
+    it is relative to.
+    """
+    try:
+        return Path(path).relative_to(Path(root)).as_posix()
+    except ValueError:
+        return str(path)
+
+
 def run_log_path(target_root: Path, config: dict, story_id: str) -> Path:
     """The run's own log file: where the raw stream of a run's work is kept.
 

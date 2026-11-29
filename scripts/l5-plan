@@ -2507,8 +2507,8 @@ def reject(
         )
     print(f"l5-plan: {plan_approval.offer_sentence(HARNESS_ROOT, story_id, base)}")
     print(
-        f"l5-plan: remove them with: "
-        f"{plan_mandate.REMOVE_COMMAND} {' '.join(paths)}"
+        f"l5-plan: remove them{launching.where_printed_commands_run()} with: "
+        f"{launching.removal_hint(paths)}"
     )
     return 1
 

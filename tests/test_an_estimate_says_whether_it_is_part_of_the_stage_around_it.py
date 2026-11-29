@@ -310,7 +310,8 @@ def suite_target(tmp_path, name: str, operations: dict[str, list]):
     config = target / ".harness" / "config.yaml"
     census = conftest.interpreter_command(target / estimates.CENSUS_SCRIPT_REL)
     config.write_text(config.read_text(encoding="utf-8")
-                      + f"census_command: {census}\n", encoding="utf-8")
+                      + f"census_command: {conftest.yaml_command(census)}\n",
+                      encoding="utf-8")
     conftest.commit_setup(target, "the census this target takes")
     harness = suite.materialize(CENSUS_INSIDE, tmp_path / f"{name}-harness")
     records: list[dict] = []

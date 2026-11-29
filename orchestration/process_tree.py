@@ -73,6 +73,7 @@ import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+import launching
 from operating_system import WINDOWS, resolve
 
 #: `subprocess.CREATE_NEW_PROCESS_GROUP`, spelled as its value so the options
@@ -128,8 +129,30 @@ def start(
     Every other keyword is handed to `subprocess.Popen` unchanged. `popen` is
     the class that starts the process, `subprocess.Popen` where it is None; a
     caller passes its own so a stand-in for it starts nothing real.
+
+    The words are put through `launching.started_from` with the working
+    directory the caller gives, so on Windows a program named by a relative
+    path is found from that directory, as macOS and Linux find it; there the
+    words are unchanged. Every command the harness runs through here — a
+    target's configured command, a remote git command, the runner's version
+    question — is started that way, and each caller records the command as
+    it was configured. An agent is not started through here: `start_agent`
+    starts its words as they are, because its program was looked up before
+    the run began and what is started must be what was looked up.
     """
     system = resolve(system)
+    argv = launching.started_from(argv, options.get("cwd"), system=system)
+    return _started(argv, system=system, popen=popen, **options)
+
+
+def _started(
+    argv, *, system: str, popen=None, **options
+) -> subprocess.Popen:
+    """Start `argv` exactly as given, so that `stop` ends it whole.
+
+    On Windows the process is put in a job of its own; on POSIX it leads a
+    session of its own. `system` is already resolved.
+    """
     popen = subprocess.Popen if popen is None else popen
     process = popen(argv, **options, **popen_options(system=system))
     if system == WINDOWS:
@@ -271,11 +294,15 @@ def start_agent(
 ) -> subprocess.Popen:
     """Start an agent's process: as always on POSIX, in a job of its own on Windows.
 
-    `popen` is as `start` takes it.
+    `popen` is as `start` takes it. On every system the words are started as
+    they are given, which are `launching.claude_command()`'s: unlike `start`,
+    the Windows half does not write a relative program beneath the working
+    directory, because the program was looked up before the run began and
+    what is started must be what was looked up.
     """
     system = resolve(system)
     if system == WINDOWS:
-        return start(argv, system=system, popen=popen, **options)
+        return _started(argv, system=system, popen=popen, **options)
     popen = subprocess.Popen if popen is None else popen
     return popen(argv, **options)
 
@@ -287,7 +314,10 @@ def stop_agent(
 
     On POSIX it is told to stop, given `grace` seconds, and killed if it
     lingers, as it always was. On Windows it is stopped with every process it
-    started, and waited for.
+    started, and waited for; where it outlives `grace` it is killed and waited
+    for again, under the same bound, so the stop does not return while the
+    agent may still be writing into the tree. A wait that reaches that bound,
+    or a process Windows will no longer answer for, ends the stop quietly.
     """
     if process.poll() is not None:
         return
@@ -298,7 +328,8 @@ def stop_agent(
         except subprocess.TimeoutExpired:
             try:
                 process.kill()
-            except OSError:
+                process.wait(timeout=grace)
+            except (OSError, subprocess.TimeoutExpired):
                 pass
         return
     try:

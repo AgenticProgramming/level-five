@@ -262,29 +262,17 @@ tests_dir: tests/
 def no_model(monkeypatch):
     """Turn the one call that would reach a model into a failure.
 
-    `agent_runner.run_agent` is the only place in the harness that spawns
-    the CLI, and `subprocess.Popen` is the only call it makes. The guard
-    wraps `Popen` rather than replacing it, because `subprocess.run` — which
-    every git call below goes through — is built on it; what it refuses is
-    the one command that reaches a model. Every run below passes a fake
-    runner explicitly, so this should never fire; it exists so "no model was
-    invoked" is enforced rather than assumed, and
+    The suite's one guard, `conftest.refuse_a_model`. Every run below passes
+    a fake runner explicitly, so this should never fire; it exists so "no
+    model was invoked" is enforced rather than assumed, and
     `test_the_no_model_guard_fires_when_a_model_is_invoked` shows it can.
     """
-    real = agent_runner.subprocess.Popen
-
-    def guarded(command, *args, **kwargs):
-        first = command[0] if isinstance(command, (list, tuple)) else command
-        if str(first).endswith("claude"):
-            raise AssertionError("a model was invoked")
-        return real(command, *args, **kwargs)
-
-    monkeypatch.setattr(agent_runner.subprocess, "Popen", guarded)
+    conftest.refuse_a_model(monkeypatch)
 
 
 def test_the_no_model_guard_fires_when_a_model_is_invoked(tmp_path):
     """The control for the guard every other test in this file runs under."""
-    with pytest.raises(AssertionError, match="a model was invoked"):
+    with pytest.raises(AssertionError, match=conftest.A_MODEL_WAS_INVOKED):
         agent_runner.run_agent("prompt", stage=STAGE_NAMES[0], cwd=tmp_path,
                                log_path=tmp_path / "agent.log")
 

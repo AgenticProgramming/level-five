@@ -567,7 +567,7 @@ def test_without_a_terminal_it_prints_its_usage_and_exits_non_zero(
 
     result = subprocess.run([sys.executable, str(L5_RUN)], cwd=repository,
                             stdin=subprocess.DEVNULL, capture_output=True,
-                            text=True)
+                            text=True, encoding="utf-8")
 
     assert result.returncode != 0
     assert result.stderr.strip() == usage

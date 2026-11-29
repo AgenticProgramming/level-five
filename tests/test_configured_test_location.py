@@ -105,11 +105,6 @@ PASS_VERDICT = {"status": "passed", "blocking_issues": [], "unverified": [],
                 "retry_recommended": False}
 EMPTY_RECORD = {"modified": [], "created": [], "deleted": []}
 
-#: A runner that exists everywhere this suite runs, so a control run's
-#: clean-clone check resolves it.
-WORKING_RUNNER = "/bin/echo"
-
-
 # --------------------------------------------------------------------------
 # Loading the shipped definition against a config of this module's choosing
 # --------------------------------------------------------------------------
@@ -437,12 +432,18 @@ def drop_config(target_root: Path, *keys: str) -> None:
 
 
 @pytest.fixture
-def elsewhere(target_root: Path) -> Path:
+def elsewhere(target_root: Path, tmp_path: Path) -> Path:
     """The shared target, configuring its tests at a location no harness would
     guess, and with a resolvable verification runner so a control run
-    completes."""
+    completes.
+
+    The runner is the suite's fake verification runner, which exists on every
+    system this suite runs on, as `/bin/echo` did on macOS and Linux alone. It
+    is written outside the target, so the target's tree holds nothing new.
+    """
+    runner = conftest.echoing_runner(tmp_path / "runner")
     set_config(target_root, tests_dir=CONFIGURED,
-               verification_runner=WORKING_RUNNER)
+               verification_runner=conftest.yaml_command(runner))
     return target_root
 
 
@@ -830,7 +831,7 @@ def test_the_stage_baseline_is_captured_over_the_configured_location(suite_targe
     declaration = restricted_declaration()
     baseline = story_coordinator.stage_baseline_dir(
         runner.run_dir, declaration["baseline"], runner.restricted)
-    captured = sorted(str(p.relative_to(baseline))
+    captured = sorted(p.relative_to(baseline).as_posix()
                       for p in baseline.rglob("*") if p.is_file())
 
     assert captured == [f"{CONFIGURED}test_app.py"]

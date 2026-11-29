@@ -79,8 +79,10 @@ from pathlib import Path
 
 import pytest
 
+import command_words
 import conftest
 import harness_config
+import launching
 import schema_validator
 import story_coordinator
 from agent_runner import AgentResult
@@ -481,8 +483,14 @@ def test_the_same_verdict_with_the_category_defined_routes_and_runs_the_check(
 def cwd_logging_command(log: Path) -> str:
     """A test command that appends the directory it ran in to `log`, so
     whether the clean-clone check invoked it is read off what the command
-    itself wrote rather than off an event."""
-    return f"sh -c 'pwd >> {log}'"
+    itself wrote rather than off an event.
+
+    Written as a configuration line writes it. The script is read by a POSIX
+    shell on every system, so the path is written as one reads it, and the
+    command is joined by the rules the harness splits it back by.
+    """
+    return conftest.yaml_command(command_words.join(
+        ["sh", "-c", f"pwd >> {launching.shell_path(log)}"]))
 
 
 def clone_invocations(log: Path) -> list[str]:

@@ -211,6 +211,21 @@ def write_json(path: Path, payload) -> str:
     return write(path, json.dumps(payload, indent=2) + "\n")
 
 
+#: How far a first write's modification time is set back from its own stamp.
+#: A real retry rewrites its outputs minutes after the attempt before it, and
+#: these runs rewrite them at once; on a clock that ticks coarsely, as
+#: Windows' can, a rewrite made at once is given the very stamp the first
+#: write had. Set back this far, the first write's stamp is an earlier one
+#: than any rewrite's, on a clock of any resolution, as it is in a real run.
+EARLIER_BY_NS = 2_000_000_000
+
+
+def written_earlier(path: Path) -> Path:
+    """`path` with its modification time set back from its own stamp."""
+    return conftest.set_modification_time(
+        path, ns=path.stat().st_mtime_ns - EARLIER_BY_NS)
+
+
 def build_target(root: Path) -> Path:
     write(root / ".harness" / "config.yaml", CONFIG)
     write(root / ".harness" / "stories" / f"{STORY_ID}.yaml", STORY)
@@ -335,10 +350,15 @@ class Runner:
                 path.unlink(missing_ok=True)
                 self.written.pop(artifact, None)
                 continue
+            first = artifact not in self.written
             self.written[artifact] = (
                 write(path, self.written[artifact]) if mode == SAME
                 else self._fresh(artifact, attempt, verdict)
             )
+            # The first write made earlier than any rewrite of it, as an
+            # attempt before a retry is; a rewrite keeps the stamp it was given.
+            if first:
+                written_earlier(path)
 
         # The conditional artifact, written exactly where story-012 has the
         # verifier write it. Nothing in this story touches it.
@@ -648,6 +668,8 @@ def test_an_identical_rewrite_moves_the_modification_time_and_not_the_size(
     run_dir.mkdir()
     path = run_dir / STALE_ARTIFACT
     write(path, "identical\n")
+    # Made earlier than the rewrite below, as a retry's first attempt is.
+    written_earlier(path)
     before = story_coordinator.artifact_signatures(run_dir, [STALE_ARTIFACT])
     write(path, "identical\n")
     assert story_coordinator.stale_artifacts(

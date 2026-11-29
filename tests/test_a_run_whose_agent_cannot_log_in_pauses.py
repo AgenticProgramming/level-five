@@ -881,11 +881,13 @@ def test_a_variable_present_where_the_run_starts_reaches_the_agent_unchanged(
     started = start_an_agent(agent_runner, monkeypatch, tmp_path)
     assert environment_an_agent_sees(started).get(name) == NOT_A_TOKEN
 
+    # The mutation replaces the environment the runner would hand the agent,
+    # which it hands on Windows and not on macOS or Linux, with an empty one,
+    # so the agent is started with an environment of its own on every system.
     isolating = conftest.load_mutant(
         AGENT_RUNNER,
-        [("            cwd=cwd,\n            text=True,\n        )\n",
-          "            cwd=cwd,\n            text=True,\n            env={},\n"
-          "        )\n")],
+        [("        environment = launching.agent_environment()\n",
+          "        environment = {}\n")],
         name="agent_runner_starting_agents_in_an_environment_of_its_own",
         tmp_path=tmp_path)
     isolated = start_an_agent(isolating, monkeypatch, tmp_path)

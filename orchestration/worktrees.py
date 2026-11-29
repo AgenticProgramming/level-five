@@ -140,7 +140,11 @@ def interpreter_roots(words: Sequence[str | None]) -> list[str]:
         if not word:
             continue
         path = Path(word)
-        if path.is_absolute() or len(path.parts) < 2:
+        # A rooted path with no drive, such as \Tools\run-suite.exe on
+        # Windows, is not absolute there and still names nothing in the tree;
+        # its anchor says so on every system, and on POSIX the anchor is "/"
+        # exactly when the path is absolute.
+        if path.anchor or len(path.parts) < 2:
             continue
         root = path.parts[0]
         if root not in roots:

@@ -82,9 +82,17 @@ import plan_mandate
 import story_coordinator
 import story_ids
 
-#: The reader of a pid a fixture recorded, borrowed rather than written again:
-#: it answers None for a pid file that is absent, empty or caught mid-write.
-from test_filed_query import recorded_pid
+from conftest import (  # the shared kill bounds and helpers, from their one home
+    KILL_BOUND_SECONDS,
+    KILL_CEILING_SECONDS,
+    LONGER_THAN_ANY_BOUND,
+    PATIENCE_SECONDS,
+    SPAWN_BOUND_SECONDS,
+    alive,
+    spawned_child_pid,
+    the_kill_landed_before_the_child_could_write,
+    wait_until,
+)
 from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     INTERPRETER,
     QUERY_JOB,
@@ -102,7 +110,6 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     board_items,
     bodies,
     branch_source,
-    configured,
     differences_that_are_not_constant_values,
     gh_column_key,
     in_a_case_the_board_does_not_use,
@@ -116,8 +123,11 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     reference_script,
     sources_importing,
     sources_reading,
+    spawns_a_child,
     stub_tracker,
     this_targets,
+    unlaunchable,
+    waited_for,
 )
 from test_plan_commit import (  # noqa: F401 - shared idioms
     Planning,
@@ -178,41 +188,10 @@ ARTIFACT = "story:\n  id: story-417\n  title: A thing that was planned\n"
 #: would have to decide something about this one.
 ITEM_KEY = "https://tracker.invalid/items/17"
 
-#: How long a command that is meant to be killed is asked to run, and the bound
-#: it is given. The sleep is far longer than the bound, so a call that came back
-#: can only have come back because the command was killed. The ceiling is far
-#: below the sleep and far above the bound, so it separates a kill from a wait
-#: without being a stopwatch on a loaded machine.
-LONGER_THAN_ANY_BOUND = 45
-KILL_BOUND_SECONDS = 1.0
-KILL_CEILING_SECONDS = 20.0
-
-#: The bound the process-group kill case gives the command it kills. Larger
-#: than the one above because it is asked for something more: that case
-#: requires the command to have *got somewhere* — to have started an
-#: interpreter and backgrounded a child — before the kill arrives, where a
-#: bound that only has to be exceeded is satisfied by a command that never
-#: started at all. The suite runs its workers in parallel and each one spawns
-#: processes of its own, so a second is not reliably enough for an interpreter
-#: to reach its first line on a loaded machine. The headroom is not
-#: load-bearing: a run in which the child was not backgrounded in time reports
-#: inconclusive through `spawned_child_pid` below rather than failing, so this
-#: number decides how often that is reported rather than whether the suite is
-#: red. The other timing cases keep the one-second bound: a kill they only
-#: have to observe happening is made more certain by load, not less.
-SPAWN_BOUND_SECONDS = 5.0
-
-#: How long the child a fixture backgrounds sleeps before writing its marker,
-#: and how long the tests wait for a process to disappear or a marker to
-#: appear. The sleep is longer than the bound its leader is killed at, so a
-#: child killed with the group never reaches the write — which is what lets
-#: the marker separate a child that was killed from one that finished its
-#: sleep: both leave the process table, and only the second leaves the marker
-#: behind. Nothing waits out the sleep to prove an absence: the kill case
-#: decides by the pid and reads the marker once, and only the control, which
-#: waits for the marker to *appear*, sits through it.
-CHILD_SLEEP_SECONDS = 8
-PATIENCE_SECONDS = 20.0
+#: The bounds every kill case shares, and the helpers each one decides by,
+#: are imported above from their one home in conftest; the child a kill case
+#: spawns, the wait for its marker and the path at which nothing exists, from
+#: theirs in tests/test_filed_query.py.
 
 
 # --------------------------------------------------------------------------
@@ -278,41 +257,6 @@ def sleeps_forever(directory: Path) -> Path:
                            f"sleep {LONGER_THAN_ANY_BOUND}\n")
 
 
-def spawns_a_child(directory: Path, marker: Path, *, name: str,
-                   then: str, child_pid: Path) -> Path:
-    """A command that backgrounds a child which would outlive it.
-
-    The child's pid is recorded to `child_pid` so the test can ask the
-    operating system whether it is still there, which is what the kill case
-    decides by. The marker it writes after sleeping is what separates the two
-    ways of leaving the process table: a child that survived its leader writes
-    it, and a child killed with the group never does. `then` is what the
-    leader does afterwards, and it runs only once the pid is on disk.
-
-    The pid is recorded once the child is running its own commands, not
-    merely once it has been forked, for the reason the same idiom in
-    `tests/test_filed_query.py` gives: a child still starting when the kill
-    comes has not reached the question the kill case asks, and one clean-clone
-    run saw a recorded child outlive its group's kill. So the child's first
-    act is to write its own pid beside `child_pid`, and the leader waits for
-    that write before it records `$!`, which is the precondition
-    `spawned_child_pid` reports.
-    """
-    running = child_pid.with_name(child_pid.name + ".running")
-    return fixture_command(
-        directory, name,
-        f'sh -c \'echo $$ > "{launching.posix_path(running)}"; sleep {CHILD_SLEEP_SECONDS}; '
-        f'echo survived > "{launching.posix_path(marker)}"\' &\n'
-        f'until [ -s "{launching.posix_path(running)}" ]; do sleep 0.05; done\n'
-        f'echo $! > "{launching.posix_path(child_pid)}"\n'
-        + then)
-
-
-def unlaunchable(directory: Path) -> str:
-    """A path inside a directory this module owns, at which nothing exists."""
-    return str(directory / "nothing-was-ever-written-here.sh")
-
-
 # --------------------------------------------------------------------------
 # Driving the seam
 # --------------------------------------------------------------------------
@@ -322,7 +266,7 @@ def publish(command, tmp_path: Path, *, key: str = ITEM_KEY,
             story_id: str = STORY, document: str | None = None,
             status: str | None = None, **overrides) -> item_update.Published:
     """One publish put to `command`, from a target root this test owns."""
-    config = {COMMAND_KEY: configured(command), **overrides}
+    config = {COMMAND_KEY: conftest.fake_command(command), **overrides}
     return item_update.publish(
         key, story_id,
         ARTIFACT if document is None else document,
@@ -709,104 +653,16 @@ def test_a_target_that_configures_no_bound_is_held_to_the_default(
     assert str(KILL_BOUND_SECONDS) in answer.reason
 
 
-def wait_until(predicate, patience: float = PATIENCE_SECONDS) -> bool:
-    """Poll `predicate` until it holds or the patience runs out.
-
-    A poll rather than a sleep: a fast machine pays for none of this, and a
-    slow one is given the patience rather than held to a number.
-    """
-    deadline = time.monotonic() + patience
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.05)
-    return predicate()
-
-
-def waited_for(marker: Path, seconds: float) -> bool:
-    """`wait_until` for the one predicate the control waits on: a presence."""
-    return wait_until(marker.exists, seconds)
-
-
-def alive(pid: int) -> bool:
-    """Whether a process this test did not parent is still there."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def spawned_child_pid(child_pid: Path) -> int:
-    """The pid the fixture command recorded, or an inconclusive report.
-
-    Whether the command got as far as backgrounding its child before the
-    publish's bound expired is a precondition of the question below rather
-    than the question: a machine loaded enough that an interpreter has not
-    reached its first line inside `SPAWN_BOUND_SECONDS` has told this test
-    nothing about process groups either way. Widening the bound would only
-    move the load at which the same thing happens, so what it reports instead
-    is that the run could not be conducted. This is the one route the testing
-    standard allows for that, and the reason names the bound so a reader of a
-    run that reported it is told which precondition the machine did not let
-    happen.
-
-    The precondition is that a pid was *recorded*, not that the path is
-    there, read through `recorded_pid` as the transport module's kill case
-    reads it: a command killed partway through its redirect leaves the path
-    holding nothing, which is the same unmet precondition as a command that
-    never reached the redirect, and not a crash.
-    """
-    pid = recorded_pid(child_pid)
-    if pid is None:
-        machine_load.inconclusive(
-            f"the command was killed at the {SPAWN_BOUND_SECONDS:g}s bound "
-            f"before the child this test is about was running and its pid "
-            f"recorded, so nothing could be established about the group")
-    return pid
-
-
-def the_kill_landed_before_the_child_could_write(came_back_after: float) -> None:
-    """Nothing where the kill landed inside the child's sleep, and an
-    inconclusive report where it may not have.
-
-    The kill case decides "killed with the group" by the child's marker being
-    absent, and that absence means something only where the kill reached the
-    group before this module's `CHILD_SLEEP_SECONDS` sleep could end: a kill
-    landing later meets a child that has already written its marker and gone,
-    which is exactly what a kill that never reached the group leaves too. The
-    child is started after the call is made, and the kill is sent before the
-    call returns, so a call that came back in less than the sleep is a kill
-    that landed inside it. A call that came back later is a machine that held
-    the kill past the sleep -- the bound expired and nothing was scheduled to
-    act on it -- and has told the test nothing about the group either way.
-
-    So that is reported through the one route, naming the sleep and how long
-    the call took, rather than failed. `came_back_after` is measured around
-    the whole call, including whatever it did before launching the command,
-    which can only make the report more frequent and never lets a late kill
-    be read as one that landed in time.
-
-    What it decides by rests on the bounds' order, which is checked before it
-    decides: the call is killed at the spawn bound before the child's sleep
-    could end, and the leader is still sleeping when the bound kills it.
-    """
-    assert SPAWN_BOUND_SECONDS < CHILD_SLEEP_SECONDS < LONGER_THAN_ANY_BOUND, (
-        "the spawn bound, the child's sleep and the leader's sleep are out of "
-        "order, so a marker's absence no longer says the kill landed in time")
-    if came_back_after >= CHILD_SLEEP_SECONDS:
-        machine_load.inconclusive(
-            f"the call came back {came_back_after:.1f}s after it was made, not "
-            f"inside the {CHILD_SLEEP_SECONDS:g}s the child sleeps before "
-            f"writing its marker, so the kill may have landed after the child "
-            f"had written and its marker says nothing about the group")
-
-
-@conftest.skipped_on_windows(
-    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
-    "::test_a_stopped_command_leaves_nothing_it_started_running")
+# Kept off Windows: what reaches the children is the process group the
+# platform layer's process tree kills, which is its POSIX half. Its Windows
+# half, a job object, has tests of its own in
+# tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py, and
+# a publish killed at its bound is reported unpublished on every system by
+# test_a_command_that_never_exits_is_killed_at_the_configured_bound above.
+@conftest.posix_only(
+    "process_tree",
+    "the publish's command is killed as a process group, and its "
+    "backgrounded child is asked after by its POSIX pid")
 def test_the_kill_reaches_the_children_the_command_spawned(tmp_path):
     """The command leads a session of its own, so the kill reaches its group.
 
@@ -852,9 +708,11 @@ def test_the_kill_reaches_the_children_the_command_spawned(tmp_path):
     assert not marker.exists(), "a child of the killed command outlived it"
 
 
-@conftest.skipped_on_windows(
-    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
-    "::test_the_read_to_the_end_waits_on_a_child_that_was_left_running")
+# Kept off Windows exactly where the kill case it controls is: it drives the
+# same backgrounded child, asked after by its POSIX pid.
+@conftest.posix_test_machinery(
+    "tests/test_filed_query.py::spawns_a_child",
+    "a child a POSIX shell backgrounds, asked after by its pid with signal 0")
 def test_the_same_child_writes_its_marker_when_its_leader_is_not_killed(
         tmp_path):
     """The control for the absences above.
@@ -1351,7 +1209,7 @@ def a_publishing_target(tmp_path: Path, name: str, *,
     if command is NAMES_NONE:
         invoked = None
     elif command is None:
-        invoked = configured(recorder)
+        invoked = conftest.fake_command(recorder)
     else:
         invoked = command
     planning = asking(
@@ -1634,11 +1492,11 @@ def failing_targets(tmp_path: Path) -> dict[str, Session]:
             command=unlaunchable(tmp_path / "nowhere")),
         "a command that exited non-zero": a_publishing_target(
             tmp_path, "refused",
-            command=str(exits(tmp_path / "refusing", 3,
-                              "the tracker refused it"))),
+            command=conftest.fake_command(exits(
+                tmp_path / "refusing", 3, "the tracker refused it"))),
         "a command that ran past its bound": a_publishing_target(
             tmp_path, "slow",
-            command=str(sleeps_forever(tmp_path / "sleeping")),
+            command=conftest.fake_command(sleeps_forever(tmp_path / "sleeping")),
             **{TIMEOUT_KEY: str(KILL_BOUND_SECONDS)}),
     }
 
@@ -1682,7 +1540,7 @@ def test_a_failed_publish_prints_one_line_naming_the_story_and_the_reason(
     said = "the tracker refused it"
     session = a_publishing_target(
         tmp_path, "one-line",
-        command=str(exits(tmp_path / "refusing", 3, said)))
+        command=conftest.fake_command(exits(tmp_path / "refusing", 3, said)))
 
     status, output = plan_session(session, planning_harness, "--brief", KEY)
     assert status == 0, output

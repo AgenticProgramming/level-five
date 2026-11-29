@@ -541,11 +541,15 @@ def test_no_test_command_string_appears_in_orchestration_code():
 def test_the_configured_command_is_what_runs(story_target, tmp_path):
     dirty_target(story_target)
     marker = tmp_path / "it-ran"
-    result = clean_clone(
-        story_target, tmp_path / "scratch", f"sh -c 'echo ran > {marker}'")
+    # The script is the POSIX shell's to read, so the path in it is written
+    # for that shell; the command is joined by the running system's rules,
+    # which the harness splits it back by.
+    command = command_words.join(
+        ["sh", "-c", f"echo ran > {launching.shell_path(marker)}"])
+    result = clean_clone(story_target, tmp_path / "scratch", command)
     assert result.exit_code == 0
     assert marker.read_text(encoding="utf-8").strip() == "ran"
-    assert result.command == f"sh -c 'echo ran > {marker}'"
+    assert result.command == command
 
 
 def test_the_configured_verification_runner_replaces_the_commands_first_word(
@@ -609,10 +613,13 @@ def test_a_command_whose_first_word_is_not_an_interpreter_runs_as_written(
     """The configured test command is the target's own, whatever it is, and
     an unset runner leaves it running exactly as written."""
     dirty_target(story_target)
-    result = clean_clone(story_target, tmp_path / "scratch", "sh -c 'true'", None)
+    configured = "sh -c 'true'"
+    result = clean_clone(story_target, tmp_path / "scratch", configured, None)
     assert result.ran is True
     assert result.runner == "sh"
-    assert result.command == "sh -c true"
+    # The configured words, joined back as the running system joins them:
+    # `sh -c true` on macOS and Linux, whose rules read the quotes.
+    assert result.command == command_words.join(command_words.split(configured))
 
 
 # --------------------------------------------------------------------------
@@ -1669,9 +1676,11 @@ MUTANTS = {
         "    runner = verification_runner or argv[0]",
         "    runner = argv[0]",
     ),
-    # The scratch directory left behind.
+    # The scratch directory left behind. Since story-287 the clone is removed
+    # through the coordinator's one removal of a tree, which also removes the
+    # files git made read-only; the first such removal is run_clean_clone's.
     "a scratch directory that is never removed": (
-        "        shutil.rmtree(scratch, ignore_errors=True)",
+        "        remove_tree(scratch, ignore_errors=True)",
         "        pass",
     ),
 }
@@ -1964,14 +1973,14 @@ def unclonable_source(request, target: Path):
     entry.parent.mkdir(parents=True, exist_ok=True)
     if request.param == "an unreadable file":
         entry.write_text("a multi-pack index is being written\n", encoding="utf-8")
-        os.chmod(entry, 0o000)
+        conftest.refuse_reading(entry)
     else:
         entry.symlink_to(target / ".git" / "objects" / "pack" / "gone")
     yield target
     if entry.is_symlink():
         entry.unlink()
     elif entry.exists():
-        os.chmod(entry, 0o600)
+        conftest.allow_reading(entry)
 
 
 def test_a_source_a_directory_copy_cannot_read_still_clones(
@@ -2009,7 +2018,7 @@ def test_the_same_source_fails_under_the_previous_command(
     # source.
     entry = unclonable_source / ".git" / "objects" / "pack" / LOCK
     if not entry.is_symlink():
-        os.chmod(entry, 0o600)
+        conftest.allow_reading(entry)
     entry.unlink()
     old._build_clone(unclonable_source, tmp_path / "clone-without-the-entry")
     assert (tmp_path / "clone-without-the-entry" / "src" / "app.py").is_file()
@@ -2366,17 +2375,19 @@ def test_an_untracked_file_reaches_the_clone_under_the_name_it_has(
                                         NAME_EVERY_SYSTEM_HOLDS)
 
 
-@conftest.skipped_on_windows(
-    "tests/test_clean_clone_check.py::"
-    "test_an_untracked_file_reaches_the_clone_under_the_name_it_has")
+@conftest.posix_test_machinery(
+    "tests/test_clean_clone_check.py::NAME_HOLDING_A_CARRIAGE_RETURN",
+    "a file name holding a carriage return, which only the file systems of "
+    "macOS and Linux hold")
 def test_an_untracked_file_whose_name_holds_a_carriage_return_reaches_the_clone(
     target, tmp_path,
 ):
     """Windows cannot hold a carriage return in a file name, so only macOS
     and Linux can make this file. There the listing read as text turned the
     carriage return into a line feed and named a file that does not exist,
-    so the file never reached the clone. On Windows the listing is held to
-    naming each file by the name it has through the test the skip names."""
+    so the file never reached the clone. The harness code it reaches — the
+    build reading the untracked listing — runs on Windows in the test above,
+    for a name every system holds."""
     an_untracked_file_reaches_the_clone(target, tmp_path / "clone",
                                         NAME_HOLDING_A_CARRIAGE_RETURN)
 

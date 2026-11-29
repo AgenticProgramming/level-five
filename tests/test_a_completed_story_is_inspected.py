@@ -259,7 +259,7 @@ SYNC_COMMAND_REL = "sync/records-and-fails.sh"
 #: A fake written as a shell script is started by naming its shell, which is
 #: what its first line asks for on macOS and Linux and what Windows, which
 #: reads no first line, needs.
-SYNC_COMMAND = conftest.shell_command(Path(SYNC_COMMAND_REL))
+SYNC_COMMAND = conftest.fake_command(Path(SYNC_COMMAND_REL))
 
 #: The subject of the commit the target is built on, so the journal can be read.
 SETUP_SUBJECT = "the tree this run starts from"
@@ -338,7 +338,7 @@ def build_target(root: Path, journal: Path, *, ignore_history: bool = False,
         (root / sub).mkdir(parents=True, exist_ok=True)
     config = conftest.CONFIG.format(workflow=WORKFLOW["name"])
     config += f"source_dirs:\n  - {SOURCE_DIR}\n"
-    config += f"sync_command: {SYNC_COMMAND}\n"
+    config += f"sync_command: {conftest.yaml_command(SYNC_COMMAND)}\n"
     config += "".join(f"{key}: {value}\n"
                       for key, value in sorted(config_keys.items()))
     (root / ".harness" / "config.yaml").write_text(config, encoding="utf-8")
@@ -1923,7 +1923,7 @@ def test_the_summary_counts_what_it_no_longer_names_and_names_the_log(
     assert segment(line, TRIMMED_LABEL).split(";")[0] == str(len(trimmed)), line
     assert segment(line, LEFT_OUT_LABEL).split(";")[0] == str(len(left_out)), line
 
-    assert str(detail_log_of(tree).relative_to(tree)) in line, line
+    assert detail_log_of(tree).relative_to(tree).as_posix() in line, line
 
     for named in trimmed + left_out:
         assert named not in line, (named, line)
@@ -2015,8 +2015,8 @@ def test_an_inspection_whose_log_cannot_be_written_still_announces_and_reports(
     # though they were. The writable run's line names it, which is what makes
     # its absence from the occupied run's line the write deciding.
     line = inspection_line(target)
-    named_as = str(detail_log_of(tree).relative_to(tree))
-    assert str(detail_log_of(control_tree).relative_to(control_tree)) in \
+    named_as = detail_log_of(tree).relative_to(tree).as_posix()
+    assert detail_log_of(control_tree).relative_to(control_tree).as_posix() in \
         inspection_line(control)
     reason = why_the_log_cannot_be_written(detail_log_of(tree))
     assert reason in line, line

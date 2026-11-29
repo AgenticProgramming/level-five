@@ -463,14 +463,14 @@ def test_on_windows_the_stop_s_wait_never_raises_whichever_call_refuses(
     assert getattr(process, process_tree._JOB) is None
 
 
-@conftest.skipped_on_windows(
-    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
-    "::test_on_windows_a_taskkill_that_fails_falls_back_to_the_process_alone")
+@conftest.posix_only(
+    "process_tree", "the stop's POSIX half asks for the process group through "
+    "os.getpgid and os.killpg, which exist on POSIX alone")
 def test_on_posix_a_process_whose_group_is_gone_is_killed_alone_and_nothing_raises():
     # A pid no process has: the group call fails and the process itself is
-    # killed. The group calls exist on POSIX alone, so this half runs there,
-    # and the same fall-back to the process alone is checked on Windows by
-    # the test the marker names.
+    # killed. The group calls exist on POSIX alone, so this half runs there;
+    # the Windows half's own fall-back to the process alone has tests of its
+    # own above.
     process = Started()
     process.pid = 2 ** 22 + 12345
     process_tree.stop(process, system=POSIX)
@@ -505,6 +505,46 @@ def test_on_windows_an_agent_is_stopped_with_every_process_it_started(monkeypatc
     assert stopped == [WINDOWS]
     assert process.done == ["wait 3"]
     assert "terminate" not in process.done
+
+
+class OutlivesItsGrace(Started):
+    """An agent still running when its grace runs out, every wait timed.
+
+    `after_kill` is what a wait made once it has been killed meets: nothing,
+    where it ends; or the error that wait raises.
+    """
+
+    def __init__(self, after_kill: BaseException | None = None):
+        super().__init__()
+        self.after_kill = after_kill
+
+    def wait(self, timeout=None):
+        self.done.append(f"wait {timeout}")
+        if "kill" not in self.done:
+            raise subprocess.TimeoutExpired("claude", timeout)
+        if self.after_kill is not None:
+            raise self.after_kill
+        return 0
+
+
+def test_on_windows_an_agent_killed_after_its_grace_is_waited_for_under_it(monkeypatch):
+    # Windows will not let a tree be removed while a process still holds a
+    # file in it, so the stop does not return on the kill alone: it waits for
+    # the killed agent, under the same bound it gave its grace.
+    monkeypatch.setattr(process_tree, "stop", lambda process, system=None: None)
+    process = OutlivesItsGrace()
+    process_tree.stop_agent(process, 3, system=WINDOWS)
+    assert process.done == ["wait 3", "kill", "wait 3"]
+
+
+@pytest.mark.parametrize("after_kill", [
+    subprocess.TimeoutExpired("claude", 3), OSError("the handle is invalid")])
+def test_on_windows_a_wait_after_the_kill_that_cannot_end_ends_the_stop_quietly(
+        monkeypatch, after_kill):
+    monkeypatch.setattr(process_tree, "stop", lambda process, system=None: None)
+    process = OutlivesItsGrace(after_kill)
+    process_tree.stop_agent(process, 3, system=WINDOWS)
+    assert process.done == ["wait 3", "kill", "wait 3"]
 
 
 def test_an_agent_that_has_already_ended_is_left_alone_on_every_system():

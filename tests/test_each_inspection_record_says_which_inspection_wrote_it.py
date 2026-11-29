@@ -651,7 +651,7 @@ def test_each_block_names_the_inspection_that_wrote_it_and_before_the_stage_the_
 
 def the_log_as_a_line_names_it(tree: Path) -> str:
     """The run's log, repository-relative, as the summary names it."""
-    return str(poststory.detail_log_of(tree).relative_to(tree))
+    return poststory.detail_log_of(tree).relative_to(tree).as_posix()
 
 
 def occupied(tree: Path) -> Path:

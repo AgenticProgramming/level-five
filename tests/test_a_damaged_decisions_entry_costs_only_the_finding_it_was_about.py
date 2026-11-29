@@ -1334,7 +1334,7 @@ def test_the_filing_names_once_each_damaged_decisions_entry_with_what_it_cost(
     case = SITUATIONS[situation]
 
     whole = case.build(tmp_path, "whole")
-    record = str(case.locate(whole).relative_to(whole))
+    record = case.locate(whole).relative_to(whole).as_posix()
     capsys.readouterr()
     costs.file_at_completion(whole, costs.completion_place(tmp_path,
                                                            "whole-filing"))

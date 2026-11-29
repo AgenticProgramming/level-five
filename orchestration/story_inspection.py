@@ -744,14 +744,6 @@ def detail_log(target_root: Path, config: dict, story_id: str) -> Path:
     return harness_config.run_log_path(Path(target_root), config, story_id)
 
 
-def _relative(path: Path, target_root: Path) -> str:
-    """The log's path as a reader of the repository would name it."""
-    try:
-        return Path(path).relative_to(Path(target_root)).as_posix()
-    except ValueError:
-        return str(path)
-
-
 @dataclass(frozen=True)
 class DetailWrite:
     """Whether `write_detail` wrote the names to the run's log, and if not why.
@@ -1479,7 +1471,7 @@ def _prepare(run_dir: Path, target_root: Path, config: dict,
         # so the log is named here only where the names landed in it too.
         clause = _log_clause(
             (), found.excluded,
-            _relative(detail_log(target_root, config, story_id), target_root),
+            harness_config.relative_text(detail_log(target_root, config, story_id), target_root),
             detail,
         )
         return _Preparation(
@@ -1745,7 +1737,7 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
         run_dir,
         _summary(
             label, report, prepared.excluded, prepared.trimmed,
-            _relative(detail_log(target_root, config, story_id), target_root),
+            harness_config.relative_text(detail_log(target_root, config, story_id), target_root),
             to_the_story=to_the_story, held=held, detail=detail,
         ),
         position=position,
@@ -4829,7 +4821,7 @@ def _keep_unreadable_decisions(run_dir: Path, reading: RecordReading,
             f"and could not be moved aside: {error}; no decisions record was "
             f"written, so it is left as it was"
         ) from error
-    kept = (destination / name).relative_to(Path(run_dir))
+    kept = harness_config.relative_text(destination / name, run_dir)
     said = (f"{label}: the decisions record {name} cannot be read "
             f"({reading.problem}), so the attempt's earlier decisions could "
             f"not be read and are not carried forward; it is kept unchanged "
@@ -7068,7 +7060,7 @@ def _assemble(run_dir: Path, artifact: str, *,
     for slug, reading in unread_drops.items():
         if slug not in dropped_why or isinstance(as_written.get(slug), dict):
             continue
-        record = _relative_to_run(run_dir, reading.path)
+        record = harness_config.relative_text(reading.path, run_dir)
         if reading.record is not None:
             # A record that reads and left the entry out: said with the
             # entries left out of it, as costing the drop its words. The entry
@@ -7167,7 +7159,7 @@ def _assemble(run_dir: Path, artifact: str, *,
                 said.extend((key, COST_LOST) for key in left.lost)
                 entries.append((left, tuple(said)))
             decisions_left.append(LeftOutDecisions(
-                record=_relative_to_run(run_dir, reading.path),
+                record=harness_config.relative_text(reading.path, run_dir),
                 costs=tuple(entries)))
     return _Assembly(
         own=tuple(own),
@@ -7205,16 +7197,6 @@ def _assemble(run_dir: Path, artifact: str, *,
     )
 
 
-def _relative_to_run(run_dir: Path, path: Path) -> str:
-    """A record's path relative to the run directory, as a report names it,
-    or the whole path where it is not beneath the run directory.
-    """
-    try:
-        return Path(path).relative_to(Path(run_dir)).as_posix()
-    except ValueError:
-        return str(path)
-
-
 def _records_not_read(run_dir: Path, directory: Path, artifact: str,
                       attempt: int, *, not_to_file,
                       shape: BriefShape | None = None) -> tuple:
@@ -7246,7 +7228,7 @@ def _records_not_read(run_dir: Path, directory: Path, artifact: str,
     held = read_held(directory, artifact, attempt, shape=shape)
     if held.unreadable:
         found.append(UnreadRecord(
-            record=_relative_to_run(run_dir, held.path), kind=HELD_RECORD,
+            record=harness_config.relative_text(held.path, run_dir), kind=HELD_RECORD,
             problem=held.problem))
     findings = read_findings(directory, artifact, attempt, shape=shape)
     if findings.record is not None:
@@ -7268,7 +7250,7 @@ def _records_not_read(run_dir: Path, directory: Path, artifact: str,
             unnamed = ("its attempt's record of what the verifications decided "
                        "names no finding left")
     found.append(UnreadRecord(
-        record=_relative_to_run(run_dir, findings.path), kind=FINDINGS_RECORD,
+        record=harness_config.relative_text(findings.path, run_dir), kind=FINDINGS_RECORD,
         problem=findings.problem, filed_from=True, unnamed=unnamed,
         unfiled=tuple(slug for slug in named
                       if slug and slug not in not_to_file)))
@@ -7316,7 +7298,7 @@ def _records_left_out(run_dir: Path, directory: Path, artifact: str,
     held = read_held(directory, artifact, attempt, shape=shape)
     if held.left_out:
         found.append(LeftOutRecord(
-            record=_relative_to_run(run_dir, held.path), kind=HELD_RECORD,
+            record=harness_config.relative_text(held.path, run_dir), kind=HELD_RECORD,
             costs=tuple(
                 (one, COST_BESIDE if one.field == "findings"
                  else COST_SUGGESTION)
@@ -7359,7 +7341,7 @@ def _records_left_out(run_dir: Path, directory: Path, artifact: str,
             else:
                 costs.append((one, COST_NOTHING_DECIDED))
     found.append(LeftOutRecord(
-        record=_relative_to_run(run_dir, findings.path), kind=FINDINGS_RECORD,
+        record=harness_config.relative_text(findings.path, run_dir), kind=FINDINGS_RECORD,
         costs=tuple(costs)))
     return tuple(found), tuple(unfiled)
 
@@ -7375,7 +7357,7 @@ def _unreadable_decisions(run_dir: Path, directory: Path, artifact: str,
     """
     reading = read_decisions(directory, artifact, attempt)
     return UnreadableDecisions(
-        record=_relative_to_run(run_dir, reading.path),
+        record=harness_config.relative_text(reading.path, run_dir),
         problem=reading.problem,
         findings=read_findings(directory, artifact, attempt,
                                shape=shape).state,

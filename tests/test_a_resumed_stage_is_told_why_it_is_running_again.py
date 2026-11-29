@@ -325,12 +325,12 @@ def test_the_stage_a_resume_entered_is_given_the_record_the_coordinator_wrote(
 
     assert carrying(record, REASON)
     earlier = story_coordinator.entry_dir(run_dir, 1)
-    assert carrying(record, str(earlier.relative_to(run_dir)))
+    assert carrying(record, earlier.relative_to(run_dir).as_posix())
     first, last = (earlier / "verification" / f"iteration-{number}.json"
                    for number in (1, 2))
     assert first.is_file() and last.is_file()                        # control
-    assert carrying(record, str(last.relative_to(run_dir)))
-    assert not carrying(record, str(first.relative_to(run_dir)))
+    assert carrying(record, last.relative_to(run_dir).as_posix())
+    assert not carrying(record, first.relative_to(run_dir).as_posix())
     assert carrying(record, DEVELOPER_COMMIT)
     assert not carrying(record, holding)
 
@@ -372,7 +372,8 @@ def test_the_archive_note_and_the_record_give_each_stretch_one_number(
     assert code == 0
     after = story_coordinator.load_state(run_dir).resume_count
     assert after != before                                           # control
-    retained = str(story_coordinator.entry_dir(run_dir, 1).relative_to(run_dir))
+    retained = story_coordinator.entry_dir(run_dir, 1).relative_to(
+        run_dir).as_posix()
 
     (note,) = [line for line in (run_dir / "events.log").read_text(
         encoding="utf-8").splitlines() if retained in line]
@@ -529,8 +530,8 @@ def test_the_record_names_an_outstanding_suite_failure_where_its_record_now_is(
     suite.drive(target, harness_root, plan)
     record = (run_dir / story_coordinator.resume_record_file(1)).read_text(
         encoding="utf-8")
-    moved_to = str(story_coordinator.entry_dir(run_dir, 1).relative_to(run_dir)
-                   / outstanding["result_path"])
+    moved_to = (story_coordinator.entry_dir(run_dir, 1).relative_to(run_dir)
+                / outstanding["result_path"]).as_posix()
     assert (run_dir / moved_to).is_file()
     (clause,) = carrying(record, moved_to)
     assert outstanding["stage"] in clause
@@ -648,8 +649,8 @@ def test_a_fresh_run_writes_no_record_and_a_second_resume_writes_its_own(
     assert record_of(target, 1) == first
     second = record_of(target, 2)
     assert second != first
-    assert carrying(second, str(
-        story_coordinator.entry_dir(run_dir, 2).relative_to(run_dir)))
+    assert carrying(second, story_coordinator.entry_dir(
+        run_dir, 2).relative_to(run_dir).as_posix())
 
 
 class CapacityRecording(KeepsPrompts, login.LoggedOut):

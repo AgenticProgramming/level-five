@@ -46,6 +46,7 @@ from typing import Mapping, TextIO, TypeVar
 import git_process
 import git_words
 import harness_config
+import launching
 import plan_run_offer
 import story_coordinator
 
@@ -75,11 +76,13 @@ TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 #: Whatever a menu's caller has its answers name.
 T = TypeVar("T")
 
-#: What the developer is handed on a rejection, so the artifacts left in the
-#: tree can be removed with one command rather than by hand. Handed over rather
-#: than acted on, following PAUSE_UNDO_COMMAND: a rejection deletes nothing,
-#: and a destructive default would belong behind a flag this adds none of.
-REMOVE_COMMAND = "rm"
+#: The command the developer is handed on macOS and Linux on a rejection, so
+#: the artifacts left in the tree can be removed with one command rather than
+#: by hand. Handed over rather than acted on, following PAUSE_UNDO_COMMAND: a
+#: rejection deletes nothing, and a destructive default would belong behind a
+#: flag this adds none of. The whole hint, every path quoted and PowerShell's
+#: own command on Windows, is `launching.removal_hint`.
+REMOVE_COMMAND = launching.POSIX_REMOVE_COMMAND
 
 
 @dataclass(frozen=True)

@@ -332,7 +332,7 @@ def resolved_story_path(target_root: Path, harness_root: Path, story_id: str,
     message = capsys.readouterr().err
     found = re.search(r"No story artifact at (\S+)\.", message)
     assert found, f"the refusal did not name a path: {message!r}"
-    return str(Path(found.group(1)).relative_to(target_root))
+    return Path(found.group(1)).relative_to(target_root).as_posix()
 
 
 def test_the_story_path_the_coordinator_resolves_is_beneath_a_blocked_prefix(

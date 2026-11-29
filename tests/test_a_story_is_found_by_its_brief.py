@@ -93,9 +93,8 @@ import story_lookup
 import story_picker
 import worktrees
 
+from conftest import KILL_BOUND_SECONDS  # the shared kill bound, from its one home
 from test_filed_query import (  # noqa: F401 - shared fake commands
-    KILL_BOUND_SECONDS,
-    configured,
     exits,
     fixture_command,
     fixture_file,
@@ -198,9 +197,9 @@ def configure(root: Path, **settings: str) -> None:
     config = root / ".harness" / "config.yaml"
     config.write_text(
         config.read_text(encoding="utf-8")
-        # Each value written as a JSON string, which YAML reads as the same
-        # string, so a command quoted by the system's own rules stays whole.
-        + "".join(f"{key}: {json.dumps(value)}\n"
+        # Each value written by conftest's rule for a configured command in
+        # YAML, so a command quoted by the system's own rules stays whole.
+        + "".join(f"{key}: {conftest.yaml_command(value)}\n"
                   for key, value in settings.items()),
         encoding="utf-8")
     git(root, "add", "--", str(config.relative_to(root)))
@@ -212,7 +211,7 @@ def look_up(key: str, root: Path, tracker: Tracker | None = None,
     """The lookup, under the target's configuration and `settings` beside it."""
     config = dict(config_of(root))
     if tracker is not None:
-        config[COMMAND_KEY] = configured(tracker.command)
+        config[COMMAND_KEY] = conftest.fake_command(tracker.command)
     config.update(settings)
     return story_lookup.look_up(key, HARNESS_ROOT, root, config, now=NOW)
 
@@ -436,7 +435,7 @@ def l5_status(root: Path, *argv: str) -> subprocess.CompletedProcess:
 def test_l5_run_given_a_brief_key_starts_the_story_planned_from_it(
         repository, tmp_path, monkeypatch):
     tracker = a_tracker(tmp_path, ANSWER)
-    configure(repository, **{COMMAND_KEY: configured(tracker.command)})
+    configure(repository, **{COMMAND_KEY: conftest.fake_command(tracker.command)})
     on_a_local_story_branch(repository, tmp_path, STORY, CANONICAL, LABEL)
     on_a_local_story_branch(repository, tmp_path, OTHER, "a-key-nobody-typed")
 
@@ -481,7 +480,7 @@ def names_the_folder(text: str, run_dir: Path) -> bool:
 def test_l5_status_given_a_brief_key_shows_the_run_of_the_story_planned_from_it(
         repository, tmp_path):
     tracker = a_tracker(tmp_path, ANSWER)
-    configure(repository, **{COMMAND_KEY: configured(tracker.command)})
+    configure(repository, **{COMMAND_KEY: conftest.fake_command(tracker.command)})
     run_dir = a_story_with_a_run(repository, STORY, CANONICAL, LABEL)
     other_dir = a_story_with_a_run(repository, OTHER, "a-key-nobody-typed")
 
@@ -615,7 +614,7 @@ def refusal_line(err: str, story_id: str, key: str, label: str = "") -> str:
 def test_two_stories_planned_from_one_brief_are_refused_naming_each_and_nothing_runs(
         repository, tmp_path, monkeypatch, capsys):
     tracker = a_tracker(tmp_path, ANSWER)
-    configure(repository, **{COMMAND_KEY: configured(tracker.command)})
+    configure(repository, **{COMMAND_KEY: conftest.fake_command(tracker.command)})
     stories = {
         STORY: on_a_local_story_branch(repository, tmp_path, STORY, CANONICAL, LABEL),
         OTHER: merged_on_the_base(repository, tmp_path, OTHER, CANONICAL, LABEL),
@@ -640,7 +639,7 @@ def test_two_stories_planned_from_one_brief_are_refused_naming_each_and_nothing_
 
 def test_the_same_refusal_reaches_l5_status_which_shows_nothing(repository, tmp_path):
     tracker = a_tracker(tmp_path, ANSWER)
-    configure(repository, **{COMMAND_KEY: configured(tracker.command)})
+    configure(repository, **{COMMAND_KEY: conftest.fake_command(tracker.command)})
     a_story_with_a_run(repository, STORY, CANONICAL, LABEL)
     on_a_local_story_branch(repository, tmp_path, OTHER, CANONICAL, LABEL)
 
@@ -663,7 +662,7 @@ def test_a_key_no_story_recorded_is_refused_saying_only_this_clones_stories_were
         repository, tmp_path, monkeypatch, capsys):
     """Its control is the found case above, where the same entry reaches the
     approval and the run."""
-    configure(repository, **{COMMAND_KEY: configured(a_tracker(tmp_path, ANSWER).command)})
+    configure(repository, **{COMMAND_KEY: conftest.fake_command(a_tracker(tmp_path, ANSWER).command)})
     on_a_local_story_branch(repository, tmp_path, STORY, "a-key-nobody-typed")
     before = snapshot(*every_tree(repository))
     capsys.readouterr()
@@ -688,7 +687,7 @@ UNREADABLE_PLACES = {
 @pytest.mark.parametrize("place", list(UNREADABLE_PLACES))
 def test_an_artifact_that_could_not_be_read_is_named_in_the_refusal(
         place, repository, tmp_path, monkeypatch, capsys):
-    configure(repository, **{COMMAND_KEY: configured(a_tracker(tmp_path, ANSWER).command)})
+    configure(repository, **{COMMAND_KEY: conftest.fake_command(a_tracker(tmp_path, ANSWER).command)})
     UNREADABLE_PLACES[place](repository, tmp_path, OTHER, None,
                              text=UNREADABLE_TEXT)
     capsys.readouterr()
@@ -704,7 +703,7 @@ def test_an_artifact_that_could_not_be_read_is_named_in_the_refusal(
 
 def test_a_planning_record_that_could_not_be_read_is_named_in_the_refusal(
         repository, tmp_path, monkeypatch, capsys):
-    configure(repository, **{COMMAND_KEY: configured(a_tracker(tmp_path, ANSWER).command)})
+    configure(repository, **{COMMAND_KEY: conftest.fake_command(a_tracker(tmp_path, ANSWER).command)})
     tree = a_planning_tree(repository, OTHER, plan=True)
     record = Path(git(tree, "rev-parse", "--git-path",
                       plan_approval.PLANNING_RECORD).strip())
@@ -724,7 +723,7 @@ def test_a_planning_record_that_could_not_be_read_is_named_in_the_refusal(
 @pytest.mark.parametrize("place", list(UNREADABLE_PLACES))
 def test_a_single_readable_match_still_runs_beside_an_unreadable_artifact(
         place, repository, tmp_path, monkeypatch):
-    configure(repository, **{COMMAND_KEY: configured(a_tracker(tmp_path, ANSWER).command)})
+    configure(repository, **{COMMAND_KEY: conftest.fake_command(a_tracker(tmp_path, ANSWER).command)})
     on_a_local_story_branch(repository, tmp_path, STORY, CANONICAL, LABEL)
     UNREADABLE_PLACES[place](repository, tmp_path, OTHER, None,
                              text=UNREADABLE_TEXT)
@@ -765,18 +764,18 @@ def ways_of_not_answering(tmp_path: Path) -> dict[str, dict[str, str]]:
     """
     return {
         "its settings were refused": {
-            COMMAND_KEY: configured(a_tracker(tmp_path, ANSWER, name="refused").command),
+            COMMAND_KEY: conftest.fake_command(a_tracker(tmp_path, ANSWER, name="refused").command),
             TIMEOUT_KEY: "0"},
         "it failed": {
-            COMMAND_KEY: configured(exits(tmp_path / "fails", 3,
+            COMMAND_KEY: conftest.fake_command(exits(tmp_path / "fails", 3,
                                    "the tracker could not be reached"))},
         "it ran past its bound": {
-            COMMAND_KEY: configured(sleeps_forever(tmp_path / "sleeps")),
+            COMMAND_KEY: conftest.fake_command(sleeps_forever(tmp_path / "sleeps")),
             TIMEOUT_KEY: str(KILL_BOUND_SECONDS)},
         "it answered unreadably": {
-            COMMAND_KEY: configured(prints_prose_beside_the_document(tmp_path / "noisy"))},
+            COMMAND_KEY: conftest.fake_command(prints_prose_beside_the_document(tmp_path / "noisy"))},
         "it answered without a key": {
-            COMMAND_KEY: configured(a_tracker(tmp_path, {"label": LABEL},
+            COMMAND_KEY: conftest.fake_command(a_tracker(tmp_path, {"label": LABEL},
                                        name="keyless").command)},
     }
 

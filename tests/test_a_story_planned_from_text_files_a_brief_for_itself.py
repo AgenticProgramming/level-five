@@ -145,7 +145,7 @@ from test_an_unapproved_plan_is_approved_when_its_story_is_run import (
     stories_relative,
 )
 from test_branch_base import answers_at_once, git_that, on_path
-from test_command_transport import KILL_BOUND_SECONDS, LONGER_THAN_ANY_BOUND
+from conftest import KILL_BOUND_SECONDS, LONGER_THAN_ANY_BOUND
 from test_every_line_names_a_story_by_its_brief_first import (
     lines_naming_the_number,
     named,
@@ -438,13 +438,13 @@ def a_target(tmp_path: Path, name: str, *, sync: str | None = LANDS,
     item_command = item_dir / "records-the-publish.sh"
 
     # Each command is started by naming its shell, which Windows needs, and
-    # written as a JSON string, which YAML reads as the same string.
+    # written by conftest's rule for a configured command in YAML.
     commands_declared = {ITEM_COMMAND_KEY: item_command}
     if sync is not None:
         commands_declared[SYNC_COMMAND_KEY] = sync_command
     if query is not NO_QUERY:
         commands_declared[QUERY_COMMAND_KEY] = query_command
-    declared = {key: json.dumps(conftest.shell_command(command))
+    declared = {key: conftest.yaml_command(conftest.fake_command(command))
                 for key, command in commands_declared.items()}
     declared.update(settings)
     planning = build_planning(

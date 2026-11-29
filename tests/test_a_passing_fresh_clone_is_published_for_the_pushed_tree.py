@@ -113,18 +113,17 @@ from test_a_completed_run_pushes_its_branch import (
 #: backgrounds a child which would outlive it, the pid that child recorded,
 #: and the two preconditions a kill case reports through `machine_load`
 #: rather than failing on.
-from test_filed_query import (
+from conftest import (  # the shared kill bounds and helpers, from their one home
     CHILD_SLEEP_SECONDS,
     LONGER_THAN_ANY_BOUND,
     PATIENCE_SECONDS as CHILD_PATIENCE_SECONDS,
     SPAWN_BOUND_SECONDS,
     alive,
     spawned_child_pid,
-    spawns_a_child,
     the_kill_landed_before_the_child_could_write,
     wait_until,
-    waited_for,
 )
+from test_filed_query import spawns_a_child, waited_for
 
 #: The record the clean-clone check writes, and the stage its announcement
 #: names, as the suite's fixture declares them.
@@ -529,6 +528,51 @@ def test_the_runners_version_is_the_first_line_it_prints_in_time_and_exiting_zer
                                      str(tmp_path / "not-there")) is None
 
 
+def test_a_runner_that_never_answers_its_version_is_given_up_on_at_its_bound(
+        tmp_path):
+    """The version question's report of a runner that outlives its bound: no
+    version, once the bound has been waited out, on every system.
+
+    The runner is started as one word through `conftest.shell_program`, as the
+    harness starts a verification runner, so this runs on Windows too, where
+    the kill case below is kept off. What it asserts does not depend on the
+    machine: no version comes back, the question waited out its bound rather
+    than giving up sooner, and it came back before the runner's own sleep could
+    end, which only a stop at the bound explains. The control is the same
+    question put to a runner that answers, under the module's patience, which
+    does come back with the version, so the None here is the bound's and not a
+    runner the question could never read.
+    """
+    never = an_executable(tmp_path / "never-answers.sh",
+                          f"#!/bin/sh\nsleep {LONGER_THAN_ANY_BOUND}\n")
+    answers = an_executable(tmp_path / "answers.sh",
+                            f"#!/bin/sh\necho '{VERSION_LINE}'\n")
+
+    started = time.monotonic()
+    version = suite_pass.runner_version(tmp_path, str(never),
+                                        timeout=A_SHORT_BOUND)
+    came_back_after = time.monotonic() - started
+
+    assert version is None
+    assert came_back_after >= A_SHORT_BOUND, (
+        f"the question gave up after {came_back_after:.2f}s, before the "
+        f"{A_SHORT_BOUND:g}s bound it was given")
+    assert came_back_after < LONGER_THAN_ANY_BOUND, came_back_after
+    # The control: the same question, put to a runner that answers.
+    assert suite_pass.runner_version(tmp_path, str(answers),
+                                     timeout=PATIENCE_SECONDS) == VERSION_LINE
+
+
+# Kept off Windows: what reaches the runner's child is the process group the
+# platform layer's process tree kills, which is its POSIX half. Its Windows
+# half, a job object, has tests of its own in
+# tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py, and
+# the question's own report of a runner it stopped at its bound is checked on
+# every system by the test above.
+@conftest.posix_only(
+    "process_tree",
+    "the runner asked its version is killed as a process group, and its "
+    "backgrounded child is asked after by its POSIX pid")
 def test_the_version_questions_kill_reaches_what_the_runner_started(tmp_path):
     """A runner that never answers its version is killed with every process it
     started, not only itself.
@@ -539,8 +583,8 @@ def test_the_version_questions_kill_reaches_what_the_runner_started(tmp_path):
     The child's recorded pid is polled out of the process table, and the
     marker it would write after its sleep is read once with nothing waited
     for, since a child that finished its sleep leaves the table too and leaves
-    the marker behind -- the idiom the dedupe query's kill case uses, borrowed
-    from its module.
+    the marker behind -- the idiom the dedupe query's kill case uses, with its
+    fixture borrowed from its module and its helpers from conftest.
 
     What does not depend on the machine is asserted first: no version comes
     back, the question waited out its bound rather than giving up sooner, and
@@ -587,6 +631,11 @@ def test_the_version_questions_kill_reaches_what_the_runner_started(tmp_path):
         f"question came back inside the {CHILD_SLEEP_SECONDS:g}s it sleeps")
 
 
+# Kept off Windows exactly where the kill case it controls is: it drives the
+# same backgrounded child, asked after by its POSIX pid.
+@conftest.posix_test_machinery(
+    "tests/test_filed_query.py::spawns_a_child",
+    "a child a POSIX shell backgrounds, asked after by its pid with signal 0")
 def test_the_same_child_outlives_a_runner_that_answers_its_version(tmp_path):
     """The control for the absences above.
 

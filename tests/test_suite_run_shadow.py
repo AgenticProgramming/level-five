@@ -940,7 +940,7 @@ def moved_under(run_dir: Path, outstanding: dict, entry: int = 1) -> dict:
     opened = story_coordinator.entry_dir(Path(run_dir), entry)
     below = opened.relative_to(run_dir)
     return {**outstanding,
-            "result_path": str(below / outstanding["result_path"]),
+            "result_path": (below / outstanding["result_path"]).as_posix(),
             "output_path": str(
                 opened / Path(outstanding["output_path"]).relative_to(run_dir))}
 
@@ -1527,8 +1527,8 @@ def test_the_helper_repoints_the_record_alone_when_no_output_was_retained(
 
     repointed = REPOINT(record, [record["result_path"]], opened, run_dir)
 
-    assert repointed["result_path"] == str(
-        opened.relative_to(run_dir) / record["result_path"])
+    assert repointed["result_path"] == (
+        opened.relative_to(run_dir) / record["result_path"]).as_posix()
     assert repointed["output_path"] == output_path
 
 

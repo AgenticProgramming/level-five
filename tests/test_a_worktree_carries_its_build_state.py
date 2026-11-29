@@ -226,14 +226,16 @@ def started_from(root: Path, relative: str) -> tuple[bool, int | None]:
     returned.
 
     Exactly what a stage agent granted that relative path in `allowed_tools`
-    would do: the path is not resolved by the test, it is handed to the
-    operating system with the tree as the working directory. A path that is not
-    there raises rather than exiting non-zero — which is the coordinator's own
-    could-not-run branch, and which is why this answers a pair instead of a
-    status.
+    would do: the path is found from the tree, as a shell standing in the tree
+    finds it, and is started with the tree as the working directory. It is
+    written beneath the tree rather than handed over as it is because Windows
+    looks for a relative program beside the process starting it, not in the
+    working directory it is given. A path that is not there raises rather than
+    exiting non-zero — which is the coordinator's own could-not-run branch,
+    and which is why this answers a pair instead of a status.
     """
     try:
-        ran = subprocess.run([relative, "--version"], cwd=root,
+        ran = subprocess.run([str(root / relative), "--version"], cwd=root,
                              capture_output=True, text=True)
     except OSError:
         return False, None
@@ -940,9 +942,13 @@ sys.path.insert(0, os.environ["L5_PROBE_HARNESS"])
 import command_words
 
 outcome = {"cwd": os.getcwd()}
+words = command_words.split(os.environ["L5_PROBE_COMMAND"])
+# A relative program is found from where the session stands, as a shell
+# standing there finds it; Windows would look for it beside this stub instead.
+if words and os.path.dirname(words[0]) and not os.path.isabs(words[0]):
+    words[0] = os.path.join(os.getcwd(), words[0])
 try:
-    ran = subprocess.run(command_words.split(os.environ["L5_PROBE_COMMAND"]),
-                         capture_output=True, text=True)
+    ran = subprocess.run(words, capture_output=True, text=True)
     outcome["started"], outcome["exit_code"] = True, ran.returncode
 except OSError as error:
     outcome["started"], outcome["error"] = False, str(error)

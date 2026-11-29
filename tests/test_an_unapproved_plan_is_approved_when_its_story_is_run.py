@@ -105,6 +105,7 @@ from test_plan_commit import (
     wait_for_the_pty_to_say,
     writes,
 )
+from test_plan_commit import AT_THE_FIRST_ANSWER, run_interrupted
 from test_branch_base import (
     REFRESH_FAILED,
     REMOTES_UNLISTED,
@@ -282,7 +283,7 @@ def run_l5_run(planning: Planning, story_id: str, reply: str | None, *args: str,
     if reply is None:
         return subprocess.run(command, cwd=where, env=planning.env(),
                               stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True)
+                              text=True, encoding="utf-8")
     return conftest.run_at_a_terminal(command, reply=reply, cwd=where,
                                       env=planning.env(), capture_output=True,
                                       text=True)
@@ -476,7 +477,9 @@ def test_the_short_screen_names_the_plan_and_the_full_view_says_where_it_will_go
     # same text found in what reading printed.
     config = unapproved.config()
     base = story_coordinator.resolve_base(unapproved.planning.root, config, None)
-    for text in PARAGRAPHS + GAPS + (unapproved.relative, unapproved.branch):
+    # The plan's path is printed for a person, so in the system's own form.
+    printed_path = str(Path(unapproved.relative))
+    for text in PARAGRAPHS + GAPS + (printed_path, unapproved.branch):
         assert text not in screen, (text, screen)
         assert text in after_reading, (text, after_reading)
     placement = line_holding(after_reading, f"{unapproved.branch} at the tip")
@@ -695,9 +698,20 @@ def test_the_planning_lock_held_on_a_waiting_plan_holds_the_run_off(tmp_path: Pa
     assert RUN_QUESTION in released.stdout, released.stdout + released.stderr
 
 
+# A live session is held open on a pty, which no test can hand a child on
+# Windows. There the run refused by the lock a planning session takes, and the
+# same run asking once it is let go, are checked through the same call
+# planning takes it by; the lock l5-plan's own session holds is checked
+# refusing a second taker until the session lets it go; and a live session
+# held open at the stand-in terminal is checked refusing l5-run while it is
+# open, and letting it go once the session is stopped there.
 @conftest.skipped_on_windows(
     "tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py"
-    "::test_the_planning_lock_held_on_a_waiting_plan_holds_the_run_off")
+    "::test_the_planning_lock_held_on_a_waiting_plan_holds_the_run_off",
+    "tests/test_the_planning_lock_is_released_before_its_worktree_is_removed.py"
+    "::test_a_discarded_session_lets_go_of_its_lock_before_its_worktree_is_removed",
+    "tests/test_a_planning_session_that_ends_with_a_draft_can_be_gone_back_to.py"
+    "::test_while_a_session_runs_at_a_stand_in_terminal_a_run_or_a_resume_waits_for_its_end")
 def test_a_planning_session_still_open_holds_the_run_off(tmp_path: Path):
     """The session's lock refuses the run; once the session is gone, the same
     run asks."""
@@ -933,6 +947,8 @@ def test_a_push_whose_remote_could_not_be_read_back_is_unconfirmed_and_starts_no
     unapproved = leave_unapproved(tmp_path / "unconfirmed")
     planning = unapproved.planning
     branch_ref = f"refs/heads/{unapproved.branch}"
+    # Where the remote story branch stands before the approval: on the base.
+    base = remote_refs(planning.remote)[branch_ref]
 
     capsys.readouterr()
     with monkeypatch.context() as unread:
@@ -944,6 +960,10 @@ def test_a_push_whose_remote_could_not_be_read_back_is_unconfirmed_and_starts_no
 
     assert outcome == plan_approval.Outcome(False, 1), printed
     tip = unapproved.worktree_git("rev-parse", "HEAD").stdout.strip()
+    # The approval committed the plan, so the worktree's HEAD left the base,
+    # and the remote holding that tip is the push landing rather than a
+    # branch that never moved.
+    assert tip != base, printed
     assert remote_refs(planning.remote)[branch_ref] == tip, \
         "the push itself was meant to land"
     assert READ_BACK_REFUSED in printed, printed
@@ -1452,9 +1472,37 @@ def test_an_interrupt_read_at_the_question_exits_with_the_interrupted_status_and
     assert state_of(unapproved) != before
 
 
+def test_l5_run_interrupted_at_its_first_answer_exits_with_the_interrupted_status_and_changes_nothing(
+        tmp_path: Path):
+    """The counterpart on every system of the pty case below, through the real
+    `l5-run`: started at `conftest.run_at_a_terminal`'s terminal, with the
+    interrupt raised from the read of its first answer, as Python raises the
+    one a developer presses there. The question was asked; the run exits with
+    the interrupted status; nothing changed. The control is the same run at
+    the same terminal answered with an approval, which does change what the
+    reading compares, so "nothing changed" is the interrupt's doing."""
+    unapproved = leave_unapproved(tmp_path / "interrupted")
+    before = state_of(unapproved)
+
+    result = run_interrupted(
+        [sys.executable, str(L5_RUN), "--story", unapproved.story_id,
+         "--stage", UNDEFINED_STAGE],
+        AT_THE_FIRST_ANSWER, directory=tmp_path, cwd=unapproved.planning.root,
+        env=unapproved.planning.env(), capture_output=True, text=True)
+
+    said = result.stdout + result.stderr
+    assert result.returncode == plan_approval.INTERRUPTED_EXIT_CODE, said
+    assert RUN_QUESTION in result.stdout, said
+    assert state_of(unapproved) == before
+
+    approved = run(unapproved, APPROVES)
+    assert RUN_QUESTION in approved.stdout, approved.stdout + approved.stderr
+    assert state_of(unapproved) != before
+
+
 @conftest.skipped_on_windows(
     "tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py"
-    "::test_an_interrupt_read_at_the_question_exits_with_the_interrupted_status_and_changes_nothing")
+    "::test_l5_run_interrupted_at_its_first_answer_exits_with_the_interrupted_status_and_changes_nothing")
 def test_an_interrupt_at_the_question_exits_with_the_interrupted_status_and_changes_nothing(
         tmp_path: Path):
     """Nothing is in the terminal before the signal, so the run waits at the

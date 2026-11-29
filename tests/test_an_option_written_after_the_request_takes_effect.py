@@ -755,8 +755,10 @@ def test_a_key_followed_by_options_whose_fetch_yields_no_brief_is_refused_saying
         # The command offered for planning the line as text keeps the option
         # written ahead of the word ahead of it, exactly as typed, followed by
         # the word and the arguments after it as one quoted argument. Printed
-        # for a person, so composed by the harness's printed form.
-        script = plan_run_offer.plan_script(conftest.HARNESS_ROOT)
+        # for a person, so composed by the harness's printed form, naming the
+        # l5-plan of the harness that printed it, which on Windows is started
+        # by its path.
+        script = plan_run_offer.plan_script(planning_harness)
         assert launching.printed_by_name(
             script.name, script, [*ahead, " ".join((key, *after))]) in both_sides, \
             (way, both_sides)

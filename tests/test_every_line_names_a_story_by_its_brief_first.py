@@ -135,7 +135,6 @@ from test_a_story_is_found_by_its_brief import (  # noqa: F401 - shared builders
     a_tracker,
     committed_on_the_base,
     configure,
-    configured,
     l5_run,
     l5_status,
     merged_on_the_base,
@@ -156,7 +155,7 @@ from test_a_completed_story_is_inspected import (  # noqa: F401 - the inspection
     run as run_inspected,
 )
 from test_filed_query import exits
-from test_plan_run_offer import stubbed_harness
+from test_plan_run_offer import run_as_typed, stubbed_harness
 from test_resume_guard import (
     DEFAULT_BRANCH as GUARDED_BASE,
     Runner as GuardedRunner,
@@ -253,11 +252,14 @@ def test_a_story_is_named_by_its_label_else_its_key_then_its_number(key, label, 
 def lines_naming_the_number(text: str, story_id: str, name: str,
                             subjects: tuple[str, ...] = ()) -> list[str]:
     """Every line of `text` that names `story_id` other than inside `name`,
-    inside a word holding a `/` (a branch or a path), inside one of the
-    commit `subjects`, or as the argument of the option a printed `l5-run`
-    command names a story by — the forms a story keeps its number in."""
+    inside a word holding a `/` or the system's own separator (a branch, or a
+    path written for the harness or printed natively for a person), inside
+    one of the commit `subjects`, or as the argument of the option a printed
+    `l5-run` command names a story by — the forms a story keeps its number
+    in."""
     number = re.compile(rf"(?<![\w-]){re.escape(story_id)}(?![\w-])")
     kept = (name, f"{STORY_OPTION} {story_id}", *subjects)
+    separators = {"/", os.sep}
     found = []
     for line in text.splitlines():
         rest = line
@@ -265,7 +267,8 @@ def lines_naming_the_number(text: str, story_id: str, name: str,
         # number would then never be seen at all.
         for one in (one for one in kept if one):
             rest = rest.replace(one, " ")
-        rest = " ".join(word for word in rest.split() if "/" not in word)
+        rest = " ".join(word for word in rest.split()
+                        if not any(separator in word for separator in separators))
         if number.search(rest):
             found.append(line)
     return found
@@ -295,6 +298,11 @@ def test_the_reading_reports_a_line_naming_the_number_and_passes_the_kept_forms(
         "l5-plan: pushed story/story-001 to origin",
         f"l5-plan: committed .harness/stories/story-001.yaml as {subject}",
         "l5-plan: planning in /tmp/a-target-worktrees/story-001, cut from main.",
+        # The same line naming the tree as a person is shown it on the running
+        # system: natively, absolute, in the system's own separators.
+        f"l5-plan: planning in "
+        f"{os.path.join(os.path.abspath(os.sep), 'a-target-worktrees', story_id)}, "
+        f"cut from main.",
         "story-0010 is another story altogether",
         f"{name} stopped; run it again with: {command}",
         f"l5-plan: reserved {name} on origin as story/story-001.",
@@ -615,7 +623,8 @@ def test_both_listings_and_the_detail_view_name_every_story_brief_first(
 def test_the_listings_ask_the_tracker_nothing_while_the_detail_view_by_a_key_does(
         repository, tmp_path):
     tracker = a_tracker(tmp_path, {"key": "key-of-six", "label": "#six"})
-    configure(repository, **{filed_query.COMMAND_KEY: configured(tracker.command)})
+    configure(repository,
+              **{filed_query.COMMAND_KEY: conftest.fake_command(tracker.command)})
     named_stories(repository, tmp_path)
 
     for argv in ([], ["-d"]):
@@ -877,18 +886,18 @@ KEYS_A_SHELL_WOULD_BREAK = (
 @pytest.mark.parametrize("key", KEYS_A_SHELL_WOULD_BREAK)
 def test_a_printed_command_for_a_key_a_shell_would_break_reaches_its_story(
         key, repository, tmp_path, monkeypatch):
-    """The command is split as a shell splits it — by a shell, which hands its
-    words to a stub `l5-run` that records them — and those words are the key,
-    whole, which reaches the story that recorded it. Joined with plain spaces,
-    each of these keys reaches `l5-run` as other words, or none."""
+    """The command is split as a shell splits it — by the shell it is printed
+    for, a POSIX shell on macOS and Linux and PowerShell on Windows, which
+    hands its words to a stub `l5-run` that records them — and those words are
+    the key, whole, which reaches the story that recorded it. Joined with plain
+    spaces, each of these keys reaches `l5-run` as other words, or none."""
     on_a_local_story_branch(repository, tmp_path, "story-002", key)
     stub = stubbed_harness(tmp_path / "stubbed")
     monkeypatch.chdir(tmp_path)
     command = plan_run_offer.run_command(stub.root, "story-002", key=key)
 
-    subprocess.run(command, shell=True, cwd=tmp_path, check=True,
-                   capture_output=True,
-                   env=dict(os.environ, L5_RUN_STUB_LOG=str(stub.log)))
+    run_as_typed(command, cwd=tmp_path, check=True, capture_output=True,
+                 env=dict(os.environ, L5_RUN_STUB_LOG=str(stub.log)))
     handed = stub.launched()["argv"][1:]
 
     assert handed == [key]
@@ -1290,6 +1299,10 @@ def test_a_worktree_git_cannot_say_the_commit_of_names_the_plan_s_story_brief_fi
     def unreadable(where: str, briefed: bool) -> str:
         planning, config, reserved, tree = a_planning_tree_reserved_on_a_remote(
             tmp_path / where)
+        # Removed before it is written again: git on Windows marks a linked
+        # worktree's `.git` file hidden, and Windows refuses to open a hidden
+        # file for rewriting, where a new file is written as anywhere else.
+        (tree / ".git").unlink()
         (tree / ".git").write_text(
             f"gitdir: {tmp_path / where / 'a-git-directory-that-is-gone'}\n",
             encoding="utf-8")

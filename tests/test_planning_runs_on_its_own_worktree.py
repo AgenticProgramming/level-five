@@ -702,22 +702,29 @@ def test_an_unreachable_remote_refuses_before_anything_is_created(
     """Above the worktree, above the session and above anything written: the
     remote is asked first, and a remote that cannot be reached ends it there.
 
+    The refusal is the reachability check's, which says it could not reach
+    the remote, rather than the reservation's, whose claim to a missing
+    repository would refuse before a worktree is made too and opens by saying
+    it could not reserve an id.
+
     The control is the same repository with the remote pointed back at the
     bare repository, which plans.
     """
+    remote = "origin"
     target = build_target(tmp_path / "unreachable")
-    target.git("remote", "set-url", "origin",
+    target.git("remote", "set-url", remote,
                str(tmp_path / "nothing-is-here.git"))
     root = worktrees.worktree_root(target.root, target.config())
 
     result = target.plan("a request", L5_STUB_WRITE=planned())
 
     assert result.returncode != 0
+    assert f"could not reach {remote}" in result.stderr, result.stderr
     assert not root.exists(), "a worktree was created"
     assert not target.log.exists(), "the session was invoked"
     assert not (target.root / ".harness" / "stories" / "story-001.yaml").exists()
 
-    target.git("remote", "set-url", "origin", str(target.remote))
+    target.git("remote", "set-url", remote, str(target.remote))
     assert target.plan("a request", L5_STUB_WRITE=planned()).returncode == 0
 
 

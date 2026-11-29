@@ -790,7 +790,7 @@ def test_the_filing_names_once_each_entry_left_out_of_a_record_that_reads_with_w
     of = costs.KINDS[case.kind]
 
     whole = case.build(tmp_path, "whole")
-    record = str(case.locate(whole).relative_to(whole))
+    record = case.locate(whole).relative_to(whole).as_posix()
     capsys.readouterr()
     whole_offered = offered_by(filings, whole,
                                costs.completion_place(tmp_path, "whole-filing"))
@@ -872,7 +872,7 @@ def test_an_entry_whose_slug_is_what_failed_costs_what_its_decisions_record_says
     of = costs.KINDS[case.kind]
 
     whole = case.build(tmp_path, "whole")
-    record = str(case.locate(whole).relative_to(whole))
+    record = case.locate(whole).relative_to(whole).as_posix()
     capsys.readouterr()
     whole_offered = offered_by(filings, whole,
                                costs.completion_place(tmp_path, "whole-filing"))
@@ -978,7 +978,7 @@ def test_a_held_finding_left_out_of_one_entrys_record_and_filed_from_anothers_is
 
     readable = entries_holding(tmp_path, "readable",
                                *arrange([PLANTED_BESIDE], [PLANTED_BESIDE]))
-    record = str(locate(readable).relative_to(readable))
+    record = locate(readable).relative_to(readable).as_posix()
     offered, lines = filed_and_said(tmp_path, capsys, filings, readable,
                                     record, "readable-filing")
     assert offered.count(beside) == 1

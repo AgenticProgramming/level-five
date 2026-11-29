@@ -469,8 +469,18 @@ def run_script(script: Path, planning: Planning, *args: str,
 # made on macOS and Linux alone. Those scripts predate the platform layer: the
 # baseline l5-plan starts Claude Code as a bare `claude`, which on Windows is
 # never the fake a test names, and `pre_story_harness` assembles their harness
-# root from symlinks. Each comparison is skipped on Windows naming the test
-# that checks the same path of today's scripts there.
+# root from symlinks. So each comparison is skipped on Windows naming
+# `pre_story_harness` as the machinery it needs; today's scripts, the harness
+# code each comparison reaches, are checked on Windows by this module's other
+# tests of the same paths.
+
+#: What every comparison with story-025's scripts needs that Windows does not
+#: give a test.
+PRE_STORY_MACHINERY = conftest.posix_test_machinery(
+    "tests/test_plan_time_validation.py::pre_story_harness",
+    "it links the baseline scripts' harness root together from symlinks, and "
+    "those scripts start Claude Code as a bare claude, which Windows never "
+    "resolves to the fake a test names")
 
 
 def install(planning: Planning, story_id: str, text: str) -> Path:
@@ -662,7 +672,7 @@ def test_the_only_caller_of_the_parser_and_the_validator_is_still_the_coordinato
             for path in sorted((HARNESS_ROOT / directory).iterdir()):
                 if not path.is_file() or path.name == "__init__.py":
                     continue
-                relative = str(path.relative_to(HARNESS_ROOT))
+                relative = path.relative_to(HARNESS_ROOT).as_posix()
                 if relative in VALIDATES_ANOTHER_ARTIFACT:
                     continue
                 hits = [
@@ -1662,7 +1672,7 @@ def run_sources() -> dict[str, str]:
             text = path.read_text(encoding="utf-8", errors="replace")
             if path.suffix == ".py" or (
                     not path.suffix and "python" in text.split("\n", 1)[0]):
-                sources[str(path.relative_to(HARNESS_ROOT))] = text
+                sources[path.relative_to(HARNESS_ROOT).as_posix()] = text
     return sources
 
 
@@ -2102,9 +2112,7 @@ def without_story_117(text: str) -> str:
     )
 
 
-@conftest.skipped_on_windows(
-    "tests/test_plan_time_validation.py"
-    "::test_a_session_that_added_nothing_still_says_so_and_exits_on_its_own_status")
+@PRE_STORY_MACHINERY
 def test_the_no_artifact_path_reads_the_same_as_before_this_story(
         tmp_path: Path, planning: Planning):
     old = run_script(pre_story_harness(tmp_path) / "scripts" / "l5-plan",
@@ -2117,9 +2125,7 @@ def test_the_no_artifact_path_reads_the_same_as_before_this_story(
         (old.returncode, old.stdout, old.stderr)
 
 
-@conftest.skipped_on_windows(
-    "tests/test_plan_time_validation.py"
-    "::test_the_control_for_every_refusal_above_is_the_valid_artifact")
+@PRE_STORY_MACHINERY
 def test_a_valid_session_commits_and_pushes_exactly_as_it_did_before(
         tmp_path: Path):
     """The old script and the new one, each over its own identical repository."""
@@ -2235,8 +2241,7 @@ def branches(planning: Planning) -> list[str]:
                                "refs/heads").stdout.split())
 
 
-@conftest.skipped_on_windows(
-    "tests/test_plan_time_validation.py::test_plan_time_and_pre_flight_print_the_same_text")
+@PRE_STORY_MACHINERY
 @pytest.mark.parametrize("defect", sorted(PRE_FLIGHT_DEFECTS))
 def test_pre_flight_refuses_what_it_refused_before_this_story(
         defect: str, tmp_path: Path, planning: Planning):
@@ -2418,9 +2423,7 @@ def test_the_committed_artifacts_the_leniency_exists_for_do_carry_bare_entries()
 # --------------------------------------------------------------------------
 
 
-@conftest.skipped_on_windows(
-    "tests/test_plan_time_validation.py"
-    "::test_the_control_for_every_refusal_above_is_the_valid_artifact")
+@PRE_STORY_MACHINERY
 @pytest.mark.parametrize("defect", sorted(DEFECTS))
 def test_the_pre_story_script_committed_the_failing_artifact(
         defect: str, tmp_path: Path, planning: Planning):
@@ -2526,7 +2529,7 @@ def test_no_prompt_asks_anyone_to_run_a_validation_command_and_none_ships():
     candidates = sorted((HARNESS_ROOT / "prompts").glob("*.md"))
     assert len(candidates) > 5, "the sweep found almost nothing to sweep"
     offenders = {
-        str(path.relative_to(HARNESS_ROOT)): found
+        path.relative_to(HARNESS_ROOT).as_posix(): found
         for path in candidates
         if (found := validation_instructions(path.read_text(
             encoding="utf-8", errors="replace")))

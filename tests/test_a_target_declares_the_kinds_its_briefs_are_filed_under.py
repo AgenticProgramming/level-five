@@ -315,7 +315,9 @@ def test_the_configuration_schema_declares_the_key_and_its_contract():
     declared = schema_validator.load_schema(
         harness_config.CONFIG_SCHEMA_NAME)["properties"][KEY]
     description = declared["description"]
-    assert str(SHIPPED_FILE.relative_to(REPO_ROOT)) in description
+    # The schema names the file as a repository-relative path, which text
+    # writes with forward slashes on every system.
+    assert SHIPPED_FILE.relative_to(REPO_ROOT).as_posix() in description
     for field in (NAME, DEFINITION, DEFECT):
         assert field in description, field
     assert "target root" in description
@@ -714,10 +716,14 @@ def a_turn_ending(target: Path, kind: str) -> Path:
 
 
 def stop_hook(harness: Path, run_dir: Path) -> dict | None:
-    """What the end-of-turn hook decided, or None when it decided nothing."""
+    """What the end-of-turn hook decided, or None when it decided nothing.
+
+    Started through the suite's interpreter, as the harness starts its own
+    scripts, never by its first line, which Windows does not read.
+    """
     result = subprocess.run(
-        [str(harness / "hooks" / agent_runner.STOP_NAME), str(run_dir),
-         CLASSIFYING_STAGE],
+        [sys.executable, str(harness / "hooks" / agent_runner.STOP_NAME),
+         str(run_dir), CLASSIFYING_STAGE],
         input=json.dumps({"hook_event_name": agent_runner.STOP_EVENT}),
         capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -737,7 +743,8 @@ def test_the_check_a_stage_runs_on_itself_holds_it_to_the_targets_list(
         verdict = output_check.check(run_dir, CLASSIFYING_STAGE,
                                      harness_root=kinds_harness)
         command = subprocess.run(
-            [str(kinds_harness / "scripts" / output_check.SCRIPT_NAME),
+            [sys.executable,
+             str(kinds_harness / "scripts" / output_check.SCRIPT_NAME),
              str(run_dir), CLASSIFYING_STAGE], capture_output=True, text=True)
         decision = stop_hook(kinds_harness, run_dir)
 
@@ -848,7 +855,8 @@ def test_a_stage_whose_artifacts_carry_no_kind_is_told_its_list_is_unloadable(
     target, _ = kinds_target(tmp_path, LISTINGS[0])
     run_dir = a_turn_of(target, UNCLASSIFIED_WORKFLOW, UNCLASSIFIED_RECORD,
                         UNCLASSIFIED_DOCUMENT)
-    command_line = [str(unclassified_harness / "scripts"
+    command_line = [sys.executable,
+                    str(unclassified_harness / "scripts"
                         / output_check.SCRIPT_NAME),
                     str(run_dir), UNCLASSIFIED_STAGE]
 
@@ -1068,7 +1076,10 @@ def planning_target(tmp_path: Path, name: str, *, case: str | None = None,
         write_case(path, case)
     settings = {KEY: KINDS_REL} if named else {}
     if command is not None:
-        settings[filed_query.COMMAND_KEY] = str(command)
+        # Started by naming its shell, which Windows needs, and written as
+        # the YAML command rule writes it, so a quoted command reads back whole.
+        settings[filed_query.COMMAND_KEY] = conftest.yaml_command(
+            conftest.fake_command(command))
     config = planning.root / ".harness" / "config.yaml"
     config.write_text(config.read_text(encoding="utf-8") + "".join(
         f"{key}: {value}\n" for key, value in settings.items()),
@@ -1519,7 +1530,7 @@ def test_a_run_against_a_freshly_initialised_repository_reads_the_installed_copy
     target a run can execute, the copy then edited the way the repository
     may: the run reaches its stages, and the verifier is told the edited
     kinds — the added one, and not the one taken out."""
-    from test_undeclared_config_keys import WORKING_RUNNER, configure
+    from test_undeclared_config_keys import configure
 
     fresh = tmp_path / "fresh-init"
     assert initialise(fresh, "--test-command", "echo tests-ok").returncode == 0
@@ -1528,7 +1539,11 @@ def test_a_run_against_a_freshly_initialised_repository_reads_the_installed_copy
     copy = target_root / installed_list(fresh).relative_to(fresh)
     copy.parent.mkdir(parents=True, exist_ok=True)
     copy.write_text(kinds_text(), encoding="utf-8")
-    configure(target_root, verification_runner=WORKING_RUNNER)
+    # The suite's fake verification runner, which prints what it was handed
+    # and succeeds, as /bin/echo did where only macOS and Linux have one.
+    runner_path = conftest.echoing_runner(tmp_path / "runner")
+    configure(target_root,
+              verification_runner=conftest.yaml_command(runner_path))
 
     run_dir = conftest.run_dir_for(target_root)
     runner = RecordingRunner(target_root, run_dir)
@@ -1644,7 +1659,10 @@ def test_l5_init_installs_everything_it_installed_before(tmp_path):
             installed = harness_dir / directory / template.name
             expected.add(installed)
             assert installed.read_bytes() == template.read_bytes(), installed
-            assert os.access(installed, os.X_OK) == executable, installed
+            # Windows keeps no execute bit, so every file there answers that
+            # it may be run; the bit is held where the system keeps one.
+            if not conftest.ON_WINDOWS:
+                assert os.access(installed, os.X_OK) == executable, installed
     expected.add(installed_list(target))
 
     written = {path for path in harness_dir.rglob("*") if path.is_file()}

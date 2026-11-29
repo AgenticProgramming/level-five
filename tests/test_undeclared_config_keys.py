@@ -76,9 +76,6 @@ MISTYPED = "branch_prefixx"
 
 STORY_ID = "story-001"
 
-#: A runner that exists on every platform this suite runs on, so a control
-#: run's clean-clone check resolves it and the suite it runs exits zero.
-WORKING_RUNNER = "/bin/echo"
 
 #: The stem of the three names story-043 deletes. None of the three may appear
 #: in the repository outside `.harness/runs/`, and this module is scanned along
@@ -218,14 +215,27 @@ def run(target_root: Path, harness_root: Path, story_id: str = STORY_ID):
 
 
 @pytest.fixture
-def sound_target(target_root: Path) -> Path:
+def working_runner(tmp_path: Path) -> str:
+    """A runner that exists on every system this suite runs on, as a
+    configuration line writes it, so a control run's clean-clone check
+    resolves it and the suite it runs exits zero.
+
+    The suite's fake verification runner, which prints the command it was
+    handed and succeeds, as `/bin/echo` did on macOS and Linux; Windows has
+    none. Written outside the target, so the target's tree holds nothing new.
+    """
+    return conftest.yaml_command(conftest.echoing_runner(tmp_path / "runner"))
+
+
+@pytest.fixture
+def sound_target(target_root: Path, working_runner: str) -> Path:
     """The shared fixture with a resolvable verification runner and nothing
     undeclared, so a run through it completes.
 
     Every refused fixture below is this one plus a key, so each difference a
     test reports is a difference that key made.
     """
-    configure(target_root, verification_runner=WORKING_RUNNER)
+    configure(target_root, verification_runner=working_runner)
     return target_root
 
 
@@ -424,7 +434,7 @@ def test_several_undeclared_keys_are_all_named_in_one_refusal(
 
 
 def test_a_comment_naming_a_retired_or_unknown_key_is_not_refused(
-    sound_target, harness_root,
+    sound_target, harness_root, working_runner,
 ):
     """load_config strips comments before any key is recorded, so a config
     documenting the key it used to carry still runs.
@@ -436,7 +446,7 @@ def test_a_comment_naming_a_retired_or_unknown_key_is_not_refused(
     path = sound_target / ".harness" / "config.yaml"
     path.write_text(
         path.read_text(encoding="utf-8")
-        + f"# {RETIRED}: {WORKING_RUNNER}\n"
+        + f"# {RETIRED}: {working_runner}\n"
         + f"# {MISTYPED}: story/\n",
         encoding="utf-8")
     commit_setup(sound_target, "document the retired keys in a comment")
@@ -448,13 +458,13 @@ def test_a_comment_naming_a_retired_or_unknown_key_is_not_refused(
 
 
 def test_the_same_line_without_its_comment_marker_is_refused(
-    sound_target, harness_root, capsys,
+    sound_target, harness_root, capsys, working_runner,
 ):
     """The control for the test above."""
     path = sound_target / ".harness" / "config.yaml"
     path.write_text(
         path.read_text(encoding="utf-8")
-        + f"{RETIRED}: {WORKING_RUNNER}\n",
+        + f"{RETIRED}: {working_runner}\n",
         encoding="utf-8")
     commit_setup(sound_target, "the same line, uncommented")
 
@@ -659,7 +669,7 @@ def test_l5_init_writes_a_config_a_run_would_not_refuse(tmp_path):
 
 
 def test_a_freshly_initialised_target_can_run_a_story(
-    tmp_path, target_root, harness_root,
+    tmp_path, target_root, harness_root, working_runner,
 ):
     """Not merely that l5-init's config loads: a story run against it reaches
     its stages, which is the guarantee the story states.
@@ -685,7 +695,7 @@ def test_a_freshly_initialised_target_can_run_a_story(
     copied = target_root / installed.relative_to(fresh)
     copied.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(installed, copied)
-    configure(target_root, verification_runner=WORKING_RUNNER)
+    configure(target_root, verification_runner=working_runner)
 
     code, runner, _ = run(target_root, harness_root)
     assert code == 0, (runner.calls, result.stdout)

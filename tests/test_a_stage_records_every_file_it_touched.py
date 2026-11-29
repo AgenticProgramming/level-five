@@ -214,26 +214,14 @@ FAILED = {
 
 @pytest.fixture(autouse=True)
 def no_model(monkeypatch):
-    """Turn the one call that would reach a model into a failure.
-
-    Wrapped rather than replaced, because `subprocess.run` — which every git
-    call below goes through — is built on `Popen`; what it refuses is the one
-    command that reaches a model.
-    """
-    real = agent_runner.subprocess.Popen
-
-    def guarded(command, *args, **kwargs):
-        first = command[0] if isinstance(command, (list, tuple)) else command
-        if str(first).endswith("claude"):
-            raise AssertionError("a model was invoked")
-        return real(command, *args, **kwargs)
-
-    monkeypatch.setattr(agent_runner.subprocess, "Popen", guarded)
+    """Turn the one call that would reach a model into a failure, through the
+    suite's one guard, `conftest.refuse_a_model`."""
+    conftest.refuse_a_model(monkeypatch)
 
 
 def test_the_no_model_guard_fires_when_a_model_is_invoked(tmp_path):
     """The control for the guard every other test in this file runs under."""
-    with pytest.raises(AssertionError, match="a model was invoked"):
+    with pytest.raises(AssertionError, match=conftest.A_MODEL_WAS_INVOKED):
         agent_runner.run_agent("prompt", stage=SPLIT, cwd=tmp_path,
                                log_path=tmp_path / "agent.log")
 

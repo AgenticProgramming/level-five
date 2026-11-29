@@ -491,7 +491,7 @@ def a_target(tmp_path: Path, name: str, **config_keys) -> Path:
     # Configured naming its shell, which is what the script's first line asks
     # for on macOS and Linux and what Windows, which reads no first line, needs.
     return build_target(root, **{filed_query.COMMAND_KEY:
-                                     conftest.shell_command(Path(QUERY_COMMAND))},
+                                     conftest.fake_command(Path(QUERY_COMMAND))},
                         **config_keys)
 
 
