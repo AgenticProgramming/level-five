@@ -179,20 +179,39 @@ jobs:
   # requirements-dev.txt installed.
   #
   # The suite step runs the configured command's tests, narrowed only by the
-  # split pytest-split makes. The split count is the matrix's own size,
-  # strategy.job-total, so the number of shares is written once, in the
-  # matrix's list of shares; the group is the share's own number; and the
-  # least_duration algorithm deals the tests out by the times recorded in
-  # .github/test-durations.json, each to the share with the least time dealt
-  # so far, so the shares take about as long as each other, where the
-  # plugin's default algorithm would give each share a run of consecutive
-  # modules. A test the file does not name is dealt as though it took the
-  # file's average, so a new test needs no edit to the file. Every test the
-  # configured command collects runs in exactly one share. The step still
-  # points TEMP and TMP at the runner's own temporary folder, on its faster
-  # drive, and lists its slowest tests, so a slow share says where its time
-  # went. TEMP and TMP are set on the suite step rather than on the job,
-  # because a job-level env cannot read the runner context.
+  # suite's own split, tests/whole_module_split.py, which needs nothing
+  # installed. The split deals whole test modules, never single tests: it adds
+  # up each module's time from .github/test-durations.json and deals the
+  # modules out, largest first, each to the share with the least time dealt so
+  # far, so every test the configured command collects runs in exactly one
+  # share and all of a module's tests run in the same share. A module's shared
+  # setup, such as a session fixture that builds a copy of the harness, is then
+  # paid on one share's two workers rather than on every share, and a module's
+  # recorded time no longer depends on which share it landed in. A test the
+  # file records no time for counts as the average of the times it records
+  # for the collected tests it does name, so a new test needs no edit to the
+  # file. Within a share, xdist goes on dealing the share's tests
+  # to its two workers one at a time, so the largest module still spreads
+  # across both. The split count is the matrix's own size, strategy.job-total,
+  # so the number of shares is written once, in the matrix's list of shares;
+  # the group is the share's own number. The step still points TEMP and TMP at
+  # the runner's own temporary folder, on its faster drive, and lists its
+  # slowest tests, so a slow share says where its time went. TEMP and TMP are
+  # set on the suite step rather than on the job, because a job-level env
+  # cannot read the runner context.
+  #
+  # The number of shares, and the times the split deals by, come from a
+  # measurement rather than an estimate. CI run 46174170517 (2026-11-28) ran
+  # these shares at twelve, under a prototype of this split dealing by the
+  # times recorded under the one-test-at-a-time split it replaced, and the
+  # times that run recorded are what .github/test-durations.json holds. Each
+  # share paid about 3 minutes of fixed start-up and ran its tests in about
+  # half their recorded time on two workers, so a share's wait is about
+  # 3 + 218/N minutes at N shares, and each added share costs about 3
+  # machine-minutes. Sixteen shares wait about 17 minutes for about 268
+  # machine-minutes in all. The largest module that run recorded took 15.2
+  # minutes, so no single module bounds a share below about twenty-nine
+  # shares.
   #
   # The suite's limit on inconclusive results, MAX_INCONCLUSIVE in
   # tests/machine_load.py, is counted once per pytest run, and each share is a
@@ -204,14 +223,15 @@ jobs:
   # or attempt uses. A share asks for no permission beyond reading the
   # repository: the artifact upload uses the runner's own token, not the job's.
   #
-  # Each share also writes down how long each of its tests took, through
-  # pytest-split's --store-durations, and hands that file on the same way under
-  # a name of its own; the verdict merges every share's file into one and
-  # uploads it as test-durations, which is what to commit over
-  # .github/test-durations.json when the shares drift apart. The plugin reads
-  # and writes the one path it is given, so the share is given the committed
-  # file: the split reads it before any test runs, and --clean-durations has
-  # the write at the end keep this share's own tests alone, so the merged file
+  # Each share also writes down how long each of its tests took, setup, call
+  # and teardown together, through the split's --store-durations, and hands
+  # that file on the same way under a name of its own; the verdict merges
+  # every share's file into one and uploads it as test-durations, which is
+  # what to commit over .github/test-durations.json when the shares drift
+  # apart. The split reads and writes the one path it is given by
+  # --durations-path, so the share is given the committed file: the split
+  # reads it before any test runs, and the write at the end, made once on the
+  # share's controller, holds this share's own tests alone, so the merged file
   # carries each test once, at the time it took in this run. The committed
   # file is changed only on the runner, never in the repository.
   test-windows-share:
@@ -222,7 +242,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        share: [1, 2, 3, 4, 5, 6, 7, 8]
+        share: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     env:
       INCONCLUSIVE_RECORD: inconclusive-record.json
       DURATIONS_RECORD: .github/test-durations.json
@@ -265,7 +285,7 @@ jobs:
           TMP: ${{ runner.temp }}
           SPLITS: ${{ strategy.job-total }}
           GROUP: ${{ matrix.share }}
-        run: python -m pytest tests/ -q -n auto --durations=30 --splits $env:SPLITS --group $env:GROUP --splitting-algorithm least_duration --inconclusive-record $env:INCONCLUSIVE_RECORD --store-durations --clean-durations --durations-path $env:DURATIONS_RECORD
+        run: python -m pytest tests/ -q -n auto --durations=30 --splits $env:SPLITS --group $env:GROUP --inconclusive-record $env:INCONCLUSIVE_RECORD --store-durations --durations-path $env:DURATIONS_RECORD
       # Whatever the suite's outcome, including a share that failed or stopped
       # before its run wrote a record: the verdict names a share whose record
       # is missing, so a missing file here is a warning rather than a second

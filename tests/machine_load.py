@@ -100,10 +100,11 @@ CEILING_EXIT_STATUS = 1
 #: run is not handed it, and writes no record.
 RECORD_OPTION = "--inconclusive-record"
 
-#: The options pytest-split takes a split by, as the plugin names them on the
-#: command line: how many shares the suite is split into, and which of them a
-#: run is. A record carries both, read with a default, so a run without the
-#: plugin, or not split, records neither.
+#: The options the suite's own split, `tests/whole_module_split.py`, takes a
+#: split by, as they are named on the command line: how many shares the suite
+#: is split into, and which of them a run is. The split declares them by these
+#: names. A record carries both, read with a default, so a run without the
+#: split's plugin, or not split, records neither.
 SPLIT_COUNT_OPTION = "--splits"
 SPLIT_GROUP_OPTION = "--group"
 
@@ -293,10 +294,10 @@ def _whole_number(value) -> int | None:
 def record_of(config, reported: dict[str, str]) -> Record:
     """The record of a run whose ceiling counted `reported`.
 
-    The split is read from pytest-split's options with a default, so a run
-    without the plugin records none, and a split is recorded only whole: a
-    share with no count, or a count with no share, is no split the judgement
-    could place.
+    The split is read from the split's options with a default, so a run
+    without the split's plugin records none, and a split is recorded only
+    whole: a share with no count, or a count with no share, is no split the
+    judgement could place.
     """
     share = _whole_number(config.getoption(SPLIT_GROUP_OPTION, None))
     shares = _whole_number(config.getoption(SPLIT_COUNT_OPTION, None))

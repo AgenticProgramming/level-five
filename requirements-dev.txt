@@ -12,12 +12,11 @@
 # because a suite that is green in the first and missing the plugin in the
 # second dies on an unrecognized argument in the clean-clone check.
 #
-# pytest-split is not something the configured test_command needs. It is what
-# .github/workflows/tests.yml splits the Windows suite into shares with, one
-# share per job, through its --splits, --group and --splitting-algorithm
-# options. The configured command, and so every gate of the harness, passes
-# none of them, and the plugin changes nothing about a run that passes none,
-# so installing it beside the others changes nothing a local run does.
+# The Windows suite in .github/workflows/tests.yml is split into shares, one
+# share per job, by the suite's own split, tests/whole_module_split.py, which
+# lives with the tests and needs nothing installed. pytest-split must not be
+# installed beside it: both declare the same options, --splits, --group,
+# --durations-path and --store-durations, and pytest stops at startup when two
+# plugins declare one option.
 pytest
 pytest-xdist
-pytest-split

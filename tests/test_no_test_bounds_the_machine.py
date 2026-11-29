@@ -53,8 +53,9 @@ than merely be written down:
     reason; a share with no record is named; each share is counted by its
     newest record; and two records for one share and attempt, a file that is
     not a record, records disagreeing on the split, and no record at all each
-    fail it. No run needs the plugin that splits a suite: a share's run is
-    told its share by a stand-in declaring the plugin's options.
+    fail it. No run here needs the suite's own split, which would deal the
+    tests a run was built with away: a share's run is told its share by a
+    stand-in declaring the split's share count and share options.
 
 What this module does not do is wait for a loaded machine. Every inconclusive
 result it observes is one it constructed.
@@ -1093,12 +1094,13 @@ import {machine_load.__name__}
 """
 
 
-#: The name of the plugin standing in for the one that splits a suite into
-#: shares. It declares the split's options by the names `tests/machine_load.py`
-#: reads a share by and splits nothing, so a nested run can be told it is one
-#: share of a split without the plugin installed. The suites standing for the
-#: shares of one split carry tests of their own instead, under modules named
-#: apart, so their node ids differ as a real split's shares' do.
+#: The name of the plugin standing in for the suite's own split,
+#: `tests/whole_module_split.py`. It declares the split's share count and share
+#: options by the names `tests/machine_load.py` reads a share by and splits
+#: nothing, so a nested run can be told it is one share of a split without the
+#: split dealing its tests away. The suites standing for the shares of one
+#: split carry tests of their own instead, under modules named apart, so their
+#: node ids differ as a real split's shares' do.
 SPLIT_STAND_IN = "split_options_stand_in"
 
 SPLIT_STAND_IN_SOURCE = f"""\
@@ -1117,10 +1119,26 @@ pytest_plugins = [{SPLIT_STAND_IN!r}]
 """
 
 #: What a run of a suite carrying the stand-in adds to its environment: no
-#: plugin installed in the environment is loaded on its own. Where the real
-#: plugin is installed -- every CI share installs it -- it would otherwise
-#: collide with the stand-in's options, and split the suite the test built.
+#: plugin installed in the environment is loaded on its own, so one declaring
+#: the options the stand-in declares -- pytest-split, on a machine that still
+#: has it installed -- cannot collide with them or split the suite the test
+#: built.
 NO_PLUGIN_AUTOLOAD = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+
+#: What a suite carrying plugins other than the stand-in adds to its conftest:
+#: its own directory on the path, so a plugin written beside the conftest is
+#: found by its name, as the shipped split is where `NESTED_CONFTEST` puts this
+#: repository's tests on it, and those plugins loaded.
+PLUGINS_CONFTEST = """
+import os
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+pytest_plugins = {plugins!r}
+"""
+
+#: The name of the plugin module `build_suite` writes beside the conftest for
+#: an `observer`.
+OBSERVER = "observer_of_the_run"
 
 #: The module `build_suite` writes its tests into unless told otherwise.
 GENERATED_MODULE = "test_generated.py"
@@ -1140,16 +1158,25 @@ def reason_for(ordinal: int) -> str:
 def build_suite(directory: Path, *, inconclusive: int = 0,
                 declared_skips: int = 0, passing: int = 1, failing: int = 0,
                 module: str = GENERATED_MODULE, split_stand_in: bool = False,
-                starts: tuple[Path, Path, tuple[str, ...]] | None = None
+                starts: tuple[Path, Path, tuple[str, ...]] | None = None,
+                split: str | None = None, observer: str | None = None
                 ) -> Path:
     """A runnable suite carrying exactly the results asked for.
 
-    `failing` tests fail. `module` names the file the tests are written into.
+    `failing` tests fail. `module` names the file the tests are written into;
+    building into one directory again adds another module beside it.
     `split_stand_in` gives the suite `SPLIT_STAND_IN`, to be run with
     `NO_PLUGIN_AUTOLOAD`. `starts`, where given, is `(suite, record,
     arguments)`: one more test starts that suite as a pytest session of its
     own, handed `arguments` and this process's environment, and fails if,
     once that session has ended, anything is at `record`.
+
+    `split`, where given, is the name of a split plugin the suite's conftest
+    registers, as `tests/conftest.py` registers the suite's own: that split's
+    module name, found among this repository's tests, or a module written
+    beside the conftest. `observer`, where given, is the source of one more
+    plugin, written beside the conftest as `OBSERVER` and registered with it,
+    for a demonstration that watches the run from inside it.
     """
     directory.mkdir(parents=True, exist_ok=True)
     conftest_text = NESTED_CONFTEST
@@ -1157,6 +1184,15 @@ def build_suite(directory: Path, *, inconclusive: int = 0,
         conftest_text += SPLIT_STAND_IN_CONFTEST
         (directory / f"{SPLIT_STAND_IN}.py").write_text(
             SPLIT_STAND_IN_SOURCE, encoding="utf-8")
+    plugins = [] if split is None else [split]
+    if observer is not None:
+        (directory / f"{OBSERVER}.py").write_text(observer, encoding="utf-8")
+        plugins.append(OBSERVER)
+    if plugins:
+        assert not split_stand_in, (
+            "the stand-in declares options a split declares, and pytest stops "
+            "at startup when two plugins declare one")
+        conftest_text += PLUGINS_CONFTEST.format(plugins=plugins)
     (directory / "conftest.py").write_text(conftest_text, encoding="utf-8")
 
     lines = ["import pytest", "", "import machine_load", "", ""]
@@ -1193,13 +1229,18 @@ def build_suite(directory: Path, *, inconclusive: int = 0,
 
 
 def run_suite(directory: Path, *extra: str,
-              environment: dict[str, str] | None = None
+              environment: dict[str, str] | None = None,
+              collecting: tuple[Path, ...] | None = None
               ) -> subprocess.CompletedProcess:
     """Run the suite at `directory` with `extra` among its arguments, in
-    `environment` where one is given and in this process's otherwise."""
+    `environment` where one is given and in this process's otherwise.
+    `collecting`, where given, is what the run collects, in that order, in
+    place of `directory` itself."""
+    paths = [str(directory)] if collecting is None else [
+        str(path) for path in collecting]
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-         str(directory), *extra],
+         *paths, *extra],
         cwd=directory.parent, capture_output=True, text=True, env=environment)
 
 

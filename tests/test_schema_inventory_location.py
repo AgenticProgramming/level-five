@@ -73,9 +73,10 @@ ALL_NODES = INVENTORY_NODES + PARAMETRIZED_NODES + WALK_NODES
 #: collection there to the inventory checks and their dependencies.
 #: `machine_load.py` is among them because `conftest.py` imports the
 #: inconclusive-result ceiling's hooks from it, so a copy without it cannot
-#: import the shared module at all.
-COPIED_TESTS = ("conftest.py", "machine_load.py", "test_schema_validator.py",
-                "test_artifact_schemas.py")
+#: import the shared module at all, and `whole_module_split.py` because
+#: `conftest.py` registers it as a plugin, so a copy without it cannot load.
+COPIED_TESTS = ("conftest.py", "machine_load.py", "whole_module_split.py",
+                "test_schema_validator.py", "test_artifact_schemas.py")
 
 THROWAWAY = "throwaway-artifact"
 THROWAWAY_SCHEMA = {
