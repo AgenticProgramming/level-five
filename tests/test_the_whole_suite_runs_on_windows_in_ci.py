@@ -1,19 +1,22 @@
 """CI runs the whole suite on Windows, on every pull request and push to main,
-as parallel shares on the oldest interpreter the project supports, and one
-verdict reports the Windows result, holding the suite's ceiling on
-inconclusive results over every share; nothing on Windows trusts a pass
-recorded elsewhere or records one.
+as parallel shares of whole test modules on the oldest interpreter the project
+supports, and one verdict reports the Windows result, holding the suite's
+ceiling on inconclusive results over every share; nothing on Windows trusts a
+pass recorded elsewhere or records one.
 
 The Windows suite is a matrix of shares. Together they run the tests the
-configured test command names, every test in exactly one share: each share
-runs one command, narrowed only by the split, whose split count is the
+configured test command names: each share runs one command, narrowed only by
+the suite's own split, `tests/whole_module_split.py`, whose split count is the
 matrix's own size, so the number of shares is written once, and whose group is
-the share's own number, each share listed once. No share carries a condition,
-and one failing cancels none of the others. Each share passes the record
-option `tests/machine_load.py` declares, and hands the record over whatever
-its suite's outcome, under a name no other share or attempt uses. The verdict
-runs after the shares whatever their outcome, downloads every share's record
-from every attempt of the run, runs the judgement `tests/machine_load.py`
+the share's own number, each share listed once. Through the shipped split and
+the times file the shares are given, every test the configured command
+collects runs in exactly one of the shares the matrix lists, each module's
+tests in the same one, and no share is dealt nothing. No share carries a
+condition, and one failing cancels none of the others. Each share passes the
+record option `tests/machine_load.py` declares, and hands the record over
+whatever its suite's outcome, under a name no other share or attempt uses. The
+verdict runs after the shares whatever their outcome, downloads every share's
+record from every attempt of the run, runs the judgement `tests/machine_load.py`
 provides over them, and fails unless every share passed. A failure of the
 shares' suite step, of the judgement's step or of the step reading the shares'
 result fails its job: none of those steps, and neither job, carries
@@ -28,11 +31,15 @@ at whatever count it names.
 The subject is the shipped workflow, `.github/workflows/tests.yml`, read as
 the subset of YAML's block style it is written in. Every expectation is
 derived rather than typed: the interpreter from the other jobs, the tests from
-the configured test command, the record option, the split's options and the
-judgement from `tests/machine_load.py`, and the pass script from the
-configured pass command. A share's command is split by `command_words` told
-it is Windows, where it runs, and the verdict's by `command_words` told it is
-POSIX, since bash reads it. The step reading the shares' result is run rather
+the configured test command, the record option and the judgement from
+`tests/machine_load.py`, the split's options from `tests/whole_module_split.py`,
+which takes the share count and the share by the names `tests/machine_load.py`
+declares, and the pass script from the configured pass command. The tests the
+configured command collects are collected once, in a run of their own, since
+in CI this session's own collection is one share's; the shipped split is then
+applied to that collection for each share the matrix lists. A share's command
+is split by `command_words` told it is Windows, where it runs, and the
+verdict's by `command_words` told it is POSIX, since bash reads it. The step reading the shares' result is run rather
 than read, since whether it fails is decided by what its script exits with:
 its own script, through the suite's POSIX shell, once for each result GitHub
 gives a job a later job needs, passing only on success. What reading the
@@ -40,14 +47,17 @@ workflow cannot establish -- how
 GitHub reports a matrix's result to the job that needs it, how it lists
 artifacts across attempts, and how long a share takes -- is not asserted here.
 Each check is shown reporting a copy of the shipped workflow with its property
-taken away.
+taken away; the split's check is shown over a collection built for it, so no
+control collects the suite again.
 """
 from __future__ import annotations
 
 import fnmatch
+import functools
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import textwrap
 from pathlib import Path, PurePosixPath
@@ -57,6 +67,7 @@ import pytest
 import command_words
 import conftest
 import machine_load
+import whole_module_split
 from operating_system import POSIX, WINDOWS
 
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
@@ -374,26 +385,21 @@ def interpreter_problems(workflow: dict) -> list[str]:
 #: count as `--durations=N` or as the word after it.
 DURATIONS = "--durations"
 
-#: The option by which pytest-split is told which algorithm divides the tests.
-#: The plugin's own name, which nothing in this repository declares; with
-#: those `tests/machine_load.py` reads a share by, it is every option the split
-#: takes.
-SPLITTING_ALGORITHM = "--splitting-algorithm"
+#: The times file the split deals the modules by and writes each test's time
+#: to, and its flag asking for that write, as `tests/whole_module_split.py`
+#: declares them.
+DURATIONS_PATH = whole_module_split.DURATIONS_PATH_OPTION
+STORE_DURATIONS = whole_module_split.STORE_DURATIONS_OPTION
+
+#: The split's options that are handed a value: the share count and the
+#: share, which the split takes by the names `tests/machine_load.py` reads a
+#: share's record by, and the times file.
 SPLIT_OPTIONS = (machine_load.SPLIT_COUNT_OPTION,
-                 machine_load.SPLIT_GROUP_OPTION, SPLITTING_ALGORITHM)
+                 machine_load.SPLIT_GROUP_OPTION, DURATIONS_PATH)
 
-#: pytest-split's options by which a share writes down how long each of its
-#: tests took, for a later split to balance the shares by: two flags, and the
-#: file it reads and writes. Like the algorithm's, the plugin's own names.
-STORE_DURATIONS = "--store-durations"
-CLEAN_DURATIONS = "--clean-durations"
-DURATIONS_PATH = "--durations-path"
-
-#: What the shares hand pytest that the configured command does not: the
-#: split's options, the record option and the durations file, each with its
-#: value.
-ADDED_BY_THE_SHARES = (*SPLIT_OPTIONS, machine_load.RECORD_OPTION,
-                       DURATIONS_PATH)
+#: What the shares hand pytest that the configured command does not, each
+#: with its value: the split's options and the record option.
+ADDED_BY_THE_SHARES = (*SPLIT_OPTIONS, machine_load.RECORD_OPTION)
 
 
 def without(words: list[str], options) -> list[str]:
@@ -431,8 +437,7 @@ def collection_problems(workflow: dict) -> list[str]:
         problems.append(f"the shares run {tests}, where the configured "
                         f"command runs {positional(configured)}")
     added = (option_names(words) - option_names(configured)
-             - {DURATIONS, STORE_DURATIONS, CLEAN_DURATIONS}
-             - set(ADDED_BY_THE_SHARES))
+             - {DURATIONS, STORE_DURATIONS} - set(ADDED_BY_THE_SHARES))
     if added:
         problems.append(f"the shares pass {sorted(added)}, which neither the "
                         f"configured command nor the split passes")
@@ -485,6 +490,148 @@ def group_problems(workflow: dict) -> list[str]:
         problems.append("the suite command reads the matrix beyond its group, "
                         "so the shares run different commands")
     return problems
+
+
+def jobs_of_the_matrix(workflow: dict) -> list[tuple[str, list[str]]]:
+    """Each job the share matrix makes, by its share, beside the words of the
+    suite command it runs as GitHub renders them for it: the matrix's size in
+    place of its count of jobs, and the job's own share in place of the
+    matrix's."""
+    _, job = share_job(workflow)
+    dimension, share = share_dimension(job), the_share(job)
+    if dimension is None:
+        return []
+    shares = dimension[1]
+    words = share_words(workflow)
+    return [(value, [word.replace(JOB_TOTAL, str(len(shares))).replace(
+                share, value) for word in words]) for value in shares]
+
+
+def _whole_number_handed(words: list[str], option: str
+                         ) -> tuple[int | None, str | None]:
+    """The whole number `words` hand `option`, None where they hand it none,
+    and what is wrong where they hand it something else."""
+    handed = values_of(words, option)
+    if len(handed) > 1:
+        return None, f"it hands {option} more than one value, {handed}"
+    if handed and not handed[0].isdigit():
+        return None, f"it hands {option} {handed[0]!r}, not a whole number"
+    return (int(handed[0]) if handed else None), None
+
+
+def what_a_job_runs(words: list[str], collected: list[str]
+                    ) -> tuple[list[str], str | None]:
+    """The tests among `collected` that a share whose suite command is
+    `words` runs, by the shipped split, and what stops its split being made
+    where something does, in which case it runs none.
+
+    The share count, the share and the times file are read off the command
+    and handed to the call by which a share makes its split, the times file
+    from the checkout's root, where the step runs, with that root as the
+    run's root folder, which is the one a share's pytest settles on for a
+    times file inside the checkout. So what is applied is what a share would
+    make of them, the split's refusal of a times file naming no test module
+    under the root folder among it."""
+    shares, wrong = _whole_number_handed(words, machine_load.SPLIT_COUNT_OPTION)
+    share, wrong_too = _whole_number_handed(words,
+                                            machine_load.SPLIT_GROUP_OPTION)
+    paths = values_of(words, DURATIONS_PATH)
+    if wrong or wrong_too:
+        return [], wrong or wrong_too
+    if len(paths) > 1:
+        return [], f"it hands {DURATIONS_PATH} more than one file, {paths}"
+    try:
+        split = whole_module_split.split_made(
+            shares, share, HARNESS_ROOT / paths[0] if paths else None,
+            HARNESS_ROOT)
+    except whole_module_split.Refused as refused:
+        return [], str(refused)
+    return list(collected) if split is None else split.kept(collected), None
+
+
+def whole_module_problems(workflow: dict, collected: list[str]) -> list[str]:
+    """What stops every test of `collected` running in exactly one of the
+    shares the matrix lists, each module's tests in the same one, when each
+    share's job runs its suite command through the shipped split; and a share
+    dealt nothing, whose run fails for collecting nothing."""
+    jobs = jobs_of_the_matrix(workflow)
+    if not jobs:
+        return ["the share job's matrix is not one list of shares, so which "
+                "tests each share runs cannot be worked out"]
+    problems = []
+    runs_in: dict[str, list[str]] = {nodeid: [] for nodeid in collected}
+    for share, words in jobs:
+        kept, refused = what_a_job_runs(words, collected)
+        if refused:
+            problems.append(f"share {share}'s split cannot be made: {refused}")
+        elif not kept:
+            problems.append(f"share {share} is dealt no test, and a run that "
+                            f"collects nothing fails")
+        for nodeid in kept:
+            runs_in[nodeid].append(share)
+    nowhere = sorted(nodeid for nodeid, shares in runs_in.items() if not shares)
+    if nowhere:
+        problems.append(f"{len(nowhere)} tests run in no share, {nowhere[0]} "
+                        f"among them")
+    again = sorted(nodeid for nodeid, shares in runs_in.items()
+                   if len(shares) > 1)
+    if again:
+        problems.append(f"{len(again)} tests run in more than one share, "
+                        f"{again[0]} in shares {runs_in[again[0]]} among them")
+    modules: dict[str, set[str]] = {}
+    for nodeid, shares in runs_in.items():
+        modules.setdefault(whole_module_split.module_of(nodeid),
+                           set()).update(shares)
+    divided = sorted(module for module, shares in modules.items()
+                     if len(shares) > 1)
+    if divided:
+        problems.append(f"{len(divided)} modules have tests in more than one "
+                        f"share, {divided[0]} in shares "
+                        f"{sorted(modules[divided[0]])} among them")
+    return problems
+
+
+#: pytest's option listing the tests a run collects, without running them.
+COLLECT_ONLY = "--collect-only"
+
+
+@pytest.fixture(scope="module")
+def configured_collection() -> list[str]:
+    """Every test the configured test command collects, collected once, in a
+    run of its own, rather than read off this session, whose collection in
+    CI is one share's. Its tests are the configured command's, and nothing
+    else of that command decides which tests are collected."""
+    command = [sys.executable, RUN_A_MODULE, runner_module(),
+               *positional(configured_words()), COLLECT_ONLY, "-q",
+               "-p", "no:cacheprovider"]
+    collection = subprocess.run(command, cwd=HARNESS_ROOT, capture_output=True,
+                                text=True)
+    printed = collection.stdout + collection.stderr
+    assert collection.returncode == 0, printed
+    # The node ids are the lines before the first blank one; each names a
+    # module the checkout holds, so what was read is the collection rather
+    # than whatever the run printed first.
+    nodeids = collection.stdout.split("\n\n", 1)[0].splitlines()
+    assert nodeids, printed
+    assert all((HARNESS_ROOT / whole_module_split.module_of(nodeid)).is_file()
+               for nodeid in nodeids), nodeids[:20]
+    return nodeids
+
+
+@functools.cache
+def built_collection() -> tuple[str, ...]:
+    """A collection the split's controls deal in place of the configured
+    command's, so no control collects the suite again: modules of one to
+    three tests each, three for every share the shipped matrix lists, so a
+    share left out or added is dealt modules a job runs too often or never."""
+    _, job = share_job(shipped())
+    modules = 3 * len(share_dimension(job)[1])
+    return tuple(f"tests/test_built_{module}.py::test_{test}"
+                 for module in range(modules) for test in range(1 + module % 3))
+
+
+def whole_module_problems_over_a_built_collection(workflow: dict) -> list[str]:
+    return whole_module_problems(workflow, list(built_collection()))
 
 
 def condition_problems(workflow: dict) -> list[str]:
@@ -884,6 +1031,11 @@ def test_each_share_runs_one_command_differing_only_in_its_group():
     assert group_problems(shipped()) == []
 
 
+def test_every_collected_test_runs_in_exactly_one_share_with_its_module_whole(
+        configured_collection):
+    assert whole_module_problems(shipped(), configured_collection) == []
+
+
 def test_every_share_runs_on_every_trigger_and_none_cancels_another():
     assert condition_problems(shipped()) == []
 
@@ -1001,6 +1153,43 @@ def _a_second_dimension(workflow: dict) -> None:
 
 def _the_group_typed(workflow: dict) -> None:
     _option_value_replaced(workflow, machine_load.SPLIT_GROUP_OPTION, "1")
+
+
+def _a_count_beyond_the_matrix(workflow: dict) -> None:
+    _option_value_replaced(workflow, machine_load.SPLIT_COUNT_OPTION,
+                           str(len(share_dimension(_shares(workflow))[1]) + 1))
+
+
+def _options_taken_out(*options: str):
+    def take_away(workflow: dict) -> None:
+        for option in options:
+            _changed_suite(workflow, lambda run, option=option: re.sub(
+                re.escape(option) + r"(=|\s+)\S+", "", run))
+    return take_away
+
+
+def _a_times_file_not_there(workflow: dict) -> None:
+    _option_value_replaced(workflow, DURATIONS_PATH,
+                           "a-times-file-nothing-wrote.json")
+
+
+@functools.cache
+def _a_folder_kept_for_the_session() -> tempfile.TemporaryDirectory:
+    """A temporary directory made once and kept until the session ends, as
+    long as this cache holds it."""
+    return tempfile.TemporaryDirectory()
+
+
+def _a_times_file_naming_no_module(workflow: dict) -> None:
+    # A times file every share refuses at configuration, since it names no
+    # test module of the checkout, while a split that took it without the
+    # root folder would read it and deal by count.
+    times = Path(_a_folder_kept_for_the_session().name) / "times.json"
+    times.write_text("{}\n", encoding="utf-8")
+    # One word as the share's command is split, in forward-slash form, since
+    # the replacement reads a Windows path's backslashes as escapes.
+    _option_value_replaced(workflow, DURATIONS_PATH, command_words.join(
+        [times.as_posix()], system=WINDOWS))
 
 
 def _the_matrix_read_beyond_the_group(workflow: dict) -> None:
@@ -1173,6 +1362,27 @@ TAKEN_AWAY = {
     "every share told one group": (group_problems, _the_group_typed),
     "the matrix read beyond the group":
         (group_problems, _the_matrix_read_beyond_the_group),
+    "a share listed twice, so its modules run twice and the last share's in "
+    "none":
+        (whole_module_problems_over_a_built_collection, _a_share_listed_twice),
+    "every share told one group, so its modules run in every share":
+        (whole_module_problems_over_a_built_collection, _the_group_typed),
+    "a split count beyond the shares the matrix lists":
+        (whole_module_problems_over_a_built_collection,
+         _a_count_beyond_the_matrix),
+    "the shares split by nothing, so each runs every test":
+        (whole_module_problems_over_a_built_collection,
+         _options_taken_out(machine_load.SPLIT_COUNT_OPTION,
+                            machine_load.SPLIT_GROUP_OPTION)),
+    "the shares given no times file to deal by":
+        (whole_module_problems_over_a_built_collection,
+         _options_taken_out(DURATIONS_PATH)),
+    "the shares given a times file that is not there":
+        (whole_module_problems_over_a_built_collection,
+         _a_times_file_not_there),
+    "the shares given a times file naming no test module of the checkout":
+        (whole_module_problems_over_a_built_collection,
+         _a_times_file_naming_no_module),
     "a condition on the shares":
         (condition_problems, _a_condition_on_the_shares),
     "fail-fast on": (condition_problems, _fail_fast_on),
