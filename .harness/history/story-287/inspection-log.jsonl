@@ -4,3 +4,4 @@
 {"story_id": "story-287", "timestamp": "2026-11-28 15:25:43", "filed": 0, "dropped": 0, "routed": 2, "acted_on": 2}
 {"story_id": "story-287", "mode": "narrow", "position": "pre-stage", "cost_usd": 5.971787000000001, "scope_files": 60, "invocations": 1, "timestamp": "2026-11-28 19:57:33", "findings": 3, "filed": 0, "dropped": 0, "dedupe_ran": true, "inspection_made": true, "min_severity": 2}
 {"story_id": "story-287", "timestamp": "2026-11-28 20:10:52", "filed": 0, "dropped": 0, "routed": 3, "acted_on": 2}
+{"story_id": "story-287", "timestamp": "2026-11-29 00:00:31", "filed": 1, "dropped": 0, "min_severity": 2}
