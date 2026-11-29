@@ -3138,13 +3138,16 @@ COPIED_TREES = ("orchestration", "schemas", "workflows", "prompts", "rules",
                 "scripts")
 #: `machine_load.py` among them because `conftest.py` installs the ceiling's
 #: hooks from it and this module reports through it, so a copy without it
-#: cannot import either file. `test_workflow_proposal.py` and
+#: cannot import either file. `whole_module_split.py` among them because
+#: `conftest.py` registers it as a plugin, so a copy without it cannot load
+#: `conftest.py`. `test_workflow_proposal.py` and
 #: `test_plan_commit.py` among them because the terminal-session proof imports
 #: the stub `claude`, the throwaway planning target and the planning harness
 #: from the first, which imports the target's shape from the second, so a copy
 #: without them cannot import this module at all.
-COPIED_TESTS = ("conftest.py", "machine_load.py", "test_workflow_proposal.py",
-                "test_plan_commit.py", MODULE_NAME)
+COPIED_TESTS = ("conftest.py", "machine_load.py", "whole_module_split.py",
+                "test_workflow_proposal.py", "test_plan_commit.py",
+                MODULE_NAME)
 
 
 def build_harness_copy(root: Path) -> Path:
@@ -3269,8 +3272,8 @@ INVENTORY_NODES = (
     "tests/test_artifact_schemas.py::test_schemas_directory_holds_exactly_the_named_schemas",
 )
 
-INVENTORY_TESTS = ("conftest.py", "machine_load.py", "test_schema_validator.py",
-                   "test_artifact_schemas.py")
+INVENTORY_TESTS = ("conftest.py", "machine_load.py", "whole_module_split.py",
+                   "test_schema_validator.py", "test_artifact_schemas.py")
 
 
 def inventory_copy(tmp_path: Path) -> Path:

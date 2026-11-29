@@ -45,6 +45,19 @@ import machine_load  # noqa: E402
 
 machine_load.install_the_ceiling(globals())
 
+# --------------------------------------------------------------------------
+# The suite's own split into shares.
+#
+# `tests/whole_module_split.py` deals each of CI's Windows shares whole test
+# modules, and says how. It is registered as a plugin of its own rather than
+# bound into this module's namespace as the ceiling's hooks are, because
+# several of its hooks have the names the ceiling's have, and a module holds
+# one function under a name. Given none of its options it changes nothing.
+# Named rather than imported here first: pytest rewrites the assertions of a
+# plugin it imports itself, and warns of one imported before it could.
+# --------------------------------------------------------------------------
+pytest_plugins = ["whole_module_split"]
+
 
 # --------------------------------------------------------------------------
 # Running on every system.

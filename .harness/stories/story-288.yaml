@@ -1,0 +1,314 @@
+story:
+  id: story-288
+  title: Each Windows CI share runs whole test modules, so a module's shared setup is paid once, the shares finish within a few minutes of each other, and the share count is set from what that split measures
+  description: |
+    The Windows CI check runs the test suite on several machines at once,
+    each running its own share of the tests. Today the suite is dealt out to
+    them one test at a time, so nearly every test file has a few tests on
+    every machine. Many test files do expensive setup once per worker process
+    before their first test — building a copy of the harness, for instance —
+    so that setup is paid on every machine instead of once. It is also why
+    the machines do not finish together even when each is dealt the same
+    recorded time: whichever test runs first on a worker pays the setup, so a
+    test's recorded time depends on where it landed, and last run's times
+    cannot predict this run's.
+
+    This story gives each machine whole test files instead. A small split of
+    the suite's own, kept with the tests, deals the files out by their
+    recorded times, largest first, each to the machine with the least time
+    dealt so far, and every test still runs on exactly one machine. It
+    replaces pytest-split, which can only deal single tests, and still writes
+    down how long each test took, for the next refresh of the times. The
+    times it deals by, and the number of machines, come from a measurement
+    made while planning: a throwaway run of this split on twelve machines.
+    The times that run recorded are committed with the story, and the
+    machines go from eight to sixteen.
+
+    It leaves alone the Linux job, which is quick and correct; the record
+    each machine hands the final Windows check of the tests that reported the
+    machine too busy to reach their question, and how that check judges it;
+    and what any test asserts about the harness. The story was planned from
+    the brief filed under 609.
+
+    The split. It is tests/whole_module_split.py, a pytest plugin importing
+    only the standard library, pytest and tests/machine_load.py.
+    tests/conftest.py registers it as a plugin of its own: the ceiling's hooks
+    are bound into the conftest's namespace by name through
+    machine_load.install_the_ceiling, and the split needs hooks of several of
+    the same names, so it cannot be bound beside them that way. Given a share
+    count and a share, it adds up each module's recorded time from the times
+    file — a test the file records no time for counts as the average time it
+    records for the collected tests it does name — deals the modules out,
+    largest first, each to the share with the least time dealt so far, ties
+    broken by name, keeps the tests of the modules dealt to its share and
+    deselects the rest. Asked to store, it writes, when the run ends on the
+    controller, how long each test it ran took, setup, call and teardown
+    together. It takes the share count and the share as --splits and --group,
+    the names tests/machine_load.py already declares as SPLIT_COUNT_OPTION and
+    SPLIT_GROUP_OPTION and reads a share's record by, so the record and the
+    judgement are untouched; the times file it deals by as --durations-path;
+    and --store-durations has it write this run's own tests' times to that
+    path when the run ends. Those are the options the shares pass today, by
+    the same names, less pytest-split's --splitting-algorithm and
+    --clean-durations, which the split has no use for. Given none of them, it
+    changes nothing.
+
+    The workflow and the dependency. In .github/workflows/tests.yml the share
+    job's matrix lists sixteen shares and its suite command drops
+    --splitting-algorithm least_duration and --clean-durations; the steps
+    before and after the suite and the verdict are unchanged, and the verdict
+    goes on merging the shares' times into its test-durations artifact.
+    requirements-dev.txt drops pytest-split, and its header says pytest-split
+    must not be installed beside the suite's own split, since both declare
+    the same options and pytest stops at startup when two plugins declare
+    one. Within a share, xdist goes on dealing tests to the share's two
+    workers one at a time, so the largest module still spreads across both.
+
+    The measurement. CI run 46174170517 (2026-11-28) ran the Windows shares
+    on this plan's base, 0b2ba71, at twelve shares, under a prototype of this
+    split dealing by the committed times, which were recorded under the old
+    split. No module ran in two shares, all 10,497 tests ran once, and the
+    failures were exactly the 227 failures and 38 errors #608's run had. The
+    shares took 14.1 to 25.0 minutes, 255 machine-minutes in all, against
+    19.6 to 33.5 minutes and about 222 machine-minutes on #608's run at eight
+    shares. Nine shares finished within 3.6 minutes of each other; the three
+    fast ones were dealt modules whose old times were inflated by setup the
+    old split repeated — tests/test_config_keys_are_obeyed.py fell from 18.5
+    to 5.5 recorded minutes, its session fixture built on at most its share's
+    two workers rather than on every worker that ran one of its tests. The
+    total test work did not fall: 444.7 recorded test-minutes, against 408.8
+    and 405.3 on the two runs before it, with ordinary tests 5 to 13 per cent
+    slower per test, which one run cannot attribute to the machines or to the
+    split. Each share paid about 3 minutes of fixed start-up — 0.9 to 1.4
+    minutes before the suite, and about 1.5 for pytest to start and collect
+    on the share whose log was read — and ran its tests in about half their
+    recorded time on two workers, so the wait is about 3 + 218/N minutes and
+    each added share costs about 3 machine-minutes: about 17 minutes at
+    sixteen shares, for about 268 machine-minutes. The largest module is now
+    tests/test_defective_retry_guidance.py at 15.2 minutes, so no single
+    module bounds a share below about twenty-nine shares, rather than the
+    twelve the brief estimated from the old times. The times that run
+    recorded, every test's, are committed as .github/test-durations.json
+    before the run starts, in the commit beneath this plan's, so the story's
+    own pull request's run is dealt by times recorded under the split it
+    runs.
+
+    Who writes what. The split lives with the tests, so the tester writes it,
+    as story-283's tester wrote the share record and its judgement, together
+    with its validation; the verifier judges both. The implementer's work is
+    the workflow and requirements-dev.txt, and the suite stays green between
+    the two stages because the command keeps the option names it passes
+    today.
+
+    What the change would break, as the planning interview traced it.
+
+    A second implementation. The split replaces pytest-split's rather than
+    standing beside it, so the repository has one split and one record of
+    test times. The count and group options are the names
+    tests/machine_load.py declares and its record reads, not typed again, and
+    the times options are declared once, in the split; the verdict's merge
+    reads the file the split writes, unchanged. The stand-in in
+    tests/test_no_test_bounds_the_machine.py stays: it declares the count and
+    group options without splitting, which the nested suites demonstrating
+    the record need, since the real split would deal their tests away. The
+    split's own demonstrations are built through that module's build_suite
+    and run_suite, extended rather than copied. The store writes on the
+    controller as the record does; the guard against a worker writing is one
+    expression and is not made shared. The search for an existing split, a
+    record of test times or a merge of them covered orchestration/, scripts/,
+    hooks/, templates/ and .github/, and the machinery that validates the
+    system: tests/conftest.py, tests/machine_load.py, build_suite, run_suite
+    and the stand-in, and the harness copies the copying modules build.
+
+    Another path doing the same job. The lists that copy tests/conftest.py,
+    with tests/machine_load.py beside it, into the suites they build —
+    COPIED_TESTS and INVENTORY_TESTS in tests/test_config_keys_are_obeyed.py,
+    the list in mutant_repo in tests/test_contract_assertions_bite.py, and
+    COPIED_TESTS in tests/test_schema_inventory_location.py — each gain the
+    split, since a conftest that registers it cannot load where it is
+    missing. The harness's gates and the Linux job run the configured
+    test_command, which passes none of the split's options, and the public
+    mirror runs this same workflow. Looked in .github/, .harness/config.yaml,
+    orchestration/ and scripts/, where the gates' suite runs are made, and
+    every module under tests/ that copies or builds a conftest.
+
+    The second time through. A re-run of a failed share deals it the same
+    modules, since every share computes the deal from the same commit's
+    collection and the same committed times, and its times are uploaded
+    under its attempt's name as now. The two workers in a share compute the
+    deal independently, and xdist stops the share if they disagree. A new
+    test is dealt with its module at the average, and a test the file names
+    that is no longer collected is ignored, so tests changing needs no edit
+    to the file, which is refreshed by committing the verdict's merged
+    artifact, as now.
+
+    Whether the validation can fail. The split's demonstrations run real
+    pytest sessions through the shipped plugin and fail where a module is
+    dealt to two shares or none, where the deal moves with collection order
+    or the process, where shares are dealt further apart than one module's
+    time, where a test with no recorded time is left out, where a worker
+    writes the times or a test the run did not run is written, and where a
+    split it cannot make runs any test; the workflow module's checks each
+    fail on a copy of the shipped workflow with the property taken away.
+    What none of it can show is the shares' times on GitHub's runners.
+
+    A value absent or unreadable. A split with no times file, one that cannot
+    be read, or one holding anything but seconds by test stops the share
+    before any test runs, naming the file; a count without a share, a share
+    without a count, or a share outside the count stops it naming the
+    option; a times file the run cannot write fails it, naming the path.
+    Each is told in that share's log, and the verdict then fails because the
+    shares did not all pass. A machine that still has pytest-split installed
+    stops at startup, both declaring the same options, which
+    requirements-dev.txt's header says.
+
+    Written statements made untrue. The share job's comments in
+    .github/workflows/tests.yml; requirements-dev.txt's header; the prose in
+    tests/machine_load.py naming pytest-split, which is the comment on
+    SPLIT_COUNT_OPTION and SPLIT_GROUP_OPTION and record_of's docstring; in
+    tests/test_no_test_bounds_the_machine.py, the module docstring's sentence
+    on the plugin that splits a suite and the comments on SPLIT_STAND_IN and
+    NO_PLUGIN_AUTOLOAD; the docstring of
+    tests/test_the_whole_suite_runs_on_windows_in_ci.py, its comments on
+    pytest-split's option names, and that module's reason in
+    tests/test_baseline_honesty.py; the copying lists' comments; and the
+    paragraphs of .harness/docs/ARCHITECTURE.md on the shares' split, on what
+    holds the shares, on requirements-dev.txt and on the ceiling over shares,
+    the first of which has said no times file is kept since one was added
+    before this story. Looked in the source directories, both architecture
+    documents, .harness/standards/, tests/, README.md, .harness/config.yaml,
+    .github/, templates/ and plugin/. README.md's account of the shares and
+    its install instructions, the testing standard's bullets on
+    requirements-dev.txt and on a suite run in shares, and the architecture
+    document's paragraphs on the Linux job, the verdict, the full-history
+    checkout and the steps before each share's suite stay true.
+  workflow: story-workflow
+
+tasks:
+  - Implementer. In .github/workflows/tests.yml, make the share job's matrix list sixteen shares, and drop --splitting-algorithm least_duration and --clean-durations from its suite command, keeping every other option and the step's env. Rewrite the share job's comments for the whole-module split, the times it deals by and how the share count was measured. Leave everything else in the workflow as it is.
+  - Implementer. In requirements-dev.txt, drop pytest-split, and rewrite the header's paragraph on it - the shares are split by the suite's own split in tests/, which needs nothing installed, and pytest-split must not be installed beside it, because the two declare the same options.
+  - Tester. Write the split, tests/whole_module_split.py, as the description gives it - its options, the deal of whole modules by recorded time, keeping the share's tests and deselecting the rest at collection, stopping before any test runs on a split it cannot make, and storing each test's time once, on the controller. Register it from tests/conftest.py as a plugin of its own, and add it, with its reason, to COPIED_TESTS and INVENTORY_TESTS in tests/test_config_keys_are_obeyed.py, the list in mutant_repo in tests/test_contract_assertions_bite.py and COPIED_TESTS in tests/test_schema_inventory_location.py.
+  - Tester. Demonstrate the split and the store with real pytest sessions run through the shipped plugin, built through build_suite and run_suite in tests/test_no_test_bounds_the_machine.py, extended rather than copied, in a module named for the behaviour.
+  - Tester. Rewrite the split's checks in tests/test_the_whole_suite_runs_on_windows_in_ci.py for the new form - read every option name from where it is declared rather than typing pytest-split's; hold that every test the configured command collects runs in exactly one share, with each module's tests in the same share, for the share count the matrix lists and the times file the shares are given; show each new check reporting a copy of the workflow with its property taken away; and bring the module's docstring and its reason in tests/test_baseline_honesty.py up to date.
+  - Tester. Correct the prose naming pytest-split in tests/machine_load.py and tests/test_no_test_bounds_the_machine.py.
+  - Documenter. Update the paragraphs of .harness/docs/ARCHITECTURE.md describing the Windows shares' split, what holds the shares, requirements-dev.txt and the ceiling over shares, saying how the share count was measured.
+
+acceptance_criteria:
+  - Each Windows share runs whole test modules - for the share count the matrix lists, every test the configured command collects runs in exactly one share, and all of a module's tests run in the same share.
+  - The shares are dealt modules by recorded time - a module's time is the sum of the times the shares' times file records for its tests, a test the file records no time for counts as the average time the file records for the collected tests it does name, and no share is dealt more time than any other by more than the largest single module's time.
+  - Every share, and every worker within one, computes the same deal - which share a module goes to depends only on the tests collected and the times file, never on the order the tests were collected in or on anything that differs between processes.
+  - A run given none of the split's options keeps every collected test, reads no times file and writes none, so the configured test_command, every gate of the harness and the Linux job run exactly as before.
+  - A run told a split it cannot make - a share count without a share, a share without a count, a share outside the count, no times file, or a times file that cannot be read or holds anything but a time in seconds for each test it names - stops before running any test, exiting non-zero and naming what is wrong.
+  - A run asked to store its tests' times writes, when it ends, how long each test it ran took, its setup, call and teardown together, for the tests it ran and no others, written once, by the run's controller over every worker's reports, so the times the verdict merges carry each test the shares ran once; a run that cannot write the file fails, naming its path.
+  - The share count is written once in the workflow, as the matrix's list of sixteen shares, and every share's split count and group are taken from it as now.
+  - Within a share, tests go on being distributed to the share's workers exactly as the configured command distributes them - the shares pass no option beyond the split's, the record's and the report of their slowest tests.
+  - The record each share hands the verdict and the verdict's judgement of it are unchanged - tests/machine_load.py's code is as it was, and each share's record names its share and the share count as before.
+  - requirements-dev.txt no longer declares pytest-split, nothing the shares or the verdict run needs it, and its header says the shares are split by the suite's own split and that pytest-split must not be installed beside it.
+  - The suites built from a copy of tests/conftest.py still run, each carrying the split beside the conftest as it carries tests/machine_load.py.
+  - The statements the change makes untrue are corrected where they stand - the share job's comments in .github/workflows/tests.yml, requirements-dev.txt's header, the prose naming pytest-split in tests/machine_load.py and tests/test_no_test_bounds_the_machine.py, the docstring and option-name comments of tests/test_the_whole_suite_runs_on_windows_in_ci.py and its reason in tests/test_baseline_honesty.py, the copying lists' comments, and the paragraphs of .harness/docs/ARCHITECTURE.md on the shares' split, what holds the shares, requirements-dev.txt and the ceiling over shares; no text still says the shares are split by pytest-split or one test at a time, or that no times file is kept.
+  - The standing test of the Windows workflow holds what reading the workflow can establish - the share count written once, each share's group its own number, the split's options as the split declares them and no other narrowing - and, through the shipped split and the times file the shares are given, that every collected test runs in exactly one share with each module whole; it reads every option name from where it is declared, and each of its checks fails on a copy of the workflow with its property taken away.
+
+technical_plan:
+  implementation_steps:
+    - Implementer, first. The workflow change is to the matrix list and to two options of the suite command; the command keeps the names the split will declare - --splits and --group as tests/machine_load.py names them, --durations-path naming the committed times file, and --store-durations. Nothing in the run executes the workflow, so it is judged by reading.
+    - Tester, next. Declare the times options' names once, in the split, and take the count and group options' names from tests/machine_load.py. Select in pytest_collection_modifyitems after every other implementation of that hook, deselecting through pytest_deselected, and write the times in the controller's session end, never on a worker. A CI share's own session holds only that share's tests, so the Windows module's check of every collected test collects the configured tests for itself - one collection takes about 15 seconds on a Mac and longer on Windows - and applies the shipped deal to that collection for every share the matrix lists, rather than reading its own session's collection or collecting once per share.
+    - Documenter, last.
+  likely_file_changes:
+    - file: .github/workflows/tests.yml
+      stage: implementer
+      reason: Sixteen shares, the suite command without pytest-split's algorithm and clean flag, and the share job's comments.
+    - file: requirements-dev.txt
+      stage: implementer
+      reason: pytest-split dropped; the header says what splits the shares and that pytest-split must not be installed beside it.
+    - file: tests/whole_module_split.py
+      stage: tester
+      reason: The split - its options, the deal of whole modules by recorded time, selection at collection, refusal of a split it cannot make, and the store of each test's time.
+    - file: tests/conftest.py
+      stage: tester
+      reason: Registers the split as a plugin of its own.
+    - file: tests/test_a_share_runs_whole_modules_dealt_by_recorded_time.py
+      stage: tester
+      reason: The split's and the store's demonstrations through real pytest sessions.
+    - file: tests/test_the_whole_suite_runs_on_windows_in_ci.py
+      stage: tester
+      reason: The split's checks rewritten for whole modules, every collected test in exactly one share, option names read rather than typed, and controls.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: The Windows module's reason, and any declaration a new module reading a live artifact needs.
+    - file: tests/machine_load.py
+      stage: tester
+      reason: Prose naming pytest-split.
+    - file: tests/test_no_test_bounds_the_machine.py
+      stage: tester
+      reason: Prose naming pytest-split, and build_suite and run_suite extended where the split's demonstrations need it.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: tester
+      reason: COPIED_TESTS and INVENTORY_TESTS carry the split.
+    - file: tests/test_contract_assertions_bite.py
+      stage: tester
+      reason: mutant_repo's list carries the split.
+    - file: tests/test_schema_inventory_location.py
+      stage: tester
+      reason: COPIED_TESTS carries the split.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The paragraphs on the shares' split, what holds the shares, requirements-dev.txt and the ceiling over shares.
+
+scope:
+  modify:
+    - .github/workflows/tests.yml
+    - requirements-dev.txt
+    - tests/whole_module_split.py
+    - tests/conftest.py
+    - tests/test_a_share_runs_whole_modules_dealt_by_recorded_time.py
+    - tests/test_the_whole_suite_runs_on_windows_in_ci.py
+    - tests/test_baseline_honesty.py
+    - tests/machine_load.py
+    - tests/test_no_test_bounds_the_machine.py
+    - tests/test_config_keys_are_obeyed.py
+    - tests/test_contract_assertions_bite.py
+    - tests/test_schema_inventory_location.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - The Linux job named tests in .github/workflows/tests.yml (it is quick and correct - its lookup trusts a pass only for exactly the tree and interpreter version it would test, and it records only a first-attempt pass; the work must not change what that job runs, installs or is named)
+    - The steps each Windows share runs before its suite, and the steps after it that hand the share's record and times to the verdict (long paths before the checkout, the full-history checkout the modules reading past commits need, the Defender exclusions that never fail the job, the interpreter, the install from requirements-dev.txt, and uploads named for the share and the attempt; the work changes only the matrix's list of shares and the suite command's options)
+    - The verdict job named tests (windows) in .github/workflows/tests.yml (it downloads every share's record and times from every attempt, merges the times, judges the records by the suite's own rule and fails unless every share passed; nothing about how it decides the Windows result changes)
+    - .github/test-durations.json (it holds the times the planning measurement recorded under the whole-module split, committed before the run; no stage can measure Windows times, so the file the shares deal by must stay the measured one)
+    - .harness/config.yaml (its test_command is what every gate of the harness runs unnarrowed, so the split's options stay CI's alone)
+    - tests/test_suite_parallelism.py (its checks - every install step installs from requirements-dev.txt, nothing is hand-listed, the configured command pins no worker count, and the plugin that command needs is declared - hold as they stand once pytest-split leaves the file, and must go on holding)
+    - tests/test_the_reference_script_publishes_and_finds_a_trusted_pass.py (it reads the Linux job's lookup and record, which the work leaves as they are)
+    - README.md (its account of the shares - jobs named windows share N of M, each running its own share, with tests (windows) the check to require - and its install instructions for both interpreters stay true)
+    - .harness/standards/testing.md (its bullets on installing requirements-dev.txt into both interpreters and on holding a suite run in shares to one ceiling over every share stay true)
+    - The paragraphs of .harness/docs/ARCHITECTURE.md on the Linux job, the verdict, the full-history checkout and the steps before each share's suite (they stay true - the work changes only how the suite is dealt to the shares and how many there are)
+
+verification_requirements:
+  - Confirm by reading .github/workflows/tests.yml, which nothing in the run executes, that the share job lists sixteen shares, that its suite command passes the split's options and neither pytest-split's algorithm nor its clean flag, and that the Linux job, the steps before and after each share's suite, and the verdict are as they were.
+  - Confirm that the split's demonstrations run real pytest sessions through the shipped split, and that each fails where the property it holds breaks.
+  - Confirm that the Windows workflow module holds every collected test in exactly one share with each module whole, for the share count the matrix lists, reads every option name from where it is declared, and that each of its new checks fails on a copy of the workflow with its property taken away.
+  - Confirm that tests/machine_load.py's code is unchanged, its prose apart, and that the demonstrations of the record and the judgement still assert what they asserted.
+  - Confirm that no test holds the share count, an option's name, a recorded time or the list of modules to a typed copy, and that no test needs pytest-split installed.
+  - Confirm that each corrected statement is true of what was built, and that the files they sit in changed only where the work needed them to.
+  - Confirm that the whole suite passes.
+
+constraints:
+  - The configured test_command in .harness/config.yaml is as it was.
+  - tests/machine_load.py's code is as it was - MAX_INCONCLUSIVE, the record option, the record a run writes and how it reads the share and the share count, and the judgement over records; only its prose naming pytest-split changes.
+  - The split takes the share count and the share by the option names tests/machine_load.py declares, so each share's record carries its share and the share count as now.
+  - The split imports nothing beyond the standard library, pytest and tests/machine_load.py, because the suites built from a copy of the conftest carry only those beside it.
+  - The ceiling's hooks stay stated once, in CEILING_HOOKS, and reach tests/conftest.py through install_the_ceiling.
+  - No test's assertion about the harness's behaviour changes; the assertions that change are the Windows workflow module's checks of the split, and the demonstrations of the record and the judgement go on showing what they show.
+  - In tests/machine_load.py, tests/test_no_test_bounds_the_machine.py, tests/test_baseline_honesty.py and the modules holding the copying lists, only the lines the work needs change.
+
+gaps_left:
+  - Whether the shares finish within a few minutes of each other once dealt by times recorded under the whole-module split is shown only by the story's own pull request's Windows run, which no stage of the run can start or read; a share count or times file that run shows to be off is changed by hand on the pull request (cannot be done under the story's workflow; no brief filed - the developer reads it at review and agreed in planning to leave it there)
+  - The tests that fail on Windows today still fail in their shares, so the Windows check stays red until they are fixed (a different part of the system - what those tests do on Windows rather than how CI deals them to shares; carried by brief #596, already filed)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-28 11:56:24
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 609
+brief_label: #609
