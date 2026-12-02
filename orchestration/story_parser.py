@@ -58,7 +58,9 @@ _INFERRED_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*:(\s|$)")
 
 _BLOCK_SCALAR = re.compile(r"^(?P<key>[^:]+):[ \t]*\|[ \t]*$")
 
-_QUOTES = ("\"", "'")
+#: The quote characters a scalar may be enclosed in. Read by `unquote` and,
+#: through it, by every value the configuration reader reads.
+QUOTES = ("\"", "'")
 
 
 class StoryParseError(ValueError):
@@ -171,9 +173,19 @@ def _read_block(raw_lines: list[str], start: int, key_indent: int) -> tuple[str,
     return "\n".join(line[margin:] if line.strip() else "" for line in body) + "\n", index
 
 
-def _unquote(text: str) -> str:
-    """Strip a matching pair of surrounding quotes, if that is unambiguous."""
-    if len(text) >= 2 and text[0] == text[-1] and text[0] in _QUOTES:
+def unquote(text: str) -> str:
+    """Strip a matching pair of surrounding quotes, if that is unambiguous.
+
+    The pair is stripped only where the quote character occurs nowhere
+    between them, so a text whose first and last words are each quoted — a
+    Windows command line with spaces in both its program and its last
+    argument — is read as written. Nothing inside is read as an escape.
+
+    The one quote rule: a story artifact's quoted scalar is read by it, and
+    so is every value the configuration reader reads
+    (`harness_config.configured_value`).
+    """
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in QUOTES:
         if text[0] not in text[1:-1]:
             return text[1:-1]
     return text
@@ -301,7 +313,7 @@ class _Reader:
                 break
             parts.append(line.text)
             self.pos += 1
-        return _unquote(" ".join(parts))
+        return unquote(" ".join(parts))
 
 
 def _kind(schema: dict, child: Line) -> str:

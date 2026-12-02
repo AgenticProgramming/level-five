@@ -16,9 +16,14 @@ alone — and reports each one that is not at the idiom's home:
     a function of its module it calls, refuses what starts Claude Code;
   * the configured-command helper, a function answering `shell_command` of
     one of its parameters, or of that parameter made a path, and nothing else;
-  * the YAML command rule, a JSON string written into a `key: value` line, a
-    function answering the JSON string of the text it was given, or one
-    writing a JSON string where a value opens with a quote;
+  * the configuration-line command rule, at home as `yaml_command`, which
+    answers the harness's own writer of a configured value: a function
+    answering that writer of one of its parameters, or of it made text, and
+    nothing else; or a command written into a configuration line by a rule of
+    the module's own -- a JSON string written into a `key: value` line, the
+    rule the writer retired; a function answering the JSON string of the text
+    it was given; one writing a JSON string where a value opens with a quote;
+    or a value enclosed in a quote by hand in a `key: value` line;
   * the kill helpers: the liveness probe asked with signal 0, the poll of a
     predicate until a deadline answering whether it held, the pid a fixture
     recorded read or reported inconclusive by a helper answering it, the
@@ -51,9 +56,18 @@ from pathlib import Path
 import pytest
 
 import conftest
+import harness_config
+import story_parser
 import test_filed_query
 
 TESTS_DIR = Path(__file__).resolve().parent
+
+#: The name the harness's one writer of a configured value is called by.
+CONFIGURED_VALUE_WRITER = harness_config.written_value.__name__
+
+#: The characters a configured value may be enclosed in, as the configuration
+#: reader reads them.
+QUOTES = tuple(story_parser.QUOTES)
 
 #: The module every helper below lives in but the clone spy, the child-spawning
 #: fixture and the marker wait.
@@ -208,24 +222,90 @@ def _json_string(node: ast.AST) -> bool:
 
 
 def _quote(node: ast.AST) -> bool:
-    return any(isinstance(child, ast.Constant) and child.value in ('"', "'")
+    return any(isinstance(child, ast.Constant) and child.value in QUOTES
                for child in ast.walk(node))
 
 
+def _a_parameter_as_text(node: ast.AST, parameters: set[str]) -> bool:
+    """A parameter, or made a path, either as it is or made text by `str`."""
+    if (isinstance(node, ast.Call) and _called(node) == "str"
+            and len(node.args) == 1):
+        node = node.args[0]
+    return _a_parameter(node, parameters)
+
+
+def _answers_the_writer(nodes, parameters: set[str]) -> bool:
+    """Whether `nodes` answer the harness's writer of a configured value of a
+    parameter, and of nothing more: the configuration-line command rule's
+    home, or a second copy of it."""
+    for node in nodes:
+        value = node.value if isinstance(node, ast.Return) else None
+        if (isinstance(value, ast.Call)
+                and _called(value) == CONFIGURED_VALUE_WRITER
+                and len(value.args) == 1 and not value.keywords
+                and _a_parameter_as_text(value.args[0], parameters)):
+            return True
+    return False
+
+
+#: The name of a key at the start of a configuration line, as it is written
+#: before its colon.
+LINE_KEY = re.compile(r"(?:^|\n)[ \t]*[A-Za-z_][A-Za-z0-9_@.-]*$")
+
+
+def _opens_a_quoted_value(before: ast.AST, quote: str,
+                          previous: ast.AST | None) -> bool:
+    """Whether the literal `before` ends a configuration line's key, its
+    colon, a space and `quote`: the key written in it, or interpolated just
+    before it. Text that merely carries a colon -- a comment, a sentence --
+    names no key there."""
+    mark = f": {quote}"
+    if not (isinstance(before, ast.Constant) and isinstance(before.value, str)
+            and before.value.endswith(mark)):
+        return False
+    key = before.value[:-len(mark)]
+    if key == "":
+        return isinstance(previous, ast.FormattedValue)
+    return LINE_KEY.search(key) is not None
+
+
+def _writes_into_a_line_by_a_rule_of_its_own(nodes) -> bool:
+    """Whether `nodes` write a value into a `key: value` line by a rule of
+    their own: as its JSON string, the rule the harness's writer retired, or
+    enclosed in a quote written on either side of it by hand."""
+    for node in nodes:
+        if not isinstance(node, ast.JoinedStr):
+            continue
+        values = node.values
+        for index, (before, after) in enumerate(zip(values, values[1:])):
+            if not isinstance(after, ast.FormattedValue):
+                continue
+            if (isinstance(before, ast.Constant)
+                    and str(before.value).endswith(": ")
+                    and _json_string(after.value)):
+                return True
+            previous = values[index - 1] if index else None
+            following = values[index + 2] if index + 2 < len(values) else None
+            if any(_opens_a_quoted_value(before, quote, previous)
+                   and isinstance(following, ast.Constant)
+                   and str(following.value).startswith(quote)
+                   for quote in QUOTES):
+                return True
+    return False
+
+
 def is_yaml_command_rule(function: ast.AST, module: Module) -> bool:
-    """Writes a JSON string into a YAML line, so a quoted command reads back
-    whole: inline in a `key: value` line, as the JSON string of the text it
-    was given, or where a value opens with a quote."""
+    """Answers the harness's writer of a configured value for a command it was
+    given, or writes a command into a configuration line by a rule of its
+    own: inline in a `key: value` line, as its JSON string or enclosed in a
+    quote by hand; as the JSON string of the text it was given; or as a JSON
+    string where a value opens with a quote."""
     parameters = _parameters(function)
     nodes = list(_own_nodes(function))
+    if (_answers_the_writer(nodes, parameters)
+            or _writes_into_a_line_by_a_rule_of_its_own(nodes)):
+        return True
     for node in nodes:
-        if isinstance(node, ast.JoinedStr):
-            for before, after in zip(node.values, node.values[1:]):
-                if (isinstance(before, ast.Constant)
-                        and str(before.value).endswith(": ")
-                        and isinstance(after, ast.FormattedValue)
-                        and _json_string(after.value)):
-                    return True
         if (isinstance(node, ast.Return) and _json_string(node.value)
                 and node.value.args and isinstance(node.value.args[0], ast.Call)
                 and _called(node.value.args[0]) == "str"
@@ -417,7 +497,7 @@ IDIOMS = (
           (conftest.refuse_a_model.__name__,), is_no_model_guard),
     Idiom("the configured-command helper", CONFTEST,
           (conftest.fake_command.__name__,), is_configured_command_helper),
-    Idiom("the YAML command rule", CONFTEST,
+    Idiom("the configuration-line command rule", CONFTEST,
           (conftest.yaml_command.__name__,), is_yaml_command_rule),
     Idiom("the kill helpers' liveness probe", CONFTEST,
           (conftest.alive.__name__,), is_liveness_probe),
@@ -609,24 +689,47 @@ PLANTED_COPIES = {
         "def started(relative: str) -> str:\n"
         "    return shell_command(Path(relative))\n",
         "started"),
-    "the YAML command rule, inline in a line": (
+    # The retired JSON-string rule, in each shape it was copied in.
+    "the configuration-line command rule, a JSON string inline in a line": (
         "import json\n\n\n"
         "def configure(config, **settings):\n"
         "    config.write_text(''.join(f'{key}: {json.dumps(value)}\\n'\n"
         "                              for key, value in settings.items()),\n"
         "                      encoding='utf-8', newline='\\n')\n",
         "configure"),
-    "the YAML command rule, as a function": (
+    "the configuration-line command rule, a JSON string as a function": (
         "import json\n\n\n"
         "def quoted_for_yaml(command) -> str:\n"
         "    return json.dumps(str(command))\n",
         "quoted_for_yaml"),
-    "the YAML command rule, where a value opens with a quote": (
+    "the configuration-line command rule, a JSON string where a value opens "
+    "with a quote": (
         "import json\n\n\n"
         "def written(value) -> str:\n"
         "    text = str(value)\n"
         "    return json.dumps(text) if text.startswith(('\"', \"'\")) else text\n",
         "written"),
+    # A rule of the module's own that is not JSON: a quote written by hand on
+    # either side of the value, after a key interpolated or written out.
+    "the configuration-line command rule, a quote by hand after a key "
+    "interpolated": (
+        "def configure(config, **settings):\n"
+        "    config.write_text(''.join(f\"{key}: '{value}'\\n\"\n"
+        "                              for key, value in settings.items()),\n"
+        "                      encoding='utf-8')\n",
+        "configure"),
+    "the configuration-line command rule, a quote by hand after a key "
+    "written out": (
+        "def with_the_command(config, command):\n"
+        "    config.write_text(f'test_command: \"{command}\"\\n', encoding='utf-8')\n",
+        "with_the_command"),
+    # The home's own shape under a name of its own: the harness's writer
+    # answered again rather than taken from the home.
+    "the configuration-line command rule, the harness's writer answered again": (
+        "import harness_config\n\n\n"
+        "def as_a_setting(command) -> str:\n"
+        f"    return harness_config.{CONFIGURED_VALUE_WRITER}(str(command))\n",
+        "as_a_setting"),
     "the kill helpers' liveness probe": (
         "import os\n\n\n"
         "def still_there(pid):\n"

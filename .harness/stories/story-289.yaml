@@ -1,0 +1,162 @@
+story:
+  id: story-289
+  title: A command written into the configuration reads back as written on every system, the publish test's fake starts on Windows, and the Windows stop waits on taskkill only under its bound
+  description: |
+    The Windows CI on the pull request for #596's first story (#615) still failed eleven tests; macOS and Linux passed. Planning traced each failure to its cause, and each cause can be seen on a Mac. Seven tests set a fake test command that the harness reads back wrong on Windows: the tests write it into the configuration file with JSON's backslash-escaped quotes, the harness's reader keeps the backslashes, and the shell it starts refuses the broken script. Three tests set a fake publish command as a bare shell script, which Windows cannot start. And when the Windows stop asks taskkill to end a process tree, it waits on taskkill through a Python function that, should taskkill ever hang, kills it and then waits with no time limit — something the harness's own bounded run and agent stop already refuse to do, and which the eleventh test catches.
+
+    The story fixes each one at its cause. The configuration reader takes the quote rule the story parser already uses, so a value whose first and last words are both quoted — a Windows command line with spaces in both its program and its last argument — is no longer broken apart; and one writer in the harness, used by l5-init and by the tests, writes every value in a form the reader reads back exactly and refuses one no configuration line can hold. The publish test starts its fake through its shell, as the tests beside it do. And the stop waits on taskkill only under its time limit, killing and reaping one that hangs under the same limit, through one piece of code it shares with the other two places that wait, end a process and wait again.
+
+    It leaves alone what every test asserts, on every system; the story parser's other rules; the agent stop on macOS and Linux, which waits until a killed agent has gone; and the rule that a `#` anywhere in a configuration line begins a comment, which the architecture document will now state. The two configuration fixes change behaviour on every system, but only for values that are misread today, as agreed in planning.
+
+    Where it comes from. This continues the work #596 asked for, on a brief of its own: #596's story, story-287, fixed most of what that brief described. Its pull request (#615), carrying story-287's branch with main merged in at 327e12e — the tree this story is cut from — ran Windows CI as Actions run 46236105534: macOS and Linux passed, and Windows shares 1, 2, 10 and 13 failed eleven tests. Main's own Windows run before it, 46215053539, failed 291. Planning's check on Windows, Actions run 46278316907 on a throwaway branch carrying rough versions of the three fixes, ran the four failing modules and six more the fixes touch: all eleven tests passed, and of the 598 it ran the only failures were six of the stop's own tests, whose stand-ins answer for taskkill at the call the rough fix changed — the adaptation the tester's task for that module makes. Nothing else failed behind the three causes.
+
+    The causes. First, the fresh-clone suite exits 2, in seven tests: tests/test_documenter_before_verification.py's test_the_clean_clone_holds_the_documenters_edits, test_under_the_previous_order_the_clean_clone_lacked_them, test_a_documented_claim_the_suite_accepts_completes_the_run, test_a_suite_only_the_documenters_edit_makes_green_passes_before_the_verdict and test_under_the_previous_order_the_same_claim_completed_the_run, and tests/test_pass_grants_expire_with_the_pass.py's test_an_undefined_repairable_category_invokes_the_clean_clone_command_once and test_the_same_command_is_invoked_again_when_the_verdict_routes_a_repair. `conftest.yaml_command` writes `json.dumps(command)`. On Windows `command_words.join` wraps a word holding a space in double quotes, which JSON writes as `\"`; `harness_config._unquote` (orchestration/harness_config.py:86-89) strips the outer pair and keeps the rest as written, so the harness reads `sh -c \"pwd >> …\"`, splits it by Windows' rules into `sh`, `-c`, `"pwd`, `>>` and `…"`, and `sh` exits 2 on an unterminated quote. Planning reproduced it on macOS by naming Windows to `command_words`. On main four of these failed for another reason (Windows paths in a POSIX script, whose backslashes the shell ate) and three passed, because their commands used POSIX single quotes, which Git for Windows' `sh` reads from a Windows command line; story-287 fixed the paths and moved all seven onto `yaml_command`.
+
+    Second, the publish command is never invoked, in three tests: tests/test_a_passing_fresh_clone_is_published_for_the_pushed_tree.py's test_a_command_that_refuses_changes_neither_the_exit_status_nor_the_tree, test_a_completed_run_hands_the_command_the_commit_its_remote_now_holds and test_a_completed_run_whose_final_verification_reused_a_pass_publishes_it. `a_publishing_run` (line 1172) configures `str(recorder.path)`, a bare `.sh` path Windows cannot start, so the harness reports the failure on one line and moves on. `a_target` already configures its item command through `conftest.fake_command` (tests/test_a_completed_run_pushes_its_branch.py:343).
+
+    Third, an unbounded wait on the stop's taskkill, in one test: tests/test_branch_base.py::test_a_fetch_that_never_answers_is_killed_at_the_bound_and_reported. The recorded `[30, 30.0, None]` are the three waits `subprocess.run` makes on the taskkill the Windows stop starts (orchestration/process_tree.py:630-641): `communicate` under the bound, the wait inside it, and the context manager's reap with no bound. Where taskkill does not answer, `subprocess.run` kills it and waits twice with no bound. `run_bounded` (process_tree.py:240-251) and `stop_agent`'s Windows half (process_tree.py:322-333) bound that wait.
+
+    What the change would break, by the planning questions. A second implementation: the work removes them rather than adding one. The configuration reader and the story parser each strip a surrounding pair of quotes by rules that disagree — orchestration/harness_config.py:86-89 strips any matching pair, orchestration/story_parser.py:174-179 only an unambiguous one — and after this story both read through the story parser's rule, as one function. A value is written into a configuration line by two writers, l5-init's raw substitution (orchestration/target_init.py:46) and the suite's `conftest.yaml_command`, and both become calls of one writer in harness_config that asks the reader's own value rule. Waiting on a process under a bound, ending it where the bound passes and waiting once more under the same bound is written twice (`run_bounded`, `stop_agent`'s Windows half) and would be written a third time in the taskkill; it gets one home the three use. Searched orchestration/, scripts/ and hooks/ for every reader that unquotes (harness_config, story_parser, and hooks/bash_guard.py, whose unquoting is of shell words, a different job), every writer of a configuration line (target_init alone) and every bounded wait, end and wait again (the three above); and tests/ for every helper writing a configuration line (`conftest.yaml_command`; the shared-idiom scan holding it to one home; tests/test_stage_tool_grants.py's `allowed_tools_in`, which calls the reader's quote function) and every module configuring a fake, through `conftest.fake_command` or by hand.
+
+    Another path doing the same job: l5-init writes a configured command as the suite does, and moves in step through the one writer. This repository's .harness/scripts/close-brief.sh reads two configured values by its own anchored rule (.harness/scripts/close-brief.sh:108-118); both are written bare, so nothing this story changes reaches what it reads. Every other place the harness starts a configured command — the census, the runner's version question, the tracker commands — reads it through `load_config` and takes the reader's rule with it. The other tests of a completed run configure their fakes through `conftest.fake_command` already. Looked in the sweep's places and in .harness/scripts/, .github/workflows/ and plugin/.
+
+    Can the validation fail if the change is wrong: the reader's tests give it values in the shapes a Windows command line takes — first and last words quoted, enclosed whole in quotes, holding backslashes and `\"` — and fail under the old rule. The writer's round trip is shown through `load_config` for commands joined by Windows' rules and by POSIX's, on any system by naming the system to `command_words.join`, and fails against a writer of JSON strings. l5-init's refusal is shown with nothing created. The bounded wait is shown with a stand-in that never ends and survives its kill: every wait carries the bound, and the stop's taskkill answers that it ended nothing; against `subprocess.run` that test sees a wait with no bound and fails. The eleven named tests are the Windows evidence.
+
+    Absent, unwritable or unreadable values: an empty value still opens a list, as today. The writer refuses an empty value, one holding a `#` or a line break, and one no enclosing quote reads back, naming it and why; l5-init refuses such a test command before it creates anything and exits non-zero. A taskkill that cannot be started answers as it does today; one that never answers is killed and reaped under its bound and answers that it ended nothing, so the stop goes on to the job, as it does when taskkill fails.
+
+    Written statements made untrue: the architecture document's harness_config entry ("a deliberately small YAML subset", .harness/docs/ARCHITECTURE.md:190); its paragraph on the suite on Windows, which says twice that `yaml_command` writes a JSON string so a command quoted by Windows' rules reads back whole, and that what story-287's pull request still reports is the evidence for the story after it (:697); its process_tree entry (:225) and its account of the Windows stop (:709); harness_config's module docstring; process_tree's docstrings for `run_bounded`, `_taskkill` and `TASKKILL_SECONDS`; target_init's; `conftest.yaml_command`'s docstring and its section comment; and the shared-idiom scan's docstring. Looked too at README.md, templates/config.yaml, schemas/harness-config.schema.json and .harness/standards/: none says how a value is quoted, and the starter configuration's Windows example reads the same under either rule.
+
+    The question about the second time through found nothing: the reader and the writer keep no state, a resumed run reads the configuration by the same rule, and the bounded wait keeps nothing between calls.
+  workflow: story-workflow
+
+tasks:
+  - Implementer — In orchestration/harness_config.py, read every configured value, a `key: value` line's value and a list item alike, through one function, which strips a surrounding pair of matching quotes only where that quote character occurs nowhere between them. That rule is the one the story parser already reads a quoted scalar by; make it one function both readers call.
+  - Implementer — Add the one writer of a configured value to orchestration/harness_config.py. It answers the text that, written after `key: `, the reader reads back as exactly the given value — the value bare where it reads back bare, otherwise enclosed in a quote character it does not hold — and decides by asking the reader's own value function. A value no line can hold (empty, holding a `#` or a line break, or one no enclosing quote reads back) raises an error naming it and why.
+  - Implementer — Have l5-init, through orchestration/target_init.py, write the test command through that writer, and refuse, before it creates anything in the target, a test command no configuration line can hold, naming the command and why on stderr and returning non-zero.
+  - Implementer — In orchestration/process_tree.py, give one home to the wait that bounds a process, ends it where the bound passes and waits once more under the same bound, answering whether the first wait saw it end. Use it in `run_bounded`, in `stop_agent`'s Windows half and in the stop's taskkill, so that taskkill is waited on only under `TASKKILL_SECONDS` and one that does not answer is killed and waited on once more under that bound. Start the taskkill as a plain process rather than through `start`, so stopping it never reaches the stop again. The stop's own tests that stand in for taskkill are the tester's to adapt.
+  - Implementer — Bring into line the docstrings and comments these changes make untrue — harness_config's module docstring and its reader's, target_init's, and process_tree's for `run_bounded`, `stop_agent`, `_taskkill` and `TASKKILL_SECONDS`.
+  - Tester — Make `conftest.yaml_command` answer the harness's writer for the command it is given, with its docstring and its section comment saying so. Adapt the shared-idiom scan so it recognises that home and still reports a module writing a command into a configuration line by a rule of its own, the JSON-string rule this story retires among them, each shown by a planted control.
+  - Tester — In tests/test_a_passing_fresh_clone_is_published_for_the_pushed_tree.py, configure `a_publishing_run`'s recording command through `conftest.fake_command`.
+  - Tester — In tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py, adapt the tests whose stand-ins answer for taskkill at the call this story changes, so each still checks what it checked, and add the tests of the shared bounded wait and of a taskkill that never answers.
+  - Tester — In tests/test_harness_config.py, test the reader's quote rule, the writer's round trip and refusal, and l5-init's write and refusal, each runnable on macOS; in tests/test_stage_tool_grants.py, follow any rename of the reader's quote function.
+  - Documenter — Bring .harness/docs/ARCHITECTURE.md into line — how a configured value is read and written, and that a `#` begins a comment wherever it falls; what the suite's configuration-line helper writes; what l5-init does with the test command; how the Windows stop waits on taskkill; and, in the paragraph on the suite on Windows, which of the failures story-287's pull request showed this story fixed.
+
+acceptance_criteria:
+  - A configured value, on a `key: value` line or as a list item, that is enclosed whole in one pair of matching quotes, with that quote character nowhere between them, is read without the pair. Any other value is read as written, including one whose first and last words are each quoted, and nothing inside a value is read as an escape.
+  - The configuration reader and the story parser strip a surrounding pair of quotes by one function, and every value and list item the configuration reader reads goes through one function.
+  - For any value a configuration line can hold, the harness's writer gives text that `load_config` reads back as exactly that value — for commands joined by Windows' rules and by POSIX's alike, among them a command that is one quoted word, one whose first and last words are quoted, and one holding backslashes and double quotes. A value no line can hold — an empty one, one holding a `#` or a line break, or one no enclosing quote reads back — raises an error naming the value and the reason. The writer decides by asking the reader's own value function, and neither the harness nor the suite states the reader's rule a second time.
+  - l5-init writes the test command it is given so that `load_config` reads back exactly that command, and refuses a test command no configuration line can hold. A refused command leaves nothing in the target, is named with the reason, and makes l5-init exit non-zero.
+  - `conftest.yaml_command` answers what the harness's writer answers for the command it is given. The shared-idiom scan recognises that home in the real suite and reports a module that writes a command into a configuration line by a rule of its own, the retired JSON-string rule among them, each shown by a planted control.
+  - `a_publishing_run` configures its recording command through `conftest.fake_command`, as `a_target` configures its item command.
+  - Every wait the Windows stop makes on the taskkill it starts carries `TASKKILL_SECONDS`, after a kill as before one. A taskkill that does not answer within it is killed and waited on once more under the same bound, and the stop then goes on as it does when taskkill fails. This is shown on any system with a stand-in for taskkill that never ends and survives its kill.
+  - `run_bounded`, `stop_agent`'s Windows half and the stop's taskkill wait, end and wait again through one function, and `run_bounded` and `stop_agent` behave on every system as they did.
+  - Each of the stop's tests whose stand-in answered for taskkill still fails where the stop names a command other than the taskkill for the process's pid, or ends the process alone where taskkill ended it.
+  - No assertion of the eleven tests named in the description, or of any other test, is removed, skipped or loosened, and no test gains a Windows skip; each of the eleven is fixed in the harness or in what it is built on. The assertion in tests/test_branch_base.py that every wait on the stop's taskkill carries the stop's own bound stands as it is.
+  - Every statement in .harness/docs/ARCHITECTURE.md about how a configured value is read or written, what the suite's configuration-line helper writes, what l5-init does with the test command, and how the Windows stop waits on taskkill is true of the code after this story.
+
+technical_plan:
+  likely_file_changes:
+    - file: orchestration/harness_config.py
+      stage: implementer
+      reason: The one value reader with the quote rule, the one writer, and the module docstring.
+    - file: orchestration/story_parser.py
+      stage: implementer
+      reason: Its quote rule becomes the one function both readers call, where that is its home.
+    - file: orchestration/target_init.py
+      stage: implementer
+      reason: l5-init writes the test command through the writer and refuses one no line can hold.
+    - file: orchestration/process_tree.py
+      stage: implementer
+      reason: The shared bounded wait, the taskkill's wait under its bound, and the docstrings.
+    - file: tests/conftest.py
+      stage: tester
+      reason: yaml_command answers the harness's writer, with its docstring and section comment.
+    - file: tests/test_a_shared_test_idiom_has_one_home.py
+      stage: tester
+      reason: The YAML command rule's recogniser follows its home and still reports a rule of a module's own, with its controls.
+    - file: tests/test_a_passing_fresh_clone_is_published_for_the_pushed_tree.py
+      stage: tester
+      reason: The recording publish command is configured through fake_command.
+    - file: tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py
+      stage: tester
+      reason: The taskkill stand-ins follow the changed call, and the bounded-wait and unanswered-taskkill tests are written here.
+    - file: tests/test_harness_config.py
+      stage: tester
+      reason: The tests of the reader's quote rule, the writer's round trip and refusal, and l5-init's write and refusal.
+    - file: tests/test_stage_tool_grants.py
+      stage: tester
+      reason: Follows a rename of the reader's quote function, if there is one.
+    - file: tests/test_no_test_bounds_the_machine.py
+      stage: tester
+      reason: Classifies a new test only if it puts a time limit on a wait for a real child process.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The documenter's task.
+
+scope:
+  modify:
+    - orchestration/harness_config.py
+    - orchestration/story_parser.py
+    - orchestration/target_init.py
+    - orchestration/process_tree.py
+    - tests/conftest.py
+    - tests/test_a_shared_test_idiom_has_one_home.py
+    - tests/test_a_passing_fresh_clone_is_published_for_the_pushed_tree.py
+    - tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py
+    - tests/test_harness_config.py
+    - tests/test_stage_tool_grants.py
+    - tests/test_no_test_bounds_the_machine.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - tests/test_branch_base.py (its assertion that every wait the Windows stop makes on its taskkill carries the stop's own bound, which this story makes true in the harness rather than relaxing in the test)
+    - tests/test_documenter_before_verification.py and tests/test_pass_grants_expire_with_the_pass.py (what each asserts about the fresh-clone run; their commands reach the harness intact through conftest.yaml_command once it writes what the reader reads back)
+    - every other module calling conftest.yaml_command or conftest.fake_command (their call sites, which take the corrected rule through the helper unchanged)
+    - orchestration/story_coordinator.py (the fresh-clone check, the publish and the fetch's bound, which behave correctly; the failures come from what the tests configure, how a value is read and how the stop waits on taskkill)
+    - orchestration/command_words.py and orchestration/launching.py (how a command is split and joined for each system, which these failures showed to be right)
+    - the macOS and Linux half of process_tree.stop_agent (it waits for an agent it killed until the agent has gone, so the stop never returns while the agent may still write into the tree)
+    - the story parser's rules other than its quote rule (how every committed story artifact is read)
+    - hooks/bash_guard.py (its unquoting is of shell words in a command a stage runs, not of a configured value)
+    - .harness/scripts/close-brief.sh (it reads two keys of this repository's own configuration, both written bare, by the anchored rule its header states, which nothing here reaches)
+    - .harness/config.yaml and templates/config.yaml (every value they hold, the starter's commented Windows example included, reads back the same under the new quote rule)
+    - scripts/l5-init (a thin entry point that hands the test command to target_init and exits with what it answers)
+    - README.md (it says nothing about how a configured value is quoted, and its l5-init row stays true)
+    - .harness/docs/model-accounts.md (a design for accounts and models that nothing here touches, whose planned sections stay as written)
+    - .github/workflows/tests.yml (how CI runs the suite on each system, which this story's evidence is read from and does not change)
+
+verification_requirements:
+  - From the diff, no test's assertion is removed, skipped or loosened, and no Windows skip is added, the eleven tests named in the description included.
+  - Each test added for a harness change would fail against the code before this story — the reader's rule against the strip-any-pair rule, the writer's round trip against a writer of JSON strings, l5-init's against the raw substitution, the bounded wait against a taskkill waited on through subprocess.run — and each runs on macOS.
+  - The shared-idiom scan's planted controls show its home recognised and a copy of the retired JSON-string rule reported.
+  - Every value in .harness/config.yaml and templates/config.yaml reads back as it did before the story.
+  - run_bounded and stop_agent behave as before on macOS and Linux.
+  - Each of the eleven tests' causes is established as removed from the code, and no Windows result is claimed that the run cannot see.
+  - The architecture document's statements named in the documenter's task are true of the code.
+
+constraints:
+  - On macOS and Linux everything behaves as it does today, except that the configuration reader reads as written a value whose matching outer quote also occurs between them, and l5-init refuses a test command no configuration line can hold; both apply on every system, as agreed in planning.
+  - Nothing is skipped on Windows to make a test pass.
+  - The configuration reader reads every value this repository's own configuration and the starter configuration hold exactly as it does today.
+  - A `#` begins a comment wherever it falls in a configuration line, as today.
+  - The story parser reads every story artifact exactly as it does today.
+  - The harness stays standard-library Python, and no operating-system difference is decided outside the platform layer.
+
+gaps_left:
+  - Whatever the pull request's Windows CI still reports once this branch is pushed, beyond the eleven this story fixes and what planning's Windows check showed. (It cannot be done under the story's workflow, because a run never sees Windows results; the backstop agreed in planning is to read that CI after the push and before the merge. No brief is filed, because its evidence exists only once the branch is pushed; #616, filed during planning, is the work that would let a later run see such results itself.)
+
+own_brief:
+  slug: windows-failures-after-the-first-fix
+  category: correctness
+  severity: 2
+  confidence: high
+  effort: M
+  area: configuration
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-29 11:43:56
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 617
+brief_label: #617
