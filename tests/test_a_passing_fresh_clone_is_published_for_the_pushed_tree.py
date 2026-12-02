@@ -1168,8 +1168,10 @@ def a_publishing_run(tmp_path, harness, monkeypatch, capsys, name, *,
     `runner_for` builds the stage runner from the target's root, where the
     run's stages are to do something other than pass once."""
     recorder = an_item_command(tmp_path, name)
+    # Configured as `a_target` configures its item command, started by naming
+    # its shell, which Windows needs since it reads no script's first line.
     target = a_target(tmp_path, name,
-                      configured={COMMAND_KEY: str(recorder.path)})
+                      configured={COMMAND_KEY: conftest.fake_command(recorder.path)})
     recorder.install(target)
     if refusing:
         script = recorder.path.read_text(encoding="utf-8")

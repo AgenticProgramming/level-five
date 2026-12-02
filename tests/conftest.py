@@ -314,11 +314,16 @@ def shell_program(script: Path, *, write: bool = True) -> Path:
 
 
 # --------------------------------------------------------------------------
-# A fake as a configured command, and a configured command in YAML.
+# A fake as a configured command, and a configured command in a configuration
+# line.
 #
 # One home for each, which every module configuring a fake takes it from: a
 # fix one system needs, made in a copy, leaves the other copies failing there.
-# tests/test_a_shared_test_idiom_has_one_home.py reports a second definition.
+# The second is the harness's own writer of a configured value, so the suite
+# writes a command into a line exactly as l5-init does and states no rule of
+# its own for it. tests/test_a_shared_test_idiom_has_one_home.py reports a
+# second definition, and a module writing a command into a line by a rule of
+# its own.
 # --------------------------------------------------------------------------
 
 
@@ -338,14 +343,17 @@ def fake_command(command) -> str:
 
 
 def yaml_command(command) -> str:
-    """`command` as a YAML configuration line writes it, so it reads back whole.
+    """`command` as written after `key: ` in a configuration line, reading back whole.
 
-    Written as a JSON string, which YAML reads as the same string. A command
-    joined by Windows' rules opens with a double quote wherever its first word
-    holds a space, and written bare YAML would read the quoted run alone and
-    refuse the rest.
+    What `harness_config.written_value`, the harness's one writer of a
+    configured value, answers for it: the command bare where the configuration
+    reader reads it back bare, otherwise enclosed in a quote it does not hold.
+    A command joined by Windows' rules opens with a double quote wherever its
+    first word holds a space, and ends with one wherever its last does; the
+    writer gives the text the reader reads back as exactly that command. A
+    command no line can hold raises the writer's refusal, naming it and why.
     """
-    return json.dumps(str(command))
+    return harness_config.written_value(str(command))
 
 
 #: The fake verification runner's script: it prints the words it was given on

@@ -840,7 +840,7 @@ def allowed_tools_in(text: str) -> list[str]:
             collecting = True
             continue
         if collecting and line.lstrip().startswith("- "):
-            entries.append(harness_config._unquote(line.strip()[2:].strip()))
+            entries.append(harness_config.configured_value(line.strip()[2:]))
             continue
         if collecting:
             break
