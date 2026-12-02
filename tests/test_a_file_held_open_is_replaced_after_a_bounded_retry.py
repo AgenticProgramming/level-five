@@ -86,7 +86,15 @@ def test_on_windows_a_file_held_past_the_bound_is_raised_as_it_was_met():
     assert operation.calls == len(clock.paused) + 1
 
 
-@pytest.mark.parametrize("error", [NotHeld, FileNotFoundError, IsADirectoryError])
+#: The failures other than a held file: a refusal carrying a Windows error
+#: number that says something else, a refusal carrying no Windows error number
+#: at all — which no real refusal of a replace, a link or an unlink on Windows
+#: is, so it is not another program holding the file — and two failures that
+#: are not refusals.
+NOT_HELD_OPEN = [NotHeld, PermissionError, FileNotFoundError, IsADirectoryError]
+
+
+@pytest.mark.parametrize("error", NOT_HELD_OPEN)
 def test_on_windows_any_other_failure_is_raised_at_once(error):
     clock, operation = Clock(), Refusing(times=1, error=error)
     with pytest.raises(error):

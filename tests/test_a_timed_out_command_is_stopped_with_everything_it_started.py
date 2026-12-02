@@ -31,7 +31,12 @@ still ending, which the stop waits on one by one; a job holding more processes
 than a first list has room for; a reused id naming a process outside the job;
 processes that never end, waited on until the bound and no longer; a job
 whose members cannot be read, terminated and not waited on; and each of the
-wait's calls refusing, which never makes the stop raise. The stop itself is
+wait's calls refusing, which never makes the stop raise. The `taskkill` the
+stop starts is a stand-in too, started where the stop starts it: one answers,
+and one never ends and survives its kill, so every wait the stop makes on it
+is seen carrying `TASKKILL_SECONDS`, after the kill as before it. The one
+bounded wait that the bounded run, the Windows agent stop and that `taskkill`
+each wait through is tested on a stand-in process of its own. The stop itself is
 tested for real on whichever system runs the suite: a command that starts a
 child of its own is stopped, and the pipe both of them hold is read to its
 end, which comes only once neither is left alive. On Windows the same reading
@@ -140,9 +145,66 @@ class Kernel:
         return 1
 
 
+#: Told to a stand-in `taskkill`: every wait on it reaches the time it was
+#: given, and its kill does not end it, so it never answers anything.
+NEVER_ANSWERS = "never answers"
+
+
+class Taskkill:
+    """A stand-in for the `taskkill` the Windows stop starts, answering as told.
+
+    `answer` is the exit status it ends with when first waited on, or
+    `NEVER_ANSWERS`. Everything done to it is recorded in `done`, each wait
+    with the time it was given. It enters and leaves a `with` block as
+    `subprocess.Popen` does, waiting on itself with no time as it leaves, so a
+    stop that waited on it through `subprocess.run` would be seen making that
+    wait rather than slip past this stand-in.
+    """
+
+    def __init__(self, argv, answer, **options):
+        self.argv, self.answer, self.options = list(argv), answer, options
+        self.pid = 4343
+        self.returncode = None
+        self.done: list[str] = []
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        self.done.append(f"wait {timeout}")
+        if self.answer == NEVER_ANSWERS:
+            raise subprocess.TimeoutExpired(self.argv, timeout)
+        self.returncode = self.answer
+        return self.returncode
+
+    def communicate(self, input=None, timeout=None):
+        self.wait(timeout)
+        return None, None
+
+    def kill(self):
+        self.done.append("kill")
+
+    def terminate(self):
+        self.done.append("terminate")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *raised):
+        self.wait()
+        return False
+
+
 def stop_on_windows(monkeypatch, *, job, kernel: Kernel | None = None,
-                    taskkill=0, kill_raises=False) -> tuple[Started, list]:
-    """Stop a stand-in on Windows, answering each step as told; what was done."""
+                    taskkill=0, kill_raises=False,
+                    killers: list | None = None) -> tuple[Started, list]:
+    """Stop a stand-in on Windows, answering each step as told; what was done.
+
+    Each process the stop starts is a `Taskkill` answering `taskkill`, or,
+    where `taskkill` is an exception, a start that raises it. Answered with the
+    process stopped and the words each start was asked with, whether or not
+    it started; each `Taskkill` started is appended to `killers` where given.
+    """
     process = Started()
     if job:
         setattr(process, process_tree._JOB, 99)
@@ -150,13 +212,16 @@ def stop_on_windows(monkeypatch, *, job, kernel: Kernel | None = None,
         monkeypatch.setattr(process_tree, "_kernel32", lambda: kernel)
     ran = []
 
-    def run(argv, **options):
+    def popen(argv, **options):
         ran.append(list(argv))
-        if isinstance(taskkill, Exception):
+        if isinstance(taskkill, BaseException):
             raise taskkill
-        return subprocess.CompletedProcess(argv, taskkill)
+        killer = Taskkill(argv, taskkill, **options)
+        if killers is not None:
+            killers.append(killer)
+        return killer
 
-    monkeypatch.setattr(process_tree.subprocess, "run", run)
+    monkeypatch.setattr(process_tree.subprocess, "Popen", popen)
     if kill_raises:
         def refuse():
             raise OSError("access denied")
@@ -178,17 +243,30 @@ def test_on_windows_a_running_command_is_ended_by_taskkill_and_then_its_job(monk
 
 def test_on_windows_a_command_that_has_ended_is_not_named_to_taskkill(monkeypatch):
     # Its pid may already name another process; the job is still terminated.
-    kernel = Kernel(terminated=1)
-    process = Started()
-    process.ended = 0
-    setattr(process, process_tree._JOB, 99)
-    monkeypatch.setattr(process_tree, "_kernel32", lambda: kernel)
-    ran = []
-    monkeypatch.setattr(process_tree.subprocess, "run",
-                        lambda argv, **options: ran.append(list(argv)))
-    process_tree.stop(process, system=WINDOWS)
+    def stopped(ended):
+        kernel = Kernel(terminated=1)
+        process = Started()
+        process.ended = ended
+        setattr(process, process_tree._JOB, 99)
+        monkeypatch.setattr(process_tree, "_kernel32", lambda: kernel)
+        ran = []
+
+        def popen(argv, **options):
+            ran.append(list(argv))
+            return Taskkill(argv, 0, **options)
+
+        monkeypatch.setattr(process_tree.subprocess, "Popen", popen)
+        process_tree.stop(process, system=WINDOWS)
+        return process, ran, kernel
+
+    process, ran, kernel = stopped(0)
     assert ran == []
     assert kernel.calls == ["terminate job", "close"]
+    # The control for that absence: the same stop of the same command, still
+    # running, is seen naming it to taskkill, so the empty record above is
+    # read where a taskkill the stop started would be.
+    process, ran, kernel = stopped(None)
+    assert ran == [process_tree.taskkill_command(process.pid)]
 
 
 class Releasing:
@@ -224,8 +302,8 @@ def test_a_stopped_command_s_job_is_not_released_a_second_time(monkeypatch):
     setattr(process, process_tree._JOB, 99)
     setattr(process, process_tree._JOB_HOLDER, holder)
     monkeypatch.setattr(process_tree, "_kernel32", lambda: kernel)
-    monkeypatch.setattr(process_tree.subprocess, "run",
-                        lambda argv, **options: subprocess.CompletedProcess(argv, 0))
+    monkeypatch.setattr(process_tree.subprocess, "Popen",
+                        lambda argv, **options: Taskkill(argv, 0, **options))
     process_tree.stop(process, system=WINDOWS)
     process_tree.release_job(holder)
     assert kernel.calls == ["terminate job", "close"]
@@ -255,6 +333,159 @@ def test_on_windows_a_taskkill_that_fails_falls_back_to_the_process_alone(
 def test_on_windows_the_stop_never_raises_however_every_step_fails(monkeypatch):
     stop_on_windows(monkeypatch, job=True, kernel=Kernel(raises=True),
                     taskkill=OSError("no taskkill"), kill_raises=True)
+
+
+# --------------------------------------------------------------------------
+# The stop's wait on its taskkill, named to Windows: every wait carries
+# TASKKILL_SECONDS, after a kill as before one, so a taskkill that never
+# answers cannot hold the stop for longer than twice that.
+# --------------------------------------------------------------------------
+
+#: The bound the stop's taskkill is given in the tests below, in place of the
+#: declared one, so a wait carrying it can only have been handed the constant.
+TASKKILL_BOUND = 13
+
+
+def test_on_windows_a_taskkill_that_answers_is_waited_on_once_under_its_bound(
+        monkeypatch):
+    monkeypatch.setattr(process_tree, "TASKKILL_SECONDS", TASKKILL_BOUND)
+    killers: list[Taskkill] = []
+    process, ran = stop_on_windows(monkeypatch, job=False, killers=killers)
+
+    assert ran == [process_tree.taskkill_command(process.pid)]
+    [taskkill] = killers
+    assert taskkill.done == [f"wait {TASKKILL_BOUND}"]
+    assert process.done == []
+
+
+def test_on_windows_a_taskkill_that_never_answers_is_killed_and_waited_on_under_its_bound(
+        monkeypatch):
+    # A taskkill that never ends and survives its kill: it is waited on under
+    # the bound, killed as a plain process -- not stopped through the stop,
+    # which would start a second taskkill for it -- and waited on once more
+    # under the same bound, and it answers that it ended nothing, so the stop
+    # goes on to end the process alone as it does when taskkill fails.
+    monkeypatch.setattr(process_tree, "TASKKILL_SECONDS", TASKKILL_BOUND)
+    killers: list[Taskkill] = []
+    process, ran = stop_on_windows(monkeypatch, job=False, taskkill=NEVER_ANSWERS,
+                                   killers=killers)
+
+    assert ran == [process_tree.taskkill_command(process.pid)]
+    [taskkill] = killers
+    assert taskkill.done == [f"wait {TASKKILL_BOUND}", "kill",
+                             f"wait {TASKKILL_BOUND}"]
+    assert process.done == ["kill"]
+
+
+# --------------------------------------------------------------------------
+# The one bounded wait, process_tree.wait_or_end: a wait under a bound, an end
+# where the bound passes, and a wait once more under the same bound.
+# --------------------------------------------------------------------------
+
+#: The bound the shared wait is handed below. Nothing real waits on it.
+WAIT_BOUND = 5
+
+
+class Waited:
+    """A stand-in process whose waits meet `answers` in turn: a status each
+    returns, or an error each raises. Every wait is recorded in `done` with
+    the time it was given, as is the end `end` makes of it."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.done: list[str] = []
+
+    def wait(self, timeout=None):
+        self.done.append(f"wait {timeout}")
+        answer = self.answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    def end(self):
+        self.done.append("end")
+
+
+def past_the_bound() -> subprocess.TimeoutExpired:
+    return subprocess.TimeoutExpired("process", WAIT_BOUND)
+
+
+def test_a_process_that_ends_inside_the_bound_is_waited_on_once_and_not_ended():
+    process = Waited(0)
+    assert process_tree.wait_or_end(process, WAIT_BOUND, process.end) is True
+    assert process.done == [f"wait {WAIT_BOUND}"]
+
+
+def test_a_process_past_the_bound_is_ended_and_waited_on_again_under_it():
+    process = Waited(past_the_bound(), 0)
+    assert process_tree.wait_or_end(process, WAIT_BOUND, process.end) is False
+    assert process.done == [f"wait {WAIT_BOUND}", "end", f"wait {WAIT_BOUND}"]
+
+
+@pytest.mark.parametrize("after_the_end", [past_the_bound(),
+                                           OSError("the handle is invalid")])
+def test_a_process_its_end_does_not_end_is_given_up_on_at_the_bound_quietly(
+        after_the_end):
+    process = Waited(past_the_bound(), after_the_end)
+    assert process_tree.wait_or_end(process, WAIT_BOUND, process.end) is False
+    assert process.done == [f"wait {WAIT_BOUND}", "end", f"wait {WAIT_BOUND}"]
+
+
+def test_an_end_the_system_refuses_is_not_waited_after():
+    process = Waited(past_the_bound())
+
+    def refused():
+        process.done.append("end")
+        raise OSError("access denied")
+
+    assert process_tree.wait_or_end(process, WAIT_BOUND, refused) is False
+    assert process.done == [f"wait {WAIT_BOUND}", "end"]
+
+
+def test_a_first_wait_the_system_refuses_is_raised_and_nothing_is_ended():
+    refusal = OSError("the handle is invalid")
+    process = Waited(refusal)
+    with pytest.raises(OSError) as raised:
+        process_tree.wait_or_end(process, WAIT_BOUND, process.end)
+    assert raised.value is refusal
+    assert process.done == [f"wait {WAIT_BOUND}"]
+
+
+def test_the_bounded_run_the_agent_stop_and_the_stop_s_taskkill_wait_through_it(
+        monkeypatch):
+    # Each of the three waits through the one bounded wait, on the process it
+    # waits for and under its own bound: the bounded run on its command, the
+    # Windows agent stop on the agent, and the Windows stop on its taskkill.
+    seen = []
+    shared = process_tree.wait_or_end
+
+    def recording(process, bound, end):
+        seen.append((process, bound))
+        return shared(process, bound, end)
+
+    monkeypatch.setattr(process_tree, "wait_or_end", recording)
+
+    started = []
+
+    def popen(argv, **options):
+        started.append(Answers(argv, **options))
+        return started[-1]
+
+    process_tree.run_bounded(["command"], BOUND, system=POSIX, popen=popen)
+    assert seen == [(started[0], BOUND)]
+
+    seen.clear()
+    with monkeypatch.context() as stopping:
+        stopping.setattr(process_tree, "stop", lambda process, system=None: None)
+        agent = Started()
+        process_tree.stop_agent(agent, 3, system=WINDOWS)
+    assert seen == [(agent, 3)]
+
+    seen.clear()
+    monkeypatch.setattr(process_tree, "TASKKILL_SECONDS", TASKKILL_BOUND)
+    killers: list[Taskkill] = []
+    stop_on_windows(monkeypatch, job=False, killers=killers)
+    assert seen == [(killers[0], TASKKILL_BOUND)]
 
 
 # --------------------------------------------------------------------------
@@ -463,14 +694,14 @@ def test_on_windows_the_stop_s_wait_never_raises_whichever_call_refuses(
     assert getattr(process, process_tree._JOB) is None
 
 
-@conftest.skipped_on_windows(
-    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
-    "::test_on_windows_a_taskkill_that_fails_falls_back_to_the_process_alone")
+@conftest.posix_only(
+    "process_tree", "the stop's POSIX half asks for the process group through "
+    "os.getpgid and os.killpg, which exist on POSIX alone")
 def test_on_posix_a_process_whose_group_is_gone_is_killed_alone_and_nothing_raises():
     # A pid no process has: the group call fails and the process itself is
-    # killed. The group calls exist on POSIX alone, so this half runs there,
-    # and the same fall-back to the process alone is checked on Windows by
-    # the test the marker names.
+    # killed. The group calls exist on POSIX alone, so this half runs there;
+    # the Windows half's own fall-back to the process alone has tests of its
+    # own above.
     process = Started()
     process.pid = 2 ** 22 + 12345
     process_tree.stop(process, system=POSIX)
@@ -505,6 +736,46 @@ def test_on_windows_an_agent_is_stopped_with_every_process_it_started(monkeypatc
     assert stopped == [WINDOWS]
     assert process.done == ["wait 3"]
     assert "terminate" not in process.done
+
+
+class OutlivesItsGrace(Started):
+    """An agent still running when its grace runs out, every wait timed.
+
+    `after_kill` is what a wait made once it has been killed meets: nothing,
+    where it ends; or the error that wait raises.
+    """
+
+    def __init__(self, after_kill: BaseException | None = None):
+        super().__init__()
+        self.after_kill = after_kill
+
+    def wait(self, timeout=None):
+        self.done.append(f"wait {timeout}")
+        if "kill" not in self.done:
+            raise subprocess.TimeoutExpired("claude", timeout)
+        if self.after_kill is not None:
+            raise self.after_kill
+        return 0
+
+
+def test_on_windows_an_agent_killed_after_its_grace_is_waited_for_under_it(monkeypatch):
+    # Windows will not let a tree be removed while a process still holds a
+    # file in it, so the stop does not return on the kill alone: it waits for
+    # the killed agent, under the same bound it gave its grace.
+    monkeypatch.setattr(process_tree, "stop", lambda process, system=None: None)
+    process = OutlivesItsGrace()
+    process_tree.stop_agent(process, 3, system=WINDOWS)
+    assert process.done == ["wait 3", "kill", "wait 3"]
+
+
+@pytest.mark.parametrize("after_kill", [
+    subprocess.TimeoutExpired("claude", 3), OSError("the handle is invalid")])
+def test_on_windows_a_wait_after_the_kill_that_cannot_end_ends_the_stop_quietly(
+        monkeypatch, after_kill):
+    monkeypatch.setattr(process_tree, "stop", lambda process, system=None: None)
+    process = OutlivesItsGrace(after_kill)
+    process_tree.stop_agent(process, 3, system=WINDOWS)
+    assert process.done == ["wait 3", "kill", "wait 3"]
 
 
 def test_an_agent_that_has_already_ended_is_left_alone_on_every_system():

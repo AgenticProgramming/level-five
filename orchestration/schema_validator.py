@@ -241,7 +241,10 @@ def load_vocabulary_file(path: Path) -> tuple[dict, ...]:
     except UnicodeDecodeError as error:
         raise UnloadableVocabulary(path, f"{path} is not valid UTF-8: {error}") from error
     except OSError as error:
-        raise UnloadableVocabulary(path, f"{path} could not be read: {error}") from error
+        # The path is named once, beside the system's own reason: str(error)
+        # repeats it, on Windows with every backslash doubled.
+        reason = error.strerror or str(error)
+        raise UnloadableVocabulary(path, f"{path} could not be read: {reason}") from error
     try:
         document = json.loads(text)
     except json.JSONDecodeError as error:

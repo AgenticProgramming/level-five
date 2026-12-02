@@ -1027,7 +1027,8 @@ def test_a_repository_whose_remotes_git_could_not_list_is_told_so_rather_than_no
 
 @conftest.skipped_on_windows(
     "tests/test_plan_commit.py"
-    "::test_the_plan_push_counts_as_pushed_only_where_the_remote_reads_back_at_the_tip")
+    "::test_the_plan_push_counts_as_pushed_only_where_the_remote_reads_back_at_the_tip",
+    "tests/test_plan_run_offer.py::test_a_push_that_fails_returns_1_and_offers_nothing")
 def test_l5_plan_reports_no_plan_pushed_where_its_push_moved_nothing(
         tmp_path: Path, planning: Planning, monkeypatch):
     """l5-plan's own plan push exits zero and moves nothing: l5-plan says it
@@ -1044,8 +1045,9 @@ def test_l5_plan_reports_no_plan_pushed_where_its_push_moved_nothing(
 
     Skipped on Windows, where a git stand-in written as a script is started
     in git's place only inside this process and l5-plan, a process of its own,
-    starts the real git. The test the marker names holds the same rule on
-    Windows, at the plan push l5-plan calls.
+    starts the real git. The tests the marker names hold it on Windows
+    together: the rule, at the plan push l5-plan calls, and l5-plan's report
+    and exit where its plan push did not land.
     """
     from test_branch_base import answers_at_once, git_that, on_path
 
@@ -1619,9 +1621,15 @@ def test_the_session_inherits_every_stream_and_the_classifying_turn_none_read_fr
                                "choose_workflow") == {"stdin", "stdout", "stderr"}
 
 
+# Observed on a pty, which Windows cannot hand a child. There the session
+# handed every stream l5-plan was given is read from the calls, and l5-plan
+# exiting on the session's own status is checked through a session at the
+# stand-in terminal.
 @conftest.skipped_on_windows(
     "tests/test_plan_commit.py"
-    "::test_the_session_inherits_every_stream_and_the_classifying_turn_none_read_from_the_calls")
+    "::test_the_session_inherits_every_stream_and_the_classifying_turn_none_read_from_the_calls",
+    "tests/test_plan_time_validation.py"
+    "::test_a_session_that_added_nothing_still_says_so_and_exits_on_its_own_status")
 def test_the_developers_terminal_is_the_sessions_terminal(planning: Planning):
     process, master = run_plan_on_a_pty(planning, L5_STUB_EXIT=7)
     status, _ = drain(process, master)

@@ -142,7 +142,7 @@ SYNC_COMMAND_REL = "sync/records-and-fails.sh"
 #: The configured command that runs it: the script named through its shell, a
 #: command both systems start, since Windows does not read a script's first
 #: line.
-SYNC_COMMAND = conftest.shell_command(Path(SYNC_COMMAND_REL))
+SYNC_COMMAND = conftest.fake_command(Path(SYNC_COMMAND_REL))
 
 IDENTITY = {"kind": "sample", "subject": "story-001"}
 OTHER_IDENTITY = {"kind": "sample", "subject": "story-002"}
@@ -173,7 +173,7 @@ def build_target(root: Path, journal: Path, **config_keys) -> Path:
                 ".harness/logs", ".harness/docs", "src", "sync"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     config = conftest.CONFIG.format(workflow=WORKFLOW["name"])
-    config += f"sync_command: {SYNC_COMMAND}\n"
+    config += f"sync_command: {conftest.yaml_command(SYNC_COMMAND)}\n"
     config += "".join(f"{key}: {value}\n"
                       for key, value in sorted(config_keys.items()))
     (root / ".harness" / "config.yaml").write_text(config, encoding="utf-8")
@@ -1345,7 +1345,8 @@ def listing_target(tmp_path: Path) -> Path:
     (root / ".harness" / "runs" / STORY_ID).mkdir(parents=True)
     (root / ".harness" / "config.yaml").write_text(
         "runs_dir: .harness/runs\n"
-        f"sync_command: {SYNC_COMMAND_REL}\n", encoding="utf-8")
+        f"sync_command: {conftest.yaml_command(SYNC_COMMAND_REL)}\n",
+        encoding="utf-8")
     (root / ".harness" / "runs" / STORY_ID / "state.json").write_text(
         json.dumps({"story_id": STORY_ID, "branch": f"story/{STORY_ID}",
                     "status": "completed", "current_stage": "",
@@ -1382,7 +1383,8 @@ def test_the_listing_is_the_same_whether_or_not_a_sync_command_is_configured(
 
     config = listing_target / ".harness" / "config.yaml"
     text = config.read_text(encoding="utf-8")
-    without = text.replace(f"sync_command: {SYNC_COMMAND_REL}\n", "")
+    without = text.replace(
+        f"sync_command: {conftest.yaml_command(SYNC_COMMAND_REL)}\n", "")
     assert without != text, "the fixture configured no sync command"
     config.write_text(without, encoding="utf-8")
 

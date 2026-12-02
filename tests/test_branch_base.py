@@ -148,6 +148,7 @@ from test_plan_commit import (
     remote_refs,
     writes,
 )
+from test_filed_query import waited_for  # the marker wait, from its one home
 
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
@@ -155,6 +156,7 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 import git_remote  # noqa: E402
 import harness_config  # noqa: E402
 import launching  # noqa: E402
+import process_tree  # noqa: E402
 import story_coordinator  # noqa: E402
 import story_ids  # noqa: E402
 
@@ -1223,6 +1225,11 @@ def fails_silently() -> str:
     return f"exit {FETCH_EXIT_CODE}\n"
 
 
+#: The file beside the stand-in `git_that` writes naming the one subcommand it
+#: intercepts, so `on_path` can send only that one through it on Windows.
+INTERCEPTED = "git-intercepts"
+
+
 def git_that(directory: Path, on_act: str, *, act: str = "fetch") -> Path:
     """A `git` doing `on_act` for one subcommand and being real git for the rest.
 
@@ -1244,6 +1251,7 @@ def git_that(directory: Path, on_act: str, *, act: str = "fetch") -> Path:
     """
     assert REAL_GIT, "there is no git on PATH to hand the other subcommands to"
     directory.mkdir(parents=True, exist_ok=True)
+    (directory / INTERCEPTED).write_text(act, encoding="utf-8")
     stub = directory / "git"
     stub.write_text(
         "#!/bin/sh\n"
@@ -1263,36 +1271,52 @@ def on_path(patch, directory: Path) -> None:
 
     On Windows, which starts a bare `git` only as a `git.exe`, the stand-in
     `git_that` wrote there is started in git's place through the shell every
-    fake written as a shell script is started through: each process started
-    as `git` while the patch holds runs the stand-in instead, which hands every
-    other subcommand to the real git, as the stand-in found first on PATH does
-    on macOS and Linux.
+    fake written as a shell script is started through, but only for a `git`
+    naming the one subcommand the stand-in intercepts, by the rule the
+    stand-in itself intercepts by. Every other `git` is the real one, started
+    with its words unchanged: Git for Windows' shell rewrites words such as
+    `main^{commit}` before the real git it hands them to could read them, so
+    passing them through it would be testing that shell rather than the
+    harness. That is what the stand-in found first on PATH does on macOS and
+    Linux, where the stand-in hands every other subcommand on as it was given.
     """
     patch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
     if not conftest.ON_WINDOWS:
         return
     stand_in = conftest.shell_argv(directory / "git")
+    act = (directory / INTERCEPTED).read_text(encoding="utf-8")
     started = subprocess.Popen
 
     class InGitsPlace(started):
         def __init__(self, args, *rest, **kwargs):
             if (isinstance(args, (list, tuple)) and args
-                    and str(args[0]) in ("git", "git.exe")):
+                    and str(args[0]) in ("git", "git.exe")
+                    and act in [str(word) for word in args[1:]]):
                 args = [*stand_in, *args[1:]]
             super().__init__(args, *rest, **kwargs)
 
     patch.setattr(subprocess, "Popen", InGitsPlace)
 
 
-def recorded_waits(patch) -> list[tuple[bool, float | None]]:
+#: What a recorded wait was a wait on: the fetch, the stop's own `taskkill`
+#: for that fetch, which only the Windows stop starts, or anything else.
+THE_FETCH = "the fetch"
+THE_FETCHS_STOP = "the stop's taskkill for the fetch"
+ANYTHING_ELSE = "anything else"
+
+
+def recorded_waits(patch) -> list[tuple[str, float | None]]:
     """Every wait the coordinator makes on a spawned process, and on what.
 
     Recorded by subclassing `Popen` rather than by reading the source, so what
     is asserted is the timeout the fetch's wait was actually given rather than
-    the one its call site appears to pass. Each entry says whether the process
-    waited on was the fetch and what bound the wait carried, which is what lets
-    a caller assert both halves: the fetch's wait is bounded, and every other
-    git the coordinator spawns is waited on exactly as it was before.
+    the one its call site appears to pass. Each entry says what the process
+    waited on was — the fetch, the stop's `taskkill` for that fetch, matched by
+    the command `process_tree.taskkill_command` builds for the fetch's pid, or
+    anything else — and what bound the wait carried, which is what lets a
+    caller assert each part: the fetch's wait is bounded, the stop's own wait
+    carries the stop's own bound, and every other git the coordinator spawns
+    is waited on exactly as it was before.
 
     Both ways of waiting are recorded, because the two waits differ in kind
     rather than only in bound: the fetch waits on the *process*, so that a
@@ -1300,21 +1324,31 @@ def recorded_waits(patch) -> list[tuple[bool, float | None]]:
     never answered, while everything else the coordinator spawns goes through
     `subprocess.run` and waits on the output.
     """
-    seen: list[tuple[bool, float | None]] = []
+    seen: list[tuple[str, float | None]] = []
+    fetches: list[int] = []
     real = subprocess.Popen
 
     class Recording(real):
         def __init__(self, argv, *rest, **kwargs):
-            self.is_the_fetch = "fetch" in (
-                list(argv) if isinstance(argv, (list, tuple)) else [])
+            words = ([str(word) for word in argv]
+                     if isinstance(argv, (list, tuple)) else [])
+            if "fetch" in words:
+                self.waited_on = THE_FETCH
+            elif any(words == process_tree.taskkill_command(pid)
+                     for pid in fetches):
+                self.waited_on = THE_FETCHS_STOP
+            else:
+                self.waited_on = ANYTHING_ELSE
             super().__init__(argv, *rest, **kwargs)
+            if self.waited_on == THE_FETCH:
+                fetches.append(self.pid)
 
         def communicate(self, *args, timeout=None, **kwargs):
-            seen.append((self.is_the_fetch, timeout))
+            seen.append((self.waited_on, timeout))
             return super().communicate(*args, timeout=timeout, **kwargs)
 
         def wait(self, timeout=None):
-            seen.append((self.is_the_fetch, timeout))
+            seen.append((self.waited_on, timeout))
             return super().wait(timeout=timeout)
 
     patch.setattr(story_coordinator.subprocess, "Popen", Recording)
@@ -1360,15 +1394,6 @@ def escapes_into_its_own_session(directory: Path, marker: Path) -> Path:
     return script
 
 
-def waited_for(marker: Path, seconds: float) -> bool:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if marker.exists():
-            return True
-        time.sleep(0.05)
-    return marker.exists()
-
-
 def test_a_fetch_that_never_answers_is_killed_at_the_bound_and_reported(
     stale_tracking, tmp_path, monkeypatch,
 ):
@@ -1404,14 +1429,38 @@ def test_a_fetch_that_never_answers_is_killed_at_the_bound_and_reported(
     # the same bound, which is the reap after the kill: a group killed and
     # never reaped leaves a zombie behind, and a reap that could wait forever
     # would give back the guarantee the kill had just established.
-    assert [wait for fetch, wait in waits if fetch] \
+    assert [wait for what, wait in waits if what == THE_FETCH] \
         == [STALL_BOUND_SECONDS, STALL_BOUND_SECONDS]
     # And nothing else the coordinator spawned was bounded, so this is a fetch
     # that is bounded rather than a coordinator that became impatient with
     # everything it runs. The second assertion is what stops the first from
     # being a claim about an empty set.
-    assert [wait for fetch, wait in waits if not fetch] != []
-    assert {wait for fetch, wait in waits if not fetch} == {None}
+    assert [wait for what, wait in waits if what == ANYTHING_ELSE] != []
+    assert {wait for what, wait in waits if what == ANYTHING_ELSE} == {None}
+    # The stop's own wait, on the taskkill only the Windows stop starts while
+    # the fetch is still running, carries the stop's own bound there; on
+    # macOS and Linux the stop starts nothing to wait on.
+    stops = [wait for what, wait in waits if what == THE_FETCHS_STOP]
+    if conftest.ON_WINDOWS:
+        assert stops != []
+        assert None not in stops, stops
+        assert max(stops) == process_tree.TASKKILL_SECONDS, stops
+    else:
+        assert stops == []
+        # The control for that absence: the same recording, handed a stop's
+        # command for a fetch it recorded, classifies the stop's wait as one.
+        # The stop's command is the interpreter here, since only Windows has
+        # a taskkill to start.
+        with monkeypatch.context() as stopping:
+            control = recorded_waits(stopping)
+            stopping.setattr(process_tree, "taskkill_command",
+                             lambda pid: [sys.executable, "-c", "", str(pid)])
+            fetch = subprocess.Popen([sys.executable, "-c", "", "fetch"])
+            fetch.wait()
+            subprocess.run(process_tree.taskkill_command(fetch.pid),
+                           check=True, timeout=process_tree.TASKKILL_SECONDS)
+        assert [wait for what, wait in control if what == THE_FETCHS_STOP] \
+            != [], control
 
     # One sentence, in the shape a failed fetch already answers with: the base,
     # the remote, a detail, and the ref the check then answered from.
@@ -2904,7 +2953,9 @@ def test_l5_plan_says_nothing_of_a_refresh_it_did_not_make(planning: Planning):
 
 @conftest.skipped_on_windows(
     "tests/test_branch_base.py"
-    "::test_the_reservation_check_refuses_remotes_git_could_not_list_as_unreachable")
+    "::test_the_reservation_check_refuses_remotes_git_could_not_list_as_unreachable",
+    "tests/test_planning_runs_on_its_own_worktree.py"
+    "::test_an_unreachable_remote_refuses_before_anything_is_created")
 def test_l5_plan_refuses_a_remote_list_git_could_not_read_before_anything_is_created(
     tmp_path: Path, monkeypatch,
 ):
@@ -2915,7 +2966,9 @@ def test_l5_plan_refuses_a_remote_list_git_could_not_read_before_anything_is_cre
     Driven with a `git` on PATH whose listing of the remotes fails, which the
     planning script finds as its own git on macOS and Linux; Windows starts no
     such stand-in for a child process, so there the check this refusal is made
-    from is held by the test the marker names. The base tracks nothing, so
+    from, naming what git said, and l5-plan refusing an unreachable remote
+    above everything it creates, are held by the tests the marker names
+    together. The base tracks nothing, so
     which remote answers for it is asked of that listing.
 
     The control is the same repository the moment git lists its remotes again,

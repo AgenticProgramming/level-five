@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,7 @@ import pytest
 import conftest
 import harness_config
 import item_update
+import launching
 import plan_approval
 import story_coordinator
 import worktrees
@@ -115,13 +117,19 @@ def a_target_recording_when(tmp_path: Path, name: str, then: str = "",
     recorder = tmp_path / f"recorder-{name}" / "records-and-notes.sh"
     side = tmp_path / f"side-{name}"
     side.mkdir()
-    session = a_publishing_target(tmp_path, name, command=str(recorder),
+    session = a_publishing_target(tmp_path, name,
+                                  command=conftest.fake_command(recorder),
                                   **target)
+    # The paths are written with forward slashes, as a POSIX shell reads them
+    # on every system, and the working directory is recorded by the suite's
+    # interpreter, which writes it as the system names it rather than as a
+    # POSIX shell on Windows would.
     noting = (
-        f'note="{side}/$(basename "$out")"\n'
+        f'note="{launching.posix_path(side)}/$(basename "$out")"\n'
         f'if [ -e "$L5_STUB_LOG" ]; then echo {BEGAN} > "$note.session"; '
         f'else echo {NOT_YET} > "$note.session"; fi\n'
-        'pwd -P > "$note.cwd"\n'
+        f'"{launching.posix_path(sys.executable)}" -c '
+        f'"import os; print(os.getcwd())" > "$note.cwd"\n'
     )
     assert recording(recorder.parent, session.questions, name=recorder.name,
                      refs_from=session.planning.remote,
@@ -228,7 +236,7 @@ def test_a_move_that_fails_prints_one_line_and_planning_goes_on(
     and the session ends exactly as the one whose move succeeded: the same
     exit status, the plan committed and pushed, and published."""
     said = "the board refused the move"
-    refused_once = tmp_path / "refused-once"
+    refused_once = launching.posix_path(tmp_path / "refused-once")
     session, _ = a_target_recording_when(
         tmp_path, "refused",
         then=(f'if [ ! -e "{refused_once}" ]; then : > "{refused_once}"; '
@@ -331,7 +339,7 @@ def test_with_no_key_or_no_command_the_status_move_invokes_nothing(tmp_path: Pat
     invoke it once."""
     questions = tmp_path / "questions"
     command = recording(tmp_path / "fake", questions)
-    configured = {item_update.COMMAND_KEY: conftest.shell_command(command)}
+    configured = {item_update.COMMAND_KEY: conftest.fake_command(command)}
 
     assert story_coordinator.announce_status_of(
         None, "story-001", configured, tmp_path, PLANNING) is None

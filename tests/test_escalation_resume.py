@@ -1794,7 +1794,7 @@ def test_a_crashed_resume_is_refused_over_its_work_and_the_archive_leaves_the_tr
     assert resumed.calls == stages_from(RESUMED_STAGE)
     assert len(seen) == 1
     before, after = seen[0]
-    run_relative = str(run_dir.relative_to(tree))
+    run_relative = run_dir.relative_to(tree).as_posix()
     outside = lambda paths: {p for p in paths if not p.startswith(run_relative)}
     assert outside(after) == outside(before)
     assert outside(before) != set(), "the tree was meant to be dirty"

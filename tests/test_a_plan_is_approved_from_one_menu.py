@@ -530,6 +530,9 @@ def test_the_full_view_goes_whole_to_the_standard_librarys_pager_after_the_line_
     # view the pager was handed, which carries it.
     assert DESCRIPTION not in printed_before
     assert DESCRIPTION in text
+    # The view handed to the pager says where the plan is, as the pager case
+    # below asserts of the view its pager kept.
+    assert str(path) in text
 
 
 @conftest.skipped_on_windows(
@@ -563,9 +566,18 @@ def test_the_full_view_opens_in_the_pager_only_where_both_streams_are_terminals(
         assert named < printed.index(view), printed
 
 
+# The standard library pages only where stdout is a terminal too, which no
+# test can hand a child on Windows. What the session does there is checked in
+# its parts: the line naming the file and then the view handed whole to the
+# pager, the short screen and the menu shown again after reading, and a
+# session at the stand-in terminal rejected with its plan left unstamped.
 @conftest.skipped_on_windows(
     "tests/test_a_plan_is_approved_from_one_menu.py"
-    "::test_after_reading_the_short_screen_is_shown_again_whole_its_warning_included")
+    "::test_the_full_view_goes_whole_to_the_standard_librarys_pager_after_the_line_naming_its_file",
+    "tests/test_a_plan_is_approved_from_one_menu.py"
+    "::test_after_reading_the_short_screen_is_shown_again_whole_its_warning_included",
+    "tests/test_every_planning_outcome_that_leaves_a_plan_names_the_run_that_offers_it.py"
+    "::test_the_rejection_names_the_run_for_the_id_the_plan_carries")
 def test_at_a_terminal_reading_pages_the_plan_and_the_menu_comes_back_when_the_pager_exits(
         harness: Harness, planning, tmp_path: Path):
     """The real session on a terminal for all three streams, answered read and
@@ -677,10 +689,24 @@ def test_the_short_screen_says_what_could_not_be_read_in_place_of_a_count(capsys
 
 
 #: Approve and run is observed starting the run on the developer's terminal,
-#: which on Windows no test can hand a child; there, that the run is handed
-#: every stream l5-plan was given is read from the launch's call instead.
+#: which on Windows no test can hand a child. There it is checked in its
+#: parts: the publish both choices make, by a brief's plan published onto its
+#: item at planning; the run started for the committed story
+#: in the planning worktree, and stamped and pushed first, at the stand-in
+#: terminal; the run's start after the publish, for the committed story in the
+#: planning worktree with its local branch kept, by this same session run on
+#: every system; and every stream l5-plan was given handed to the run, read
+#: from the launch's call.
 RUN_ON_THE_TERMINAL = conftest.skipped_on_windows(
-    "tests/test_plan_run_offer.py::test_the_launch_passes_no_capture_or_redirect_argument")
+    "tests/test_an_approved_plan_is_published_onto_the_item_it_names.py"
+    "::test_at_planning_an_artifact_carrying_its_own_key_is_published_onto_it",
+    "tests/test_plan_run_offer.py"
+    "::test_approve_and_run_starts_the_run_for_the_story_that_was_just_committed",
+    "tests/test_a_plan_is_approved_from_one_menu.py"
+    "::test_an_interrupt_read_at_the_menu_exits_interrupted_and_changes_nothing",
+    "tests/test_plan_run_offer.py::test_the_launch_passes_no_capture_or_redirect_argument",
+    "tests/test_a_plan_is_approved_from_one_menu.py"
+    "::test_approve_and_run_starts_the_committed_story_in_its_worktree_after_the_publish")
 
 
 @pytest.mark.parametrize("choice", [
@@ -741,6 +767,48 @@ def test_both_approving_choices_carry_out_the_same_acts_and_only_one_starts_the_
         assert RUN_STUB_SAYS not in output
         assert worktree is None
         assert not has_local_branch(planning, BRIEF_PLANNED_ID)
+
+
+def test_approve_and_run_starts_the_committed_story_in_its_worktree_after_the_publish(
+        tmp_path: Path, planning_harness: Path):
+    """The approve-and-run session above, run on every system, Windows
+    included, where l5-plan is started at the stand-in terminal rather than on
+    a pty: the plan is published onto the brief's item, and then the run is
+    launched for the committed story, in the planning worktree, with its local
+    branch kept. Everything that session asserts of the run but the streams it
+    was handed, which only a pty can show."""
+    session = a_publishing_target(tmp_path, "publishes")
+    planning = session.planning
+    run_script = plan_run_offer.run_script(planning_harness)
+    run_script.write_text(RUN_STUB, encoding="utf-8")
+    run_script.chmod(0o755)
+    launched = tmp_path / "launched.json"
+
+    status, output = plan_a_brief_on_a_terminal(
+        planning, planning_harness, "--brief", KEY,
+        reply=CONFIRMS + (conftest.menu_answer(plan_approval.APPROVE_AND_RUN)
+                          + END_OF_INPUT).encode(),
+        L5_STUB_WRITE=writes((relative_artifact(), planned(ADDING["name"]))),
+        L5_RUN_STUB_LOG=str(launched))
+
+    output = output.replace("\r", "")
+    assert status == 0, output
+    committed = committed_artifact(planning, BRIEF_PLANNED_ID)
+    assert one_publish(session.questions)["document"] == {
+        "key": KEY,
+        "story_id": BRIEF_PLANNED_ID,
+        "document": item_update.projection(BRIEF_PLANNED_ID, committed),
+        "status": item_update.PLANNED,
+    }
+    published = output.index(f" onto {KEY}")
+
+    started = json.loads(launched.read_text(encoding="utf-8"))
+    assert started["argv"] == [str(run_script), STORY_OPTION, BRIEF_PLANNED_ID]
+    worktree = worktrees.find(planning.root, planning.planned_branch(BRIEF_PLANNED_ID))
+    assert worktree is not None
+    assert started["cwd"] == str(worktree.resolve())
+    assert has_local_branch(planning, BRIEF_PLANNED_ID)
+    assert published < output.index(RUN_STUB_SAYS), output
 
 
 # --------------------------------------------------------------------------

@@ -1771,6 +1771,10 @@ def test_a_selection_command_with_no_substitution_point_falls_through_naming_it(
     assert record_of(target)["permitted"] is True
 
 
+@conftest.posix_only(
+    "command_words",
+    "an unclosed quotation is a string POSIX's rules cannot split, and "
+    "Windows' rules split every string")
 def test_a_substituted_command_that_cannot_be_run_at_all_falls_through(
     target, harness_root, clone_runs,
 ):

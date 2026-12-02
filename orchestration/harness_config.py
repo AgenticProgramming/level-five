@@ -1,8 +1,21 @@
 """Load harness configuration and workflow definitions.
 
-The target repository's .harness/config.yaml uses a deliberately small
-subset of YAML: `key: value` pairs and lists of `- item` lines. Parsing it
-directly keeps the harness free of third-party dependencies.
+The target repository's .harness/config.yaml is written in a deliberately
+small line format of the harness's own. It borrows YAML's look — `key: value`
+pairs and lists of `- item` lines — but is read by the rules the next
+paragraph states rather than by YAML's, so a line YAML would read
+differently, or refuse, is read as those rules say. Parsing it directly keeps
+the harness free of third-party dependencies.
+
+A `#` begins a comment wherever it falls on a line, inside quotes as well,
+so no value holds one. Every value, on a `key: value` line or as a list item,
+is read by `configured_value`: a value enclosed whole in one pair of matching
+quotes, with that quote character nowhere between them, is read without the
+pair, and any other is read as written, with nothing inside read as an
+escape. That quote rule is the story parser's own, called rather than
+restated. `written_value` is the one writer of a value into a line, and it
+decides what to write by asking `configured_value` what each candidate reads
+back as.
 """
 from __future__ import annotations
 
@@ -15,6 +28,7 @@ from pathlib import Path
 
 import per_system_config
 import schema_validator
+import story_parser
 
 # The declaration of which keys the harness reads, beside the artifact
 # schemas. It is also what a target's config file is checked against at
@@ -83,13 +97,70 @@ def find_target_root(start: Path) -> Path:
     return found
 
 
-def _unquote(value: str) -> str:
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-        return value[1:-1]
-    return value
+#: What begins a comment, wherever on a line it falls: the reader cuts a line
+#: there before reading anything else on it, and the writer refuses a value
+#: holding it.
+COMMENT = "#"
+
+
+def configured_value(text: str) -> str:
+    """The value `text`, written after `key: ` or after a list item's `- `, reads as.
+
+    The one reading of a value: whatever follows a comment's start is cut,
+    the surrounding space is dropped, and a surrounding pair of quotes is
+    stripped by the story parser's `unquote` — only where that quote
+    character occurs nowhere between them, so a command line whose first and
+    last words are each quoted reads as written. Nothing inside is read as an
+    escape. `load_config` reads every value and list item through this, and
+    `written_value` asks it what each text it might write reads back as.
+    """
+    return story_parser.unquote(text.split(COMMENT, 1)[0].strip())
+
+
+class UnwritableValue(ValueError):
+    """A value no configuration line can hold, named with the reason."""
+
+
+def written_value(value: str) -> str:
+    """The text that, written after `key: `, `load_config` reads back as `value`.
+
+    The value bare where it reads back bare, otherwise enclosed in the first
+    quote character it does not hold that reads back. Which text reads back
+    is decided by asking `configured_value`, so the rule is stated once. A
+    value no line can hold raises `UnwritableValue` naming the value and why:
+    an empty one, which opens a list rather than reading as a value; one
+    holding a line break, since a value is read from one line; one holding a
+    comment's start; or one no enclosing quote reads back.
+    """
+    if not value:
+        why = "an empty value opens a list rather than being read as a value"
+    elif value.splitlines() != [value]:
+        why = "it holds a line break, and a value is read from a single line"
+    elif COMMENT in value:
+        why = f"it holds {COMMENT!r}, which begins a comment wherever it falls"
+    else:
+        candidates = [value, *(f"{quote}{value}{quote}"
+                               for quote in story_parser.QUOTES)]
+        for text in candidates:
+            if configured_value(text) == value:
+                return text
+        quotes = " and ".join(story_parser.QUOTES)
+        why = (f"written bare it reads back as {configured_value(value)!r}, "
+               f"and it holds every quote character ({quotes}) a value "
+               f"could be enclosed in")
+    raise UnwritableValue(
+        f"{value!r} cannot be written into a configuration line: {why}")
 
 
 def load_config(target_root: Path) -> dict:
+    """The target's configuration, each value read by `configured_value`.
+
+    A line is cut at its first `COMMENT`, wherever it falls. A `key: value`
+    line sets the key; a key with nothing after it opens a list, and each
+    `- item` line beneath it appends an item. Every value and item is read
+    through `configured_value`, and each per-system line is resolved for
+    this system before the configuration is answered.
+    """
     path = target_root / ".harness" / "config.yaml"
     if not path.is_file():
         raise FileNotFoundError(
@@ -98,14 +169,14 @@ def load_config(target_root: Path) -> dict:
     config: dict = {}
     current_list: str | None = None
     for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.split("#", 1)[0].rstrip()
+        line = raw.split(COMMENT, 1)[0].rstrip()
         if not line.strip():
             continue
         if line.lstrip().startswith("- ") and current_list:
-            config[current_list].append(_unquote(line.strip()[2:].strip()))
+            config[current_list].append(configured_value(line.strip()[2:]))
         elif ":" in line:
             key, _, value = line.partition(":")
-            key, value = key.strip(), _unquote(value.strip())
+            key, value = key.strip(), configured_value(value)
             if value:
                 config[key] = value
                 current_list = None
@@ -438,6 +509,21 @@ INTERPRETER_VARIABLE = "L5_INTERPRETER"
 #: nothing about it, spelled the way runs_dir's and history_dir's own fallbacks
 #: are spelled at the sites that read them.
 DEFAULT_LOGS_DIR = ".harness/logs"
+
+
+def relative_text(path, root) -> str:
+    """`path` relative to `root`, written with forward slashes on every system.
+
+    The one way the harness writes a repository- or run-relative path into
+    text — a record, an event, a message, a prompt or a git argument — so a
+    path reads the same on Windows as on macOS and Linux. A path not beneath
+    `root` is written whole, as the system names it, since there is nothing
+    it is relative to.
+    """
+    try:
+        return Path(path).relative_to(Path(root)).as_posix()
+    except ValueError:
+        return str(path)
 
 
 def run_log_path(target_root: Path, config: dict, story_id: str) -> Path:

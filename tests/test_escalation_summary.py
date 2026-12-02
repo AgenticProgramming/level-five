@@ -234,7 +234,8 @@ def build_target(root: Path, gitignore: str = "",
     config = CONFIG
     if test_command is not None:
         config = config.replace("test_command: echo tests-ok",
-                                f"test_command: {test_command}")
+                                "test_command: "
+                                + conftest.yaml_command(test_command))
     write(root / ".harness" / "config.yaml", config)
     write(root / ".harness" / "stories" / f"{STORY_ID}.yaml", STORY)
     write(root / ".harness" / "standards" / "coding.md", "# Coding\n- simple\n")
@@ -481,7 +482,7 @@ def escalated_because_a_check_could_not_run(tmp_path, harness_root) -> Path:
     not_installed = tmp_path / "not-installed" / "runner"
     config = target / ".harness" / "config.yaml"
     write(config, config.read_text(encoding="utf-8")
-          + f"verification_runner: {not_installed}\n")
+          + f"verification_runner: {conftest.yaml_command(not_installed)}\n")
     git(target, "commit", "-q", "-am", "name a runner this machine lacks")
     escalate(target, harness_root, verdicts=[PASS])
     assert state_of(target)["unrun_check"], "the shape was meant to record its check"

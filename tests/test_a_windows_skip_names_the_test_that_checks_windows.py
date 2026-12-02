@@ -1,38 +1,51 @@
-"""A test is skipped on Windows only where another test checks the same thing
-there, and the skip names that test.
+"""A test is skipped on Windows only where other tests check the same thing
+there, and the skip names them.
 
 The testing standard says so: a skip on Windows names, as `path::test_name`,
-the test that checks the same behaviour on Windows, so nothing a test checks
-goes unchecked on one system. The suite writes such a skip one way,
-`conftest.skipped_on_windows(counterpart)`, a test of what only Windows can
-do one way, `conftest.windows_only(why)`, and a test of a platform module's
-POSIX half calling what only macOS and Linux have one way,
-`conftest.posix_only(module, why)`. This module reads every module under
+the test that checks the same behaviour on Windows — or every test that,
+together, does — so nothing a test checks goes unchecked on one system. The
+suite writes such a skip one way, `conftest.skipped_on_windows(*counterparts)`;
+a test of what only Windows can do one way, `conftest.windows_only(why)`; a
+test of a platform module's POSIX half calling what only macOS and Linux have
+one way, `conftest.posix_only(module, why)`; and a test whose subject needs
+test machinery only macOS and Linux give a test — a pseudo-terminal, a process
+group, a fifo, a file name only their file systems hold — one way,
+`conftest.posix_test_machinery(helper, why)`, naming the helper, fixture or
+constant under `tests/` that needs it. This module reads every module under
 `tests/` and reports:
 
-  * a `skipped_on_windows` whose counterpart is not a string naming a test
-    that exists — a module under `tests/` and a test it defines — or names a
-    test that is itself kept off Windows, and so runs there no more than the
-    test that named it: by `skipped_on_windows` or `posix_only` written as a
+  * a `skipped_on_windows` naming no counterpart, or any of whose
+    counterparts is not a string naming a test that exists — a module under
+    `tests/` and a test it defines — or names a test that is itself kept off
+    Windows, and so runs there no more than the test that named it: by
+    `skipped_on_windows`, `posix_only` or `posix_test_machinery` written as a
     decorator on it or a class holding it, through a module-level name bound
-    to either, in a `pytest.param`'s marks on it, or in the `pytestmark` of
-    its module or a class holding it;
+    to one, in a `pytest.param`'s marks on it, or in the `pytestmark` of its
+    module or a class holding it;
   * a `posix_only` whose module is not written as the name of a module of the
     platform layer, as `operating_system.LAYER` names them, or whose reason is
     not written, so the marker skips on Windows only a test of what the layer
-    does on POSIX, whose Windows half the layer's own tests check; and
+    does on POSIX, whose Windows half the layer's own tests check;
+  * a `posix_test_machinery` whose helper is not written as a string
+    `tests/<module>.py::<name>`, names a module that does not exist or a name
+    that module does not define, or names a helper the marked test does not
+    reach — in its own body, through a fixture it takes, or through a function
+    either calls, followed through the marked test's module and the helper's —
+    or whose reason is not written, so the marker keeps off Windows only a
+    test that really drives the machinery it names; and
   * any other skip that decides by which system it runs on — a `skipif` whose
     condition asks, a `skip` under an `if` that asks, an `importorskip` of a
     module one system lacks — which would skip on Windows without naming
     anything.
 
 Each is shown reported against a planted module beside the real suite's
-absence, and the well-formed skip is shown passing beside the same skip
-naming a test that does not exist.
+absence, and each well-formed form is shown passing beside the same form
+naming a test that does not exist or a helper its test does not reach.
 """
 from __future__ import annotations
 
 import ast
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -48,7 +61,8 @@ HARNESS_ROOT = TESTS_DIR.parent
 SKIPPED_ON_WINDOWS = conftest.skipped_on_windows.__name__
 WINDOWS_ONLY = conftest.windows_only.__name__
 POSIX_ONLY = conftest.posix_only.__name__
-MARKERS = (SKIPPED_ON_WINDOWS, WINDOWS_ONLY, POSIX_ONLY)
+POSIX_TEST_MACHINERY = conftest.posix_test_machinery.__name__
+MARKERS = (SKIPPED_ON_WINDOWS, WINDOWS_ONLY, POSIX_ONLY, POSIX_TEST_MACHINERY)
 
 #: The names a skip is taken by, however qualified.
 SKIP_CALLS = frozenset({"skip", "skipif", "importorskip", "skipIf",
@@ -91,7 +105,7 @@ def _asks_the_system(node: ast.AST) -> bool:
 
 
 def _marker_bodies(tree: ast.Module) -> set[ast.AST]:
-    """The nodes inside conftest's own definitions of the two markers."""
+    """The nodes inside conftest's own definitions of the markers."""
     inside: set[ast.AST] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name in MARKERS:
@@ -127,7 +141,7 @@ def _defines(tree: ast.Module, names: list[str]) -> list[ast.AST] | None:
 
 
 #: The markers that keep the test they mark from running on Windows.
-KEEPING_OFF_WINDOWS = (SKIPPED_ON_WINDOWS, POSIX_ONLY)
+KEEPING_OFF_WINDOWS = (SKIPPED_ON_WINDOWS, POSIX_ONLY, POSIX_TEST_MACHINERY)
 
 #: The name pytest reads a module's or a class's marks from.
 PYTESTMARK = "pytestmark"
@@ -228,6 +242,194 @@ def posix_only_problem(node: ast.Call) -> str:
     return ""
 
 
+def _written(argument: ast.AST | None):
+    """`argument`'s value where it is a string written in place, else None."""
+    if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+        return argument.value
+    return None
+
+
+def _argument(node: ast.Call, position: int, keyword: str) -> ast.AST | None:
+    """The argument `node` passes at `position` or by `keyword`, or None."""
+    if len(node.args) > position:
+        return node.args[position]
+    return next((given.value for given in node.keywords
+                 if given.arg == keyword), None)
+
+
+def _tests_in(definition: ast.AST) -> list[ast.AST]:
+    """The tests `definition` is: itself, or every test a class holds."""
+    if isinstance(definition, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return [definition]
+    if isinstance(definition, ast.ClassDef):
+        held = []
+        for node in definition.body:
+            if isinstance(node, ast.ClassDef) or (
+                    isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and node.name.startswith("test")):
+                held += _tests_in(node)
+        return held
+    return []
+
+
+def _references(node: ast.AST, names: set[str]) -> bool:
+    return any(isinstance(child, ast.Name) and child.id in names
+               for child in ast.walk(node))
+
+
+def _decorated_through(scope: list[ast.stmt], names: set[str]) -> list[ast.AST]:
+    """Every test in `scope` whose decorators, or a class's holding it, name `names`."""
+    marked = []
+    for node in scope:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef)):
+            continue
+        if any(_references(decorator, names) for decorator in node.decorator_list):
+            marked += _tests_in(node)
+        elif isinstance(node, ast.ClassDef):
+            marked += _decorated_through(node.body, names)
+    return marked
+
+
+def _bound_through(scope: list[ast.stmt], names: set[str]) -> set[str]:
+    """`names` with every name `scope` binds to a value naming one of them."""
+    names = set(names)
+    while True:
+        grown = set(names)
+        for statement in scope:
+            bound, value = _assigned(statement)
+            if value is not None and _references(value, grown):
+                grown.update(bound)
+        if grown == names:
+            return names
+        names = grown
+
+
+def marked_tests(node: ast.Call, tree: ast.Module,
+                 parents: dict[ast.AST, ast.AST]) -> list[ast.AST]:
+    """The tests the marker call `node` keeps off Windows.
+
+    The definition it decorates, a test a class it decorates holds, every
+    test a `pytestmark` it is bound to covers, or every test decorated through
+    a name it is bound to — directly, in a `pytest.param`'s marks, or through
+    another name bound to that one. A marker applied inside a test's own body
+    marks that test.
+    """
+    child, ancestor = node, parents.get(node)
+    while ancestor is not None:
+        if isinstance(ancestor, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef)):
+            if child in ancestor.decorator_list:
+                return _tests_in(ancestor)
+            return [ancestor] if ancestor.name.startswith("test") else []
+        if isinstance(ancestor, (ast.Assign, ast.AnnAssign)):
+            scope_owner = parents.get(ancestor)
+            scope = getattr(scope_owner, "body", tree.body)
+            names, _ = _assigned(ancestor)
+            if PYTESTMARK in names:
+                if isinstance(scope_owner, ast.ClassDef):
+                    return _tests_in(scope_owner)
+                return [test for statement in tree.body
+                        for test in _tests_in(statement)]
+            bound = _bound_through(scope, set(names))
+            return _decorated_through(tree.body, bound)
+        child, ancestor = ancestor, parents.get(ancestor)
+    return []
+
+
+def _named_in(node: ast.AST) -> set[str]:
+    """Every name `node` reaches by: a name, an attribute, a parameter."""
+    found = set()
+    for child in ast.walk(node):
+        if isinstance(child, ast.Name):
+            found.add(child.id)
+        elif isinstance(child, ast.Attribute):
+            found.add(child.attr)
+        elif isinstance(child, ast.arg):
+            found.add(child.arg)
+    return found
+
+
+def _definitions(tree: ast.Module, *,
+                 aliases: bool = False) -> dict[str, list[ast.AST]]:
+    """What `tree` defines at its top level, by name: functions, classes, values.
+
+    With `aliases`, a name imported under another name too, standing for the
+    name it was imported as, so a reach can be followed through it; an import
+    is never what defines a helper.
+    """
+    defined: dict[str, list[ast.AST]] = {}
+    for statement in tree.body:
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                  ast.ClassDef)):
+            defined.setdefault(statement.name, []).append(statement)
+            continue
+        if aliases and isinstance(statement, ast.ImportFrom):
+            # A name imported under another reaches the name it was imported as.
+            for alias in statement.names:
+                if alias.asname:
+                    defined.setdefault(alias.asname, []).append(
+                        ast.Name(id=alias.name))
+            continue
+        names, value = _assigned(statement)
+        for name in names:
+            defined.setdefault(name, []).append(statement)
+    return defined
+
+
+def reaches(test: ast.AST, name: str, trees: Sequence[ast.Module]) -> bool:
+    """Whether `test` reaches `name`, followed through what `trees` define.
+
+    In its own body or its decorators, through a fixture it takes by
+    parameter, or through a function, class or value either names, however
+    deep, where one of `trees` defines it.
+    """
+    defined: dict[str, list[ast.AST]] = {}
+    for tree in trees:
+        for key, definitions in _definitions(tree, aliases=True).items():
+            defined.setdefault(key, []).extend(definitions)
+    frontier, seen = _named_in(test), set()
+    while frontier:
+        reached = frontier.pop()
+        if reached == name:
+            return True
+        if reached in seen:
+            continue
+        seen.add(reached)
+        for definition in defined.get(reached, []):
+            frontier |= _named_in(definition) - seen
+    return False
+
+
+def machinery_problems(node: ast.Call, tree: ast.Module,
+                       parents: dict[ast.AST, ast.AST], root: Path) -> list[str]:
+    """Why a `posix_test_machinery` does not name a helper its test reaches and a reason."""
+    helper = _written(_argument(node, 0, "helper"))
+    if helper is None:
+        return ["names its helper with something other than a written string"]
+    path, separator, name = helper.partition(conftest.COUNTERPART_SEPARATOR)
+    if (not separator or not name or not name.isidentifier()
+            or not path.startswith(f"{TESTS_DIR.name}/")):
+        return [f"names {helper!r}, which is not "
+                f"{TESTS_DIR.name}/<module>.py{conftest.COUNTERPART_SEPARATOR}<name>"]
+    module = root / path
+    if not module.is_file() or module.parent.name != TESTS_DIR.name:
+        return [f"names {helper!r}, and {path} is not a module under tests/"]
+    helper_tree = ast.parse(module.read_text(encoding="utf-8"))
+    if name not in _definitions(helper_tree):
+        return [f"names {helper!r}, and {path} defines no {name}"]
+    problems = []
+    if not _written(_argument(node, 1, "why")):
+        problems.append("gives no written reason")
+    tests = marked_tests(node, tree, parents)
+    if not tests:
+        problems.append("marks no test whose reach of the helper can be read")
+    for test in tests:
+        if not reaches(test, name, (tree, helper_tree)):
+            problems.append(f"names {helper!r}, which {test.name} does not reach")
+    return problems
+
+
 def skip_problems(source: str, root: Path) -> list[str]:
     """Every system-conditioned skip in `source` that the rule does not allow."""
     tree = ast.parse(source)
@@ -239,17 +441,24 @@ def skip_problems(source: str, root: Path) -> list[str]:
             continue
         called = _called(node)
         if called == SKIPPED_ON_WINDOWS:
-            argument = node.args[0] if node.args else None
-            value = (argument.value if isinstance(argument, ast.Constant)
-                     else None)
-            problem = counterpart_problem(value, root)
-            if problem:
-                problems.append(f"{ast.unparse(node)} {problem}")
+            if not node.args:
+                problems.append(f"{ast.unparse(node)} names no counterpart")
+            for argument in node.args:
+                value = (argument.value if isinstance(argument, ast.Constant)
+                         else None)
+                problem = counterpart_problem(value, root)
+                if problem:
+                    problems.append(f"{ast.unparse(node)} {problem}")
             continue
         if called == POSIX_ONLY:
             problem = posix_only_problem(node)
             if problem:
                 problems.append(f"{ast.unparse(node)} {problem}")
+            continue
+        if called == POSIX_TEST_MACHINERY:
+            problems += [f"{ast.unparse(node)} {problem}"
+                         for problem in machinery_problems(node, tree, parents,
+                                                           root)]
             continue
         if called not in SKIP_CALLS:
             continue
@@ -270,9 +479,10 @@ def skip_problems(source: str, root: Path) -> list[str]:
         if any(_asks_the_system(condition) for condition in conditions):
             problems.append(
                 f"{ast.unparse(node)} decides by the system it runs on; write it "
-                f"with conftest.{SKIPPED_ON_WINDOWS}(counterpart), "
-                f"conftest.{WINDOWS_ONLY}(why) or "
-                f"conftest.{POSIX_ONLY}(module, why)")
+                f"with conftest.{SKIPPED_ON_WINDOWS}(*counterparts), "
+                f"conftest.{WINDOWS_ONLY}(why), "
+                f"conftest.{POSIX_ONLY}(module, why) or "
+                f"conftest.{POSIX_TEST_MACHINERY}(helper, why)")
     return problems
 
 
@@ -316,8 +526,32 @@ COUNTERPART_SOURCE = (
     "def test_skipped_in_a_param_through_a_name(case):\n    pass\n\n\n"
     "class TestKeptOff:\n"
     "    pytestmark = conftest.posix_only('terminal_input', 'a pseudo-terminal')\n\n"
-    "    def test_method(self):\n        pass\n"
+    "    def test_method(self):\n        pass\n\n\n"
+    "@conftest.posix_test_machinery("
+    "'tests/test_planted_machinery.py::a_pseudo_terminal', 'a pseudo-terminal')\n"
+    "def test_on_posix_machinery():\n    pass\n\n\n"
+    "def test_also_checked_on_windows():\n    pass\n"
 )
+
+#: A module defining the machinery a planted `posix_test_machinery` names: a
+#: helper, a fixture and a function reaching it, a constant, a class, and a
+#: function nothing reaches.
+MACHINERY_MODULE = "test_planted_machinery.py"
+MACHINERY_SOURCE = (
+    "import pytest\n\n"
+    "MACHINERY_CONSTANT = 'a fifo'\n\n\n"
+    "class Terminal:\n    pass\n\n\n"
+    "def a_pseudo_terminal():\n    return 'pty'\n\n\n"
+    "def through_the_helpers_module():\n    return a_pseudo_terminal()\n\n\n"
+    "@pytest.fixture\n"
+    "def a_terminal_fixture():\n    return a_pseudo_terminal()\n\n\n"
+    "def unreached():\n    return None\n"
+)
+
+#: The helper a planted `posix_test_machinery` names, and one its module
+#: defines that no planted test reaches.
+MACHINERY_HELPER = f"{TESTS_DIR.name}/{MACHINERY_MODULE}::a_pseudo_terminal"
+UNREACHED_HELPER = f"{TESTS_DIR.name}/{MACHINERY_MODULE}::unreached"
 
 #: A module whose every test the module's own `pytestmark` keeps off Windows,
 #: and the same module without it.
@@ -338,12 +572,27 @@ def planted_root(tmp_path: Path) -> Path:
     (tests / COUNTERPART_MODULE).write_text(COUNTERPART_SOURCE, encoding="utf-8")
     (tests / MARKED_MODULE).write_text(MARKED_SOURCE, encoding="utf-8")
     (tests / UNMARKED_MODULE).write_text(UNMARKED_SOURCE, encoding="utf-8")
+    (tests / MACHINERY_MODULE).write_text(MACHINERY_SOURCE, encoding="utf-8")
     return tmp_path
 
 
 def skipping(counterpart: str) -> str:
     return (f"import conftest\n\n\n@conftest.skipped_on_windows({counterpart!r})\n"
             f"def test_it():\n    pass\n")
+
+
+def together(*counterparts: str) -> str:
+    """A skip naming every one of `counterparts`, which together check its test."""
+    named = ", ".join(repr(counterpart) for counterpart in counterparts)
+    return (f"import conftest\n\n\n@conftest.skipped_on_windows({named})\n"
+            f"def test_it():\n    pass\n")
+
+
+def machinery(helper: str, why: str = "a pseudo-terminal") -> str:
+    """A test kept off Windows naming `helper`, whose body calls the planted helper."""
+    return ("import conftest\nfrom test_planted_machinery import a_pseudo_terminal\n\n\n"
+            f"@conftest.posix_test_machinery({helper!r}, {why!r})\n"
+            "def test_it():\n    a_pseudo_terminal()\n")
 
 
 WELL_FORMED = (
@@ -360,6 +609,113 @@ def test_a_skip_naming_a_test_that_runs_on_windows_is_allowed_and_its_control_is
     # The same skip with only the test's name changed to one nothing defines.
     missing = counterpart.rsplit(conftest.COUNTERPART_SEPARATOR, 1)[0] + "::test_nobody_wrote"
     assert skip_problems(skipping(missing), planted_root)
+
+
+def test_a_skip_naming_several_tests_that_run_on_windows_is_allowed_and_its_control_is_not(
+        planted_root: Path):
+    # Every counterpart is checked: the same skip with only its last
+    # counterpart changed to one nothing defines is reported.
+    assert skip_problems(together(*WELL_FORMED), planted_root) == []
+    *kept, last = WELL_FORMED
+    missing = last.rsplit(conftest.COUNTERPART_SEPARATOR, 1)[0] + "::test_nobody_wrote"
+    assert skip_problems(together(*kept, missing), planted_root)
+
+
+#: A test kept off Windows by `posix_test_machinery` that reaches the helper
+#: it names, by each route the check follows, with `{helper}` where the
+#: helper is written.
+MACHINERY_REACHED = {
+    "in its own body":
+        "import conftest\nfrom test_planted_machinery import a_pseudo_terminal\n\n\n"
+        "@conftest.posix_test_machinery({helper}, 'a pty')\n"
+        "def test_it():\n    a_pseudo_terminal()\n",
+    "through an attribute of its module":
+        "import conftest\nimport test_planted_machinery as machinery\n\n\n"
+        "@conftest.posix_test_machinery({helper}, 'a pty')\n"
+        "def test_it():\n    machinery.a_pseudo_terminal()\n",
+    "through a name it was imported under":
+        "import conftest\nfrom test_planted_machinery import a_pseudo_terminal as pty\n\n\n"
+        "@conftest.posix_test_machinery({helper}, 'a pty')\n"
+        "def test_it():\n    pty()\n",
+    "through a fixture its own module defines":
+        "import conftest\nimport pytest\nfrom test_planted_machinery import a_pseudo_terminal\n\n\n"
+        "@pytest.fixture\ndef terminal():\n    return a_pseudo_terminal()\n\n\n"
+        "@conftest.posix_test_machinery({helper}, 'a pty')\n"
+        "def test_it(terminal):\n    pass\n",
+    "through a fixture the helper's module defines":
+        "import conftest\nfrom test_planted_machinery import a_terminal_fixture\n\n\n"
+        "@conftest.posix_test_machinery({helper}, 'a pty')\n"
+        "def test_it(a_terminal_fixture):\n    pass\n",
+    "through a function its own module defines":
+        "import conftest\nfrom test_planted_machinery import a_pseudo_terminal\n\n\n"
+        "def opened():\n    return a_pseudo_terminal()\n\n\n"
+        "@conftest.posix_test_machinery({helper}, 'a pty')\n"
+        "def test_it():\n    opened()\n",
+    "through a function the helper's module defines":
+        "import conftest\nfrom test_planted_machinery import through_the_helpers_module\n\n\n"
+        "@conftest.posix_test_machinery({helper}, 'a pty')\n"
+        "def test_it():\n    through_the_helpers_module()\n",
+    "with the marker bound to a module-level name":
+        "import conftest\nfrom test_planted_machinery import a_pseudo_terminal\n\n"
+        "MACHINERY = conftest.posix_test_machinery({helper}, 'a pty')\n"
+        "ALSO_MACHINERY = MACHINERY\n\n\n"
+        "@ALSO_MACHINERY\ndef test_it():\n    a_pseudo_terminal()\n",
+    "with the marker in a pytest.param's marks":
+        "import conftest\nimport pytest\nfrom test_planted_machinery import a_pseudo_terminal\n\n\n"
+        "@pytest.mark.parametrize('case', [1, pytest.param(2, marks="
+        "conftest.posix_test_machinery({helper}, 'a pty'))])\n"
+        "def test_it(case):\n    a_pseudo_terminal()\n",
+    "with the marker in its module's pytestmark":
+        "import conftest\nfrom test_planted_machinery import a_pseudo_terminal\n\n"
+        "pytestmark = [conftest.posix_test_machinery({helper}, 'a pty')]\n\n\n"
+        "def test_it():\n    a_pseudo_terminal()\n",
+    "with the marker in its class's pytestmark":
+        "import conftest\nfrom test_planted_machinery import a_pseudo_terminal\n\n\n"
+        "class TestIt:\n"
+        "    pytestmark = conftest.posix_test_machinery({helper}, 'a pty')\n\n"
+        "    def test_it(self):\n        a_pseudo_terminal()\n",
+    "with the marker on its class":
+        "import conftest\nfrom test_planted_machinery import a_pseudo_terminal\n\n\n"
+        "@conftest.posix_test_machinery({helper}, 'a pty')\n"
+        "class TestIt:\n"
+        "    def test_it(self):\n        a_pseudo_terminal()\n",
+}
+
+
+@pytest.mark.parametrize("route", sorted(MACHINERY_REACHED))
+def test_a_machinery_skip_whose_test_reaches_its_helper_is_allowed_and_its_control_is_not(
+        planted_root: Path, route: str):
+    # The same test, with only the helper changed to one its module defines
+    # and the test does not reach, is reported: reaching is what passes it.
+    source = MACHINERY_REACHED[route]
+    assert skip_problems(source.format(helper=repr(MACHINERY_HELPER)),
+                         planted_root) == []
+    assert skip_problems(source.format(helper=repr(UNREACHED_HELPER)),
+                         planted_root)
+
+
+#: A helper of each kind the planted module defines, each named by a test
+#: that reaches it, with the same test naming the unreached helper as its
+#: control.
+MACHINERY_KINDS = {
+    "a constant": ("MACHINERY_CONSTANT", "    assert MACHINERY_CONSTANT\n"),
+    "a class": ("Terminal", "    Terminal()\n"),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(MACHINERY_KINDS))
+def test_a_machinery_skip_may_name_a_constant_or_a_class(planted_root: Path,
+                                                         kind: str):
+    name, body = MACHINERY_KINDS[kind]
+
+    def marking(helper: str) -> str:
+        return (f"import conftest\nfrom test_planted_machinery import {name}\n\n\n"
+                f"@conftest.posix_test_machinery({helper!r}, 'a fifo')\n"
+                f"def test_it():\n{body}")
+
+    named = f"{TESTS_DIR.name}/{MACHINERY_MODULE}{conftest.COUNTERPART_SEPARATOR}{name}"
+    assert skip_problems(marking(named), planted_root) == []
+    assert skip_problems(marking(UNREACHED_HELPER), planted_root)
 
 
 PLANTED_VIOLATIONS = {
@@ -412,6 +768,52 @@ PLANTED_VIOLATIONS = {
     "a unittest skip asking the platform module":
         "import platform\nimport unittest\n\n\n@unittest.skipIf(platform.system() == 'Windows', 'x')\n"
         "def test_it():\n    pass\n",
+    "a counterpart kept off Windows by posix_test_machinery":
+        skipping(f"{TESTS_DIR.name}/{COUNTERPART_MODULE}::test_on_posix_machinery"),
+    "a skip naming no counterpart":
+        "import conftest\n\n\n@conftest.skipped_on_windows()\ndef test_it():\n    pass\n",
+    "a second counterpart naming a test its module does not define":
+        together(f"{TESTS_DIR.name}/{COUNTERPART_MODULE}::test_checked_on_windows",
+                 f"{TESTS_DIR.name}/{COUNTERPART_MODULE}::test_nobody_wrote"),
+    "a second counterpart that is itself kept off Windows":
+        together(f"{TESTS_DIR.name}/{COUNTERPART_MODULE}::test_checked_on_windows",
+                 f"{TESTS_DIR.name}/{COUNTERPART_MODULE}::test_posix_only_there"),
+    "a first counterpart that is itself kept off Windows":
+        together(f"{TESTS_DIR.name}/{COUNTERPART_MODULE}::test_skipped_there_too",
+                 f"{TESTS_DIR.name}/{COUNTERPART_MODULE}::test_checked_on_windows"),
+    "a second counterpart held in a name rather than written":
+        "import conftest\nWHO = 'x'\n\n\n@conftest.skipped_on_windows("
+        f"'{TESTS_DIR.name}/{COUNTERPART_MODULE}::test_checked_on_windows', WHO)\n"
+        "def test_it():\n    pass\n",
+    "a machinery marker whose helper is held in a name":
+        "import conftest\nfrom test_planted_machinery import a_pseudo_terminal\n"
+        f"WHICH = {MACHINERY_HELPER!r}\n\n\n"
+        "@conftest.posix_test_machinery(WHICH, 'a pseudo-terminal')\n"
+        "def test_it():\n    a_pseudo_terminal()\n",
+    "a machinery marker whose helper is not tests/<module>.py::<name>":
+        machinery("a pseudo-terminal helper"),
+    "a machinery marker whose helper's module is not under tests/":
+        machinery(f"scripts/{MACHINERY_MODULE}::a_pseudo_terminal"),
+    "a machinery marker whose helper's module does not exist":
+        machinery(f"{TESTS_DIR.name}/test_nobody_wrote.py::a_pseudo_terminal"),
+    "a machinery marker naming a helper its module does not define":
+        machinery(f"{TESTS_DIR.name}/{MACHINERY_MODULE}::nobody_wrote"),
+    "a machinery marker naming a helper its module only imports":
+        machinery(f"{TESTS_DIR.name}/{MACHINERY_MODULE}::pytest"),
+    "a machinery marker naming a helper the marked test does not reach":
+        machinery(UNREACHED_HELPER),
+    "a machinery marker giving no reason":
+        machinery(MACHINERY_HELPER, why=""),
+    "a machinery marker giving its reason through a name":
+        "import conftest\nfrom test_planted_machinery import a_pseudo_terminal\n"
+        "WHY = 'a pseudo-terminal'\n\n\n"
+        f"@conftest.posix_test_machinery({MACHINERY_HELPER!r}, WHY)\n"
+        "def test_it():\n    a_pseudo_terminal()\n",
+    "a machinery marker in a module's pytestmark, one of whose tests does not reach it":
+        "import conftest\nfrom test_planted_machinery import a_pseudo_terminal\n\n"
+        f"pytestmark = conftest.posix_test_machinery({MACHINERY_HELPER!r}, 'a pty')\n\n\n"
+        "def test_reaching():\n    a_pseudo_terminal()\n\n\n"
+        "def test_not_reaching():\n    pass\n",
 }
 
 

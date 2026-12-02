@@ -51,7 +51,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterable, Mapping
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from operating_system import POSIX, WINDOWS, resolve
 
@@ -88,6 +88,12 @@ NATIVE_INSTALL_GUIDANCE = (
     "PATH (see https://code.claude.com/docs/en/setup), or name the command to "
     f"start in its place with {CLAUDE_COMMAND_VARIABLE}."
 )
+
+#: The command a removal hint names on macOS and Linux.
+POSIX_REMOVE_COMMAND = "rm"
+
+#: The command a removal hint names on Windows, where it runs in PowerShell.
+WINDOWS_REMOVE_COMMAND = "Remove-Item"
 
 #: The longest command line Windows accepts, in characters, whole.
 WINDOWS_COMMAND_LINE_LIMIT = 32767
@@ -322,6 +328,60 @@ def printed_command(argv: list[str], *, system: str | None = None) -> str:
     return "& " + " ".join(_powershell_word(word) for word in words)
 
 
+def removal_hint(paths: Iterable, *, system: str | None = None) -> str:
+    """The command that removes `paths`, as a person types it on this system.
+
+    On POSIX one `rm` names every path, each quoted for a POSIX shell. On
+    Windows PowerShell's `Remove-Item` takes a list of paths separated by
+    commas, so each path is written by the rule `printed_command` writes a
+    word by — bare where PowerShell reads it whole, otherwise in single quotes
+    with every character PowerShell reads as a single quote doubled — and the
+    list is joined that way.
+    """
+    named = [str(path) for path in paths]
+    if resolve(system) != WINDOWS:
+        return shlex.join([POSIX_REMOVE_COMMAND, *named])
+    quoted = ", ".join(_powershell_word(path) for path in named)
+    return f"{WINDOWS_REMOVE_COMMAND} {quoted}"
+
+
+def where_printed_commands_run(*, system: str | None = None) -> str:
+    """The clause naming where a printed command is run, or the empty string.
+
+    On Windows a command the harness prints is written for PowerShell, so a
+    sentence telling a person to run one says so; on macOS and Linux it says
+    nothing it did not say before.
+    """
+    if resolve(system) == WINDOWS:
+        return " in PowerShell"
+    return ""
+
+
+def started_from(argv, cwd, *, system: str | None = None) -> list[str]:
+    """The words to start `argv` with so its program is found from `cwd`.
+
+    On Windows a program named by a relative path is looked for beside the
+    harness rather than in the working directory the command is given, so a
+    first word holding a `/` or a `\\` and carrying no drive or root is written
+    as that path beneath `cwd`, with Windows separators. That includes a word
+    naming the current directory alone as its directory part, such as
+    `./run-suite.cmd`, whose `.` the path drops. Every other first word is left
+    to the system's own lookup — a bare name, a path with a drive, a rooted
+    path, a path relative to a drive's own directory and a share — and the
+    remaining words are unchanged. On macOS and Linux the words are answered
+    unchanged, because there a relative program is already found from the
+    working directory.
+    """
+    words = [str(word) for word in argv]
+    if resolve(system) != WINDOWS or not words or cwd is None:
+        return words
+    first = words[0]
+    program = PureWindowsPath(first)
+    if program.anchor or not ("/" in first or "\\" in first):
+        return words
+    return [str(PureWindowsPath(str(cwd)) / program), *words[1:]]
+
+
 def printed_by_name(
     name: str,
     script: Path,
@@ -342,12 +402,29 @@ def printed_by_name(
     return printed_command([str(script), *words], system=WINDOWS)
 
 
+#: The characters PowerShell reads as a single quote: the apostrophe and the
+#: typographic single quotation marks U+2018, U+2019, U+201A and U+201B. Any
+#: of them ends a single-quoted string, and inside one each is written doubled
+#: to stand for itself.
+POWERSHELL_SINGLE_QUOTES = ("'", "‘", "’", "‚", "‛")
+
+
 def _powershell_word(word: str) -> str:
-    safe = word and all(character.isalnum() or character in "-_./\\:=+,@"
+    # `,` and `@` are not safe bare: PowerShell reads `a,b` as an array, two
+    # arguments, and `@name` as splatting, so a word holding either is quoted.
+    # A word holding any character PowerShell reads as a single quote is quoted
+    # too, since none is in the safe set, and each such character inside it is
+    # doubled as itself, which is how PowerShell escapes a single-quoted
+    # string's content.
+    safe = word and all(character.isalnum() or character in "-_./\\:=+"
                         for character in word)
     if safe:
         return word
-    return "'" + word.replace("'", "''") + "'"
+    quoted = "".join(
+        character * 2 if character in POWERSHELL_SINGLE_QUOTES else character
+        for character in word
+    )
+    return "'" + quoted + "'"
 
 
 def hand_over(

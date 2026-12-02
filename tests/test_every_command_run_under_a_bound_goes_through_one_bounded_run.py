@@ -3,12 +3,15 @@ remote and the runner's version question go through one bounded run, and no
 module but the platform layer's `process_tree` reaches `process_tree.start` or
 `process_tree.stop`.
 
-One command the harness runs under a time limit stands outside the bounded
-run: Windows' own `mklink`, which `directory_link._make_junction` runs once,
-under its own `MKLINK_SECONDS`, to make a link where making the junction
-directly is not available. It is neither a target's command nor one sent to a
-remote, and it is started through `subprocess.run` rather than through
-`process_tree.start`, so nothing this module holds is about it.
+Outside the bounded run the harness runs these under a time limit, each
+Windows' own and neither a target's command nor one sent to a remote:
+`mklink`, which `directory_link._make_junction` runs once, under its own
+`MKLINK_SECONDS`, to make a link where making the junction directly is not
+available, started through `subprocess.run`; and the Windows stop's
+`taskkill`, which `process_tree._taskkill` starts as a plain
+`subprocess.Popen` and waits on only through `process_tree.wait_or_end` under
+`TASKKILL_SECONDS`. Neither is started through `process_tree.start`, so
+nothing this module holds is about them.
 
 The harness runs several commands under a time limit: git commands sent to a
 remote, the test runner asked for its version, the outbox's filing command,

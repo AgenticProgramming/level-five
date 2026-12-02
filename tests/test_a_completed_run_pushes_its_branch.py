@@ -142,9 +142,8 @@ from test_a_moved_tracker_command_is_named import (
     Stages,
     command,
 )
-from test_a_moved_tracker_command_is_named import configured as held_command
+from test_a_moved_tracker_command_is_named import held as held_command
 from test_branch_base import (
-    LONGER_THAN_ANY_BOUND,
     STALL_BOUND_SECONDS,
     add_remote,
     answers_at_once,
@@ -153,16 +152,17 @@ from test_branch_base import (
     never_answers,
     on_path,
 )
-from test_filed_query import (
+from conftest import (  # the shared kill bounds and helpers, from their one home
     CHILD_SLEEP_SECONDS,
+    LONGER_THAN_ANY_BOUND,
     PATIENCE_SECONDS,
     SPAWN_BOUND_SECONDS,
     alive,
     spawned_child_pid,
     the_kill_landed_before_the_child_could_write,
     wait_until,
-    waited_for,
 )
+from test_filed_query import waited_for
 from test_plan_commit import remote_refs
 
 #: The kind events.log entries take when nothing names another, read off the
@@ -340,7 +340,7 @@ def a_target(tmp_path: Path, name: str, *, remote: str = "origin",
     if item is not None:
         # Named by its shell, which is what its first line asks for on macOS
         # and Linux and what Windows, which reads no first line, needs.
-        keys[item_update.COMMAND_KEY] = conftest.shell_command(item.path)
+        keys[item_update.COMMAND_KEY] = conftest.fake_command(item.path)
     if held_item is not None:
         journal = tmp_path / f"{name}-launched.txt"
         command(root, ITEM_HELD, journal, "exit 0\n")
@@ -1744,7 +1744,7 @@ def a_pre_push_hook(root: Path, marker: Path, child_pid: Path, then: str) -> Non
 
     The pid is recorded only once the child is running its own commands, for
     the reason `spawns_a_child` in `tests/test_filed_query.py` gives, so a
-    recorded pid means what `spawned_child_pid` takes it to mean.
+    recorded pid means what conftest's `spawned_child_pid` takes it to mean.
     """
     running = child_pid.with_name(child_pid.name + ".running")
     hook = root / ".git" / "hooks" / "pre-push"
@@ -1760,9 +1760,14 @@ def a_pre_push_hook(root: Path, marker: Path, child_pid: Path, then: str) -> Non
     hook.chmod(0o755)
 
 
-@conftest.skipped_on_windows(
-    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
-    "::test_a_stopped_command_leaves_nothing_it_started_running")
+# Kept off Windows: what reaches the hook and its child is the process group
+# the platform layer's process tree kills, which is its POSIX half. Its Windows
+# half, a job object, has tests of its own in
+# tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py.
+@conftest.posix_only(
+    "process_tree",
+    "the push is killed as a process group with its hook, and the hook's "
+    "backgrounded child is asked after by its POSIX pid")
 def test_the_kill_reaches_every_process_the_push_started(tmp_path, monkeypatch):
     """A pre-push hook that never finishes: the push is killed at its bound
     together with the hook and the child the hook started, and the push is
@@ -1801,9 +1806,11 @@ def test_the_kill_reaches_every_process_the_push_started(tmp_path, monkeypatch):
     assert not marker.exists(), "a child of the killed push outlived it"
 
 
-@conftest.skipped_on_windows(
-    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
-    "::test_the_read_to_the_end_waits_on_a_child_that_was_left_running")
+# Kept off Windows exactly where the kill case it controls is: it drives the
+# same backgrounded child, asked after by its POSIX pid.
+@conftest.posix_test_machinery(
+    "tests/test_a_completed_run_pushes_its_branch.py::a_pre_push_hook",
+    "a child a POSIX shell backgrounds, asked after by its pid with signal 0")
 def test_that_same_child_survives_a_push_that_is_not_killed(
         tmp_path, monkeypatch):
     """The control for the absences above: the same hook starting the same

@@ -81,17 +81,54 @@ ON_WINDOWS = operating_system.running() == operating_system.WINDOWS
 COUNTERPART_SEPARATOR = "::"
 
 
-def skipped_on_windows(counterpart: str):
-    """Skip a test on Windows, naming the test that checks the same thing there.
+def _listed(words: Sequence[str]) -> str:
+    """`words` as a sentence lists them: `a`, `a and b`, `a, b and c`."""
+    if len(words) < 2:
+        return "".join(words)
+    return ", ".join(words[:-1]) + " and " + words[-1]
 
-    `counterpart` is that test as pytest names it from the repository root,
-    `tests/<module>.py::<test>`. The testing standard allows a skip on Windows
-    only where another test checks the same behaviour on Windows, and
+
+def skipped_on_windows(*counterparts: str):
+    """Skip a test on Windows, naming the tests that check the same thing there.
+
+    Each of `counterparts` is a test as pytest names it from the repository
+    root, `tests/<module>.py::<test>`. One, where one test checks on Windows
+    everything the skipped test checks; several, where no one test does and
+    they do together, and the reason says so. The testing standard allows a
+    skip on Windows only where other tests check the same behaviour on
+    Windows, and never names a control as its case's counterpart: a control
+    checks that its case can fail, not what its case checks.
     tests/test_a_windows_skip_names_the_test_that_checks_windows.py holds every
-    use of this marker to naming one that exists.
+    use of this marker to naming tests that exist and run on Windows.
+    """
+    if not counterparts:
+        raise TypeError("skipped_on_windows names at least one counterpart")
+    together = " together" if len(counterparts) > 1 else ""
+    return pytest.mark.skipif(
+        ON_WINDOWS,
+        reason=f"checked on Windows by {_listed(counterparts)}{together}")
+
+
+def posix_test_machinery(helper: str, why: str):
+    """Skip a test on Windows: it needs test machinery only macOS and Linux have.
+
+    For a test whose subject needs a facility only those systems give a test
+    — a pseudo-terminal, a process group, a fifo, a file name only their file
+    systems hold — and only where no harness code the test reaches goes
+    unchecked on Windows by the skip. `helper` names the helper, fixture or
+    constant under `tests/` that needs the facility, as
+    `tests/<module>.py::<name>`, and `why` says what it needs. A control is
+    kept off Windows this way exactly where the case it controls is, because
+    the control drives the same machinery. Like `skipped_on_windows` and
+    `posix_only`, it keeps the test off Windows, so no skip may name a test it
+    marks as a counterpart.
+    tests/test_a_windows_skip_names_the_test_that_checks_windows.py holds every
+    use of this marker to naming a helper the marked test reaches, and a reason.
     """
     return pytest.mark.skipif(
-        ON_WINDOWS, reason=f"checked on Windows by {counterpart}")
+        ON_WINDOWS,
+        reason=f"needs {helper}, which uses what only macOS and Linux give a "
+               f"test: {why}")
 
 
 def windows_only(why: str):
@@ -276,6 +313,69 @@ def shell_program(script: Path, *, write: bool = True) -> Path:
     return launcher
 
 
+# --------------------------------------------------------------------------
+# A fake as a configured command, and a configured command in a configuration
+# line.
+#
+# One home for each, which every module configuring a fake takes it from: a
+# fix one system needs, made in a copy, leaves the other copies failing there.
+# The second is the harness's own writer of a configured value, so the suite
+# writes a command into a line exactly as l5-init does and states no rule of
+# its own for it. tests/test_a_shared_test_idiom_has_one_home.py reports a
+# second definition, and a module writing a command into a line by a rule of
+# its own.
+# --------------------------------------------------------------------------
+
+
+def fake_command(command) -> str:
+    """The configured command that runs the fake `command`.
+
+    A path is a fake written as a shell script, started by naming its shell
+    through `shell_command`, which both systems start, since Windows does not
+    read a script's first line. It is started that way whether or not anything
+    has been written at the path yet, so a fixture may configure a fake before
+    it writes it. Text is configured exactly as written: a command already
+    joined, or one nothing can start, which a test hands over as text.
+    """
+    if isinstance(command, Path):
+        return shell_command(command)
+    return str(command)
+
+
+def yaml_command(command) -> str:
+    """`command` as written after `key: ` in a configuration line, reading back whole.
+
+    What `harness_config.written_value`, the harness's one writer of a
+    configured value, answers for it: the command bare where the configuration
+    reader reads it back bare, otherwise enclosed in a quote it does not hold.
+    A command joined by Windows' rules opens with a double quote wherever its
+    first word holds a space, and ends with one wherever its last does; the
+    writer gives the text the reader reads back as exactly that command. A
+    command no line can hold raises the writer's refusal, naming it and why.
+    """
+    return harness_config.written_value(str(command))
+
+
+#: The fake verification runner's script: it prints the words it was given on
+#: one line and succeeds, as `/bin/echo` did where a test named that.
+ECHOING_RUNNER = '#!/bin/sh\necho "$@"\n'
+
+
+def echoing_runner(directory: Path) -> Path:
+    """A verification runner, written under `directory`, that prints its arguments.
+
+    It exits 0, so the suite command it stands in front of passes, and what it
+    prints is the command it was handed. Started as one word through
+    `shell_program`, as the harness starts a verification runner, so the same
+    fake runs on Windows, which has no `/bin/echo`.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    script = directory / "echoing-runner.sh"
+    script.write_text(ECHOING_RUNNER, encoding="utf-8")
+    script.chmod(0o755)
+    return shell_program(script)
+
+
 def shared_into(target: Path, at: Path) -> None:
     """Put the real `target` at `at` in a tree a test builds, as cheaply as the system allows.
 
@@ -325,6 +425,30 @@ def allow_listing(directory: Path) -> None:
         directory.chmod(0o700)
         return
     subprocess.run(["icacls", str(directory), "/remove:d", _EVERYONE],
+                   check=True, capture_output=True)
+
+
+def refuse_reading(path: Path) -> None:
+    """Make the file `path` one this process cannot read.
+
+    No permission bits at all on macOS and Linux, as every such fixture always
+    set. Windows keeps no read bit on a file, so there the right to read its
+    data is denied to everyone. A caller still checks the file really refuses,
+    because a process with the privilege to read past it reads it anyway.
+    """
+    if not ON_WINDOWS:
+        path.chmod(0o000)
+        return
+    subprocess.run(["icacls", str(path), "/deny", f"{_EVERYONE}:(RD)"],
+                   check=True, capture_output=True)
+
+
+def allow_reading(path: Path) -> None:
+    """Undo `refuse_reading`, so `path` can be read and removed again."""
+    if not ON_WINDOWS:
+        path.chmod(0o644)
+        return
+    subprocess.run(["icacls", str(path), "/remove:d", _EVERYONE],
                    check=True, capture_output=True)
 
 
@@ -382,6 +506,165 @@ def run_at_a_terminal(command: Sequence[str], *, reply: str | None = None,
         return subprocess.run(
             [command[0], "-c", TERMINAL_STAND_IN, *command[1:]],
             stdin=replies, **options)
+
+
+# --------------------------------------------------------------------------
+# A command killed with everything it started.
+#
+# The bounds every kill case shares, and the helpers each one decides by: a
+# child's pid polled out of the process table, the pid a fixture recorded, and
+# the two preconditions reported through `machine_load.inconclusive` rather
+# than failed. One home, which every module with a kill case reads, so the
+# bounds stay in the order the cases rest on. The pid is asked of POSIX's
+# process table, so a test deciding by it is kept off Windows by the marker
+# its subject calls for, and the same stop is checked there by
+# tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py.
+# --------------------------------------------------------------------------
+
+#: How long a command that is meant to be killed is asked to run. Far longer
+#: than any bound a kill case gives it, so a test that observed it finish
+#: would be observing the kill not happening rather than a race.
+LONGER_THAN_ANY_BOUND = 45
+
+#: The bound a killed command is given, and the wall-clock ceiling the killed
+#: call must come back inside. The ceiling is far below the sleep and far above
+#: the bound, so it separates a kill from a wait without being a stopwatch on a
+#: loaded machine.
+KILL_BOUND_SECONDS = 1.0
+KILL_CEILING_SECONDS = 20.0
+
+#: The bound a process-group kill case gives the command it kills. Larger than
+#: the one above because it is asked for something more: the command must have
+#: *got somewhere* — started an interpreter and backgrounded a child — before
+#: the kill arrives, where a bound that only has to be exceeded is satisfied by
+#: a command that never started at all. The headroom is not load-bearing: a run
+#: in which the child was not backgrounded in time reports inconclusive through
+#: `spawned_child_pid` rather than failing, so this number decides how often
+#: that is reported rather than whether the suite is red.
+SPAWN_BOUND_SECONDS = 5.0
+
+#: How long the child a kill case's fixture backgrounds sleeps before writing
+#: its marker. Longer than the bound its leader is killed at, so a child killed
+#: with the group never reaches the write: that is what lets the marker
+#: separate a child that was killed from one that finished its sleep, since
+#: both leave the process table and only the second leaves the marker behind.
+#: Only a control, which waits for the marker to *appear*, sits through it.
+CHILD_SLEEP_SECONDS = 8
+
+#: How long a poll waits for a process to disappear or a marker to appear.
+PATIENCE_SECONDS = 20.0
+
+
+def the_kill_bounds_are_in_order() -> bool:
+    """Whether the bounds stand in the order every kill case rests on.
+
+    The call is killed at the spawn bound before the child's sleep could end,
+    and the leader is still sleeping when the bound kills it, so a marker's
+    absence says the kill landed in time.
+    """
+    return SPAWN_BOUND_SECONDS < CHILD_SLEEP_SECONDS < LONGER_THAN_ANY_BOUND
+
+
+def wait_until(predicate, patience: float = PATIENCE_SECONDS) -> bool:
+    """Poll `predicate` until it holds or the patience runs out.
+
+    A poll rather than a sleep: a fast machine pays for none of this, and a
+    slow one is given the patience rather than held to a number.
+    """
+    deadline = time.monotonic() + patience
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return predicate()
+
+
+def alive(pid: int) -> bool:
+    """Whether a process this test did not parent is still there.
+
+    Asked with signal 0, which only POSIX has: on Windows `os.kill` ends the
+    process it names, which is why every caller is kept off Windows.
+    """
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def recorded_pid(child_pid: Path) -> int | None:
+    """The pid a fixture recorded at `child_pid`, or None where it has none yet.
+
+    A fixture records it with a shell redirect, which creates and truncates
+    the file before anything is written into it. So a path that is absent, one
+    that is there holding nothing, and one caught mid-write all mean the same
+    thing here: no pid has been recorded.
+    """
+    try:
+        recorded = child_pid.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    try:
+        return int(recorded)
+    except ValueError:
+        return None
+
+
+def spawned_child_pid(child_pid: Path) -> int:
+    """The pid the fixture command recorded, or an inconclusive report.
+
+    Whether the command got as far as backgrounding its child before its bound
+    expired is a precondition of a kill case's question rather than the
+    question: a machine loaded enough that an interpreter has not reached its
+    first line inside `SPAWN_BOUND_SECONDS` has told the test nothing about
+    process groups either way. Widening the bound would only move the load at
+    which the same thing happens, so what it reports instead is that the run
+    could not be conducted, through the one route the testing standard allows.
+
+    The precondition is that a pid was *recorded*, not that the path is there:
+    a command killed partway through its redirect leaves the path behind
+    holding nothing. Nothing is waited for: the call has returned and the
+    command is dead, so what the file holds now is what it will hold. Every
+    fixture whose pid this reads records it only once the child is running its
+    own commands.
+    """
+    pid = recorded_pid(child_pid)
+    if pid is None:
+        machine_load.inconclusive(
+            f"the command was killed at the {SPAWN_BOUND_SECONDS:g}s bound "
+            f"before the child this test is about was running and its pid "
+            f"recorded, so nothing could be established about the group")
+    return pid
+
+
+def the_kill_landed_before_the_child_could_write(came_back_after: float) -> None:
+    """Nothing where the kill landed inside the child's sleep, and an
+    inconclusive report where it may not have.
+
+    A kill case decides "killed with the group" by the child's marker being
+    absent, and that absence means something only where the kill reached the
+    group before the child's `CHILD_SLEEP_SECONDS` sleep could end. The child
+    is started after the call is made and the kill is sent before the call
+    returns, so a call that came back in less than the sleep is a kill that
+    landed inside it. A call that came back later is a machine that held the
+    kill past the sleep, and has told the test nothing about the group either
+    way, so that is reported through the one route, naming the sleep and how
+    long the call took, rather than failed. `came_back_after` is measured
+    around the whole call, which can only make the report more frequent.
+
+    What it decides by rests on the bounds' order, which is checked first.
+    """
+    assert the_kill_bounds_are_in_order(), (
+        "the spawn bound, the child's sleep and the leader's sleep are out of "
+        "order, so a marker's absence no longer says the kill landed in time")
+    if came_back_after >= CHILD_SLEEP_SECONDS:
+        machine_load.inconclusive(
+            f"the call came back {came_back_after:.1f}s after it was made, not "
+            f"inside the {CHILD_SLEEP_SECONDS:g}s the child sleeps before "
+            f"writing its marker, so the kill may have landed after the child "
+            f"had written and its marker says nothing about the group")
 
 
 # --------------------------------------------------------------------------
@@ -1833,6 +2116,64 @@ def _a_startable_claude_code_on_windows(unnamed_claude_stand_in: Path, monkeypat
         return
     monkeypatch.setenv(launching.CLAUDE_COMMAND_VARIABLE,
                        interpreter_command(unnamed_claude_stand_in))
+
+
+# --------------------------------------------------------------------------
+# No model.
+#
+# The one guard a module runs every test under where nothing it does should
+# reach a model. Each such module keeps its own control, which drives
+# `agent_runner.run_agent` and expects the guard to fire.
+# --------------------------------------------------------------------------
+
+#: What the guard raises, which each module's control matches.
+A_MODEL_WAS_INVOKED = "a model was invoked"
+
+
+def starts_a_model(command) -> bool:
+    """Whether `command`, as `subprocess.Popen` is handed it, starts Claude Code.
+
+    It does where its words begin with the words the harness would start
+    Claude Code with on the running system, asked of `launching` now rather
+    than once: on Windows that is the program it resolves or the suite's
+    stand-in, whichever the test's environment names. Where the harness can
+    start no Claude Code there are no such words. It does too where its first
+    word ends in `claude`, as the guard always refused on macOS and Linux.
+    """
+    if isinstance(command, (list, tuple)):
+        words = [str(word) for word in command]
+    else:
+        words = [str(command)]
+    if not words:
+        return False
+    try:
+        claude = [str(word) for word in launching.claude_command()]
+    except launching.ClaudeUnavailable:
+        claude = []
+    if claude and words[:len(claude)] == claude:
+        return True
+    return words[0].endswith(launching.CLAUDE)
+
+
+def refuse_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn the one call that would reach a model into a failure.
+
+    `agent_runner.run_agent` is the only place in the harness that starts the
+    CLI, and `subprocess.Popen` is the call it reaches. The guard wraps `Popen`
+    rather than replacing it, because `subprocess.run` — which every git call a
+    test makes goes through — is built on it; what it refuses is a command
+    `starts_a_model` says starts Claude Code, raising `A_MODEL_WAS_INVOKED`.
+    """
+    import agent_runner
+
+    real = agent_runner.subprocess.Popen
+
+    def guarded(command, *args, **kwargs):
+        if starts_a_model(command):
+            raise AssertionError(A_MODEL_WAS_INVOKED)
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(agent_runner.subprocess, "Popen", guarded)
 
 
 def _stands_on(tree: Path, branch: str) -> bool:

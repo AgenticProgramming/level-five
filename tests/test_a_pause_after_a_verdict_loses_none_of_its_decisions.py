@@ -632,7 +632,7 @@ def test_events_log_says_whether_a_paused_resume_kept_the_records_or_set_them_as
     [kept] = resume_notes(kept_run)
     [moved] = resume_notes(first_look_run)
     [copy] = paused.kept_copies(first_look_run, FINDINGS_RECORD)
-    went_to = str(copy.parent.relative_to(first_look_run.run_dir))
+    went_to = copy.parent.relative_to(first_look_run.run_dir).as_posix()
 
     assert went_to in moved
     assert went_to not in kept

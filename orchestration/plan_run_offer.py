@@ -54,16 +54,12 @@ def can_prompt(stream: TextIO) -> bool:
     terminal, which is what a pseudo-terminal in a new session is — the answer
     is the one above, as it was before this check existed. Whether this
     process is a background job is `terminal_input`'s question, because it is
-    asked differently on each system; a Windows process never is one.
+    asked differently on each system; a Windows process never is one. Whether
+    the stream is a terminal at all is `terminal_input`'s question too, because
+    Windows answers yes for the null device and the answer must be corrected
+    there; a closed stream, or one with no `isatty`, is not one.
     """
-    isatty = getattr(stream, "isatty", None)
-    if not callable(isatty):
-        return False
-    try:
-        if not isatty():
-            return False
-    except ValueError:
-        # A closed stream raises rather than answering. It is not a terminal.
+    if not terminal_input.is_terminal(stream):
         return False
     return not terminal_input.in_the_background(stream)
 

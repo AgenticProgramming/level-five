@@ -25,10 +25,11 @@ import operating_system
 import per_system_config
 from operating_system import POSIX, WINDOWS
 
-from test_undeclared_config_keys import (  # noqa: F401 - fixture used by name
+from test_undeclared_config_keys import (  # noqa: F401 - fixtures used by name
     configure,
     run,
     sound_target,
+    working_runner,
 )
 
 #: A key the harness reads, and a list key it reads, both taken from the
@@ -177,12 +178,28 @@ def test_a_configuration_without_per_system_lines_loads_as_it_always_did(tmp_pat
 # --------------------------------------------------------------------------
 
 
+def lines_resolved_for(monkeypatch, system: str) -> None:
+    """Name `system` to the resolution of per-system lines, and to nothing else.
+
+    A whole run told it is on the other system would reach that system's half
+    of the platform layer — on Windows told POSIX, an import of `fcntl` — so
+    the run is left on the system it is on and only the configuration's lines
+    are resolved as `system` would resolve them.
+    """
+    resolve_lines = per_system_config.resolve_lines
+
+    def resolved_for_system(config, *, declared=None, **_system_asked_for):
+        return resolve_lines(config, declared=declared, system=system)
+
+    monkeypatch.setattr(per_system_config, "resolve_lines", resolved_for_system)
+
+
 @pytest.mark.parametrize("name", sorted(MALFORMED))
 @pytest.mark.parametrize("system", operating_system.SYSTEMS)
 def test_a_run_whose_configuration_carries_a_line_that_cannot_apply_is_refused(
         sound_target, harness_root, capsys, monkeypatch, name, system):
     configure(sound_target, **{MALFORMED[name]: "whatever"})
-    monkeypatch.setattr(operating_system, "running", lambda: system)
+    lines_resolved_for(monkeypatch, system)
     code, _, run_dir = run(sound_target, harness_root)
     assert code != 0
     refusal = capsys.readouterr().err

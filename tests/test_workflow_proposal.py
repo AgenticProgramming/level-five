@@ -1160,13 +1160,14 @@ def plan_without_a_terminal(planning: Planning, harness: Path, *args: str,
 
     The timeout is the point rather than a precaution: a refusal that read
     stdin before deciding would block here, and this reports that as a failure
-    rather than as a hung suite.
+    rather than as a hung suite. Its streams are read as UTF-8, which is what
+    every harness entry point writes, rather than in the locale's encoding.
     """
     return subprocess.run(
         [sys.executable, str(harness / "scripts" / "l5-plan"), *args],
         cwd=planning.root, env=planning.env(**stub),
         input=stdin if stdin is not None else "",
-        capture_output=True, text=True, timeout=120,
+        capture_output=True, text=True, encoding="utf-8", timeout=120,
     )
 
 

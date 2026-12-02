@@ -614,7 +614,7 @@ def counting_query(tmp_path, transcript, *items, name: str) -> str:
     document = tmp_path / "fake-commands" / f"{name}.document"
     document.parent.mkdir(parents=True, exist_ok=True)
     document.write_text(json.dumps({"items": list(items)}), encoding="utf-8")
-    return conftest.shell_command(fixture_command(
+    return conftest.fake_command(fixture_command(
         tmp_path, name,
         f'cat >> "{launching.posix_path(transcript)}"\n'
         f'printf "\\n" >> "{launching.posix_path(transcript)}"\n'

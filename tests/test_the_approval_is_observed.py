@@ -80,6 +80,7 @@ from pathlib import Path
 import pytest
 
 import harness_config
+import launching
 import plan_mandate
 import plan_approval
 import plan_run_offer
@@ -634,11 +635,19 @@ def test_a_rejection_says_where_the_artifacts_are_and_what_removes_them(
         artifact(story_id), story_id))
     printed = result.stdout
 
-    assert f".harness/stories/{story_id}.yaml" in printed
+    # The artifact is printed for a person, natively, so its path is compared
+    # in the system's own separators.
+    assert str(Path(".harness", "stories", f"{story_id}.yaml")) in printed
     assert "unstamped and uncommitted" in printed
     assert run_command_as_the_script_types_it(story_id, planning.root) in printed
     assert not mentions_the_clean_tree_pre_flight(printed), printed
-    assert f"{plan_mandate.REMOVE_COMMAND} " in printed
+    # The command that removes it is the running system's, naming the path the
+    # line above names: `rm` (plan_mandate.REMOVE_COMMAND) on macOS and Linux,
+    # PowerShell's on Windows.
+    left = re.search(r"^l5-plan: (.+) is in the working tree, unstamped and "
+                     r"uncommitted$", printed, re.MULTILINE)
+    assert left, printed
+    assert launching.removal_hint([left.group(1)]) in printed, printed
 
 
 def test_a_rejection_removes_nothing_including_a_block_the_session_wrote(

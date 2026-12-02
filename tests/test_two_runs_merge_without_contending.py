@@ -675,7 +675,7 @@ def test_the_mandate_record_goes_to_the_storys_segment_and_is_what_is_staged(
     assert committed.committed, committed.detail
 
     expected = segment_of(tree, SECOND_STORY) / CONFERRAL_LOG
-    assert committed.paths == (str(expected.relative_to(tree)),)
+    assert committed.paths == (expected.relative_to(tree).as_posix(),)
     assert expected.is_file()
     assert root_level_files(history_dir_of(tree)) == set()
     staged = git_out(tree, "show", "--name-only", "--format=", "HEAD").split()
@@ -707,7 +707,7 @@ def test_a_broad_mode_inspection_writes_to_a_moment_segment_and_stages_it(
     assert git_out(target_root, "log", "-1", "--format=%s").strip() == \
         inspection.COMMIT_SUBJECT
     staged = git_out(target_root, "show", "--name-only", "--format=", "HEAD").split()
-    assert staged == [str((segment / INSPECTION_LOG).relative_to(target_root))]
+    assert staged == [(segment / INSPECTION_LOG).relative_to(target_root).as_posix()]
     assert staged == list(inspection.record_paths(
         target_root, config, segment=segment))
 
@@ -736,9 +736,9 @@ def test_record_paths_refuses_to_guess_a_segment_when_none_is_named(target_root)
     expected = segment_of(target_root, FIRST_STORY) / INSPECTION_LOG
     assert [path for path in written] == [expected]
     assert inspection.record_paths(target_root, config, story_id=FIRST_STORY) == \
-        (str(expected.relative_to(target_root)),)
+        (expected.relative_to(target_root).as_posix(),)
     assert story_inspection.record_paths(target_root, config, FIRST_STORY) == \
-        (str(expected.relative_to(target_root)),)
+        (expected.relative_to(target_root).as_posix(),)
 
 
 # --------------------------------------------------------------------------

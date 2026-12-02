@@ -1130,12 +1130,17 @@ class AnsweringTerminal:
 def test_can_prompt_answers_by_whether_the_stream_is_a_terminal_on_every_system():
     """The same reading on a system with no pty to hand it: one pipe, asked
     as itself and as a stream answering that it is a terminal, so the pair
-    differs in that answer alone."""
+    differs in that answer alone. And the null device, which the case above
+    reads beside its pty, is no terminal on any system: on Windows the C
+    runtime calls every character device a terminal, the null device
+    included, and the harness must not take it for one."""
     read, write = os.pipe()
     os.close(write)
     with os.fdopen(read, "r") as pipe:
         assert not plan_run_offer.can_prompt(pipe)
         assert plan_run_offer.can_prompt(AnsweringTerminal(pipe))
+    with open(os.devnull, "r") as null:
+        assert not plan_run_offer.can_prompt(null)
 
 
 # --------------------------------------------------------------------------

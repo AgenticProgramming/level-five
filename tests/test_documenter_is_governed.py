@@ -215,7 +215,7 @@ def config_text(documents: list[str]) -> str:
         "logs_dir: .harness/logs\n"
         "standards_dir: .harness/standards\n"
         f"{DOCS_KEY}:\n{listed}"
-        f"test_command: {TEST_COMMAND}\n"
+        f"test_command: {conftest.yaml_command(TEST_COMMAND)}\n"
         f"tests_dir: {SUITE_DIR}\n"
     )
 
@@ -800,7 +800,10 @@ def test_a_module_edit_the_suite_is_red_without_is_routed_not_kept(target):
     assert failed < kinds.index(("stage-started", VERIFYING))
     outstanding = read_json(run_dir / "state.json")["unshadowed_suite_failure"]
     assert outstanding["stage"] == VERIFYING
-    assert outstanding["output_path"] in runner.prompts[VERIFYING][0]
+    # The verifier is handed the record as the JSON it is written in, so the
+    # path is looked for as JSON encodes it, which doubles a Windows backslash.
+    assert json.dumps(outstanding["output_path"])[1:-1] in \
+        runner.prompts[VERIFYING][0]
     # And the failure still standing stops the run rather than completing it.
     assert code != 0, runner.calls
     assert outstanding["result_path"] in story_coordinator.escalation_reason(

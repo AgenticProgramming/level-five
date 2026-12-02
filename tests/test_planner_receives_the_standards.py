@@ -1405,7 +1405,7 @@ BRIEF_SCHEMA_REL = "schemas/story-brief.schema.json"
 #: directory does. Not every script this repository ships is written that way:
 #: the tracker scripts under .harness/scripts/ and templates/scripts/ end in
 #: .sh.
-LAUNCHER_REL = str((SCRIPTS / "l5-plan").relative_to(REPO_ROOT))
+LAUNCHER_REL = (SCRIPTS / "l5-plan").relative_to(REPO_ROOT).as_posix()
 
 #: The question story-216 widened, named here as well as keyed below so the
 #: readings that are about that one question resolve it out of the table

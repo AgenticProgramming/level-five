@@ -64,7 +64,7 @@ def _write(path: Path, payload) -> None:
 
 
 def _workflow(harness_root: Path) -> dict:
-    text = (harness_root / "workflows" / "story-workflow.json").read_text()
+    text = (harness_root / "workflows" / "story-workflow.json").read_text(encoding="utf-8")
     return {stage["name"]: stage for stage in json.loads(text)["stages"]}
 
 
@@ -115,7 +115,7 @@ def test_declared_schema_names_all_resolve_to_shipped_files(harness_root):
         for schema_name in stage.get("schemas", {}).values():
             path = harness_root / "schemas" / f"{schema_name}.schema.json"
             assert path.is_file(), schema_name
-            assert json.loads(path.read_text())["title"] == schema_name
+            assert json.loads(path.read_text(encoding="utf-8"))["title"] == schema_name
 
 
 def test_the_validation_step_hard_codes_no_artifact_or_schema_name():
@@ -353,8 +353,8 @@ def stages_through_the_one_recording(record: str) -> list[str]:
 
 def _escalation_texts(run_dir: Path) -> tuple[str, str]:
     return (
-        (run_dir / "events.log").read_text(),
-        (run_dir / "escalation-summary.md").read_text(),
+        (run_dir / "events.log").read_text(encoding="utf-8"),
+        (run_dir / "escalation-summary.md").read_text(encoding="utf-8"),
     )
 
 
@@ -370,7 +370,7 @@ def test_verdict_missing_a_routed_field_escalates_instead_of_routing(
     assert code == 2
     assert runner.calls == shipped_stage_names()
 
-    state = json.loads((runner.run_dir / "state.json").read_text())
+    state = json.loads((runner.run_dir / "state.json").read_text(encoding="utf-8"))
     assert state["status"] == "escalated"
     assert state["retry_count"] == 0
     assert not (runner.run_dir / "completion-report.md").exists()
@@ -420,7 +420,7 @@ def test_a_tester_record_of_the_wrong_shape_escalates_with_its_path(
     assert code == 2
     assert runner.calls == stages_through_the_one_recording(
         conftest.TESTER_CHANGED_FILES)
-    assert json.loads((runner.run_dir / "state.json").read_text())["retry_count"] == 0
+    assert json.loads((runner.run_dir / "state.json").read_text(encoding="utf-8"))["retry_count"] == 0
     for text in _escalation_texts(runner.run_dir):
         assert conftest.TESTER_CHANGED_FILES in text
         assert "$.created[0]" in text
@@ -463,7 +463,7 @@ def test_enforced_story_sections_are_unchanged_and_schema_derived(harness_root):
     """story-005 replaced the line-prefix check with parse-then-validate; the
     set of top-level sections enforced is still the schema's required list."""
     required = tuple(
-        json.loads((harness_root / "schemas" / "story.schema.json").read_text())["required"]
+        json.loads((harness_root / "schemas" / "story.schema.json").read_text(encoding="utf-8"))["required"]
     )
     assert set(required) - {"story"}, "the schema requires nothing to report"
     problems = story_coordinator.read_story("story:\n  id: x\n").problems
@@ -503,7 +503,7 @@ def stages_declaring_schemas(harness_root: Path) -> dict:
 
 def test_each_prompt_injects_the_schema_for_every_artifact_it_must_write(harness_root):
     for stage_name, stage in stages_declaring_schemas(harness_root).items():
-        text = (harness_root / "prompts" / stage["prompt"]).read_text()
+        text = (harness_root / "prompts" / stage["prompt"]).read_text(encoding="utf-8")
         for artifact, schema_name in stage["schemas"].items():
             placeholder = "{{" + schema_name.replace("-", "_") + "_schema}}"
             assert placeholder in text, (stage_name, artifact)
@@ -523,7 +523,7 @@ def test_prompts_this_story_leaves_alone_carry_no_schema_placeholders(harness_ro
     # schema file itself; tests/test_the_assist_agent_files_a_brief.py and the
     # module story-189's tester wrote hold that property.
     for name in ("harness-layer.md",):
-        text = (harness_root / "prompts" / name).read_text()
+        text = (harness_root / "prompts" / name).read_text(encoding="utf-8")
         assert "_schema}}" not in text, name
 
 
@@ -534,7 +534,7 @@ def test_rendered_prompts_carry_the_schema_file_verbatim(
 
     run_dir = conftest.run_dir_for(target_root, "story-001")
     run_dir.mkdir(parents=True, exist_ok=True)
-    story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text()
+    story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text(encoding="utf-8")
     context = context_assembler.build_context(
         story_text=story_text,
         story=story_parser.parse(story_text, schema_validator.load_schema("story")),
@@ -552,7 +552,7 @@ def test_rendered_prompts_carry_the_schema_file_verbatim(
         )
         assert "{{" not in rendered, stage_name
         for schema_name in set(stage["schemas"].values()):
-            body = (harness_root / "schemas" / f"{schema_name}.schema.json").read_text()
+            body = (harness_root / "schemas" / f"{schema_name}.schema.json").read_text(encoding="utf-8")
             assert body in rendered, (stage_name, schema_name)
         # The injected text is a usable schema, not a truncated fragment.
         assert '"$schema"' in rendered, stage_name
@@ -594,6 +594,6 @@ def test_no_test_reads_the_repository_run_directory(harness_root):
     for path in sorted((harness_root / "tests").glob("*.py")):
         if path.name == this_file:      # this guard quotes the patterns it forbids
             continue
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         for forbidden in ('harness_root / ".harness"', 'HARNESS_ROOT / ".harness"'):
             assert forbidden not in text, f"{path.name} reads {forbidden}"

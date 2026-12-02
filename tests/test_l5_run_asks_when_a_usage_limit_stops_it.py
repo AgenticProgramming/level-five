@@ -203,9 +203,17 @@ def test_l5_run_hands_its_question_to_the_run_and_on_windows_it_reads_the_consol
     assert usage_limit_question.choice_of(answer, CHOICES) == STOP
 
 
+# Driven on a pseudo-terminal, which Windows has none of. There `l5-run`
+# handing the run its question, the question reading the console and taking
+# stop rather than the restart typed ahead of it, and the run stopping paused
+# at once on stop, naming the command that restarts it, are checked together.
 @conftest.skipped_on_windows(
     "tests/test_l5_run_asks_when_a_usage_limit_stops_it.py"
-    "::test_l5_run_hands_its_question_to_the_run_and_on_windows_it_reads_the_console")
+    "::test_l5_run_hands_its_question_to_the_run_and_on_windows_it_reads_the_console",
+    "tests/test_a_usage_limit_offers_to_wait_stop_or_restart.py"
+    "::test_stop_now_stops_at_once_and_prints_the_command_that_restarts_it",
+    "tests/test_a_usage_limit_offers_to_wait_stop_or_restart.py"
+    "::test_the_message_says_what_stopped_the_run_when_it_resets_and_the_choices")
 def test_l5_run_asks_at_its_terminal_and_acts_on_the_answer(tmp_path):
     """Restart is typed while the run is still working, the question appears,
     and stop is typed: the run says what stopped it and offers the choices on
@@ -254,7 +262,7 @@ def test_l5_run_with_no_terminal_asks_nothing_and_stops_at_once(tmp_path):
 
     done = subprocess.run(setting.command, cwd=setting.target, env=setting.env,
                           stdin=subprocess.DEVNULL, capture_output=True,
-                          text=True)
+                          text=True, encoding="utf-8")
 
     assert done.returncode == PAUSED, done.stdout + done.stderr
     assert ASKED not in done.stdout

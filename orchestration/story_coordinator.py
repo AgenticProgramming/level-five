@@ -90,6 +90,7 @@ import git_words
 import harness_config
 import held_answers
 import item_update
+import launching
 import outbox_sweep
 import story_inspection
 import schema_validator
@@ -1527,14 +1528,85 @@ def _remove_file(path: Path) -> None:
         raise failed_write("remove", path, error) from error
 
 
+def _writable_and_again(function, path, failure) -> None:
+    """Clear a refused file's read-only mark and try its removal once more.
+
+    Git writes its objects read-only and Windows refuses to unlink a
+    read-only file, so a removal refused there is tried again once the file
+    is writable. The path is read with `lstat` and acted on only where it is
+    a regular file, so a link or a junction is never followed out of the
+    tree; anything else, and a second refusal, raises what was first met.
+    """
+    # Imported by name, so this module still names no `os` to read the
+    # environment through.
+    from os import chmod, lstat
+    from stat import S_ISREG, S_IWRITE
+
+    try:
+        status = lstat(path)
+    except OSError:
+        raise failure
+    if not S_ISREG(status.st_mode) or status.st_mode & S_IWRITE:
+        raise failure
+    try:
+        chmod(path, status.st_mode | S_IWRITE)
+    except OSError:
+        raise failure
+    try:
+        function(path)
+    except OSError:
+        # The mark is put back, so a removal that still fails leaves the file
+        # as it found it.
+        try:
+            chmod(path, status.st_mode)
+        except OSError:
+            pass
+        raise failure
+
+
+def remove_tree(path: Path, *, ignore_errors: bool = False) -> None:
+    """Remove a directory and everything in it, read-only files included.
+
+    The one removal of a tree the coordinator makes. `shutil.rmtree` never
+    follows a link out of the tree, and a file it is refused because it is
+    read-only is made writable and removed, by `_writable_and_again`. Where
+    the removal still fails it raises the first failure it met, unless
+    `ignore_errors`, under which each entry that cannot be removed is left
+    where it is and the walk goes on past it to everything else, as a scratch
+    removal always has.
+    """
+    def retried(function, failed, info) -> None:
+        failure = info if isinstance(info, BaseException) else info[1]
+        try:
+            _writable_and_again(function, failed, failure)
+        except OSError:
+            # A handler that raises ends the walk at this entry, so a removal
+            # ignoring errors swallows the failure here and the walk goes on.
+            if not ignore_errors:
+                raise
+
+    try:
+        # The handler keyword was renamed in a later release of the language
+        # this harness runs under: onexc where the interpreter has it, and
+        # onerror before it.
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=retried)
+        else:
+            shutil.rmtree(path, onerror=retried)
+    except OSError:
+        if not ignore_errors:
+            raise
+
+
 def _remove_directory(path: Path) -> None:
     """Remove a directory of the run and everything in it, where it exists.
 
-    A failure is raised naming the directory, as every other write of the run
+    Files git made read-only are removed too, through `remove_tree`. A
+    failure is raised naming the directory, as every other write of the run
     is.
     """
     try:
-        shutil.rmtree(path)
+        remove_tree(path)
     except FileNotFoundError:
         return
     except OSError as error:
@@ -2766,7 +2838,8 @@ def prune_store(target_root: Path) -> int:
     for name, count in sorted(pruned.dropped.items()):
         print(f"{name}: dropped {count} record(s)")
     relative = directory.relative_to(target_root)
-    paths = [str(relative / name) for name in sorted(pruned.dropped)]
+    # Git pathspecs are written with forward slashes on every system.
+    paths = [(relative / name).as_posix() for name in sorted(pruned.dropped)]
     added = _git(target_root, "add", "--", *paths)
     if added.returncode != 0:
         print(f"The rewritten files could not be staged: "
@@ -4826,7 +4899,7 @@ def repoint_outstanding_failure(
         return outstanding
     below = opened.relative_to(run_dir)
     repointed = dict(outstanding)
-    repointed["result_path"] = str(below / result_path)
+    repointed["result_path"] = (below / result_path).as_posix()
     output_path = outstanding.get("output_path") or ""
     if output_path:
         try:
@@ -5906,8 +5979,11 @@ def run_clean_clone(
     _link_interpreter_roots(target_root, clone, [argv[0], runner])
 
     try:
+        # On Windows a runner named by a relative path is found from the
+        # clone, as macOS and Linux find it; the command recorded is the one
+        # configured.
         result = subprocess.run(
-            [runner, *argv[1:]],
+            launching.started_from([runner, *argv[1:]], clone),
             cwd=clone,
             capture_output=True,
             text=True,
@@ -5923,7 +5999,12 @@ def run_clean_clone(
             command=command,
             runner=runner,
             scope=scope,
-            reason=f"the configured command could not be run in the clone: {error}",
+            # The command is named before the system's own words, because on
+            # Windows those words name no program at all.
+            reason=(
+                f"the configured command could not be run in the clone: "
+                f"{command}: {error}"
+            ),
         )
     output = result.stdout + result.stderr
     return CleanCloneResult(
@@ -6451,7 +6532,7 @@ def clean_clone_check(
             reason=f"the clone could not be built: {error}",
         )
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        remove_tree(scratch, ignore_errors=True)
     if result.ran:
         result = replace(result, duration_seconds=_measured(started))
     # The clone was removed above, so the path it was built at names nothing
@@ -6520,7 +6601,7 @@ def tree_fingerprint(target_root: Path, config: dict | None) -> str | None:
         # reports whatever failed.
         return None
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        remove_tree(scratch, ignore_errors=True)
 
 
 def _reused_run(
@@ -8168,7 +8249,7 @@ def _run_selection(
             reason=f"the clone could not be built: {error}",
         )
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        remove_tree(scratch, ignore_errors=True)
 
 
 def run_nomination(
@@ -8503,7 +8584,7 @@ def revert_check(
                 ),
             )
         finally:
-            shutil.rmtree(scratch, ignore_errors=True)
+            remove_tree(scratch, ignore_errors=True)
         if result.ran:
             result = replace(result, duration_seconds=_measured(started))
 
@@ -8852,11 +8933,16 @@ def _take_census(command: str, cwd: Path, where: str) -> tuple[dict[str, int] | 
     """
     try:
         result = subprocess.run(
-            command_words.split(command), cwd=cwd, capture_output=True,
+            launching.started_from(command_words.split(command), cwd),
+            cwd=cwd, capture_output=True,
             text=True, encoding="utf-8", errors="replace",
         )
     except OSError as error:
-        return None, f"the census command could not be run {where}: {error}"
+        # The command is named before the system's own words, because on
+        # Windows those words name no program at all.
+        return None, (
+            f"the census command could not be run {where}: {command}: {error}"
+        )
     if result.returncode != 0:
         tail = (result.stderr or result.stdout).strip()[-CENSUS_OUTPUT_TAIL:]
         return None, (
@@ -8962,7 +9048,7 @@ def suite_census_check(
             f"the clone at the stage's baseline could not be built: {error}"
         )
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        remove_tree(scratch, ignore_errors=True)
 
     after: dict[str, int] | None = None
     if before is not None:
@@ -12788,7 +12874,7 @@ def check_story_code_repairs(
                         run_dir,
                         f"the repair's own version of {path}, resting on this "
                         f"story's own code for {fix.get('finding')}, could not "
-                        f"be kept at {destination.relative_to(run_dir)} in the "
+                        f"be kept at {harness_config.relative_text(destination, run_dir)} in the "
                         f"run directory before the file was put back to "
                         f"checkpoint {checkpoint}: {error}",
                         stage=stage_name,
@@ -16400,11 +16486,12 @@ def resume_record(
             f"Why entry {stopped_entry} stopped: its process ended without "
             f"recording a reason, so nothing says why it stopped."
         )
-    retained = opened.relative_to(run_dir)
+    retained = harness_config.relative_text(opened, run_dir)
     last = context_assembler._latest_iteration(opened)
     lines.append(
         f"Entry {stopped_entry}'s retained artifacts are under {retained}"
-        + (f"; its last verdict is {last.relative_to(run_dir)}." if last
+        + (f"; its last verdict is {harness_config.relative_text(last, run_dir)}."
+           if last
            else "; it recorded no verdict.")
     )
     lines.append(f"The run re-entered at {entry.stage}, {entry.source}.")
@@ -16622,7 +16709,7 @@ def set_aside_interrupted_inspection(
             run_dir,
             f"set aside the inspection records of attempt "
             f"{attempt} in "
-            f"{destination.relative_to(run_dir)}: "
+            f"{harness_config.relative_text(destination, run_dir)}: "
             f"{', '.join(moved)}; the inspection is made again before "
             f"{inspected} runs",
             stage=state.current_stage,
@@ -19614,7 +19701,8 @@ def run_story(
         # written out rather than counted so the resolution needs nothing else.
         append_event(
             run_dir,
-            f"entry {stopped_entry} archived under {opened.relative_to(run_dir)}: "
+            f"entry {stopped_entry} archived under "
+            f"{harness_config.relative_text(opened, run_dir)}: "
             + ", ".join(moved),
             kind="note",
             stage=state.current_stage,

@@ -87,7 +87,6 @@ from test_plan_from_a_brief import (
     a_brief,
     answering_command,
     asking,
-    configured,
     request_given,
 )
 from test_workflow_proposal import (  # noqa: F401 - fixtures used by name
@@ -130,7 +129,7 @@ def answer_naming(canonical: str = CANONICAL, label: str = LABEL, **more) -> dic
 
 def resolved_by(tmp_path: Path, answer: dict, name: str) -> brief_fetch.Resolved:
     command = answering_command(tmp_path / name, answer)
-    return brief_fetch.resolve(KEY, {COMMAND_KEY: configured(command)}, tmp_path,
+    return brief_fetch.resolve(KEY, {COMMAND_KEY: conftest.fake_command(command)}, tmp_path,
                                HARNESS_ROOT)
 
 

@@ -608,7 +608,7 @@ def test_a_verdict_meeting_a_decisions_record_it_cannot_read_says_so_keeps_it_an
     assert damaged.runner.calls == readable.runner.calls
 
     kept_file = kept_aside(damaged.run_dir)
-    where = str(kept_file.relative_to(damaged.run_dir))
+    where = kept_file.relative_to(damaged.run_dir).as_posix()
     assert kept_file.read_text(encoding="utf-8") == planted
     assert files_set_aside(damaged.run_dir) == [kept_file]
     [said] = naming(damaged.messages, where)

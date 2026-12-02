@@ -102,8 +102,11 @@ def retried(operation, *arguments, system: str | None = None,
         try:
             return operation(*arguments)
         except PermissionError as error:
-            held = getattr(error, "winerror", None) in _HELD_OPEN or (
-                getattr(error, "winerror", None) is None)
+            # Only a refusal carrying one of the held-open numbers is waited
+            # out. Every real refusal of a replace, a link or an unlink on
+            # Windows carries a Windows error number, so one carrying none is
+            # not another program holding the file and is raised at once.
+            held = getattr(error, "winerror", None) in _HELD_OPEN
             if not held or clock() >= deadline:
                 raise
             sleep(RETRY_PAUSE_SECONDS)
@@ -213,6 +216,7 @@ def append_text(path: Path, text: str) -> Path:
     descriptor = os.open(
         path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0),
         0o644)
+    created_and_failed = False
     try:
         before = os.lseek(descriptor, 0, os.SEEK_END)
         try:
@@ -221,10 +225,19 @@ def append_text(path: Path, text: str) -> Path:
                 written += os.write(descriptor, data[written:])
             os.fsync(descriptor)
         except BaseException:
-            _cut_back(path, descriptor, before, existed)
+            _cut_back(path, descriptor, before)
+            created_and_failed = not existed and before == 0
             raise
     finally:
         os.close(descriptor)
+        # A log the failed append created is removed only once its descriptor
+        # is closed: Windows refuses to remove a file that is still open, and
+        # the refusal would otherwise leave an empty log behind.
+        if created_and_failed:
+            try:
+                retried(os.unlink, path)
+            except OSError:
+                pass
     return path
 
 
@@ -273,17 +286,16 @@ def put_back(kept: Path, path: Path) -> None:
         pass
 
 
-def _cut_back(path: Path, descriptor: int, length: int, existed: bool) -> None:
-    """Return a file a failed append touched to the length it had before."""
+def _cut_back(path: Path, descriptor: int, length: int) -> None:
+    """Return a file a failed append touched to the length it had before.
+
+    A file the append created is removed by the caller, once the descriptor
+    is closed.
+    """
     try:
         os.ftruncate(descriptor, length)
     except OSError:
         try:
             os.truncate(path, length)
-        except OSError:
-            pass
-    if not existed and length == 0:
-        try:
-            path.unlink()
         except OSError:
             pass

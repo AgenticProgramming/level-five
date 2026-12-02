@@ -7,6 +7,11 @@ starter configuration, the starter standards and the reference tracker
 commands. Beside them, the harness's own list of the kinds a brief may be
 filed under is copied to the path the starter configuration names, so a new
 repository starts with a list of its own to edit rather than one it cannot.
+
+The test command is written into the starter configuration through
+`harness_config.written_value`, the one writer of a configured value, so the
+configuration reads back exactly the command given. A command no
+configuration line can hold is refused before anything is created.
 """
 from __future__ import annotations
 
@@ -29,8 +34,11 @@ def initialize(target: Path, test_command: str = DEFAULT_TEST_COMMAND,
     """Install .harness/ into `target`; zero when it was installed.
 
     A repository already holding .harness/config.yaml is refused, exit one,
-    with nothing written. An unwritable repository raises, exiting non-zero
-    as it always has.
+    with nothing written. So is a test command no configuration line can
+    hold, named with the reason on stderr, before anything is created; any
+    other is written through `harness_config.written_value`, so
+    `load_config` reads back exactly the command given. An unwritable
+    repository raises, exiting non-zero as it always has.
     """
     harness_root = harness_root or HARNESS_ROOT
     templates = harness_root / "templates"
@@ -38,12 +46,17 @@ def initialize(target: Path, test_command: str = DEFAULT_TEST_COMMAND,
     if (harness_dir / "config.yaml").is_file():
         print(f"{harness_dir} already initialized.", file=sys.stderr)
         return 1
+    try:
+        written = harness_config.written_value(test_command)
+    except harness_config.UnwritableValue as refusal:
+        print(f"The test command is refused: {refusal}", file=sys.stderr)
+        return 1
 
     for sub in HARNESS_SUBDIRECTORIES:
         (harness_dir / sub).mkdir(parents=True, exist_ok=True)
 
     config = (templates / "config.yaml").read_text(encoding="utf-8")
-    config = config.replace("{test_command}", test_command)
+    config = config.replace("{test_command}", written)
     # Unix line endings on every system, so the configuration a Windows
     # developer initializes is the file a Mac developer would have.
     (harness_dir / "config.yaml").write_text(config, encoding="utf-8",

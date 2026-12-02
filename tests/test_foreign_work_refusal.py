@@ -1081,7 +1081,7 @@ def history_paths(target_root: Path) -> set[str]:
     # Gathered through the reader-side resolver, because since story-165 a
     # run's records go to the story's own segment beneath the directory.
     return {
-        str(path.relative_to(target_root))
+        path.relative_to(target_root).as_posix()
         for log in story_coordinator.history_log_declarations(REPO_ROOT)
         for path in story_coordinator.history_log_files(directory, log)
     }

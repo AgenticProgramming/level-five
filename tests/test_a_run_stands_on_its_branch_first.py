@@ -52,6 +52,7 @@ import pytest
 
 import conftest
 import harness_config
+import launching
 import story_coordinator
 import worktrees
 from agent_runner import AgentResult
@@ -833,7 +834,12 @@ def test_a_refused_resume_archives_nothing_and_resets_no_counter(
     # the worktree at — which is what a developer needs in order to clear it.
     named = [line for line in message.splitlines() if line.startswith("  - ")]
     assert named
-    assert any(str(run_root_of(target)) in line for line in named)
+    # Compared as a path: git writes the path it was handed with forward
+    # slashes on Windows, where the system's own separator is a backslash, so
+    # the line names it in either spelling; on macOS and Linux they are one.
+    run_root = run_root_of(target)
+    assert any(str(run_root) in line or launching.posix_path(run_root) in line
+               for line in named), named
     assert (run_dir / "state.json").read_text() == state_before
     assert (run_dir / "events.log").read_text() == events_before
     assert history_files(target) == history_before

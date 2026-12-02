@@ -63,6 +63,70 @@ ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
 _STD_OUTPUT_HANDLE = -11
 
 
+#: What `handle_kind` answers for a Windows descriptor: a console, a character
+#: device that is not one (the null device, a serial port), or anything else —
+#: a disk file, a pipe, or a handle whose kind could not be read.
+CONSOLE = "console"
+CHARACTER_DEVICE = "character device"
+OTHER_HANDLE = "other"
+
+_FILE_TYPE_CHAR = 0x0002
+
+
+def handle_kind(descriptor: int) -> str:
+    """Which of CONSOLE, CHARACTER_DEVICE or OTHER_HANDLE `descriptor`'s handle is.
+
+    Windows only: it reads the handle's file type, and for a character device
+    whether it has a console mode, which only a console has. Anything it cannot
+    read answers OTHER_HANDLE. Never raises.
+    """
+    try:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        handle = wintypes.HANDLE(msvcrt.get_osfhandle(descriptor))
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        if kernel32.GetFileType(handle) != _FILE_TYPE_CHAR:
+            return OTHER_HANDLE
+        mode = wintypes.DWORD()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            return CONSOLE
+        return CHARACTER_DEVICE
+    except (ImportError, AttributeError, OSError, ValueError):
+        return OTHER_HANDLE
+
+
+def is_terminal(stream: TextIO, *, system: str | None = None,
+                probe=None) -> bool:
+    """Whether `stream` is a terminal, answered the same way on every system.
+
+    On macOS and Linux it is the stream's own `isatty`. On Windows the C
+    runtime's `isatty` answers yes for any character device, the null device
+    included, so a descriptor whose handle is a character device with no
+    console mode is not a terminal there. A stream with no descriptor, and one
+    whose handle is not a character device — a disk file, which is what the
+    suite's stand-in terminal reads from — keeps its own answer. `probe` stands
+    in for `handle_kind`. A stream that cannot answer, or a closed one, is not a
+    terminal. Never raises.
+    """
+    isatty = getattr(stream, "isatty", None)
+    if not callable(isatty):
+        return False
+    try:
+        answer = bool(isatty())
+    except ValueError:
+        # A closed stream raises rather than answering. It is not a terminal.
+        return False
+    if not answer or resolve(system) != WINDOWS:
+        return answer
+    try:
+        descriptor = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return answer
+    return (probe or handle_kind)(descriptor) != CHARACTER_DEVICE
+
+
 def in_the_background(stream: TextIO, *, system: str | None = None) -> bool:
     """Whether `stream`'s terminal positively has another foreground group.
 

@@ -668,7 +668,8 @@ def files_naming_the_field(directory: Path, relative_to: Path = None) -> list[st
 
     Reported relative to `relative_to`, which defaults to `directory`'s parent,
     so a scan over a copy of a directory answers in the same names as a scan
-    over the directory itself.
+    over the directory itself, and written with forward slashes, so it answers
+    in the same names on every system.
     """
     base = relative_to or directory.parent
     found = []
@@ -680,7 +681,7 @@ def files_naming_the_field(directory: Path, relative_to: Path = None) -> list[st
         except (UnicodeDecodeError, OSError):
             continue
         if FIELD in text:
-            found.append(str(path.relative_to(base)))
+            found.append(path.relative_to(base).as_posix())
     return found
 
 
@@ -723,7 +724,7 @@ def modules_naming_the_field_in_code(
         for text in prose_of(source):
             stripped = stripped.replace(text, "")
         if FIELD in stripped:
-            found.append(str(path.relative_to(base)))
+            found.append(path.relative_to(base).as_posix())
     return found
 
 
@@ -795,7 +796,7 @@ def schemas_declaring_the_field(
         directory: Path, relative_to: Path = None) -> list[str]:
     """Every schema beneath `directory` that declares the field as a property."""
     base = relative_to or directory.parent
-    return [str(path.relative_to(base))
+    return [path.relative_to(base).as_posix()
             for path in sorted(directory.rglob("*.json"))
             if declared_properties(json.loads(path.read_text(encoding="utf-8")),
                                    FIELD)]
@@ -826,7 +827,7 @@ def test_no_workflow_and_no_rule_file_names_the_field(tmp_path: Path):
     ]
     assert files_naming_the_field(HARNESS_ROOT / "prompts") == [
         "prompts/planner.md"]
-    assert str(Path(__file__).relative_to(HARNESS_ROOT)) in files_naming_the_field(
+    assert Path(__file__).relative_to(HARNESS_ROOT).as_posix() in files_naming_the_field(
         HARNESS_ROOT / "tests")
 
     copied = tmp_path / "schemas"

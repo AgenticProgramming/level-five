@@ -9,11 +9,13 @@ by system, and this module is the one home of both.
 
 The commands the harness runs for a target, every git command it sends to a
 remote, and the runner's version question go through `run_bounded`, the one
-bounded run. One command the harness runs under a time limit does not:
-Windows' own `mklink`, which `directory_link._make_junction` runs once to make
-a link where the junction falls back to it, through `subprocess.run` under its
-own `MKLINK_SECONDS`, being neither a target's command nor one sent to a
-remote. `run_bounded` starts the command through `start`, keeps the command's stdout and stderr
+bounded run. Outside it the harness runs these under a time limit, each
+Windows' own and neither a target's command nor one sent to a remote:
+`mklink`, which `directory_link._make_junction` runs once to make a link where
+the junction falls back to it, through `subprocess.run` under its own
+`MKLINK_SECONDS`; and the stop's `taskkill`, which `_taskkill` starts as a
+plain `subprocess.Popen` and waits on only through `wait_or_end` under
+`TASKKILL_SECONDS`. `run_bounded` starts the command through `start`, keeps the command's stdout and stderr
 in anonymous temporary files (`tempfile.TemporaryFile`), which need no
 removal step — the file is gone once the last process holding it lets go,
 on POSIX at once and on Windows when that process ends — waits on the
@@ -36,7 +38,8 @@ On Windows the command is started in a new process group and assigned to a
 job object. The job is assigned just after the process starts, so a process
 the command starts in that first instant is outside it; the stop of a
 command still running therefore first ends its tree by parentage with
-`taskkill /T /F`, which reaches such a process, and then terminates the job,
+`taskkill /T /F`, which reaches such a process and is waited on only under
+`TASKKILL_SECONDS`, and then terminates the job,
 which ends every process in it, an orphan whose parent has already gone
 included. Terminating a job only begins its processes' end, and a program a
 shell ran is reachable only through the job once the shell's fork exited, so
@@ -73,6 +76,7 @@ import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+import launching
 from operating_system import WINDOWS, resolve
 
 #: `subprocess.CREATE_NEW_PROCESS_GROUP`, spelled as its value so the options
@@ -80,7 +84,11 @@ from operating_system import WINDOWS, resolve
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 
 #: How long `taskkill` is given to answer. It bounds a wait for a command that
-#: has been told to end a process tree, not how long anything may take.
+#: has been told to end a process tree, not how long anything may take. Every
+#: wait the Windows stop makes on its `taskkill` carries it: a `taskkill` that
+#: has not answered within it is killed and waited on once more under it, and
+#: the stop then goes on as it does when `taskkill` fails, so the stop is held
+#: by its `taskkill` for at most twice this.
 TASKKILL_SECONDS = 30
 
 #: How long the Windows stop waits, after terminating a job, for the processes
@@ -128,8 +136,30 @@ def start(
     Every other keyword is handed to `subprocess.Popen` unchanged. `popen` is
     the class that starts the process, `subprocess.Popen` where it is None; a
     caller passes its own so a stand-in for it starts nothing real.
+
+    The words are put through `launching.started_from` with the working
+    directory the caller gives, so on Windows a program named by a relative
+    path is found from that directory, as macOS and Linux find it; there the
+    words are unchanged. Every command the harness runs through here — a
+    target's configured command, a remote git command, the runner's version
+    question — is started that way, and each caller records the command as
+    it was configured. An agent is not started through here: `start_agent`
+    starts its words as they are, because its program was looked up before
+    the run began and what is started must be what was looked up.
     """
     system = resolve(system)
+    argv = launching.started_from(argv, options.get("cwd"), system=system)
+    return _started(argv, system=system, popen=popen, **options)
+
+
+def _started(
+    argv, *, system: str, popen=None, **options
+) -> subprocess.Popen:
+    """Start `argv` exactly as given, so that `stop` ends it whole.
+
+    On Windows the process is put in a job of its own; on POSIX it leads a
+    session of its own. `system` is already resolved.
+    """
     popen = subprocess.Popen if popen is None else popen
     process = popen(argv, **options, **popen_options(system=system))
     if system == WINDOWS:
@@ -194,13 +224,16 @@ def run_bounded(
     stdin first — the stdin is a temporary file holding it, rewound — so a
     command that never reads it cannot hold the run up. The command is waited
     on as a process under the bound, and on expiry stopped through `stop` and
-    reaped under the same bound. On macOS and Linux the stop is a signal sent
-    to the group, so the kill and its aftermath cannot between them outlast
-    twice the bound. On Windows the stop between the two waits takes time of
-    its own, counted against neither: `taskkill` runs under `TASKKILL_SECONDS`
-    and the wait on the job's processes under `STOP_WAIT_SECONDS`, so there a
-    command killed at its bound can hold its caller for twice the bound plus
-    both of those.
+    reaped under the same bound — the wait, the end and the wait again are
+    `wait_or_end`'s, the one home of that shape. On macOS and Linux the stop
+    is a signal sent to the group, so the kill and its aftermath cannot
+    between them outlast twice the bound. On Windows the stop between the two
+    waits takes time of its own, counted against neither: its `taskkill` is
+    waited on under `TASKKILL_SECONDS` and, where it does not answer, killed
+    and waited on once more under it, and the wait on the job's processes runs
+    under `STOP_WAIT_SECONDS`, so there a command killed at its bound can hold
+    its caller for twice the bound, twice `TASKKILL_SECONDS` and
+    `STOP_WAIT_SECONDS`.
 
     A command the platform will not start raises the OSError the start
     raised, as do temporary files that cannot be made, before anything is
@@ -214,24 +247,49 @@ def run_bounded(
             options["stdin"] = stdin
         process = start(argv, system=system, popen=popen, stdout=out,
                         stderr=err, **options)
-        timed_out = False
-        try:
-            process.wait(timeout=bound)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            stop(process, system=system)
-            # Reaped under the same bound, so a reap that could wait forever
-            # cannot give back what the kill just established.
-            try:
-                process.wait(timeout=bound)
-            except subprocess.TimeoutExpired:
-                pass
+        # Reaped under the same bound, so a reap that could wait forever
+        # cannot give back what the kill just established.
+        timed_out = not wait_or_end(
+            process, bound, lambda: stop(process, system=system))
         stdout = _read_back(out, stdout_limit)
         stderr = _read_back(err, stderr_limit)
     return BoundedRun(
         returncode=None if timed_out else process.returncode,
         stdout=stdout, stderr=stderr, timed_out=timed_out,
     )
+
+
+def wait_or_end(process, bound: float, end) -> bool:
+    """Wait on `process` under `bound`; where it outlives it, `end` it and wait again.
+
+    The one home of the wait that bounds a process, ends it where the bound
+    passes and waits once more under the same bound, so a process ended and
+    never reaped leaves nothing behind and a reap that could wait forever
+    cannot give back what the end established. `run_bounded`, `stop_agent`'s
+    Windows half and the Windows stop's `taskkill` all wait through here, each
+    handing the end it makes: the stop of a command, the kill of an agent, the
+    kill of a `taskkill` that did not answer.
+
+    Answers whether the first wait saw the process end. An `end` that raises
+    an OSError — a process the system will no longer answer for — answers
+    False with no second wait, and a second wait that reaches the bound, or
+    that the system refuses, answers False quietly; only the first wait's own
+    failure, other than reaching the bound, is raised.
+    """
+    try:
+        process.wait(timeout=bound)
+        return True
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        end()
+    except OSError:
+        return False
+    try:
+        process.wait(timeout=bound)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return False
 
 
 def decoded(data: bytes) -> str:
@@ -271,11 +329,15 @@ def start_agent(
 ) -> subprocess.Popen:
     """Start an agent's process: as always on POSIX, in a job of its own on Windows.
 
-    `popen` is as `start` takes it.
+    `popen` is as `start` takes it. On every system the words are started as
+    they are given, which are `launching.claude_command()`'s: unlike `start`,
+    the Windows half does not write a relative program beneath the working
+    directory, because the program was looked up before the run began and
+    what is started must be what was looked up.
     """
     system = resolve(system)
     if system == WINDOWS:
-        return start(argv, system=system, popen=popen, **options)
+        return _started(argv, system=system, popen=popen, **options)
     popen = subprocess.Popen if popen is None else popen
     return popen(argv, **options)
 
@@ -287,19 +349,17 @@ def stop_agent(
 
     On POSIX it is told to stop, given `grace` seconds, and killed if it
     lingers, as it always was. On Windows it is stopped with every process it
-    started, and waited for.
+    started, and waited for; where it outlives `grace` it is killed and waited
+    for again, under the same bound, so the stop does not return while the
+    agent may still be writing into the tree — the wait, the kill and the wait
+    again are `wait_or_end`'s. A wait that reaches that bound, or a process
+    Windows will no longer answer for, ends the stop quietly.
     """
     if process.poll() is not None:
         return
     if resolve(system) == WINDOWS:
         stop(process, system=WINDOWS)
-        try:
-            process.wait(timeout=grace)
-        except subprocess.TimeoutExpired:
-            try:
-                process.kill()
-            except OSError:
-                pass
+        wait_or_end(process, grace, process.kill)
         return
     try:
         process.terminate()
@@ -597,15 +657,26 @@ def _wait_for_members(kernel32, handles: list, seconds: float) -> None:
 
 
 def _taskkill(process: subprocess.Popen) -> bool:
-    """Whether `taskkill` ended `process`'s tree by parentage. Never raises."""
+    """Whether `taskkill` ended `process`'s tree by parentage. Never raises.
+
+    `taskkill` is started as a plain process, not through `start`, so stopping
+    it never reaches this stop again, and it is waited on only under
+    `TASKKILL_SECONDS`, through `wait_or_end`: one that has not answered within
+    it is killed and waited on once more under the same bound, and answers
+    that it ended nothing, so the stop goes on to the job as it does when
+    `taskkill` fails. A `taskkill` that cannot be started answers the same.
+    """
     try:
-        completed = subprocess.run(
+        killer = subprocess.Popen(
             taskkill_command(process.pid),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=TASKKILL_SECONDS,
         )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    try:
+        answered = wait_or_end(killer, TASKKILL_SECONDS, killer.kill)
     except (OSError, subprocess.SubprocessError):
         return False
-    return completed.returncode == 0
+    return answered and killer.returncode == 0

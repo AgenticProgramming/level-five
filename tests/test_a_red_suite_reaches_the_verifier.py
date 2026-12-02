@@ -492,9 +492,12 @@ def test_the_verifier_is_invoked_with_the_failing_suite_record_in_its_context(
     _, runner, run_dir = red_run
     judged = runner.prompts[JUDGING][0]
     _, output = retained_pair(run_dir)
+    # The record is handed over as the JSON it is written in, so its path is
+    # looked for as JSON encodes it, which doubles a Windows backslash.
+    encoded = json.dumps(output)[1:-1]
 
     assert '"exit_code": 1' in judged
-    assert output in judged
+    assert encoded in judged
     assert '"exit_code"' not in runner.prompts[AUTHORING][0]
     assert '"exit_code"' not in runner.prompts[BETWEEN][0]
     # And the same thing is on disk under that invocation's prompt filename.
@@ -517,8 +520,10 @@ def test_every_stage_of_a_retry_is_told_the_record_of_the_verification_that_rout
     verification no run had been made, and they carry none.
     """
     code, runner, run_dir = retried_run
-    _, red_output = retained_pair(run_dir, 1, 1)
-    _, green_output = retained_pair(run_dir, 2, 2)
+    # Each record is handed over as the JSON it is written in, so its path is
+    # looked for as JSON encodes it, which doubles a Windows backslash.
+    red_output = json.dumps(retained_pair(run_dir, 1, 1)[1])[1:-1]
+    green_output = json.dumps(retained_pair(run_dir, 2, 2)[1])[1:-1]
 
     assert SUITE_ARTIFACT not in COORDINATOR_SOURCE
     assert code == 0

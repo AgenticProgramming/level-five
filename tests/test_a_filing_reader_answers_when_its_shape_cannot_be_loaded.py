@@ -42,7 +42,8 @@ import outbox
 import run_status
 import schema_validator
 
-from test_filed_query import ASKED, answering, configured
+import conftest
+from test_filed_query import ASKED, answering
 from test_inspection import (
     ALREADY_QUEUED,
     LANDED,
@@ -121,7 +122,7 @@ def still_raises(root, name: str) -> None:
 def test_the_filed_query_answers_nothing_known_naming_the_items_shape(
         how, tmp_path):
     root = a_root(tmp_path)
-    command = configured(answering(tmp_path / "fake", {"key": "k", "title": "t"}))
+    command = conftest.fake_command(answering(tmp_path / "fake", {"key": "k", "title": "t"}))
     config = {COMMAND_KEY: command}
 
     intact = filed_query.query(ASKED, config, tmp_path, root)

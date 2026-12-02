@@ -91,8 +91,10 @@ from pathlib import Path
 import pytest
 
 import agent_runner
+import command_words
 import context_assembler
 import harness_config
+import launching
 import story_coordinator
 import story_inspection
 from agent_runner import AgentResult
@@ -309,24 +311,17 @@ tests_dir: tests/
 def no_model(monkeypatch):
     """Turn the one call that would reach a model into a failure.
 
-    Every run below passes a fake runner explicitly, so this should never
-    fire; it exists so "no model was invoked" is enforced rather than
-    assumed, and the test beneath it shows the guard can fire.
+    The suite's one guard, `conftest.refuse_a_model`. Every run below passes
+    a fake runner explicitly, so this should never fire; it exists so "no
+    model was invoked" is enforced rather than assumed, and the test beneath
+    it shows the guard can fire.
     """
-    real = agent_runner.subprocess.Popen
-
-    def guarded(command, *args, **kwargs):
-        first = command[0] if isinstance(command, (list, tuple)) else command
-        if str(first).endswith("claude"):
-            raise AssertionError("a model was invoked")
-        return real(command, *args, **kwargs)
-
-    monkeypatch.setattr(agent_runner.subprocess, "Popen", guarded)
+    conftest.refuse_a_model(monkeypatch)
 
 
 def test_the_no_model_guard_fires_when_a_model_is_invoked(tmp_path):
     """The control for the guard every other test in this file runs under."""
-    with pytest.raises(AssertionError, match="a model was invoked"):
+    with pytest.raises(AssertionError, match=conftest.A_MODEL_WAS_INVOKED):
         agent_runner.run_agent("prompt", stage=WRITING, cwd=tmp_path,
                                log_path=tmp_path / "agent.log")
 
@@ -365,7 +360,8 @@ def build_target(root: Path, *, workflow: str | None = None,
     write(root / ".gitignore", ".harness/runs/\n.harness/logs/\n")
     write(root / ".harness" / "config.yaml",
           CONFIG.format(workflow=workflow or WORKFLOW["name"],
-                        doc=ARCHITECTURE_DOC, test_command=test_command))
+                        doc=ARCHITECTURE_DOC,
+                        test_command=conftest.yaml_command(test_command)))
     write(root / ".harness" / "stories" / f"{STORY_ID}.yaml", STORY)
     write(root / ".harness" / "standards" / "coding.md", "# Coding\n- simple\n")
     write(root / ".harness" / "standards" / "testing.md", "# Testing\n- test it\n")
@@ -847,6 +843,12 @@ def test_a_fourth_category_reaches_the_prompt_with_no_edit_to_the_template(
 # --------------------------------------------------------------------------
 
 
+def sh_command(script: str) -> str:
+    """The configured command that has a POSIX shell run `script`, joined by
+    the rules of the system the harness splits it on."""
+    return command_words.join(["sh", "-c", script])
+
+
 def clone_evidence(tmp_path: Path, name: str) -> tuple[str, Path, Path]:
     """A test command that reports what the clean clone's own commit holds.
 
@@ -856,13 +858,16 @@ def clone_evidence(tmp_path: Path, name: str) -> tuple[str, Path, Path]:
     test resolving a baseline out of git history actually sees — and records
     the clone's root beside it, so the evidence can be tied to the scratch
     clone the run's own record names.
+
+    The script is read by a POSIX shell on every system, so its paths are
+    written as one reads them; the command is joined by the rules the
+    harness splits it back by.
     """
     doc = tmp_path / f"{name}-doc.txt"
     where = tmp_path / f"{name}-where.txt"
-    command = (
-        f"sh -c 'git show HEAD:{ARCHITECTURE_DOC} > {doc}; "
-        f"git rev-parse --show-toplevel > {where}'"
-    )
+    command = sh_command(
+        f"git show HEAD:{ARCHITECTURE_DOC} > {launching.shell_path(doc)}; "
+        f"git rev-parse --show-toplevel > {launching.shell_path(where)}")
     return command, doc, where
 
 
@@ -947,10 +952,8 @@ def test_under_the_previous_order_the_check_ran_before_the_documenter(
 
 def rejecting_command() -> str:
     """A suite that rejects one claim: a document naming a deleted module."""
-    return (
-        f"sh -c 'if grep -q {DELETED_MODULE} {ARCHITECTURE_DOC}; "
-        f"then exit 1; fi'"
-    )
+    return sh_command(
+        f"if grep -q {DELETED_MODULE} {ARCHITECTURE_DOC}; then exit 1; fi")
 
 
 def test_a_documented_claim_the_suite_rejects_now_ends_the_run(
@@ -1038,7 +1041,7 @@ def test_under_the_previous_order_the_same_claim_completed_the_run(
 def documented_command() -> str:
     """A suite that passes only where the architecture document holds the
     sentence the documenting stage writes by default."""
-    return f"sh -c 'grep -q {DOC_MARKER} {ARCHITECTURE_DOC}'"
+    return sh_command(f"grep -q {DOC_MARKER} {ARCHITECTURE_DOC}")
 
 
 def test_a_suite_only_the_documenters_edit_makes_green_passes_before_the_verdict(

@@ -45,7 +45,7 @@ def test_render_replaces_placeholders_and_defaults_to_none():
 def test_real_templates_render_without_leftover_placeholders(target_root, harness_root):
     config = harness_config.load_config(target_root)
     rules = harness_config.load_rules(harness_root)
-    story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text()
+    story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text(encoding="utf-8")
     run_dir = target_root / ".harness" / "runs" / "story-001"
     run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -78,7 +78,7 @@ def test_real_templates_render_without_leftover_placeholders(target_root, harnes
 def test_both_changed_files_records_injected_separately(target_root, harness_root):
     config = harness_config.load_config(target_root)
     rules = harness_config.load_rules(harness_root)
-    story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text()
+    story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text(encoding="utf-8")
     run_dir = target_root / ".harness" / "runs" / "story-001"
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / conftest.CHANGED_FILES).write_text(
@@ -107,7 +107,7 @@ def test_both_changed_files_records_injected_separately(target_root, harness_roo
 def test_tester_changed_files_renders_none_when_absent(target_root, harness_root):
     config = harness_config.load_config(target_root)
     rules = harness_config.load_rules(harness_root)
-    story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text()
+    story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text(encoding="utf-8")
     run_dir = target_root / ".harness" / "runs" / "story-001"
     run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -132,7 +132,7 @@ def test_tester_changed_files_renders_none_when_absent(target_root, harness_root
 def test_harness_layer_is_single_source_of_truth(target_root, harness_root, tmp_path):
     config = harness_config.load_config(target_root)
     rules = harness_config.load_rules(harness_root)
-    story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text()
+    story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text(encoding="utf-8")
     run_dir = target_root / ".harness" / "runs" / "story-001"
     run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -143,7 +143,7 @@ def test_harness_layer_is_single_source_of_truth(target_root, harness_root, tmp_
     prompts = fake_root / "prompts"
     prompts.mkdir(parents=True)
     for name in (*stages, "harness-layer.md"):
-        (prompts / name).write_text((harness_root / "prompts" / name).read_text(), encoding="utf-8")
+        (prompts / name).write_text((harness_root / "prompts" / name).read_text(encoding="utf-8"), encoding="utf-8")
 
     def render_stages():
         context = context_assembler.build_context(
@@ -179,7 +179,7 @@ def test_harness_layer_is_single_source_of_truth(target_root, harness_root, tmp_
 def _context(target_root, harness_root):
     config = harness_config.load_config(target_root)
     rules = harness_config.load_rules(harness_root)
-    story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text()
+    story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text(encoding="utf-8")
     run_dir = target_root / ".harness" / "runs" / "story-001"
     run_dir.mkdir(parents=True, exist_ok=True)
     return context_assembler.build_context(
@@ -200,15 +200,15 @@ def test_every_schema_is_exposed_under_its_placeholder_name(target_root, harness
     for path in sorted((harness_root / "schemas").glob("*.schema.json")):
         stem = path.name[: -len(".schema.json")]
         key = stem.replace("-", "_") + "_schema"
-        assert context[key] == path.read_text(), key
+        assert context[key] == path.read_text(encoding="utf-8"), key
         assert json.loads(context[key])["title"] == stem
     assert "verification_result_schema" in context
 
 
 def test_prompts_carry_schema_placeholders_not_inline_json(harness_root):
-    implementer = (harness_root / "prompts" / "story-implementer.md").read_text()
-    tester = (harness_root / "prompts" / "story-tester.md").read_text()
-    verifier = (harness_root / "prompts" / "story-verifier.md").read_text()
+    implementer = (harness_root / "prompts" / "story-implementer.md").read_text(encoding="utf-8")
+    tester = (harness_root / "prompts" / "story-tester.md").read_text(encoding="utf-8")
+    verifier = (harness_root / "prompts" / "story-verifier.md").read_text(encoding="utf-8")
 
     assert "{{changed_files_schema}}" in implementer
     assert "{{test_results_schema}}" in tester
@@ -237,7 +237,7 @@ def test_rendered_prompts_contain_the_resolved_schema_text(target_root, harness_
         )
         assert "{{" not in rendered, prompt_file
         for schema_name in schema_names:
-            body = (harness_root / "schemas" / f"{schema_name}.schema.json").read_text()
+            body = (harness_root / "schemas" / f"{schema_name}.schema.json").read_text(encoding="utf-8")
             assert body in rendered, (prompt_file, schema_name)
 
 
@@ -276,7 +276,7 @@ def test_the_most_recent_verdict_is_the_highest_numbered_iteration(tmp_path, hig
     _verdicts(tmp_path, range(1, highest + 1))
     by_name = sorted((tmp_path / "verification").glob("iteration-*.json"))[-1]
     assert _read_back(tmp_path)["iteration"] == highest
-    assert (json.loads(by_name.read_text())["iteration"] == highest) is (highest < 10)
+    assert (json.loads(by_name.read_text(encoding="utf-8"))["iteration"] == highest) is (highest < 10)
 
 
 def test_before_an_entrys_first_verdict_the_most_recent_earlier_entrys_latest_is_read(

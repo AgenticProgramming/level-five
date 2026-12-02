@@ -175,8 +175,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 
 
 def write(path: Path, text: str) -> None:
+    """Write `text` as the harness writes text: UTF-8 with Unix line endings,
+    on Windows too, where a text write would otherwise end each line CR LF."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def write_json(path: Path, payload) -> None:

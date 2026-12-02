@@ -109,7 +109,6 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     THIS_TARGETS_STATUS_FIELD,
     board_items,
     bodies,
-    configured,
     fixture_command,
     gh_column_key,
     harness_sources,
@@ -124,6 +123,7 @@ from test_plan_commit import (  # noqa: F401 - shared idioms
     writes,
 )
 from test_plan_from_a_brief import KEY  # noqa: F401 - the key --brief is given
+from conftest import KILL_BOUND_SECONDS  # the shared kill bound, from its one home
 from test_a_planned_story_is_published_onto_its_item import (  # noqa: F401
     COMMAND_KEY,
     ITEM_JOB_ARGUMENTS,
@@ -131,7 +131,6 @@ from test_a_planned_story_is_published_onto_its_item import (  # noqa: F401
     an_item_already_filed,
     sync_markers,
     ITEM_KEY,
-    KILL_BOUND_SECONDS,
     KEY_VARIABLE,
     OPAQUE_KEYS,
     TIMEOUT_KEY,
@@ -426,7 +425,7 @@ def ask(command, tmp_path: Path, *, document: str | None = None,
     first line, needs; a path at which nothing was written is configured as it
     is written.
     """
-    config = {COMMAND_KEY: configured(command), **overrides}
+    config = {COMMAND_KEY: conftest.fake_command(command), **overrides}
     return item_update.publish(key, STORY, document, config, tmp_path,
                                status=status)
 
@@ -808,14 +807,15 @@ def a_target(tmp_path: Path, name: str, *, key: str | None = KEY,
     invoked = None
     if names_a_command:
         # A fixture script is started by naming its shell, as `ask` starts
-        # one, and the command is written as a JSON string, which YAML reads
-        # as the same string, so a command quoted by Windows' rules stays whole.
-        invoked = configured(command if command is not None else recording(
-            tmp_path / f"item-{name}", questions))
+        # one, and the command is written by conftest's rule for a configured
+        # command in YAML, so a command quoted by Windows' rules stays whole.
+        invoked = conftest.fake_command(
+            command if command is not None else recording(
+                tmp_path / f"item-{name}", questions))
 
     declared = TARGET_CONFIG
     if invoked is not None:
-        declared += f"{COMMAND_KEY}: {json.dumps(invoked)}\n"
+        declared += f"{COMMAND_KEY}: {conftest.yaml_command(invoked)}\n"
     for setting, value in settings.items():
         declared += f"{setting}: {value}\n"
     (root / ".harness" / "config.yaml").write_text(declared, encoding="utf-8")

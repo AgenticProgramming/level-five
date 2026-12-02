@@ -398,7 +398,8 @@ def a_check_that_cannot_run(target: Path, tmp_path: Path) -> Path:
     config = target / ".harness" / "config.yaml"
     program = conftest.shell_program(command, write=False)
     config.write_text(config.read_text(encoding="utf-8")
-                      + f"verification_runner: {program}\n", encoding="utf-8")
+                      + f"verification_runner: {conftest.yaml_command(program)}\n",
+                      encoding="utf-8")
     conftest.commit_setup(target, "a verification runner this machine does not have yet")
     return command
 

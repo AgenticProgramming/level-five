@@ -1025,11 +1025,12 @@ def test_a_brief_fetched_for_planning_with_no_workflow_is_still_refused(
 
     The same command answering with the same brief carrying a workflow is
     fetched, so what refuses is the missing field and not the fixture command.
+    The fixture command is started by naming its shell, which Windows needs.
     """
     without = brief_fetch.fetch(
         ONE_KEY,
-        {COMMAND_KEY: str(with_a_brief(tmp_path / "without",
-                                       without_workflow()))},
+        {COMMAND_KEY: conftest.fake_command(with_a_brief(
+            tmp_path / "without", without_workflow()))},
         tmp_path, mirror)
     assert without.brief is None
     assert without.fetched is False
@@ -1037,8 +1038,8 @@ def test_a_brief_fetched_for_planning_with_no_workflow_is_still_refused(
 
     fetched = brief_fetch.fetch(
         ONE_KEY,
-        {COMMAND_KEY: str(with_a_brief(tmp_path / "with",
-                                       brief(workflow=NAMED_BY_THE_FINDING)))},
+        {COMMAND_KEY: conftest.fake_command(with_a_brief(
+            tmp_path / "with", brief(workflow=NAMED_BY_THE_FINDING)))},
         tmp_path, mirror)
     assert fetched.fetched, fetched.reason
     assert fetched.brief[WORKFLOW] == NAMED_BY_THE_FINDING

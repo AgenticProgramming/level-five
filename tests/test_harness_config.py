@@ -1,5 +1,12 @@
-"""What `harness_config` reads: a target's configuration, and the workflow
-definitions a harness root holds.
+"""What `harness_config` reads and writes: a target's configuration, and the
+workflow definitions a harness root holds.
+
+A configured value is read by one rule, the story parser's, and written into a
+configuration line by one writer, which l5-init writes the test command
+through. The values below are in the shapes a command joined by Windows' rules
+takes — its first and last words each quoted, one quoted word, quotes escaped
+with a backslash — and run on any system, by naming the system to
+`command_words` where a command is joined.
 
 The definitions used below are built by the fixture in `tests/conftest.py` and
 written into roots these tests own. The subject is the reader — which names it
@@ -10,13 +17,18 @@ central case unexercised: a root that holds more than one definition, which
 this repository is not.
 """
 import inspect
+import itertools
 from pathlib import Path
 
 import pytest
 
 import conftest
 
+import command_words
 import harness_config
+import story_parser
+import target_init
+from operating_system import POSIX, WINDOWS
 
 #: Two definitions differing only in name. Nothing here loads a stage or runs
 #: one, so the shape a workflow needs to be *runnable* is beside the point;
@@ -57,6 +69,234 @@ def test_quoted_values_are_unquoted(tmp_path: Path):
         "Bash(chmod:*)",
         "Bash(ls:*)",
     ]
+
+
+# --------------------------------------------------------------------------
+# How a configured value is read
+# --------------------------------------------------------------------------
+
+#: A key and a list no harness reader reads, so what is written under them is
+#: only read back.
+KEY = "zzz_value"
+LIST = "zzz_list"
+
+#: A program a Windows command line names, its path holding a space.
+WINDOWS_PROGRAM = r"C:\Program Files\Git\bin\sh.exe"
+
+#: A command line whose first and last words are each quoted, as Windows'
+#: rules join a program and a last argument that each hold a space.
+FIRST_AND_LAST_QUOTED = rf'"{WINDOWS_PROGRAM}" -c "pwd >> C:\work dir\log"'
+
+#: A command line that is one quoted word.
+ONE_QUOTED_WORD = f'"{WINDOWS_PROGRAM}"'
+
+#: A command line enclosed in double quotes that it also holds, each escaped
+#: with a backslash, as a JSON string writes them.
+ESCAPED_QUOTES = r'"sh -c \"echo ok\""'
+
+
+def configuration(root: Path, text: str) -> dict:
+    """`text` as the configuration file of a target at `root`, as
+    `load_config` reads it."""
+    (root / ".harness").mkdir(parents=True, exist_ok=True)
+    (root / ".harness" / "config.yaml").write_text(text, encoding="utf-8",
+                                                   newline="\n")
+    return harness_config.load_config(root)
+
+
+def test_a_value_whose_first_and_last_words_are_quoted_is_read_as_written(tmp_path):
+    # The quote that opens it occurs between its first and last characters, so
+    # no surrounding pair is stripped, on a value's line or as a list item.
+    config = configuration(tmp_path, f"{KEY}: {FIRST_AND_LAST_QUOTED}\n"
+                                     f"{LIST}:\n  - {FIRST_AND_LAST_QUOTED}\n")
+    assert config[KEY] == FIRST_AND_LAST_QUOTED
+    assert config[LIST] == [FIRST_AND_LAST_QUOTED]
+
+
+def test_a_value_holding_its_enclosing_quote_escaped_is_read_as_written(tmp_path):
+    # A backslash escapes nothing, so the escaped quotes are quotes between the
+    # pair, which is then not stripped, and every backslash is kept.
+    config = configuration(tmp_path, f"{KEY}: {ESCAPED_QUOTES}\n"
+                                     f"{LIST}:\n  - {ESCAPED_QUOTES}\n")
+    assert config[KEY] == ESCAPED_QUOTES
+    assert config[LIST] == [ESCAPED_QUOTES]
+
+
+def test_a_value_enclosed_whole_in_one_pair_is_read_without_it(tmp_path):
+    # Its control: the same reader strips a pair whose quote occurs nowhere
+    # between them -- a quoted Windows program, and a whole command line held
+    # in single quotes -- and keeps the backslashes and double quotes inside.
+    held = f"'{FIRST_AND_LAST_QUOTED}'"
+    escaped = f"'{ESCAPED_QUOTES}'"
+    config = configuration(tmp_path, f"{KEY}: {ONE_QUOTED_WORD}\n"
+                                     f"{LIST}:\n  - {held}\n  - {escaped}\n")
+    assert config[KEY] == WINDOWS_PROGRAM
+    assert config[LIST] == [FIRST_AND_LAST_QUOTED, ESCAPED_QUOTES]
+
+
+def test_the_configuration_reader_and_the_story_parser_read_quotes_by_one_function(
+        tmp_path, monkeypatch):
+    # The story parser's quote function stood in for by one that marks each
+    # text it is handed, so a value or list item either reader read by a rule
+    # of its own would come back unmarked. An empty text is handed back as it
+    # is, so a key opening a list still opens one.
+    def marking(text: str) -> str:
+        return f"<{text}>" if text else text
+
+    monkeypatch.setattr(story_parser, "unquote", marking)
+    config = configuration(tmp_path, f"{KEY}: one\n{LIST}:\n  - two\n  - 'three'\n")
+    assert config[KEY] == "<one>"
+    assert config[LIST] == ["<two>", "<'three'>"]
+    assert story_parser.parse("a: 'four'\n", {}) == {"a": "<'four'>"}
+
+
+# --------------------------------------------------------------------------
+# How a configured value is written
+# --------------------------------------------------------------------------
+
+#: Commands by their words, each joined below by Windows' rules and by POSIX's.
+COMMANDS = {
+    "one-quoted-word": [WINDOWS_PROGRAM],
+    "first-and-last-words-quoted": [WINDOWS_PROGRAM, "-c", r"pwd >> C:\work dir\log"],
+    "backslashes-and-double-quotes": ["sh", "-c", r'echo "a b" \ done'],
+    "a-single-quote": ["sh", "-c", "echo it's done"],
+    "one-word-with-a-space": ["a b"],
+    "nothing-quoted": ["pytest", "-q"],
+}
+
+
+def read_back(root: Path, values: dict[str, str]) -> dict:
+    """Each of `values`, written by the harness's writer under its key, as
+    `load_config` reads the configuration they are written into."""
+    return configuration(root, "".join(
+        f"{key}: {harness_config.written_value(value)}\n"
+        for key, value in values.items()))
+
+
+@pytest.mark.parametrize("system", [WINDOWS, POSIX])
+def test_a_command_joined_by_either_system_s_rules_is_read_back_exactly(
+        tmp_path, system):
+    joined = {f"zzz_{index}": command_words.join(words, system=system)
+              for index, words in enumerate(COMMANDS.values())}
+    config = read_back(tmp_path, joined)
+    for key, words in zip(joined, COMMANDS.values()):
+        assert config[key] == joined[key], (system, words)
+        # And it splits back, by the same system's rules, into its words.
+        assert command_words.split(config[key], system=system) == words
+
+
+#: The characters every value of the exhaustive case below is made of: a
+#: letter, a space and a backslash, and every character the story parser
+#: declares a value may be enclosed in.
+CHARACTERS = ("a", " ", "\\", *story_parser.QUOTES)
+
+#: The longest value that case writes. A refused value holds every quote
+#: character and one character more, which makes it read differently bare, so
+#: one past the quote characters is the shortest that can be refused; one more
+#: again lets a refused value also hold a character that is neither.
+LONGEST = len(story_parser.QUOTES) + 2
+
+
+def test_every_value_a_line_can_hold_is_written_so_it_reads_back_exactly(tmp_path):
+    # Every value of up to LONGEST of CHARACTERS. Each one the writer answers
+    # reads back exactly; each it refuses would not have read back written as
+    # it stands, and holds every quote character; and a value lacking any
+    # quote character is never refused, since enclosing it in one it lacks
+    # reads back.
+    values = ["".join(value) for length in range(1, LONGEST + 1)
+              for value in itertools.product(CHARACTERS, repeat=length)]
+    written, refused = {}, {}
+    for index, value in enumerate(values):
+        try:
+            written[f"zzz_written_{index}"] = (
+                value, harness_config.written_value(value))
+        except harness_config.UnwritableValue:
+            refused[f"zzz_refused_{index}"] = value
+    assert written and refused
+
+    config = configuration(tmp_path, "".join(
+        [f"{key}: {text}\n" for key, (_value, text) in written.items()]
+        + [f"{key}: {value}\n" for key, value in refused.items()]))
+    for key, (value, _text) in written.items():
+        assert config[key] == value, (value, config[key])
+    for key, value in refused.items():
+        assert config[key] != value, value
+        assert all(quote in value for quote in story_parser.QUOTES), value
+
+
+#: Values no configuration line can hold, by what keeps each out.
+UNWRITABLE = {
+    "empty": "",
+    "a-line-break": "echo one\necho two",
+    "a-comment-s-start": "pytest -k 'not slow' # quick",
+    "no-enclosing-quote-reads-back": "'say \"hi\"'",
+}
+
+
+def names(message: str, value: str) -> bool:
+    """Whether `message` names `value`: as written, or quoted where written as
+    it is it would be lost in the text around it."""
+    return repr(value) in message or (
+        value.strip() != "" and "\n" not in value and value in message)
+
+
+def test_a_value_no_line_can_hold_is_refused_naming_it_and_why():
+    reasons = []
+    for value in UNWRITABLE.values():
+        with pytest.raises(harness_config.UnwritableValue) as refusal:
+            harness_config.written_value(value)
+        message = str(refusal.value)
+        assert names(message, value), (value, message)
+        # What is left once the value is taken out says why: a reason that
+        # differs with what keeps each value out.
+        reason = message.replace(repr(value), "")
+        if value:
+            reason = reason.replace(value, "")
+        reasons.append(reason.strip())
+    assert all(reasons), reasons
+    assert len(set(reasons)) == len(reasons), reasons
+
+
+# --------------------------------------------------------------------------
+# What l5-init writes for the test command
+# --------------------------------------------------------------------------
+
+#: Test commands l5-init is handed below, each joined by a system's rules.
+INITIAL_COMMANDS = {
+    "one-quoted-word": command_words.join(COMMANDS["one-quoted-word"],
+                                          system=WINDOWS),
+    "first-and-last-words-quoted": command_words.join(
+        COMMANDS["first-and-last-words-quoted"], system=WINDOWS),
+    "one-word-with-a-space": command_words.join(COMMANDS["one-word-with-a-space"],
+                                                system=POSIX),
+    "nothing-quoted": command_words.join(COMMANDS["nothing-quoted"], system=POSIX),
+}
+
+
+@pytest.mark.parametrize("command", list(INITIAL_COMMANDS.values()),
+                         ids=list(INITIAL_COMMANDS))
+def test_l5_init_writes_the_test_command_so_it_reads_back_exactly(tmp_path, command):
+    assert target_init.initialize(tmp_path, command) == 0
+    assert harness_config.load_config(tmp_path)["test_command"] == command
+
+
+@pytest.mark.parametrize("command", list(UNWRITABLE.values()), ids=list(UNWRITABLE))
+def test_l5_init_refuses_a_test_command_no_line_can_hold_and_creates_nothing(
+        tmp_path, capsys, command):
+    target = tmp_path / "target"
+    target.mkdir()
+    with pytest.raises(harness_config.UnwritableValue) as refusal:
+        harness_config.written_value(command)
+
+    assert target_init.initialize(target, command) != 0
+    assert list(target.iterdir()) == []
+    # Named on stderr with the reason, as the writer refused it.
+    assert str(refusal.value) in capsys.readouterr().err
+
+    # The control for that empty listing: the same target, handed a command a
+    # line can hold, holds what l5-init creates.
+    assert target_init.initialize(target, INITIAL_COMMANDS["nothing-quoted"]) == 0
+    assert list(target.iterdir()) != []
 
 
 # --------------------------------------------------------------------------

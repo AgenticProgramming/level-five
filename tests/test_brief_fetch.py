@@ -38,14 +38,15 @@ implementation. The subjects are kept apart deliberately:
     each is required to come back saying what the dedupe query says about the
     same command -- which is what makes "one run" checkable rather than
     asserted. The kill is decided the way `tests/test_filed_query.py` decides
-    it, through the fixture and helpers borrowed from there: the child's
+    it, through the fixture borrowed from there and the kill helpers from
+    their one home in conftest: the child's
     recorded pid polled out of the process table, and the marker it would
     have written checked once with nothing waited for, since a child that
     finished its sleep also leaves the table and leaves the marker behind. A
     run whose leader was killed before it had backgrounded the child reports
-    through the same borrowed `spawned_child_pid` rather than passing on
+    through conftest's `spawned_child_pid` rather than passing on
     nothing, and a run whose fetch came back no sooner than the child's sleep
-    reports through the borrowed `the_kill_landed_before_the_child_could_write`,
+    reports through conftest's `the_kill_landed_before_the_child_could_write`,
     because a kill that may have landed after the child had written leaves a
     marker that says nothing about the group.
 
@@ -117,22 +118,26 @@ from pathlib import Path
 import pytest
 
 import conftest
-from test_filed_query import (  # noqa: F401 - shared fixtures and idioms
-    ASKED,
+from conftest import (  # the shared kill bounds and helpers, from their one home
     KILL_BOUND_SECONDS,
     KILL_CEILING_SECONDS,
     LONGER_THAN_ANY_BOUND,
     PATIENCE_SECONDS,
+    SPAWN_BOUND_SECONDS,
+    alive,
+    spawned_child_pid,
+    the_kill_landed_before_the_child_could_write,
+    wait_until,
+)
+from test_filed_query import (  # noqa: F401 - shared fixtures and idioms
+    ASKED,
     QUERY_JOB,
     REPO_ROOT,
-    SPAWN_BOUND_SECONDS,
     STUB_ENVIRONMENT,
     SYNC_JOB,
     TEMPLATE_SCRIPT,
-    alive,
     bodies,
     branch_source,
-    configured,
     declared_enum,
     declared_marker,
     exits,
@@ -146,12 +151,9 @@ from test_filed_query import (  # noqa: F401 - shared fixtures and idioms
     reference_script,
     sleeps_forever,
     sources_importing,
-    spawned_child_pid,
     spawns_a_child,
     stub_tracker,
-    the_kill_landed_before_the_child_could_write,
     unlaunchable,
-    wait_until,
     waited_for,
 )
 
@@ -297,7 +299,7 @@ def recording(directory: Path, transcript: Path, brief: dict | None = None,
 def fetched(command, tmp_path: Path, harness: Path, key: str = ONE_KEY,
             **overrides) -> brief_fetch.Fetched:
     """One brief-fetch question put to `command`, from a root this test owns."""
-    config = {COMMAND_KEY: configured(command), **overrides}
+    config = {COMMAND_KEY: conftest.fake_command(command), **overrides}
     return brief_fetch.fetch(key, config, tmp_path, harness)
 
 
@@ -351,7 +353,7 @@ def test_the_dedupe_question_is_what_it_was_and_carries_no_key(tmp_path,
     for_fetch = tmp_path / "fetch-question"
     command = recording(tmp_path / "fake", for_dedupe, name="dedupe.sh")
 
-    filed_query.query(ASKED, {COMMAND_KEY: configured(command)}, target_root=tmp_path)
+    filed_query.query(ASKED, {COMMAND_KEY: conftest.fake_command(command)}, target_root=tmp_path)
     asked_for_dedupe = read_one_document(for_dedupe)
 
     fetching = recording(tmp_path / "fake", for_fetch, a_brief(),
@@ -430,7 +432,7 @@ def test_a_body_past_the_dedupe_per_field_bound_comes_back_whole(tmp_path,
 
     shortened = filed_query.query(
         ASKED,
-        {COMMAND_KEY: configured(answering(
+        {COMMAND_KEY: conftest.fake_command(answering(
             tmp_path / "dedupe",
             {"items": [{"key": ONE_KEY, "title": "t", "summary": long_body}]},
             name="dedupe-answer.sh"))},
@@ -634,7 +636,7 @@ def bounded_reasons(command, tmp_path: Path, harness: Path,
     """
     fetch = fetched(command, tmp_path, harness, **overrides)
     query = filed_query.query(
-        ASKED, {COMMAND_KEY: configured(command), **overrides}, target_root=tmp_path)
+        ASKED, {COMMAND_KEY: conftest.fake_command(command), **overrides}, target_root=tmp_path)
     return fetch.reason, query.reason
 
 
@@ -675,9 +677,16 @@ def test_the_fetch_obeys_the_timeout_the_dedupe_query_obeys(tmp_path, harness):
     assert query_reason in fetch_reason
 
 
-@conftest.skipped_on_windows(
-    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
-    "::test_a_stopped_command_leaves_nothing_it_started_running")
+# Kept off Windows: what reaches the children is the process group the
+# platform layer's process tree kills, which is its POSIX half. Its Windows
+# half, a job object, has tests of its own in
+# tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py, and
+# a fetch killed at its bound is refused on every system by
+# test_the_fetch_obeys_the_timeout_the_dedupe_query_obeys above.
+@conftest.posix_only(
+    "process_tree",
+    "the fetch's command is killed as a process group, and its backgrounded "
+    "child is asked after by its POSIX pid")
 def test_the_fetchs_kill_reaches_the_children_the_command_spawned(tmp_path,
                                                                   harness):
     """The command is killed as a process group here too, so its children go
@@ -690,14 +699,14 @@ def test_the_fetchs_kill_reaches_the_children_the_command_spawned(tmp_path,
     spawn bound rather than the kill bound the timeout case above uses,
     because this case needs the command to have backgrounded its child before
     the kill arrives, and a run in which it had not reports inconclusive
-    through the borrowed `spawned_child_pid` rather than deciding on nothing.
+    through conftest's `spawned_child_pid` rather than deciding on nothing.
 
     The marker means something only where the kill landed before the child's
     sleep could end, and the fetch is timed so that can be known: a fetch
     that came back inside the sleep killed the group inside it, since the
     child starts after the fetch is asked and the kill is sent before it
     returns. A fetch the machine held past the sleep reports inconclusive
-    through the borrowed `the_kill_landed_before_the_child_could_write`
+    through conftest's `the_kill_landed_before_the_child_could_write`
     rather than reading a marker the child may have written before the kill
     arrived.
 
@@ -734,9 +743,11 @@ def test_the_fetchs_kill_reaches_the_children_the_command_spawned(tmp_path,
     assert not marker.exists(), "a child of the killed command outlived it"
 
 
-@conftest.skipped_on_windows(
-    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
-    "::test_the_read_to_the_end_waits_on_a_child_that_was_left_running")
+# Kept off Windows exactly where the kill case it controls is: it drives the
+# same backgrounded child, asked after by its POSIX pid.
+@conftest.posix_test_machinery(
+    "tests/test_filed_query.py::spawns_a_child",
+    "a child a POSIX shell backgrounds, asked after by its pid with signal 0")
 def test_the_same_child_writes_its_marker_when_its_leader_answers(tmp_path,
                                                                   harness):
     """The control for the absences above.
@@ -792,10 +803,10 @@ def test_the_query_stays_total_over_the_commands_the_fetch_refuses(tmp_path,
     """
     commands = {
         "unlaunchable": unlaunchable(tmp_path),
-        "non-zero exit": configured(exits(tmp_path / "failing", 1, "refused")),
-        "prose beside the document": configured(
+        "non-zero exit": conftest.fake_command(exits(tmp_path / "failing", 1, "refused")),
+        "prose beside the document": conftest.fake_command(
             prints_prose_beside_the_document(tmp_path / "noisy")),
-        "not this shape": configured(answering(tmp_path / "shape", {"brief": {}},
+        "not this shape": conftest.fake_command(answering(tmp_path / "shape", {"brief": {}},
                                                name="brief-not-items.sh")),
     }
     for way, command in commands.items():
@@ -817,7 +828,7 @@ def test_a_command_answering_both_questions_serves_dedupe_and_the_fetch(
     brief = a_brief()
     dedupe = filed_query.query(
         ASKED,
-        {COMMAND_KEY: configured(answering(
+        {COMMAND_KEY: conftest.fake_command(answering(
             tmp_path / "dedupe",
             {"items": [{"key": ONE_KEY, "title": brief["title"]}]},
             name="items.sh"))},

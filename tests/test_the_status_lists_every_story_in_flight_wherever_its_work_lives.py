@@ -334,8 +334,13 @@ def row(listing: str, story_id: str) -> list[str]:
 
 
 def names(cells: list[str], tree: Path) -> bool:
-    """Whether a row says its work is in `tree`, in either spelling of it."""
-    return any(cell.startswith(os.sep) and Path(cell).resolve() == Path(tree).resolve()
+    """Whether a row says its work is in `tree`, in either spelling of it.
+
+    The status prints the tree for a person, natively and absolute, so a cell
+    naming it is one the system reads as an absolute path: one opening with
+    `/` on macOS and Linux, and one opening with a drive on Windows.
+    """
+    return any(Path(cell).is_absolute() and Path(cell).resolve() == Path(tree).resolve()
                for cell in cells)
 
 
