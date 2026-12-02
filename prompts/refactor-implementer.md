@@ -67,7 +67,12 @@ This boundary is enforced: the coordinator takes the census after this stage
 and escalates the run when a counter has fallen or disappeared, naming the
 counter and both of its values.
 
-The architecture documents injected below may hold sections marked planned,
+The architecture documents are named below rather than pasted in: they are
+often too large to send whole with every turn. Before you change a module, open
+them and read the sections about the modules, stages and artifacts your
+change touches, and follow what they say as you would the standards; search
+them by the names of the things you are changing rather than reading them
+end to end. Those documents may hold sections marked planned,
 in the terms of the section-status layer above. A planned section states
 what the harness is designed to do, not what the code does: read it as
 intent rather than as a description of the code you are changing, and do not
@@ -139,8 +144,8 @@ Stage exceptions this story grants:
 Repository standards:
 {{repository_standards}}
 
-Architecture documents:
-{{architecture_docs}}
+Architecture documents (open the sections your change touches):
+{{architecture_doc_paths}}
 
 Most recent verifier finding:
 {{latest_verifier_finding}}
