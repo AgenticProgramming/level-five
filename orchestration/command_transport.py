@@ -1,13 +1,23 @@
-"""Filing an outbox entry by running one command the target configured.
+"""Filing an outbox entry through the tracker's sync job.
 
-The harness files an entry by invoking a configured command and knowing
-nothing else about the tracker. The payload goes to the command on stdin as
-JSON, a reference comes back on stdout, and the exit code says landed, retry
-or stop. GitLab, Jira and files-in-source-control are then scripts a target
-writes rather than code the harness carries — the move `test_command`,
-`census_command` and `test_selection_command` already make, applied to an
-issue tracker. A built-in provider per tracker would be the no-target-stack
-rule broken once per tracker.
+The harness files an entry by handing it to the sync job and knowing nothing
+else about the tracker. The payload goes over as JSON, a reference comes back
+on stdout, and the exit code says landed, retry or stop. What carries the job
+out is the tracker seam's choice: the adapter the configuration's `tracker`
+block names, run in this process, or a configured `sync_command` for a
+tracker no adapter covers — GitLab, Jira, files in source control. Either
+answers in a command's terms, so everything below reads them the same way.
+
+This module once recorded the decision against built-in providers: a
+provider per tracker would be the no-target-stack rule broken once per
+tracker, so every tracker was a script the target wrote, as `test_command`
+is. That decision was reversed for the trackers the harness ships an adapter
+for (GitHub's first). The script every GitHub target copied was the harness's
+code in all but name — a target edited its constants and never its logic —
+and it needed bash and jq, which a Windows machine does not have, and it put
+issue bodies on a command line Windows caps. An adapter run in process needs
+neither, and is chosen by a configuration block rather than copied; the
+command keys stay for every tracker no adapter covers.
 
 It also dissolves the multi-call problem. Filing a finding means creating the
 issue, labelling it and putting it on a project board — three API calls and a
@@ -27,8 +37,12 @@ handed over in the entry this transport already passes whole. A command that
 searches them where the entry's own key finds nothing lands a renamed kind's
 brief on the item it already has; one that ignores them searches its own key
 alone, exactly as before. The harness cannot enforce either, so it is
-documented here as a contract and demonstrated by the reference
-implementation shipped at the sync branch of `templates/scripts/github.sh`.
+documented here as a contract and kept by the GitHub adapter's sync job
+(`github_tracker`), which a command for another tracker can be read against.
+An entry whose brief waits on others is handed over only once they have
+landed, with their tracker references under `blockers`; a command may ignore
+them, and one that records a dependency only weakly says so on stderr (see
+`WEAK_DEPENDENCY_PREFIX`).
 It is also why this transport offers **no `look_up` at all**: an ambiguous
 write is resolved by re-invoking an idempotent command, not by a second call
 the harness makes, and `outbox._look_up` already reports no problem for a
@@ -51,8 +65,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-import command_words
 import process_tree
+import tracker
 from outbox import Filing, deferred, filed, refused
 
 #: The exit code a command uses to say that the attempt did not settle and is
@@ -88,6 +102,21 @@ ERROR_TAIL_LENGTH = 2048
 #: inside the document on stdin. Both are taken from `entry["key"]`, so the
 #: two cannot disagree.
 KEY_ENVIRONMENT_VARIABLE = "L5_SYNC_KEY"
+
+#: How a filing that landed says a dependency was recorded only weakly: a
+#: line on stderr beginning with this, the rest of the line saying what. The
+#: entry lands all the same and the sweep's report names it. A tracker that
+#: records every dependency it is handed, as GitHub's adapter does, never
+#: writes one.
+WEAK_DEPENDENCY_PREFIX = "l5-weak-dependency:"
+
+
+def weak_dependencies(stderr: str) -> str:
+    """What a landed filing said about dependencies it recorded only weakly."""
+    said = [line.strip()[len(WEAK_DEPENDENCY_PREFIX):].strip()
+            for line in (stderr or "").splitlines()
+            if line.strip().startswith(WEAK_DEPENDENCY_PREFIX)]
+    return _tail("; ".join(one for one in said if one))
 
 
 def _tail(text: str) -> str:
@@ -128,67 +157,63 @@ class CommandTransport:
     ambiguous write is resolved by re-invoking an idempotent command.
     """
 
-    command: str
+    command: str = ""
     timeout: float = DEFAULT_TIMEOUT_SECONDS
     cwd: Path | None = None
+    #: What carries the filing out, where the tracker seam chose it: the
+    #: adapter the tracker block names, or the configured command. Unset, the
+    #: `command` above is run.
+    carrier: object = None
+
+    def describe(self) -> str:
+        """What files an entry, in the words a reason names it by."""
+        return self._carrier().describe()
+
+    def _carrier(self):
+        return self.carrier if self.carrier is not None else tracker.Command(self.command)
 
     def file(self, entry: dict) -> Filing:
-        """Run the command for one entry and read its answer off the exit code.
+        """Hand one entry over and read its answer off the exit code.
 
         Never raises: every failure this can meet — a command line that
         cannot be split, a command that cannot be launched, one that runs past
         the timeout, one that exits zero saying nothing — comes back as a
         `Filing`, because a transport that raised would put the queue's own
-        totality at the mercy of a target's script.
+        totality at the mercy of a target's script. An adapter's job answers
+        in a command's terms, so it is read exactly the same way.
         """
-        try:
-            argv = command_words.split(self.command)
-        except ValueError as error:
-            return deferred(
-                f"the command could not be launched: {self.command!r} "
-                f"cannot be read as an argument list: {error}"
-            )
-        if not argv:
-            return deferred(
-                f"the command could not be launched: {self.command!r} "
-                "is an empty argument list"
-            )
-
+        carrier = self._carrier()
         key = entry["key"]
         document = json.dumps(entry, sort_keys=True)
         environment = {**os.environ, KEY_ENVIRONMENT_VARIABLE: key}
 
-        try:
-            # The bounded run the target's commands share: the
-            # document is written to its stdin first, its output is kept in
-            # anonymous temporary files rather than pipes, it is waited on as
-            # a process under the timeout, and on expiry everything it started
-            # is stopped and it is reaped under that same bound — so the
-            # transport leaves nothing behind and a grandchild still holding
-            # an output stream cannot keep the wait open.
-            run = process_tree.run_bounded(  # noqa: S603 - the command is the target's
-                argv,
-                self.timeout,
-                input=document.encode("utf-8"),
-                cwd=str(self.cwd) if self.cwd is not None else None,
-                env=environment,
-            )
-        except OSError as error:
+        # The bounded run the target's commands share: the document is
+        # written to its stdin first, its output is kept in anonymous
+        # temporary files rather than pipes, it is waited on as a process
+        # under the timeout, and on expiry everything it started is stopped
+        # and it is reaped under that same bound — so the transport leaves
+        # nothing behind and a grandchild still holding an output stream
+        # cannot keep the wait open.
+        run = carrier.run(
+            document.encode("utf-8"),
+            self.timeout,
+            cwd=str(self.cwd) if self.cwd is not None else None,
+            env=environment,
+        )
+        if run.launch_problem:
             # Nothing was established about whether the request arrived,
             # because no request was made. A path that does not exist and a
             # file that is not executable both land here, and both are a
             # misconfiguration a human fixes — so the entry waits pending for
             # them rather than being failed and needing reconciliation.
-            return deferred(
-                f"the command could not be launched: {self.command}: {error}"
-            )
+            return deferred(run.launch_problem)
 
         stdout = process_tree.decoded(run.stdout)
         stderr = process_tree.decoded(run.stderr)
         if run.timed_out:
             return deferred(
                 f"the command ran past its timeout of {self.timeout} seconds "
-                f"and was killed: {self.command}"
+                f"and was killed: {carrier.describe()}"
                 + (f": {_tail(stderr)}" if _tail(stderr) else "")
             )
 
@@ -205,7 +230,7 @@ class CommandTransport:
                     f"characters, past the bound of {REFERENCE_MAX_LENGTH} "
                     "this transport will write"
                 )
-            return filed(reference)
+            return filed(reference, weak_dependencies(stderr))
 
         error = _tail(stderr) or f"the command exited {run.returncode} and said nothing"
         if run.returncode == TRANSIENT_EXIT_CODE:

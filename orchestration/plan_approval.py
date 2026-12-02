@@ -820,7 +820,7 @@ def move_to_planning(
     One status-only question, through the coordinator's own status move, so
     this moment reaches the item-update seam the way the run's moments do. It
     carries the id the session was reserved. Where there is no key — a session
-    planned from request text — or no item-update command, nothing is invoked
+    planned from request text — or no item job (adapter or command), nothing is invoked
     and nothing is said. A move that does not succeed prints one line naming
     the item, the story and the reason, and planning goes on exactly as it
     would have: nothing refuses on it, and an abandoned session leaves its item
@@ -2214,7 +2214,8 @@ def _key_line(plan: Plan, record: PlanningRecord, *, files_own_brief: bool) -> s
     `plan` is the artifact as read, before `with_brief` named it by the
     record's key, so a key it already carries is told apart from one the
     planning record will give it. `files_own_brief` is whether the target
-    configures a sync command a story's own brief could be sent by.
+    configures a sync job (an adapter or a sync command) a story's own brief
+    could be sent by.
 
     Where the artifact carries no key, the planning record names none, the
     artifact carries the own_brief block and the target configures a sync

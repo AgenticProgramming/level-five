@@ -3,8 +3,11 @@
 What `scripts/l5-init` does, held here so the script parses its arguments and
 hands control over, which is what the architecture standard asks of scripts/.
 The templates directory beside this module holds what is installed: the
-starter configuration, the starter standards and the reference tracker
-commands. Beside them, the harness's own list of the kinds a brief may be
+starter configuration, carrying a commented tracker block, and the starter
+standards. No tracker script is installed and no .harness/scripts/ is made:
+a repository reaches GitHub through the adapter the harness ships, named in
+its tracker block, and any other tracker through commands of its own. Beside
+them, the harness's own list of the kinds a brief may be
 filed under is copied to the path the starter configuration names, so a new
 repository starts with a list of its own to edit rather than one it cannot.
 
@@ -26,7 +29,7 @@ HARNESS_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TEST_COMMAND = "echo 'no test command configured'"
 
 #: The directories every initialised repository's .harness/ holds.
-HARNESS_SUBDIRECTORIES = ("standards", "docs", "stories", "runs", "logs", "scripts")
+HARNESS_SUBDIRECTORIES = ("standards", "docs", "stories", "runs", "logs")
 
 
 def initialize(target: Path, test_command: str = DEFAULT_TEST_COMMAND,
@@ -64,20 +67,6 @@ def initialize(target: Path, test_command: str = DEFAULT_TEST_COMMAND,
 
     _install(templates / "standards", "*.md", harness_dir / "standards")
 
-    # The reference tracker commands, installed executable because the harness
-    # launches one as a command rather than reading it. One file answers every
-    # job — it dispatches on its first argument — so the tracker commands
-    # cannot be installed apart from each other: the sync job records a path
-    # and a payload in a tracker item, the query job searches for what it
-    # recorded, the item job publishes a planned story onto that same item
-    # without disturbing either marker, and the pass and lookup jobs record a
-    # passing suite run on a commit and find one, sharing one declaration of
-    # what such a record looks like. A target opts in by naming a job in
-    # sync_command, filed_query_command, item_update_command or
-    # suite_pass_command; installing the file files nothing, asks nothing and
-    # publishes nothing.
-    _install(templates / "scripts", "*.sh", harness_dir / "scripts", mode=0o755)
-
     install_brief_categories(target, harness_root)
 
     print(f"Initialized {harness_dir}")
@@ -94,11 +83,8 @@ def _install(source: Path, pattern: str, destination: Path,
     """Copy every template under `source` matching `pattern` into
     `destination`, in name order, and give each `mode` where one is named.
 
-    The one copy loop: the starter standards and the reference tracker
-    commands both go through it, so installing a file is written once. Each
-    is copied byte for byte, so a template keeps its Unix line endings on
-    every system: a tracker command Git Bash runs on Windows would fail on a
-    carriage return at the end of each line.
+    The one copy loop, so installing a file is written once. Each is copied
+    byte for byte, so a template keeps its Unix line endings on every system.
     """
     for template in sorted(source.glob(pattern)):
         installed = destination / template.name

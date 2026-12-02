@@ -24,7 +24,8 @@ indistinguishable downstream, which is right, because they are the same
 artifact differing only in what noticed the work. A target that wants briefs as
 local files gets them by configuring a files-in-source-control sync command and
 filed-query command, which the filing design names as a first-class target
-rather than a workaround.
+rather than a workaround; a GitHub target names the built-in adapter in its
+tracker block instead.
 
 **Nothing here plans, and nothing here writes to the repository.** A filed
 brief becomes a story through l5-plan's interview, and the mandate is conferred
@@ -33,7 +34,7 @@ of the interview or later when running the story offers it; this stamps no
 mandate, writes nothing beneath the stories directory, marks no brief planned,
 and changes the status of nothing already filed. What
 it widens is what an assist agent may do — it writes, not to the repository,
-but to a tracker outside it, through a command the harness invokes — and the
+but to a tracker outside it, through the tracker's sync job — and the
 case for that is that a brief is inert: nothing executes one, nothing is
 authorized by one, and a brief nobody wants costs a human reading it and
 deciding no. The producer discipline the outbox already imposes is what keeps
@@ -100,6 +101,7 @@ import launching  # noqa: E402
 import outbox  # noqa: E402
 import schema_validator  # noqa: E402
 import story_brief  # noqa: E402
+import tracker  # noqa: E402
 
 #: The shape a brief is held to. One definition, injected into the prompts that
 #: ask for a brief and read by the two paths that file one.
@@ -125,6 +127,7 @@ UNKNOWN_WORKFLOW = "names a workflow the harness does not define"
 LOST_BY_THE_QUEUE = "lost by the queue"
 REPLACED_KIND = "names a kind the list records as replaced"
 QUEUE_UNJUDGED = "the local queue's entries could not be judged"
+BLOCKERS_REFUSED = "names what it waits on in a way that cannot be filed"
 
 
 @dataclass(frozen=True)
@@ -308,6 +311,15 @@ def file_brief(brief: dict, config: dict, target_root: Path,
     identity = story_brief.identity(brief)
     key = outbox.identity_key(identity)
 
+    # What the brief waits on is held to the one check the inspection's
+    # filing shares, before anything is asked: an entry naming both or
+    # neither of key and slug, or a slug naming no brief, more than one, this
+    # brief itself or one already waiting on it, is refused, naming why.
+    waits_on, blocked = story_brief.resolve_blockers(
+        brief, key, target_root, harness_root)
+    if blocked:
+        return Outcome(BLOCKERS_REFUSED, blocked)
+
     paths = story_brief.bare_paths(brief)
     answer = filed_query.query(paths, config, target_root, harness_root)
     # The brief may already be filed under more than its own identity: under
@@ -357,7 +369,7 @@ def file_brief(brief: dict, config: dict, target_root: Path,
 
     written = outbox.enqueue(outbox.queue_dir(target_root),
                              story_brief.payload(brief), identity,
-                             aliases=aliases)
+                             aliases=aliases, waits_on=waits_on)
     if not written:
         return Outcome(LOST_BY_THE_QUEUE,
                        "the queue dropped the item, so nothing was filed",
@@ -423,6 +435,14 @@ def main(argv=None) -> int:
 
     target_root = harness_config.find_target_root(Path.cwd())
     config = harness_config.load_config(target_root)
+    # A tracker the configuration reaches in a way the harness cannot use is
+    # refused before any work: the dedupe question and the filing would each
+    # do nothing for a reason the session was never shown.
+    tracker_problems = tracker.problems(config)
+    if tracker_problems:
+        print(tracker.refusal_text(target_root, tracker_problems),
+              file=sys.stderr)
+        return 1
 
     brief, problem = read_brief(Path(arguments[0]))
     if brief is None:

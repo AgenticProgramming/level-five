@@ -24,10 +24,15 @@ import pytest
 
 import conftest
 
+import adapters
 import command_words
+import github_tracker
 import harness_config
+import operating_system
+import per_system_config
 import story_parser
 import target_init
+import tracker
 from operating_system import POSIX, WINDOWS
 
 #: Two definitions differing only in name. Nothing here loads a stage or runs
@@ -370,3 +375,141 @@ def test_load_workflow_keeps_the_signature_every_caller_uses():
     `tests/history-fixtures/`."""
     assert list(inspect.signature(harness_config.load_workflow).parameters) == [
         "harness_root", "name", "config"]
+
+
+# --------------------------------------------------------------------------
+# A block: a key whose indented lines beneath it are its own settings
+# --------------------------------------------------------------------------
+
+#: A key no harness reader reads, written with a block beneath it, so what is
+#: written under it is only read back.
+BLOCK = "zzz_block"
+
+
+def per_system(key: str, system: str) -> str:
+    """`key` written as the line for `system` alone, by the suffix the
+    per-system reader declares for it."""
+    return f"{key}{per_system_config.SEPARATOR}{per_system_config.SUFFIXES[system]}"
+
+
+def as_running_on(monkeypatch, system: str) -> None:
+    """The platform layer answering `system` as the one running, so the
+    loader resolves its per-system lines for that system."""
+    monkeypatch.setattr(operating_system, "running", lambda: system)
+
+
+def test_a_key_whose_indented_lines_are_settings_reads_as_a_mapping(tmp_path):
+    # The block ends at the next unindented line, which is read as a key of
+    # the configuration again and not as a setting of the block.
+    config = configuration(tmp_path, f"{BLOCK}:\n  first: one\n  second: two\n"
+                                     f"{KEY}: after\n")
+    assert config[BLOCK] == {"first": "one", "second": "two"}
+    assert config[KEY] == "after"
+
+
+def test_inside_a_block_a_key_with_nothing_after_it_opens_a_list(tmp_path):
+    config = configuration(tmp_path, f"{BLOCK}:\n  names:\n    - one\n    - two\n"
+                                     "  last: three\n  none:\n")
+    assert config[BLOCK] == {"names": ["one", "two"], "last": "three", "none": []}
+
+
+def test_a_key_with_items_beneath_it_is_still_a_list(tmp_path):
+    # A key with nothing beneath it is still an empty list, as before blocks;
+    # and, as the control that the reader can tell the two apart, the same
+    # file's key with indented settings beneath it reads as a block.
+    config = configuration(tmp_path, f"{LIST}:\n  - one\n  - two\n{KEY}:\n"
+                                     f"{BLOCK}:\n  first: one\n")
+    assert config[LIST] == ["one", "two"]
+    assert config[KEY] == []
+    assert config[BLOCK] == {"first": "one"}
+
+
+def test_a_comment_cuts_every_line_inside_a_block(tmp_path):
+    # The opening line's comment leaves a key with nothing after it, a value's
+    # comment leaves the value, an indented comment is no setting, and an
+    # unindented comment is no line at all, so it ends nothing.
+    config = configuration(tmp_path, f"{BLOCK}:  # the block opens here\n"
+                                     "  first: one  # said after the value\n"
+                                     "  # second: two\n"
+                                     "# a comment between two settings\n"
+                                     "  third: three\n")
+    assert config[BLOCK] == {"first": "one", "third": "three"}
+    # The control for the absence of `second`: the same line without its
+    # marker is read as a setting of the block.
+    uncommented = configuration(tmp_path / "uncommented",
+                                f"{BLOCK}:\n  second: two\n")
+    assert uncommented[BLOCK] == {"second": "two"}
+
+
+def test_a_value_inside_a_block_is_read_as_a_value_line_reads_it(tmp_path):
+    held = f"'{FIRST_AND_LAST_QUOTED}'"
+    config = configuration(tmp_path, f"{BLOCK}:\n  first: {FIRST_AND_LAST_QUOTED}\n"
+                                     f"  second: {ONE_QUOTED_WORD}\n"
+                                     f"  names:\n    - {held}\n"
+                                     f"{KEY}: {ONE_QUOTED_WORD}\n")
+    assert config[BLOCK] == {"first": FIRST_AND_LAST_QUOTED,
+                             "second": WINDOWS_PROGRAM,
+                             "names": [FIRST_AND_LAST_QUOTED]}
+    assert config[BLOCK]["second"] == config[KEY]
+
+
+def test_a_block_is_read_by_the_one_quote_function(tmp_path, monkeypatch):
+    # The quote function stood in for by one marking each text it is handed,
+    # as above, so a setting or item the block read by a rule of its own
+    # would come back unmarked.
+    def marking(text: str) -> str:
+        return f"<{text}>" if text else text
+
+    monkeypatch.setattr(story_parser, "unquote", marking)
+    config = configuration(tmp_path, f"{BLOCK}:\n  first: 'one'\n"
+                                     "  names:\n    - two\n")
+    assert config[BLOCK] == {"first": "<'one'>", "names": ["<two>"]}
+
+
+@pytest.mark.parametrize("system", [WINDOWS, POSIX])
+def test_a_per_system_line_inside_a_block_resolves_for_the_running_system(
+        tmp_path, monkeypatch, system):
+    as_running_on(monkeypatch, system)
+    config = configuration(tmp_path, f"{BLOCK}:\n"
+                                     f"  {per_system('first', WINDOWS)}: for-{WINDOWS}\n"
+                                     f"  {per_system('first', POSIX)}: for-{POSIX}\n"
+                                     "  second: for-both\n")
+    assert config[BLOCK] == {"first": f"for-{system}", "second": "for-both"}
+
+
+#: Two settings the GitHub adapter declares as text, read off its declaration.
+FIRST_SETTING, SECOND_SETTING = [setting.name for setting in github_tracker.ADAPTER.settings
+                                 if setting.kind == adapters.TEXT][:2]
+
+
+def tracker_blocks_text() -> str:
+    """A tracker block for every system and one written for Windows alone,
+    the Windows one leaving out a setting the other carries."""
+    named = f"  {adapters.ADAPTER_KEY}: {github_tracker.NAME}\n"
+    return (f"{tracker.TRACKER_KEY}:\n{named}"
+            f"  {FIRST_SETTING}: everywhere\n  {SECOND_SETTING}: also-everywhere\n"
+            f"{per_system(tracker.TRACKER_KEY, WINDOWS)}:\n{named}"
+            f"  {FIRST_SETTING}: on-windows\n")
+
+
+def test_a_tracker_block_written_for_windows_takes_the_place_of_the_block_whole(
+        tmp_path, monkeypatch):
+    # Whole: the setting the Windows block leaves out is not carried over from
+    # the block it replaces.
+    as_running_on(monkeypatch, WINDOWS)
+    config = configuration(tmp_path, tracker_blocks_text())
+    assert config[tracker.TRACKER_KEY] == {adapters.ADAPTER_KEY: github_tracker.NAME,
+                                           FIRST_SETTING: "on-windows"}
+    assert not [key for key in config if per_system_config.SEPARATOR in key]
+    assert tracker.problems(config) == []
+
+
+def test_the_tracker_block_written_for_windows_is_dropped_elsewhere(
+        tmp_path, monkeypatch):
+    as_running_on(monkeypatch, POSIX)
+    config = configuration(tmp_path, tracker_blocks_text())
+    assert config[tracker.TRACKER_KEY] == {adapters.ADAPTER_KEY: github_tracker.NAME,
+                                           FIRST_SETTING: "everywhere",
+                                           SECOND_SETTING: "also-everywhere"}
+    assert not [key for key in config if per_system_config.SEPARATOR in key]
+    assert tracker.problems(config) == []

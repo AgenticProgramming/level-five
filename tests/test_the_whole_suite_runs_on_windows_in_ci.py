@@ -986,11 +986,16 @@ def result_exit_problems(workflow: dict) -> list[str]:
     return problems
 
 
+#: The entry point that looks up and records a trusted pass: the tracker
+#: adapter's lookup and pass jobs, run by CI from a checkout of the harness.
+PASS_ENTRY_POINT = HARNESS_ROOT / "scripts" / "l5-tracker"
+
+
 def recorded_pass_script() -> str:
-    """The script the configured pass command names, which looks up and
-    records."""
-    return command_words.split(conftest.repository_config()[
-        "suite_pass_command"])[0]
+    """The script that looks up and records a trusted pass, as a workflow step
+    names it: its path from the repository's root."""
+    assert PASS_ENTRY_POINT.is_file(), PASS_ENTRY_POINT
+    return PASS_ENTRY_POINT.relative_to(HARNESS_ROOT).as_posix()
 
 
 def pass_problems(workflow: dict) -> list[str]:

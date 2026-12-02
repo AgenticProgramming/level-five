@@ -13,30 +13,31 @@ search the fallback makes had no page-fill check of its own, so a single path
 with more briefs against it than a page holds was answered short and reported
 as whole.
 
-This story raises the page limit to a size the fallback is not reached at,
-gives the per-path search the page-fill check the batched one had, and declares
-an item cap in this repository's configuration the whole answer fits under. The
-subjects, kept apart:
+This story raised the page limit to a size the fallback is not reached at,
+gave the per-path search the page-fill check the batched one had, and declared
+an item cap in this repository's configuration the whole answer fits under.
+The query job is now the GitHub adapter's, run in this process, and the page
+limit is its `search_limit` setting. The subjects, kept apart:
 
-  * **a scope answered without the fallback.** Sixty paths against a stub
+  * **a scope answered without the fallback.** Sixty paths against a fake
     tracker where every batch holds more briefs than the old page of 50 held,
     asked under a page limit above what any batch holds: counted at the
     tracker, it costs one batched search per batch and no per-path search, is
     answered under the harness's default bound, and carries every brief filed
     against the scope with its per-item path attribution. The seeded count is
-    asserted against the old page size, so a stub that seeded too few to have
+    asserted against the old page size, so a fake that seeded too few to have
     filled the old page proves nothing and says so. The limit is the test's
-    own rather than the shipped default, because the default is a decision
+    own rather than the declared default, because the default is a decision
     about the deployment and what is proved here is what a limit above every
     batch buys, whatever the default is.
 
   * **a per-path page that fills is refused.** There is nothing narrower than
     one path to re-ask, so a per-path page holding the limit is a page the
-    tracker may have truncated with no way to find out. Driven at the script,
-    where the exit is non-zero and stderr names the path and the limit, and
-    through the harness, which reads it as nothing known. Its discriminating
-    control is a limit the batched page fills and no per-path page does, where
-    the fallback runs and answers whole.
+    tracker may have truncated with no way to find out. Driven at the job,
+    where the exit is non-zero and the refusal names the path and the limit,
+    and through the harness, which reads it as nothing known. Its
+    discriminating control is a limit the batched page fills and no per-path
+    page does, where the fallback runs and answers whole.
 
   * **the item cap and the bound this repository's configuration declares or
     leaves out.** `.harness/config.yaml` is a shipped artifact and the
@@ -48,11 +49,6 @@ subjects, kept apart:
     the source default carries them all under a cap a configuration declares,
     and drops the excess under the default, saying so.
 
-  * **the page limit both copies ship.** The template and the installed copy
-    carry the same default and the same variable that overrides it. The
-    default's value is the deployment's to choose, and every case here whose
-    outcome depends on where a page fills supplies a limit of its own.
-
 Every absence asserted here carries a demonstration that it can fail:
 
   * "no per-path search was made" against the seeded tracker sits beside the
@@ -63,29 +59,24 @@ Every absence asserted here carries a demonstration that it can fail:
     same answer under the source default, where the excess is dropped and
     named.
 
-Nothing here reaches a network or a model: the shipped script is run as it
-ships against the stub `gh` `tests/test_filed_query.py` wrote, first on `PATH`,
-and every question through the harness goes through `filed_query.query` under
-the harness's own default bound.
+Nothing here reaches a network or a model: the adapter is run against the fake
+`gh` `tests/conftest.py` writes, and every question through the harness goes
+through `filed_query.query` under the harness's own default bound.
 """
 from __future__ import annotations
 
-import json
 import math
-import subprocess
 from pathlib import Path
 
 import pytest
 
+import conftest
 import filed_query
 import harness_config
 
 from test_a_filed_query_scales_with_its_scope import (  # noqa: F401
     BATCH,
-    BATCH_VARIABLE,
     LIMIT,
-    LIMIT_VARIABLE,
-    QUERY_BRANCHES,
     Searches,
     THE_SCOPE_THAT_DID_NOT_ANSWER,
     answer_for,
@@ -98,21 +89,13 @@ from test_a_filed_query_scales_with_its_scope import (  # noqa: F401
 from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     DEFAULT_MAX_ITEMS,
     DEFAULT_TIMEOUT_SECONDS,
-    INSTALLED_CONSTANTS,
-    INSTALLED_SCRIPT,
-    INTERPRETER,
     LEDGER_VARIABLE,
     MAX_ITEMS_KEY,
     QUERY_JOB,
     REPO_ROOT,
-    TEMPLATE_CONSTANTS,
-    TEMPLATE_SCRIPT,
+    SEARCH_LIMIT_SETTING,
     TIMEOUT_KEY,
-    asked,
-    branch_source,
     knows_nothing,
-    needs_jq,
-    reference_script,
     stub_tracker,
 )
 
@@ -125,26 +108,22 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
 THE_PAGE_THAT_FILLED = 50
 
 
-def constant_default(constants: dict, name: str) -> int:
-    """One shipped copy's default for `name`, as the number it is."""
-    _variable, default = constants[name]
-    return int(default)
-
-
 def answer_under(tmp_path: Path, environment: dict, paths, *,
-                 config: dict | None = None, **overrides):
+                 config: dict | None = None, block: dict | None = None,
+                 **overrides):
     """`answer_for`, with a configuration handed to the query as well.
 
     The item cap is a configuration key `filed_query.query` reads out of the
-    target's config, not a variable the script reads out of its environment —
-    so it goes in the config dict `asked` builds, while a forced page limit
-    still goes to the process environment the script is launched with. The
-    searches are counted on the same ledger `answer_for` counts on.
+    target's config, beside the tracker block rather than inside it — so it
+    goes in the config dict handed to the query, while a forced page limit
+    goes in the tracker block. The searches are counted on the same ledger
+    `answer_for` counts on.
     """
     counted = Searches(Path(environment[LEDGER_VARIABLE]))
     with stubbed(environment, **overrides):
-        answer = asked(reference_script(QUERY_JOB), tmp_path, paths=paths,
-                       **(config or {}))
+        answer = filed_query.query(
+            paths, {**conftest.tracker_block(**(block or {})), **(config or {})},
+            target_root=tmp_path)
     return answer, counted.close()
 
 
@@ -157,7 +136,7 @@ def seed_every_batch_past_the_old_page(tmp_path: Path, environment: dict,
                                        paths) -> dict[str, tuple[str, ...]]:
     """Briefs filed so that every batch of `paths` matches more than the old
     page of 50 held. The cases that ask this tracker supply every page limit
-    they ask it under, so where the shipped default sits decides nothing here.
+    they ask it under, so where the declared default sits decides nothing here.
 
     Each spanning brief carries one path from every batch, so one filing counts
     against every batch's search at once and a brief's markers spanning every
@@ -197,7 +176,6 @@ def briefs_against_each_batch(filed: dict[str, tuple[str, ...]],
         for start in range(0, len(paths), BATCH)]
 
 
-@needs_jq
 def test_a_scope_whose_every_batch_outgrew_the_old_page_answers_without_the_fallback(
         tmp_path):
     """The criterion the story turns on, counted at the tracker.
@@ -207,12 +185,12 @@ def test_a_scope_whose_every_batch_outgrew_the_old_page_answers_without_the_fall
     once per path, which is where the bound went. Under a limit above what any
     batch holds no page fills, the scope costs one search per batch and no
     per-path search, and the answer is whole. The limit is supplied here
-    rather than left to the shipped default: whether the default is such a
+    rather than left to the declared default: whether the default is such a
     limit for a given tracker is the deployment's choice, and what this case
     proves is what such a limit buys. The bound is deliberately not overridden
     — the question is put through `filed_query.query` exactly as an inspection
     puts it — so an answer at all is an answer inside it, and the search count
-    is what makes that a property of the branch rather than of this machine.
+    is what makes that a property of the job rather than of this machine.
     """
     environment, _ledger = stub_tracker(tmp_path)
     paths = scope_of(THE_SCOPE_THAT_DID_NOT_ANSWER)
@@ -229,7 +207,7 @@ def test_a_scope_whose_every_batch_outgrew_the_old_page_answers_without_the_fall
 
     answer, searches = answer_under(
         tmp_path, environment, paths, config={MAX_ITEMS_KEY: len(filed)},
-        **{LIMIT_VARIABLE: a_limit_no_batch_fills})
+        block={SEARCH_LIMIT_SETTING: a_limit_no_batch_fills})
 
     assert answer.answered is True, answer.reason
     assert len(searches.made) == math.ceil(len(paths) / BATCH)
@@ -244,7 +222,6 @@ def test_a_scope_whose_every_batch_outgrew_the_old_page_answers_without_the_fall
     assert answer.excluded == ()
 
 
-@needs_jq
 def test_the_same_scope_under_a_limit_its_pages_fill_is_re_asked_and_agrees(
         tmp_path):
     """The control for the absence above, and story-131's property at this
@@ -270,11 +247,11 @@ def test_the_same_scope_under_a_limit_its_pages_fill_is_re_asked_and_agrees(
 
     whole, unfilled_cost = answer_under(
         tmp_path, environment, paths, config={MAX_ITEMS_KEY: len(filed)},
-        **{LIMIT_VARIABLE: a_limit_no_batch_fills})
+        block={SEARCH_LIMIT_SETTING: a_limit_no_batch_fills})
     fallen_back, filled_cost = answer_under(
         tmp_path, environment, paths,
         config={MAX_ITEMS_KEY: len(filed)},
-        **{LIMIT_VARIABLE: a_limit_the_batched_pages_fill})
+        block={SEARCH_LIMIT_SETTING: a_limit_the_batched_pages_fill})
 
     assert whole.answered is fallen_back.answered is True, fallen_back.reason
     assert unfilled_cost.per_path == []
@@ -298,29 +275,43 @@ def a_path_holding_more_than_a_page(tmp_path: Path, environment: dict,
     return hot, filed
 
 
-@needs_jq
-def test_a_per_path_page_that_fills_fails_the_whole_answer_at_the_script(
+def test_a_per_path_page_that_fills_fails_the_whole_answer_at_the_job(
         tmp_path):
-    """Driven at the script: the exit status is non-zero and the words name
-    the path whose page filled and the limit it filled."""
+    """Driven at the job: the exit status is non-zero and the refusal, which is
+    the last thing it says, names the path whose page filled and the limit it
+    filled — and not a path whose page did not.
+
+    The control is the same question under a limit no page fills, which the
+    job answers with a zero exit, so the non-zero exit above is the filled
+    page's and not what any question to this tracker gets.
+    """
     environment, _ledger = stub_tracker(tmp_path)
     paths = scope_of(BATCH + 2)
     hot, filed = a_path_holding_more_than_a_page(tmp_path, environment, paths,
                                                  briefs=3)
     a_limit_one_path_fills = len(filed) - 1
+    a_limit_no_page_fills = len(filed) + 1
 
-    result = subprocess.run(
-        [INTERPRETER, str(TEMPLATE_SCRIPT), QUERY_JOB],
-        input=json.dumps({"paths": list(paths)}),
-        capture_output=True, text=True, timeout=120, cwd=tmp_path,
-        env={**environment, LIMIT_VARIABLE: str(a_limit_one_path_fills)})
+    result = conftest.run_tracker_job(
+        QUERY_JOB, {"paths": list(paths)},
+        conftest.tracker_settings(
+            **{SEARCH_LIMIT_SETTING: a_limit_one_path_fills}),
+        environment, cwd=tmp_path)
 
     assert result.returncode != 0, result.stdout
-    assert hot in result.stderr, result.stderr
-    assert str(a_limit_one_path_fills) in result.stderr, result.stderr
+    refusal = result.stderr.strip().splitlines()[-1]
+    assert hot in refusal, result.stderr
+    assert str(a_limit_one_path_fills) in refusal, result.stderr
+    assert paths[0] not in refusal, result.stderr
+
+    unfilled = conftest.run_tracker_job(
+        QUERY_JOB, {"paths": list(paths)},
+        conftest.tracker_settings(
+            **{SEARCH_LIMIT_SETTING: a_limit_no_page_fills}),
+        environment, cwd=tmp_path)
+    assert unfilled.returncode == 0, unfilled.stderr
 
 
-@needs_jq
 def test_a_per_path_page_that_fills_is_read_as_nothing_known(tmp_path):
     """Driven through the harness: with the limit forced below the number of
     briefs against one path, a scope containing that path is answered as
@@ -335,7 +326,7 @@ def test_a_per_path_page_that_fills_is_read_as_nothing_known(tmp_path):
 
     refused, refused_cost = answer_for(
         tmp_path, environment, paths,
-        **{LIMIT_VARIABLE: a_limit_one_path_fills})
+        block={SEARCH_LIMIT_SETTING: a_limit_one_path_fills})
 
     assert knows_nothing(refused)
     assert hot in refused.reason, refused.reason
@@ -346,7 +337,7 @@ def test_a_per_path_page_that_fills_is_read_as_nothing_known(tmp_path):
 
     whole, whole_cost = answer_for(
         tmp_path, environment, paths,
-        **{LIMIT_VARIABLE: a_limit_no_page_fills})
+        block={SEARCH_LIMIT_SETTING: a_limit_no_page_fills})
 
     assert whole.answered is True, whole.reason
     assert {item.key for item in whole.items} == set(filed)
@@ -354,7 +345,6 @@ def test_a_per_path_page_that_fills_is_read_as_nothing_known(tmp_path):
     assert whole_cost.per_path == []
 
 
-@needs_jq
 def test_a_limit_only_the_batched_page_fills_still_falls_back_and_answers(
         tmp_path):
     """The discriminating control: the refusal is for a per-path page that
@@ -378,7 +368,7 @@ def test_a_limit_only_the_batched_page_fills_still_falls_back_and_answers(
 
     answer, cost = answer_for(
         tmp_path, environment, paths,
-        **{LIMIT_VARIABLE: a_limit_only_the_batch_fills})
+        block={SEARCH_LIMIT_SETTING: a_limit_only_the_batch_fills})
 
     assert answer.answered is True, answer.reason
     assert {item.key for item in answer.items} == filed
@@ -424,7 +414,6 @@ def test_what_this_repository_declares_or_leaves_out_is_what_the_settings_read(
     assert getattr(settings, field) == expected, (key, config.get(key))
 
 
-@needs_jq
 def test_the_configured_cap_is_what_the_query_obeys_rather_than_the_default(
         tmp_path):
     """A question answered with more items than the source default: under a
@@ -433,7 +422,7 @@ def test_the_configured_cap_is_what_the_query_obeys_rather_than_the_default(
     is named — which is the control for the empty `excluded` above, and the
     item the inspector never dedupes against. The cap is this case's own, so
     what this repository happens to declare does not decide it, and so is the
-    page limit both halves are asked under, so where the shipped default sits
+    page limit both halves are asked under, so where the declared default sits
     does not decide whether a page fills."""
     environment, _ledger = stub_tracker(tmp_path)
     paths = scope_of(BATCH)
@@ -446,10 +435,10 @@ def test_the_configured_cap_is_what_the_query_obeys_rather_than_the_default(
     under_the_configured_cap, _ = answer_under(
         tmp_path, environment, paths,
         config={MAX_ITEMS_KEY: a_cap_every_item_fits_under},
-        **{LIMIT_VARIABLE: a_limit_no_page_fills})
+        block={SEARCH_LIMIT_SETTING: a_limit_no_page_fills})
     under_the_default, _ = answer_for(
         tmp_path, environment, paths,
-        **{LIMIT_VARIABLE: a_limit_no_page_fills})
+        block={SEARCH_LIMIT_SETTING: a_limit_no_page_fills})
 
     assert under_the_configured_cap.answered is True, \
         under_the_configured_cap.reason
@@ -462,37 +451,3 @@ def test_the_configured_cap_is_what_the_query_obeys_rather_than_the_default(
     stated = " ".join(under_the_default.excluded)
     assert MAX_ITEMS_KEY in stated, stated
     assert str(len(filed) - DEFAULT_MAX_ITEMS) in stated, stated
-
-
-# ==========================================================================
-# The page limit both copies ship
-# ==========================================================================
-
-
-def test_both_copies_ship_the_same_page_limit_and_the_variable_overriding_it():
-    """Both are shipped artifacts and both are the subject: the default one
-    search is capped at is the same in the template and in this repository's
-    installed copy, and is the default the shared idioms read. What that
-    default is is the deployment's to choose, and is read rather than
-    restated here."""
-    defaults = {constant_default(constants, "LIMIT")
-                for constants in (TEMPLATE_CONSTANTS, INSTALLED_CONSTANTS)}
-    assert defaults == {LIMIT}
-    # The default can be driven through its variable in either copy, which is
-    # how every case above that supplies a limit of its own reaches it.
-    assert {constants["LIMIT"][0]
-            for constants in (TEMPLATE_CONSTANTS, INSTALLED_CONSTANTS)} == \
-        {LIMIT_VARIABLE}
-
-
-def test_the_per_path_page_fill_check_is_in_the_query_branch_of_both_copies():
-    """The refusal is the query branch's and is the same text in both copies:
-    the batch helper counts the per-path page and names the limit in its
-    refusal, in the template and in the installed copy alike."""
-    for script in (TEMPLATE_SCRIPT, INSTALLED_SCRIPT):
-        text = script.read_text(encoding="utf-8")
-        helper = branch_source(text, QUERY_BRANCHES[-1])
-        # Two page counts in the helper — the batched search's and, after this
-        # story, the per-path search's — rather than one.
-        assert helper.count("jq 'length'") >= 2, script
-        assert "${LIMIT}" in helper or '"$LIMIT"' in helper, script

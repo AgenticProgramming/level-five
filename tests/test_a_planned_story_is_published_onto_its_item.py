@@ -17,12 +17,13 @@ three altitudes:
     its environment, what is read back from it and what every way of failing
     comes back as are observations at the command rather than of the source.
 
-  * **the reference implementation** — the item branch of
-    `templates/scripts/github.sh` — run as it
-    ships against the stub `gh` `tests/test_filed_query.py` wrote, over an item
-    that the reference *sync* script filed. So "a second publish replaces the
-    first" and "the markers the other two scripts depend on survive" are facts
-    about the shipped script rather than about a paraphrase of it.
+  * **the GitHub adapter** — the item job of `orchestration/github_tracker.py`
+    — run in this process against the fake `gh` `tests/conftest.py` holds, over
+    an item that the adapter's own *sync* job filed. So "a second publish
+    replaces the first" and "the markers the other two jobs depend on survive"
+    are facts about the shipped adapter rather than about a paraphrase of it.
+    The same publish is also put through the seam, `item_update.publish`, with
+    a configuration naming the adapter, and refused beside a command key.
 
   * **the planning session** — the real `scripts/l5-plan`, driven end to end
     against a throwaway repository with a stub `claude` on PATH, a fake
@@ -40,9 +41,11 @@ Every absence asserted here carries a demonstration that it can fail:
     approved, pushed session that publishes;
   * "what was published is not the text the session wrote" sits beside the
     equality that shows what *was* published — the artifact as committed;
-  * "the markers the sync and query scripts wrote survive a publish" is
+  * "the markers the sync and query jobs wrote survive a publish" is
     asserted against a body observed to carry them beforehand, and the query
-    script is then run over the published item and required to still find it;
+    is then run over the published item and required to still find it;
+  * "the projection is not on any command line" sits beside the same call's
+    recorded command line, which does name the item;
   * "no run path reaches this module" is a scan shown reporting a planted
     importer and a planted reader;
   * "the backgrounded child is gone, and wrote nothing" — the kill reaching
@@ -57,13 +60,12 @@ Every absence asserted here carries a demonstration that it can fail:
 
 Nothing here invokes a model, reaches a network or touches a tracker. Every
 command driven as an item-update command is a file this module wrote, and the
-one `gh` any shipped script sees is the stub on PATH.
+one `gh` the adapter sees is the fake the harness's own `gh` seam names.
 """
 from __future__ import annotations
 
 import dataclasses
 import json
-import os
 import re
 import subprocess
 import time
@@ -72,15 +74,15 @@ from pathlib import Path
 import pytest
 
 import command_transport
-import command_words
 import conftest
+import github_tracker
 import harness_config
 import item_update
 import launching
-import machine_load
 import plan_mandate
 import story_coordinator
 import story_ids
+import tracker
 
 from conftest import (  # the shared kill bounds and helpers, from their one home
     KILL_BOUND_SECONDS,
@@ -94,38 +96,31 @@ from conftest import (  # the shared kill bounds and helpers, from their one hom
     wait_until,
 )
 from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
-    INTERPRETER,
-    QUERY_JOB,
+    AT_ITS_DEFAULTS,
+    ITEM_JOB,
     REPO_ROOT,
-    STUB_ENVIRONMENT,
+    STATUS_FIELD_SETTING,
     SYNC_JOB,
-    TEMPLATES,
-    asked,
-    IN_PROGRESS_OPTION_CONSTANT,
-    PROJECT_CONSTANT,
-    STATUS_FIELD_CONSTANT,
-    TEMPLATE_CONSTANTS,
+    THIS_REPOSITORY,
+    THIS_REPOSITORYS_SETTINGS,
     THIS_TARGETS_STATUS_FIELD,
-    board_environment_for,
+    asked_the_adapter,
     board_items,
     bodies,
-    branch_source,
-    differences_that_are_not_constant_values,
-    gh_column_key,
-    in_a_case_the_board_does_not_use,
-    sync_constants,
-    file_through_the_reference_sync,
+    file_through_the_adapter,
     fixture_command,
     fixture_file,
+    gh_column_key,
+    in_a_case_the_board_does_not_use,
     initialized,
-    needs_jq,
     planted_root,
-    reference_script,
+    project_calls,
+    setting,
+    settings_of,
     sources_importing,
     sources_reading,
     spawns_a_child,
     stub_tracker,
-    this_targets,
     unlaunchable,
     waited_for,
 )
@@ -162,19 +157,15 @@ KEY_VARIABLE = item_update.KEY_ENVIRONMENT_VARIABLE
 DEFAULT_TIMEOUT_SECONDS = item_update.DEFAULT_TIMEOUT_SECONDS
 ERROR_TAIL_LENGTH = item_update.ERROR_TAIL_LENGTH
 
-#: Where this repository installs its own item-update command, and therefore
-#: the sub-directory and the template it was installed from. Read off this
-#: repository's configuration rather than written here, so the assertions below
-#: are about the copy this repository actually runs.
-#: A configured command is split into words before it is run, so the first
-#: word is the path and the rest are the command's own arguments — which since
-#: story-130 is the job this one file is being asked for.
-CONFIGURED_ITEM = command_words.split(
-    harness_config.load_config(REPO_ROOT)[COMMAND_KEY])
-INSTALLED_ITEM = REPO_ROOT / CONFIGURED_ITEM[0]
-ITEM_JOB_ARGUMENTS = CONFIGURED_ITEM[1:]
-SCRIPTS_DIR = INSTALLED_ITEM.parent.name
-TEMPLATE_ITEM = TEMPLATES / SCRIPTS_DIR / INSTALLED_ITEM.name
+#: The column setting each status token is moved to, one for each token the
+#: harness sends. Settings are named through the one place the suite names an
+#: adapter setting, so one renamed or dropped in the adapter fails here.
+STATUS_COLUMN_SETTING = {
+    item_update.PLANNING: setting("planning_column"),
+    item_update.PLANNED: setting("planned_column"),
+    item_update.IN_PROGRESS: setting("in_progress_column"),
+    item_update.READY_TO_MERGE: setting("ready_to_merge_column"),
+}
 
 #: The story a publish is about, and the artifact it publishes. The artifact is
 #: prose this module composed rather than a story read from anywhere: what the
@@ -836,101 +827,83 @@ def test_the_scan_reports_a_module_that_did_reach_the_queue(module, tmp_path):
 
 
 # ==========================================================================
-# 7. The reference implementation, against the stub tracker
+# 7. The GitHub adapter's item job, against the fake tracker
 #
-# The shipped script is the subject here, so it is run as it ships. What it
-# talks to is not: `gh` is the stub `tests/test_filed_query.py` wrote, first on
-# PATH, so nothing reaches a network. `jq` is the script's own stated
-# dependency and is not something this module can stand in for, so these are
-# skipped where it is absent.
+# The shipped adapter is the subject here, so it is run as it ships, in this
+# process. What it talks to is not: `gh` is the fake `tests/conftest.py` holds,
+# named in the environment the adapter is handed, so nothing reaches a network.
 # ==========================================================================
 
-#: How the script's own story markers are spelled, read off the script rather
-#: than written here — the script is what decides where a projection lives, and
-#: a test that wrote the marker down would stop testing that.
-#: Leading whitespace is allowed because the assignments sit inside the
-#: script's document branch since story-127 gave it a status branch beside
-#: one; what is read is still the assignment the script makes, indented or not.
-BEGIN_ASSIGNMENT = re.compile(r'^[ \t]*begin="(?P<marker>.*)"$', re.MULTILINE)
-END_ASSIGNMENT = re.compile(r'^[ \t]*end="(?P<marker>.*)"$', re.MULTILINE)
-
-#: How the sync branch's own markers are spelled. Every marker constant the
-#: file declares, whatever it is called, so a marker added to it is one this
-#: module requires a publish to leave alone without being edited. Since the
-#: three jobs became one file those constants are declared once at the top of
-#: it, above every branch, which is what makes reading them one read.
-MARKER_CONSTANT = re.compile(
-    r'^(?P<name>[A-Z_]*MARKER[A-Z_]*)="(?P<value>[^"]*)"$', re.MULTILINE)
+#: How the item job delimits one story's block, and so how a projection is
+#: found again. Written here rather than read out of the subject, as the
+#: markers the filing path writes are in `tests/test_filed_query.py`: the claim
+#: is that the adapter writes the strings every item already published onto
+#: carries, so that a block published before the adapter existed is still the
+#: block a second publish replaces. A test that read them out of its own
+#: subject would pass whatever they had been changed to.
+STORY_BEGIN_MARKER = "<!-- l5-story-begin: {story_id} -->"
+STORY_END_MARKER = "<!-- l5-story-end: {story_id} -->"
 
 
 def story_markers(story_id: str) -> tuple[str, str]:
-    """The two markers the reference script delimits one story's block with."""
-    text = TEMPLATE_ITEM.read_text(encoding="utf-8")
-    found = []
-    for pattern in (BEGIN_ASSIGNMENT, END_ASSIGNMENT):
-        match = pattern.search(text)
-        assert match, TEMPLATE_ITEM
-        found.append(match.group("marker").replace("${story_id}", story_id))
-    assert found[0] != found[1], found
-    return found[0], found[1]
+    """The two markers that delimit one story's block on an item."""
+    return (STORY_BEGIN_MARKER.format(story_id=story_id),
+            STORY_END_MARKER.format(story_id=story_id))
 
 
 def sync_markers() -> list[str]:
-    """Every marker the reference sync branch writes into a body."""
-    text = TEMPLATE_ITEM.read_text(encoding="utf-8")
-    found = [match.group("value")
-             for match in MARKER_CONSTANT.finditer(text)]
-    assert found, "the script declares no marker constant"
+    """Every marker the sync job writes into a body, as the adapter declares them.
+
+    Read from the adapter's own declaration, so a marker added to it is one a
+    publish is required to leave alone without this module being edited.
+    """
+    found = [github_tracker.KEY_MARKER_PREFIX,
+             github_tracker.PATH_MARKER_PREFIX,
+             github_tracker.PAYLOAD_MARKER_PREFIX]
+    assert all(found), found
     return found
 
 
-def test_the_marker_readers_report_what_the_scripts_declare():
-    """The control for the two derivations above: markers read out of a script
-    that carries none must come back empty rather than silently right."""
-    begin, end = story_markers(STORY)
-    assert STORY in begin and STORY in end
-
-    assert MARKER_CONSTANT.search("nothing here declares one") is None
-    assert BEGIN_ASSIGNMENT.search('other="value"\n') is None
-
-
-def publish_through_the_reference_script(
+def publish_through_the_adapter(
         tmp_path: Path, environment: dict, *, key: str, story_id: str,
-        document: str, script: Path | None = None,
-        extra: dict | None = None) -> subprocess.CompletedProcess:
-    """One invocation of the shipped item command, whatever it exits.
+        document: str, copy: str = AT_ITS_DEFAULTS,
+        extra: dict | None = None,
+        overrides: dict | None = None) -> conftest.TrackerRun:
+    """One run of the adapter's item job carrying a document, whatever it answers.
 
-    `extra` is whatever this invocation alone is driven with, which is how the
-    stub is broken for one publish rather than for a whole test — the same
-    parameter, for the same reason, that the move below takes.
+    `copy` names which settings it runs under, as `settings_of` reads it: the
+    adapter's declared defaults, which name no board, or this repository's own
+    tracker block. `extra` is whatever this run alone is driven with, which is
+    how the fake is broken for one publish rather than for a whole test — the
+    same parameter, for the same reason, that the move below takes; and
+    `overrides` are settings changed for this run alone.
     """
     question = {"key": key, "story_id": story_id, "document": document}
-    return subprocess.run(
-        [INTERPRETER, str(script or TEMPLATE_ITEM), *ITEM_JOB_ARGUMENTS],
-        input=json.dumps(question), capture_output=True, text=True, timeout=60,
-        cwd=tmp_path,
-        env={**environment, **(extra or {}), KEY_VARIABLE: key})
+    return conftest.run_tracker_job(
+        ITEM_JOB, question, settings_of(copy, **(overrides or {})),
+        {**environment, **(extra or {}), KEY_VARIABLE: key}, cwd=tmp_path)
 
 
 def an_item_already_filed(tmp_path: Path, environment: dict) -> str:
-    """One item filed by the reference *sync* script, with its markers on it.
+    """One item filed by the adapter's *sync* job, with its markers on it.
 
     The item a projection goes onto in this repository is one the filing path
     made, so that is what these are driven against rather than an empty body.
+    It is filed under the defaults, which name no board, so the item is on no
+    board until something moves it onto one.
     """
-    return file_through_the_reference_sync(
+    return file_through_the_adapter(
         tmp_path, environment, key="k-1",
         payload={"title": "the parser drops the last token",
                  "body": "what it says", "paths": ["src/parser.py"]})
 
 
-@needs_jq
 def test_a_publish_puts_the_projection_on_the_item(tmp_path):
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
     projected = item_update.projection(STORY, ARTIFACT)
 
-    result = publish_through_the_reference_script(
+    result = publish_through_the_adapter(
         tmp_path, environment, key=item, story_id=STORY, document=projected)
 
     assert result.returncode == 0, result.stderr
@@ -938,9 +911,11 @@ def test_a_publish_puts_the_projection_on_the_item(tmp_path):
     begin, end = story_markers(STORY)
     assert projected in body
     assert begin in body and end in body
+    # The projection sits between the two markers and nowhere else, so a
+    # second publish for the story replaces it rather than adding another.
+    assert projected in body.split(begin, 1)[1].split(end, 1)[0]
 
 
-@needs_jq
 def test_a_second_publish_for_one_story_replaces_its_projection(tmp_path):
     """Idempotent given the story id: an item that grew a second copy of a
     story each time would be worse than one that had none."""
@@ -952,7 +927,7 @@ def test_a_second_publish_for_one_story_replaces_its_projection(tmp_path):
     revised = item_update.projection(
         STORY, ARTIFACT.replace("A thing that was planned", "Planned again"))
     for document in (first, revised):
-        result = publish_through_the_reference_script(
+        result = publish_through_the_adapter(
             tmp_path, environment, key=item, story_id=STORY,
             document=document)
         assert result.returncode == 0, result.stderr
@@ -963,7 +938,6 @@ def test_a_second_publish_for_one_story_replaces_its_projection(tmp_path):
     assert "A thing that was planned" not in body
 
 
-@needs_jq
 def test_a_second_storys_projection_lands_beside_the_first(tmp_path):
     """The markers name the story, so one item carries several stories'
     projections side by side rather than one replacing another."""
@@ -972,7 +946,7 @@ def test_a_second_storys_projection_lands_beside_the_first(tmp_path):
     other = f"{STORY}-b"
 
     for story_id in (STORY, other):
-        result = publish_through_the_reference_script(
+        result = publish_through_the_adapter(
             tmp_path, environment, key=item, story_id=story_id,
             document=item_update.projection(story_id, ARTIFACT))
         assert result.returncode == 0, result.stderr
@@ -984,7 +958,40 @@ def test_a_second_storys_projection_lands_beside_the_first(tmp_path):
         assert body.count(end) == 1, body
 
 
-@needs_jq
+def test_a_second_publish_keeps_every_other_storys_block_as_it_was(tmp_path):
+    """Replacing one story's block touches no other story's, nor the text the
+    filing wrote before the first of them.
+
+    The first story's block is read between its own markers before the second
+    story is published and again after a re-publish of the second, so
+    "unchanged" is a comparison of what was there rather than a search.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    item = an_item_already_filed(tmp_path, environment)
+    other = f"{STORY}-b"
+    first_begin, first_end = story_markers(STORY)
+
+    for story_id in (STORY, other):
+        result = publish_through_the_adapter(
+            tmp_path, environment, key=item, story_id=story_id,
+            document=item_update.projection(story_id, ARTIFACT))
+        assert result.returncode == 0, result.stderr
+    before = bodies(ledger)[0]
+    block_before = before.split(first_begin, 1)[1].split(first_end, 1)[0]
+    assert block_before.strip()
+
+    result = publish_through_the_adapter(
+        tmp_path, environment, key=item, story_id=other,
+        document=item_update.projection(
+            other, ARTIFACT.replace("A thing that was planned", "Revised")))
+    assert result.returncode == 0, result.stderr
+
+    after = bodies(ledger)[0]
+    assert after != before
+    assert after.split(first_begin, 1)[1].split(first_end, 1)[0] == block_before
+    assert after.split(first_begin, 1)[0] == before.split(first_begin, 1)[0]
+
+
 def test_publishing_one_document_twice_leaves_the_body_where_it_was(tmp_path):
     """A publish that is repeated changes nothing, so an item that is
     re-published onto does not drift a line at a time."""
@@ -994,7 +1001,7 @@ def test_publishing_one_document_twice_leaves_the_body_where_it_was(tmp_path):
 
     bodies_seen = []
     for _ in range(3):
-        result = publish_through_the_reference_script(
+        result = publish_through_the_adapter(
             tmp_path, environment, key=item, story_id=STORY,
             document=projected)
         assert result.returncode == 0, result.stderr
@@ -1003,9 +1010,7 @@ def test_publishing_one_document_twice_leaves_the_body_where_it_was(tmp_path):
     assert bodies_seen[1] == bodies_seen[2]
 
 
-@needs_jq
-def test_the_markers_the_other_two_scripts_depend_on_survive_a_publish(
-        tmp_path):
+def test_the_markers_the_other_two_jobs_depend_on_survive_a_publish(tmp_path):
     """Filing, dedupe and brief fetch keep working over a published item.
 
     The markers are asserted to be on the body *before* the publish as well as
@@ -1020,7 +1025,7 @@ def test_the_markers_the_other_two_scripts_depend_on_survive_a_publish(
     present = [marker for marker in declared if marker in before]
     assert present, declared
 
-    result = publish_through_the_reference_script(
+    result = publish_through_the_adapter(
         tmp_path, environment, key=item, story_id=STORY,
         document=item_update.projection(STORY, ARTIFACT))
     assert result.returncode == 0, result.stderr
@@ -1030,11 +1035,9 @@ def test_the_markers_the_other_two_scripts_depend_on_survive_a_publish(
         assert marker in after, marker
 
 
-@needs_jq
-def test_the_query_script_still_finds_an_item_that_was_published_onto(
-        tmp_path):
-    """The family, driven end to end: filed by one script, published onto by
-    the second, and still found by the third.
+def test_the_query_still_finds_an_item_that_was_published_onto(tmp_path):
+    """The family, driven end to end: filed by the sync job, published onto by
+    the item job, and still found by the query job.
 
     The control is the same question asked about a path nothing was filed
     against, which is answered rather than found — so "it was found" is the
@@ -1043,21 +1046,14 @@ def test_the_query_script_still_finds_an_item_that_was_published_onto(
     environment, _ = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
 
-    result = publish_through_the_reference_script(
+    result = publish_through_the_adapter(
         tmp_path, environment, key=item, story_id=STORY,
         document=item_update.projection(STORY, ARTIFACT))
     assert result.returncode == 0, result.stderr
 
-    previous = dict(os.environ)
-    os.environ.update({name: environment[name] for name in STUB_ENVIRONMENT})
-    try:
-        answer = asked(reference_script(QUERY_JOB), tmp_path,
-                       paths=("src/parser.py",))
-        unrelated = asked(reference_script(QUERY_JOB), tmp_path,
-                          paths=("src/nothing-is-filed-against-this.py",))
-    finally:
-        os.environ.clear()
-        os.environ.update(previous)
+    answer = asked_the_adapter(tmp_path, environment, paths=("src/parser.py",))
+    unrelated = asked_the_adapter(
+        tmp_path, environment, paths=("src/nothing-is-filed-against-this.py",))
 
     assert answer.answered is True, answer.reason
     assert [one.key for one in answer.items] == [item]
@@ -1065,16 +1061,15 @@ def test_the_query_script_still_finds_an_item_that_was_published_onto(
     assert unrelated.items == ()
 
 
-@needs_jq
 def test_a_publish_onto_an_item_that_cannot_be_read_publishes_nothing(
         tmp_path):
-    """The script's own failure path: it exits non-zero and says why, which is
+    """The adapter's own failure path: it exits non-zero and says why, which is
     the whole of what the harness reads back from it."""
     environment, ledger = stub_tracker(tmp_path)
     an_item_already_filed(tmp_path, environment)
     before = bodies(ledger)[0]
 
-    result = publish_through_the_reference_script(
+    result = publish_through_the_adapter(
         tmp_path, environment, key="https://tracker.invalid/issues/404",
         story_id=STORY, document=item_update.projection(STORY, ARTIFACT))
 
@@ -1083,84 +1078,177 @@ def test_a_publish_onto_an_item_that_cannot_be_read_publishes_nothing(
     assert bodies(ledger)[0] == before
 
 
-# ==========================================================================
-# 8. The command is installed, and this repository runs its own copy
-# ==========================================================================
+def test_a_refused_edit_leaves_the_body_as_it_was_and_says_so(tmp_path):
+    """The body is rewritten by one edit, so a refused edit changes nothing.
 
-
-def test_a_freshly_initialized_target_carries_the_item_command(initialized):
-    """Installed as the same file the sync and query commands are, executable,
-    because the harness launches it as a command rather than reading it.
-
-    A target that got the other two without this one would have filing and
-    dedupe with no way to publish what was planned from what they filed, and
-    one file answering all three is what makes that state unreachable.
+    The fake is told to refuse the edit alone, so the read of the body
+    succeeded and the failure is the write's. Its control is the same publish
+    with nothing refused, which does change the body — a body that is the same
+    afterwards is the refusal rather than a publish that never writes.
     """
-    templates = sorted((TEMPLATES / SCRIPTS_DIR).glob("*.sh"))
-    assert templates, "the harness ships no reference tracker command"
+    environment, ledger = stub_tracker(tmp_path)
+    item = an_item_already_filed(tmp_path, environment)
+    before = bodies(ledger)[0]
+    projected = item_update.projection(STORY, ARTIFACT)
 
-    installed = initialized / ".harness" / SCRIPTS_DIR
-    assert installed.is_dir(), SCRIPTS_DIR
-    assert sorted(path.name for path in installed.iterdir()) == \
-        [path.name for path in templates]
-    for template in templates:
-        copy = installed / template.name
-        assert copy.read_bytes() == template.read_bytes()
-        assert os.access(copy, os.X_OK)
+    refused = publish_through_the_adapter(
+        tmp_path, environment, key=item, story_id=STORY, document=projected,
+        extra={conftest.TRACKER_FAIL_VARIABLE: conftest.LABEL_ADD_CALL})
+
+    assert refused.returncode != 0
+    assert refused.stderr.strip()
+    assert bodies(ledger)[0] == before
+
+    accepted = publish_through_the_adapter(
+        tmp_path, environment, key=item, story_id=STORY, document=projected)
+    assert accepted.returncode == 0, accepted.stderr
+    assert bodies(ledger)[0] != before
+
+
+def test_the_projection_travels_on_stdin_and_not_on_the_command_line(tmp_path):
+    """A body is never put on gh's command line: the edit hands it over on
+    stdin, so no projection is long or sensitive enough to meet an argument
+    limit or a process listing.
+
+    The control is the recorded command line itself, which does name the item
+    and says where the body comes from — so an argument list that held no
+    projection is a list that was read rather than one that was empty.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    item = an_item_already_filed(tmp_path, environment)
+    projected = item_update.projection(STORY, ARTIFACT)
+
+    result = publish_through_the_adapter(
+        tmp_path, environment, key=item, story_id=STORY, document=projected)
+    assert result.returncode == 0, result.stderr
+
+    edits = conftest.tracker_invocations(ledger, conftest.LABEL_ADD_CALL)
+    assert len(edits) == 1, edits
+    (argv,) = edits
+    assert item in argv, argv
+    assert "-" in argv, argv
+    assert not any(ARTIFACT.strip() in word or projected in word
+                   for word in argv), argv
+
+
+def test_a_publish_reaches_no_board_and_reads_no_field_values(tmp_path):
+    """A document alone is a question about the item's body, so the board is
+    not asked anything, even where one is configured.
+
+    Run under this repository's own tracker block, which names a board, so the
+    absence is the adapter's choice rather than a configuration that had
+    nowhere to go. The control is the move below, made under the same
+    settings, which does call the board.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    item = an_item_already_filed(tmp_path, environment)
+    before = project_calls(ledger)
+
+    result = publish_through_the_adapter(
+        tmp_path, environment, key=item, story_id=STORY, copy=THIS_REPOSITORY,
+        document=item_update.projection(STORY, ARTIFACT))
+    assert result.returncode == 0, result.stderr
+    assert project_calls(ledger) == before
+
+    moved = move_through_the_adapter(
+        tmp_path, environment, key=item, story_id=STORY,
+        status=item_update.IN_PROGRESS)
+    assert moved.returncode == 0, moved.stderr
+    assert project_calls(ledger) != before
+
+
+# --------------------------------------------------------------------------
+# The same publish, put through the seam
+# --------------------------------------------------------------------------
+
+
+def test_the_seam_publishes_through_the_adapter_a_tracker_block_names(tmp_path):
+    """`item_update.publish` with a configuration naming the adapter runs the
+    adapter's item job in this process and reads its exit status.
+
+    The fake is named in this process's environment, which is what the seam
+    hands the adapter. The projection is read off the item afterwards, between
+    the story's own markers.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    item = an_item_already_filed(tmp_path, environment)
+    projected = item_update.projection(STORY, ARTIFACT)
+    begin, end = story_markers(STORY)
+
+    with conftest.tracker_environment(environment):
+        answer = item_update.publish(
+            item, STORY, projected, conftest.tracker_block(), tmp_path)
+
+    assert answer.published is True, answer.reason
+    assert projected in bodies(ledger)[0].split(begin, 1)[1].split(end, 1)[0]
+
+
+def test_the_seam_reports_the_adapters_own_words_when_it_refuses(tmp_path):
+    """A refusal by the adapter comes back as a result carrying its reason.
+
+    The item is one the fake does not hold, so the adapter says it could not
+    read it; the control is the seam's answer for the item that is held, which
+    publishes.
+    """
+    environment, _ = stub_tracker(tmp_path)
+    item = an_item_already_filed(tmp_path, environment)
+    projected = item_update.projection(STORY, ARTIFACT)
+
+    with conftest.tracker_environment(environment):
+        refused = item_update.publish(
+            "https://tracker.invalid/issues/404", STORY, projected,
+            conftest.tracker_block(), tmp_path)
+        accepted = item_update.publish(
+            item, STORY, projected, conftest.tracker_block(), tmp_path)
+
+    assert refused.published is False
+    assert "could not be read" in refused.reason, refused.reason
+    assert accepted.published is True, accepted.reason
+
+
+def test_the_seam_refuses_an_adapter_named_beside_the_item_command(tmp_path):
+    """A configuration naming an adapter and the item-update command is
+    refused, and nothing is published by either.
+
+    The reason names the command key it found. The control is the command
+    alone, which publishes, so the refusal is the pairing rather than a
+    command that would not have run anyway.
+    """
+    questions = tmp_path / "questions"
+    command = recording(tmp_path / "fake", questions)
+    command_key = {COMMAND_KEY: conftest.fake_command(command)}
+
+    both = item_update.publish(
+        ITEM_KEY, STORY, ARTIFACT,
+        {**conftest.tracker_block(), **command_key}, tmp_path)
+
+    assert both.published is False
+    assert COMMAND_KEY in both.reason, both.reason
+    assert questions_asked(questions) == []
+
+    alone = item_update.publish(ITEM_KEY, STORY, ARTIFACT, command_key, tmp_path)
+    assert alone.published is True, alone.reason
+    assert len(questions_asked(questions)) == 1
+
+
+# ==========================================================================
+# 8. A target publishes from nothing until it says so
+# ==========================================================================
 
 
 def test_a_freshly_initialized_target_publishes_nothing_until_it_says_to(
         initialized):
-    """Installing the command files nothing, asks nothing and publishes
-    nothing: a target opts in by naming it, and one that has not named it is a
-    target the seam declines to publish from.
+    """Initializing a target files nothing, asks nothing and publishes
+    nothing: a target opts in by naming an adapter or a command, and one that
+    has named neither is a target the seam declines to publish from.
 
     The control is every publish above, which names one and does publish.
     """
     config = harness_config.load_config(initialized)
     assert COMMAND_KEY not in config
+    assert tracker.TRACKER_KEY not in config
     assert item_update.publish(
         ITEM_KEY, STORY, ARTIFACT, config, initialized).published is False
-
-
-def test_this_repository_runs_the_copy_it_ships():
-    """The reference implementation is exercised by the repository that ships
-    it, which is what stops the template being a file nobody ever runs.
-
-    Byte identity is deliberately no longer what is asserted. There is no
-    separate item script now: the file this repository publishes through is the
-    one it files through, and that one carries the project this deployment
-    files against — which is exactly what a template must not carry. So what is
-    asserted is the shape of the difference, the comparison the sync half
-    already made: every line the two do not share is one of the editable
-    constant assignments at the top.
-    """
-    assert INSTALLED_ITEM.is_file()
-    assert os.access(INSTALLED_ITEM, os.X_OK)
-
-    template = TEMPLATE_ITEM.read_text(encoding="utf-8")
-    installed = INSTALLED_ITEM.read_text(encoding="utf-8")
-    assert installed != template, \
-        "the installed copy sets no value of its own, so it publishes nowhere"
-    assert differences_that_are_not_constant_values(template, installed) == []
-
-
-def test_that_comparison_reports_a_difference_that_is_not_a_constant():
-    """The control: the same predicate over a copy of the template whose
-    difference is a line of mechanics rather than a value.
-
-    Rendered here rather than written to the tree, so the control is about the
-    comparison and not about this repository. Without it, "every difference is
-    a constant" would be satisfied just as happily by a comparison that had
-    stopped seeing differences at all.
-    """
-    template = TEMPLATE_ITEM.read_text(encoding="utf-8")
-    tampered = template.replace("READY_TO_MERGE_OPTION", "READY_TO_SHIP_OPTION")
-    assert tampered != template
-
-    reported = differences_that_are_not_constant_values(template, tampered)
-    assert reported, "the comparison sees no difference it should report"
-    assert any("READY_TO_SHIP_OPTION" in line for line in reported), reported
 
 
 # ==========================================================================
@@ -1578,41 +1666,41 @@ def test_the_line_a_successful_publish_prints_says_what_it_is(
 
 
 # ==========================================================================
-# 12. What the merge made newly checkable
+# 12. One rule for a field name, and one project for every job
 #
-# The item branch resolves a field name through the rule the sync branch
-# resolves one through, because there is one rule and one file. Until they were
-# merged the item script compared a configured field name against the board's
-# verbatim, so a board titled `Status` and a target configuring `status` were
-# the same field for one command and different fields for the other.
+# The item job resolves a field name through the rule the sync job resolves
+# one through, because there is one rule and one adapter. Where the two compared
+# a configured field name against the board's differently, a board titled
+# `Status` and a target configuring `status` were the same field for one job and
+# different fields for the other.
 # ==========================================================================
 
 
-def move_through_the_reference_script(
+def move_through_the_adapter(
         tmp_path: Path, environment: dict, *, key: str, story_id: str,
-        status: str, script: Path | None = None,
-        extra: dict | None = None) -> subprocess.CompletedProcess:
-    """One invocation asking the item branch for a status and no document.
+        status: str, copy: str = THIS_REPOSITORY,
+        extra: dict | None = None,
+        overrides: dict | None = None) -> conftest.TrackerRun:
+    """One run of the item job asking for a status and no document.
 
     A status arriving alone rewrites no body, which is what the two run-time
-    moments send, so this is the invocation the board claims are about.
+    moments send, so this is the question the board claims are about. It runs
+    under this repository's own tracker block unless `copy` says otherwise,
+    because that block names a board; `extra` is what this run alone is driven
+    with and `overrides` the settings changed for this run alone.
     """
     question = {"key": key, "story_id": story_id, "status": status}
-    target = script or TEMPLATE_ITEM
-    return subprocess.run(
-        [INTERPRETER, str(target), *ITEM_JOB_ARGUMENTS],
-        input=json.dumps(question), capture_output=True, text=True, timeout=60,
-        cwd=tmp_path,
-        env={**environment, **board_environment_for(target), **(extra or {}),
-             KEY_VARIABLE: key})
+    return conftest.run_tracker_job(
+        ITEM_JOB, question, settings_of(copy, **(overrides or {})),
+        {**environment, **(extra or {}), KEY_VARIABLE: key}, cwd=tmp_path)
 
 
-def the_in_progress_option(script: Path) -> str:
-    """The column a copy moves an item to for the in-progress token, as that
-    copy declares it — read off the copy being driven rather than written
-    here, so the move is held to where that copy says it goes."""
-    return this_targets(IN_PROGRESS_OPTION_CONSTANT,
-                        sync_constants(script.read_text(encoding="utf-8")))
+def the_in_progress_option() -> str:
+    """The column this repository's tracker block moves an item to for the
+    in-progress token, as the adapter reads it — taken from the reading of the
+    block rather than written here, so the move is held to where the block
+    says it goes."""
+    return THIS_REPOSITORYS_SETTINGS[STATUS_COLUMN_SETTING[item_update.IN_PROGRESS]]
 
 
 def moved_to(ledger: Path, column: str) -> list[dict]:
@@ -1622,18 +1710,15 @@ def moved_to(ledger: Path, column: str) -> list[dict]:
             if one.get(gh_column_key(THIS_TARGETS_STATUS_FIELD)) == column]
 
 
-@needs_jq
-def test_the_item_branch_resolves_a_field_name_the_board_spells_differently(
+def test_the_item_job_resolves_a_field_name_the_board_spells_differently(
         tmp_path):
     """A target configuring `status` against a board titled `Status` moves.
 
-    This is the regression the merge removes. story-129 made a field name match
-    case-insensitively and changed the sync script; the item script, landed by
-    story-127, went on comparing verbatim, so the same board and the same
-    configuration disagreed depending on which command was asking — a filing
-    landed in its column and every status move the harness asked for reported a
-    failure. One rule in one file is what makes the name the sync branch
-    resolves a name the item branch resolves.
+    Where two jobs compared the name differently, the same board and the same
+    configuration disagreed depending on which was asking — a filing landed in
+    its column and every status move the harness asked for reported a failure.
+    One rule is what makes the name the sync job resolves a name the item job
+    resolves.
 
     The board keeps the field name it is seeded with and only the configured
     name is spelled differently, so what resolves the field can only be the
@@ -1641,83 +1726,79 @@ def test_the_item_branch_resolves_a_field_name_the_board_spells_differently(
     """
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
-    named = {TEMPLATE_CONSTANTS[STATUS_FIELD_CONSTANT][0]:
+    named = {STATUS_FIELD_SETTING:
              in_a_case_the_board_does_not_use(THIS_TARGETS_STATUS_FIELD)}
 
-    result = move_through_the_reference_script(
+    result = move_through_the_adapter(
         tmp_path, environment, key=item, story_id=STORY,
-        status=item_update.IN_PROGRESS, extra=named)
+        status=item_update.IN_PROGRESS, overrides=named)
 
     assert result.returncode == 0, result.stderr
     assert board_items(ledger)[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == \
-        the_in_progress_option(TEMPLATE_ITEM)
+        the_in_progress_option()
 
 
-@needs_jq
 def test_that_same_move_fails_where_the_field_name_is_matched_verbatim(
-        tmp_path):
-    """The control: the item branch as story-127 left it, comparing verbatim.
+        tmp_path, monkeypatch):
+    """The control: the item job comparing a field name verbatim.
 
-    Rendered here rather than recovered out of history, so what is shown is the
-    comparison rather than a file that has since been deleted: the shared rule
-    is replaced by an equality against the board's own name, which is what the
-    item script carried, and the same drive must then report a field the
+    The shared rule is replaced, for this drive alone, by an equality against
+    the board's own name, and the same drive must then report a field the
     project does not have and move nothing. That "nothing moved" is itself
-    controlled: the shipped copy driven the same way afterwards moves the item,
-    and the same read reports it.
+    controlled: the shipped adapter driven the same way afterwards moves the
+    item, and the same read reports it.
     """
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
-
-    verbatim = tmp_path / "matches-verbatim.sh"
-    verbatim.write_text(
-        TEMPLATE_ITEM.read_text(encoding="utf-8").replace(
-            "select(same_field_name(.name; $name))", "select(.name == $name)"),
-        encoding="utf-8")
-
-    named = {TEMPLATE_CONSTANTS[STATUS_FIELD_CONSTANT][0]:
+    named = {STATUS_FIELD_SETTING:
              in_a_case_the_board_does_not_use(THIS_TARGETS_STATUS_FIELD)}
-    result = move_through_the_reference_script(
-        tmp_path, environment, key=item, story_id=STORY,
-        status=item_update.IN_PROGRESS, script=verbatim, extra=named)
+    column = the_in_progress_option()
+
+    with monkeypatch.context() as verbatim:
+        verbatim.setattr(github_tracker, "same_field_name",
+                         lambda left, right: left == right)
+        result = move_through_the_adapter(
+            tmp_path, environment, key=item, story_id=STORY,
+            status=item_update.IN_PROGRESS, overrides=named)
 
     assert result.returncode != 0
     assert "no field named" in result.stderr
     # Nothing was moved: the board reports the column the passing case above
-    # reaches — the one the driven copy declares — for no item at all.
-    column = the_in_progress_option(verbatim)
+    # reaches for no item at all.
     assert moved_to(ledger, column) == []
 
-    shipped = move_through_the_reference_script(
+    shipped = move_through_the_adapter(
         tmp_path, environment, key=item, story_id=STORY,
-        status=item_update.IN_PROGRESS, extra=named)
+        status=item_update.IN_PROGRESS, overrides=named)
     assert shipped.returncode == 0, shipped.stderr
     assert len(moved_to(ledger, column)) == 1, board_items(ledger)
 
 
-def test_this_repositorys_installed_copy_names_a_project_for_the_item_branch():
-    """A shipped artifact and the subject: this deployment's own wiring.
+def test_the_one_project_setting_serves_the_filing_and_the_item_job(tmp_path):
+    """The behaviour change a merged declaration produces: the board a filing
+    lands on is the board a status move reaches, because both read one setting.
 
-    Pointing this deployment at a project was done by editing the sync script's
-    installed copy; the item script needed the same value, had no copy of it,
-    and so reported a failure for every status move it was asked to make. One
-    project constant serving all three branches is what makes that value reach
-    the item branch, and it is the behaviour change the merge produced rather
-    than the object of it.
-
-    What is asserted is the wiring rather than the number: that the constant is
-    declared once and read by both branches. The comparison against a written
-    down project number that used to stand here is gone, because the suite now
-    reads that value out of this same file — so it was that value compared
-    against itself, and it said nothing about whether the item branch can see
-    it. That the value is non-empty is asserted where it is read.
+    The two are driven under this repository's own tracker block, and every
+    board call either makes is read off the fake: each names the project that
+    block declares, and the item ends on that board once and not twice.
     """
-    installed = INSTALLED_ITEM.read_text(encoding="utf-8")
-    declared = sync_constants(installed)
+    environment, ledger = stub_tracker(tmp_path)
+    filed = conftest.run_tracker_job(
+        SYNC_JOB, {"key": "k-board", "identity": {"kind": "finding"},
+                   "state": "pending",
+                   "payload": {"title": "a title", "body": "a body"}},
+        settings_of(THIS_REPOSITORY), environment, cwd=tmp_path)
+    assert filed.returncode == 0, filed.stderr
+    item = filed.stdout.strip().splitlines()[-1]
+    board = project_calls(ledger, "item-add")
+    assert board, "the filing never reached the board"
 
-    # One assignment, so the value the item branch reads and the value the sync
-    # branch reads cannot be two values.
-    assert len([line for line in installed.splitlines()
-                if line.startswith(PROJECT_CONSTANT + "=")]) == 1
-    for job in ("do_sync", "do_item"):
-        assert PROJECT_CONSTANT in branch_source(installed, job), job
+    moved = move_through_the_adapter(
+        tmp_path, environment, key=item, story_id=STORY,
+        status=item_update.IN_PROGRESS)
+    assert moved.returncode == 0, moved.stderr
+
+    additions = project_calls(ledger, "item-add")
+    assert len(additions) > len(board)
+    assert len({tuple(call["argv"][2:5]) for call in additions}) == 1, additions
+    assert len(board_items(ledger)) == 1, board_items(ledger)

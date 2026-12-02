@@ -106,6 +106,30 @@ Show the area you propose to the developer with the rest of the brief, below,
 and take a correction or a "none" for an answer: the name goes on the brief
 only because they approved it.
 
+### What it waits on
+
+Where the work cannot start until something else is done, the brief names
+that under `blocked_by`, a list in which each entry names exactly one of two
+things:
+
+- `{"key": "<key>"}` — an item already filed, by its key exactly as the
+  tracker gave it (for GitHub, the issue's address). The key is not checked
+  when the brief is filed, so copy it rather than retype it.
+- `{"slug": "<slug>"}` — another brief this harness holds, queued, being sent
+  or already filed, by its slug. Use this for a brief you are filing in the
+  same session, before it has a key.
+
+It is optional and changes nothing about what the brief is filed under, so
+adding or editing it never files a duplicate. **Filing refuses** an entry
+naming both or neither, and a slug that names no brief this harness holds,
+more than one, this brief itself, or a brief that already waits on this one;
+the refusal says which and why. A brief waiting on a slug is held back until
+that brief reaches the tracker, and is then filed with each dependency
+recorded on the tracker. If a sweep reports that a dependency was recorded
+only weakly, pass that line on as it is: the brief was filed, and the
+dependency is not what it seems. Show what you propose under `blocked_by`
+to the developer with the rest of the brief.
+
 ### The paths, and where the evidence goes
 
 **The paths a brief carries are bare repository-relative paths**, with no line
@@ -124,7 +148,8 @@ from what the system does instead.
 
 2. **Show it to the developer** and ask whether to file it. Show the whole
    brief — the title, the slug, the category, the severity, the confidence,
-   the effort, the workflow, the area you propose and the body — not a
+   the effort, the workflow, the area you propose, what it waits on and the
+   body — not a
    summary of it, because what is filed is what they are agreeing to. Put
    the body's plain-English opening first, above the fields, so the
    developer reads it before anything else: what they approve is what they
@@ -174,6 +199,8 @@ from what the system does instead.
    - the local queue's entries could not be judged — the harness's own entry
      shape could not be read, naming the file, and nothing was filed over the
      entry that is there;
+   - names what it waits on in a way that cannot be filed — pass on which
+     `blocked_by` entry and why, and correct it with the developer;
    - dropped by the queue, which is an item that was lost and never a key.
 
    If the entry point says dedupe did not run, say so: the brief was filed

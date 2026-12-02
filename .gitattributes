@@ -1,6 +1,6 @@
 # Every text file is checked out with Unix line endings on every system, so a
 # Windows checkout holds the bytes a Mac or Linux checkout holds: the scripts'
-# shebangs, the tracker command Git Bash runs, the schemas and prompts the
-# harness reads, and the files tests compare byte for byte. Git decides which
+# shebangs, the merge glue Git Bash runs, the schemas and prompts the harness
+# reads, and the files tests compare byte for byte. Git decides which
 # files are text; a file it reads as binary is left as it is.
 * text=auto eol=lf

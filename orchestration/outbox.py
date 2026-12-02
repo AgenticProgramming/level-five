@@ -203,6 +203,13 @@ UNJUDGED = "unjudged"
 # may already be filed under. Absent on an entry with none.
 ALIASES = "aliases"
 
+#: Where an entry records what it waits on: one record per `blocked_by` entry
+#: its brief named, a key as written (`{"key": ...}`) or a slug with the held
+#: entry it resolved to when the brief was filed (`{"slug": ..., "entry": ...}`).
+#: Outside the payload, so it survives the landing that drops the payload, and
+#: a later filing can tell whether a brief already waits on another.
+WAITS_ON = "waits_on"
+
 #: The suffix a half-written entry wears while it is being written. It is not
 #: the suffix the queue is read by, so a process killed mid-write leaves
 #: nothing a sync will read, rather than half an entry it would call poisoned.
@@ -306,11 +313,15 @@ class Filing:
     reference: str = ""
     error: str = ""
     terminal: bool = False
+    #: What the provider said about a dependency it recorded only weakly, on
+    #: an entry that landed. It changes nothing about the landing; the sweep's
+    #: report names it, so a reader learns the dependency is not what it seems.
+    warning: str = ""
 
 
-def filed(reference: str) -> Filing:
+def filed(reference: str, warning: str = "") -> Filing:
     """The provider took it and named it. The entry lands."""
-    return Filing(reference=reference)
+    return Filing(reference=reference, warning=warning)
 
 
 def refused(error: str) -> Filing:
@@ -514,7 +525,7 @@ def _report_drop(message: str, run_dir: Path | None) -> None:
 
 
 def enqueue(queue: Path, payload: dict, identity: dict, now: float | None = None,
-            *, run_dir: Path | None = None, aliases=()) -> str:
+            *, run_dir: Path | None = None, aliases=(), waits_on=()) -> str:
     """Write one pending entry, total over the payload and the identity given.
 
     Whatever it is handed, it returns: an item that cannot be rendered as an
@@ -546,6 +557,11 @@ def enqueue(queue: Path, payload: dict, identity: dict, now: float | None = None
     searches the same ones. The entry's own key, and any key given twice, is
     left out; an entry with none carries no such field and is written exactly
     as an entry was before the field existed.
+
+    `waits_on` is what the brief's `blocked_by` resolved to when it was
+    checked, recorded under "waits_on" (see `WAITS_ON`); the drain hands this
+    entry over only once each one has landed. An entry waiting on nothing
+    carries no such field.
     """
     try:
         key = identity_key(identity)
@@ -565,6 +581,8 @@ def enqueue(queue: Path, payload: dict, identity: dict, now: float | None = None
         ))
         if others:
             entry[ALIASES] = others
+        if waits_on:
+            entry[WAITS_ON] = [dict(one) for one in waits_on]
         write_entry(queue, entry)
     except (OSError, TypeError, ValueError) as error:
         # One drop site rather than three, so the queue that cannot be
@@ -729,34 +747,70 @@ def _keys_in(directory: Path, label: str, states: set,
     entries rather than an error.
     """
     by_state: dict = {state: set() for state in states}
-    try:
-        files = entry_files(directory)
-    except OSError as error:
-        return (by_state, 0,
-                f"the {label} at {directory} could not be listed: {error}")
-
-    if files:
-        shape_problem = entry_shape_problem(harness_root)
-        if shape_problem:
-            # The harness's own entry shape could not be loaded, so nothing
-            # in this directory can be judged: the directory is reported as
-            # not read, naming the shape's file, which costs this tier and
-            # nothing else.
-            return (by_state, 0,
-                    f"the {label} at {directory} was not read: {shape_problem}")
-
-    unreadable = 0
-    for path in files:
-        entry, _ = read_entry(path, harness_root)
-        if entry is None:
-            # A poisoned file contributes no key and stops nothing: the entries
-            # beside it in the same directory are indexed exactly as they would
-            # have been, and the count is reported.
-            unreadable += 1
-            continue
+    # A directory whose entries cannot be judged, because the harness's own
+    # entry shape could not be loaded, is reported as not read, naming the
+    # shape's file, which costs this tier and nothing else. A poisoned file
+    # contributes no key and stops nothing: the entries beside it in the same
+    # directory are indexed exactly as they would have been, and the count is
+    # reported.
+    entries, unreadable, problem = _entries_in(directory, label, harness_root)
+    if problem:
+        return by_state, 0, problem
+    for entry in entries:
         if entry["state"] in by_state:
             by_state[entry["state"]].add(entry["key"])
     return by_state, unreadable, ""
+
+
+def _entries_in(directory: Path, label: str, harness_root: Path | None):
+    """The entries one directory holds, read as `local_index` reads them.
+
+    Returns `(entries, unreadable, problem)`: every file that reads as an
+    entry, how many did not, and why the directory could not be read at all.
+    `_keys_in` groups these by state for the index; `held_entries` hands
+    them whole to a reader that needs more of each than its key.
+    """
+    try:
+        files = entry_files(directory)
+    except OSError as error:
+        return [], 0, f"the {label} at {directory} could not be listed: {error}"
+    if files:
+        shape_problem = entry_shape_problem(harness_root)
+        if shape_problem:
+            return ([], 0,
+                    f"the {label} at {directory} was not read: {shape_problem}")
+    entries, unreadable = [], 0
+    for path in files:
+        entry, _ = read_entry(path, harness_root)
+        if entry is None:
+            unreadable += 1
+            continue
+        entries.append(entry)
+    return entries, unreadable, ""
+
+
+def held_entries(target_root: Path,
+                 harness_root: Path | None = None) -> tuple[list, str]:
+    """Every entry this harness holds, wherever it is held, or why not.
+
+    The receipt index, the queue and the in-flight directory beneath it, read
+    by the one reading `local_index` makes of them, so a brief named by slug
+    is looked for in exactly the places a filing's dedupe looks. Returns
+    `(entries, problem)`; any place that cannot be read makes the whole
+    answer nothing known, with the problem naming it.
+    """
+    queued_at = queue_dir(target_root)
+    entries, problems = [], []
+    for directory, label in ((receipts_dir(target_root), "receipt index"),
+                             (queued_at, "queue"),
+                             (in_flight_beside(queued_at), "in-flight directory")):
+        found, _, problem = _entries_in(directory, label, harness_root)
+        if problem:
+            problems.append(problem)
+        entries.extend(found)
+    if problems:
+        return [], "; ".join(problems)
+    return entries, ""
 
 
 def local_index(target_root: Path,
@@ -1087,6 +1141,9 @@ def sync(queue: Path, transport=None, harness_root: Path | None = None,
     except OSError as error:
         tally.notes.append(f"the queue could not be listed: {error}")
         return tally.summary(transport is not None)
+    # An entry is attempted after the entries it waits on, so a blocker filed
+    # in this same drain has landed by the time its dependent is offered.
+    files = _in_dependency_order(files, harness_root)
     for path in files:
         try:
             _sync_one(queue, receipts, in_flight, path, transport, tally,
@@ -1306,16 +1363,115 @@ def _sync_one(queue: Path, receipts: Path, in_flight: Path, path: Path,
             return
     else:
         tally.unclaimed.append(claim.problem)
+    # Before the entry reaches the tracker, everything it waits on must have
+    # landed. Where something has not, the entry is deferred without being
+    # offered — pending, its attempt counted and the reason naming each
+    # blocker and its state, the transient outcome a failed board write has —
+    # and it costs no filing attempt.
+    blockers, waiting = blocker_references(queue, receipts, in_flight, entry,
+                                           harness_root)
+    if waiting:
+        entry["attempts"] = entry["attempts"] + 1
+        entry["last_error"] = waiting
+        entry["updated_at"] = _now(now)
+        entry["state"] = PENDING
+        _settle_in_queue(queue, held, entry)
+        tally.pending.append(entry["key"])
+        tally.notes.append(f"{entry['key']}: {waiting}")
+        return
     tally.attempted += 1
-    _file_one(queue, receipts, held, entry, transport, tally, now)
+    _file_one(queue, receipts, held, entry, transport, tally, now,
+              blockers=blockers)
+
+
+def _in_dependency_order(files: list[Path],
+                         harness_root: Path | None) -> list[Path]:
+    """The queue's files with each entry after the entries it waits on.
+
+    Otherwise in the order listed. An entry that cannot be read, or that
+    waits on nothing in this listing, keeps its place; a wait that loops
+    back on itself, which filing refuses, is broken where it is met rather
+    than stopping the drain.
+    """
+    by_key = {path.stem: path for path in files}
+    waits: dict = {}
+    for path in files:
+        try:
+            entry, _ = read_entry(path, harness_root)
+        except Exception:  # noqa: BLE001 - ordering may not become the failure
+            entry = None
+        records = (entry or {}).get(WAITS_ON) or []
+        waits[path.stem] = [one.get("entry") for one in records
+                            if isinstance(one, dict) and one.get("entry") in by_key]
+    ordered: list[Path] = []
+    placed: set = set()
+    visiting: set = set()
+
+    def place(stem: str) -> None:
+        if stem in placed or stem in visiting:
+            return
+        visiting.add(stem)
+        for blocker in waits.get(stem, []):
+            place(blocker)
+        visiting.discard(stem)
+        placed.add(stem)
+        ordered.append(by_key[stem])
+
+    for path in files:
+        place(path.stem)
+    return ordered
+
+
+def blocker_references(queue: Path, receipts: Path, in_flight: Path,
+                       entry: dict, harness_root: Path | None = None
+                       ) -> tuple[list[str], str]:
+    """The tracker reference of everything `entry` waits on, or why it must wait.
+
+    Returns `(references, waiting)`. A key the brief named is its reference
+    as written; a slug's reference is the one its held entry landed with.
+    Where any slug's entry has not landed, `waiting` names each such slug
+    and its entry's state — pending, failed, or found nowhere — and no
+    reference is handed over.
+    """
+    references: list[str] = []
+    unlanded: list[str] = []
+    for one in entry.get(WAITS_ON) or []:
+        if not isinstance(one, dict):
+            continue
+        if isinstance(one.get("key"), str):
+            references.append(one["key"])
+            continue
+        slug, held_key = one.get("slug", ""), one.get("entry", "")
+        found = None
+        for directory in (receipts, queue, in_flight):
+            path = entry_path(directory, held_key) if held_key else None
+            if path is not None and path.is_file():
+                found, _ = read_entry(path, harness_root)
+                if found is not None:
+                    break
+        if found is None:
+            unlanded.append(
+                f"'{slug}', which is found nowhere this harness holds briefs")
+        elif found.get("state") != LANDED or not found.get("reference"):
+            unlanded.append(
+                f"'{slug}', which is {found.get('state') or 'in no state'}")
+        else:
+            references.append(found["reference"])
+    if unlanded:
+        return [], ("waits on " + "; and on ".join(unlanded)
+                    + ", so it was not offered to the tracker")
+    return references, ""
 
 
 def _file_one(queue: Path, receipts: Path, held: Path | None, entry: dict,
-              transport, tally: _Tally, now: float | None) -> None:
+              transport, tally: _Tally, now: float | None, *,
+              blockers=()) -> None:
     """File one pending entry, resolving an ambiguous write by asking first.
 
     `held` is the in-flight copy when this sweep holds the claim, and None
-    when the entry is being filed unclaimed. Every outcome writes its result
+    when the entry is being filed unclaimed. `blockers` are the tracker
+    references of what the entry waits on, handed over beside the entry under
+    "blockers" and never written into it. Every outcome writes its result
     first and unlinks the held copy second, and the `finally` returns an
     entry the body exited without settling — a transport that raised
     something no `except Exception` catches, a write that failed — to the
@@ -1338,7 +1494,8 @@ def _file_one(queue: Path, receipts: Path, held: Path | None, entry: dict,
                 _land(queue, receipts, held, entry, reference, tally, now)
                 settled = True
                 return
-        answer, problem = _file(transport, entry)
+        offered = {**entry, "blockers": list(blockers)} if blockers else entry
+        answer, problem = _file(transport, offered)
         if problem:
             # The transport failed to answer at all, which is a fact about
             # the sweep rather than about this entry: the entry records it as
@@ -1353,6 +1510,10 @@ def _file_one(queue: Path, receipts: Path, held: Path | None, entry: dict,
         if answer.reference:
             _land(queue, receipts, held, entry, answer.reference, tally, now)
             settled = True
+            if answer.warning:
+                tally.notes.append(
+                    f"{entry['key']}: landed, and a dependency was recorded "
+                    f"only weakly: {answer.warning}")
             return
         entry["attempts"] = entry["attempts"] + 1
         entry["last_error"] = (answer.error

@@ -123,7 +123,7 @@ planned whole as text, options named among its words included, because
 nothing about such a line says which of its words were meant as options. The
 second is counting words in what is left: one argument with no whitespace in
 it is a brief's key, and anything longer is request text. A sentence is one
-argument too, and a tracker command asked about a sentence fails rather than
+argument too, and a tracker asked about a sentence fails rather than
 answering that nothing is filed under it, so asking it about every
 single-argument request would refuse every quoted request. The usage refusals
 below read an argument's form too -- a leading dash, or nothing but
@@ -328,6 +328,7 @@ import plan_mandate  # noqa: E402
 import plan_run_offer  # noqa: E402
 import run_status  # noqa: E402
 import story_coordinator  # noqa: E402
+import tracker  # noqa: E402
 import story_ids  # noqa: E402
 import story_lookup  # noqa: E402
 import workflow_selection  # noqa: E402
@@ -544,6 +545,14 @@ def main() -> None:
     if kinds_problems:
         sys.exit(story_coordinator.refuse_unloadable_brief_categories(
             target_root, kinds_problems
+        ))
+    # And a tracker the configuration reaches in a way the harness cannot use,
+    # on the same terms: the fetch, the planning move and the publish would
+    # each do nothing for a reason the developer was never shown.
+    tracker_problems = tracker.problems(config)
+    if tracker_problems:
+        sys.exit(story_coordinator.refuse_tracker_problems(
+            target_root, tracker_problems
         ))
     # The permission mode the interview will start in, read through the one
     # reading of the key and refused here when it cannot be put on a command
@@ -908,6 +917,11 @@ def resume_session(
     if kinds_problems:
         return story_coordinator.refuse_unloadable_brief_categories(
             target_root, kinds_problems
+        )
+    tracker_problems = tracker.problems(config)
+    if tracker_problems:
+        return story_coordinator.refuse_tracker_problems(
+            target_root, tracker_problems
         )
     permission = harness_config.interactive_permission_mode(config)
     if permission.problems:

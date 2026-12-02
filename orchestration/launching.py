@@ -61,6 +61,19 @@ CLAUDE_COMMAND_VARIABLE = "L5_CLAUDE_COMMAND"
 #: Claude Code's program name.
 CLAUDE = "claude"
 
+#: The variable naming a command started in place of `gh`, on every system.
+GH_COMMAND_VARIABLE = "L5_GH_COMMAND"
+
+#: The GitHub CLI's program name.
+GH = "gh"
+
+#: How to make the GitHub CLI available to the harness.
+GH_GUIDANCE = (
+    "Install the GitHub CLI (https://cli.github.com), log in with gh auth "
+    f"login, or name the command to start in its place with "
+    f"{GH_COMMAND_VARIABLE}."
+)
+
 #: What every git command sent to a remote is started with, on every system:
 #: git's terminal prompting off.
 NO_TERMINAL_PROMPT = {"GIT_TERMINAL_PROMPT": "0"}
@@ -111,7 +124,15 @@ REQUEST_IN_A_FILE = (
 )
 
 
-class ClaudeUnavailable(OSError):
+class ProgramUnavailable(OSError):
+    """A program the harness starts cannot be started here, with the reason.
+
+    An `OSError`, so every caller that already answers a program that could
+    not be started answers this the same way.
+    """
+
+
+class ClaudeUnavailable(ProgramUnavailable):
     """Claude Code cannot be started here, with the reason and how to fix it.
 
     An `OSError`, so every caller that already answers a `claude` that could
@@ -202,6 +223,67 @@ def _with_suffix(candidate: Path, suffixes: list[str], name: str) -> str | None:
     return None
 
 
+def program_command(
+    program: str,
+    variable: str,
+    *,
+    unavailable: type[ProgramUnavailable] = ProgramUnavailable,
+    guidance: str = "",
+    system: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> list[str]:
+    """The words that start `program`, before its arguments.
+
+    The one lookup both `claude_command` and `gh_command` make, so the two
+    programs the harness starts on a target's behalf are found by one rule.
+    `variable`, where it is set, names the command on every system, split by
+    the system's own rules. Otherwise, on POSIX, it is the bare program name,
+    found on PATH when it is started. On Windows it is a program found on
+    PATH alone — never in the current directory — and a batch-file launcher
+    is refused, naming what was found, because Windows runs a batch file
+    through `cmd.exe` and a title, a search text or a brief on its command
+    line could be read as commands there. Raises `unavailable` before
+    anything is started.
+    """
+    import command_words
+
+    system = resolve(system)
+    environ = os.environ if environ is None else environ
+    hint = f" {guidance}" if guidance else ""
+    configured = (environ.get(variable) or "").strip()
+    if configured:
+        try:
+            words = command_words.split(configured, system=system)
+        except ValueError as error:
+            raise unavailable(
+                f"{variable} ({configured!r}) cannot be split "
+                f"into words: {error}") from error
+        if not words:
+            raise unavailable(f"{variable} names no command.")
+        if system != WINDOWS:
+            return words
+        found = find_program(words[0], system=WINDOWS, environ=environ,
+                             suffixes=(*PROGRAM_SUFFIXES, *BATCH_SUFFIXES))
+        if found is None:
+            raise unavailable(
+                f"{variable} names {words[0]!r}, which is not a "
+                f"program on PATH.{hint}")
+        _refuse_batch(found, f"{variable} names", unavailable, hint)
+        return [found, *words[1:]]
+    if system != WINDOWS:
+        return [program]
+    found = find_program(program, system=WINDOWS, environ=environ,
+                         suffixes=PROGRAM_SUFFIXES)
+    if found is not None:
+        return [found]
+    launcher = find_program(program, system=WINDOWS, environ=environ,
+                            suffixes=BATCH_SUFFIXES)
+    if launcher is not None:
+        _refuse_batch(launcher, f"The only {program} on PATH is", unavailable,
+                      hint)
+    raise unavailable(f"{program}.exe is not on PATH.{hint}")
+
+
 def claude_command(
     *,
     system: str | None = None,
@@ -215,53 +297,38 @@ def claude_command(
     program found on PATH alone — never in the current directory — and a
     batch-file launcher is refused, naming what was found and how to install
     the native build. Raises `ClaudeUnavailable` before anything is started.
+    Found through `program_command`, the lookup `gh_command` shares.
     """
-    import command_words
-
-    system = resolve(system)
-    environ = os.environ if environ is None else environ
-    configured = (environ.get(CLAUDE_COMMAND_VARIABLE) or "").strip()
-    if configured:
-        try:
-            words = command_words.split(configured, system=system)
-        except ValueError as error:
-            raise ClaudeUnavailable(
-                f"{CLAUDE_COMMAND_VARIABLE} ({configured!r}) cannot be split "
-                f"into words: {error}") from error
-        if not words:
-            raise ClaudeUnavailable(
-                f"{CLAUDE_COMMAND_VARIABLE} names no command.")
-        if system != WINDOWS:
-            return words
-        found = find_program(words[0], system=WINDOWS, environ=environ,
-                             suffixes=(*PROGRAM_SUFFIXES, *BATCH_SUFFIXES))
-        if found is None:
-            raise ClaudeUnavailable(
-                f"{CLAUDE_COMMAND_VARIABLE} names {words[0]!r}, which is not a "
-                f"program on PATH. {NATIVE_INSTALL_GUIDANCE}")
-        _refuse_batch(found, f"{CLAUDE_COMMAND_VARIABLE} names")
-        return [found, *words[1:]]
-    if system != WINDOWS:
-        return [CLAUDE]
-    found = find_program(CLAUDE, system=WINDOWS, environ=environ,
-                         suffixes=PROGRAM_SUFFIXES)
-    if found is not None:
-        return [found]
-    launcher = find_program(CLAUDE, system=WINDOWS, environ=environ,
-                            suffixes=BATCH_SUFFIXES)
-    if launcher is not None:
-        _refuse_batch(launcher, "The only Claude Code on PATH is")
-    raise ClaudeUnavailable(
-        f"Claude Code ({CLAUDE}.exe) is not on PATH. {NATIVE_INSTALL_GUIDANCE}")
+    return program_command(CLAUDE, CLAUDE_COMMAND_VARIABLE,
+                           unavailable=ClaudeUnavailable,
+                           guidance=NATIVE_INSTALL_GUIDANCE,
+                           system=system, environ=environ)
 
 
-def _refuse_batch(found: str, said: str) -> None:
+def gh_command(
+    *,
+    system: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> list[str]:
+    """The words that start the GitHub CLI, before its arguments.
+
+    Found by the rule `claude_command` is found by: `GH_COMMAND_VARIABLE`
+    names a command started in its place on every system, which is how the
+    suite puts a fake tracker in its place for a call made in its own process
+    and for one made by an entry point it runs as a separate process.
+    """
+    return program_command(GH, GH_COMMAND_VARIABLE, guidance=GH_GUIDANCE,
+                           system=system, environ=environ)
+
+
+def _refuse_batch(found: str, said: str,
+                  unavailable: type[ProgramUnavailable] = ClaudeUnavailable,
+                  hint: str = f" {NATIVE_INSTALL_GUIDANCE}") -> None:
     if Path(found).suffix.lower() in BATCH_SUFFIXES:
-        raise ClaudeUnavailable(
+        raise unavailable(
             f"{said} {found}, a batch file, which Windows runs through cmd.exe "
-            f"— where a brief's text on its command line could be read as "
-            f"commands — so the harness will not start it. "
-            f"{NATIVE_INSTALL_GUIDANCE}")
+            f"— where text on its command line could be read as "
+            f"commands — so the harness will not start it.{hint}")
 
 
 def remote_git_environment(

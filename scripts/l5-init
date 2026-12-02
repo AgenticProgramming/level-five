@@ -3,10 +3,12 @@
 
 Usage: l5-init [--test-command "<command>"]
 Run from the root of the repository you want the harness to work on.
-Creates .harness/ with a starter config, starter standards, the reference
-tracker commands, a copy of the harness's list of the kinds a brief may be
-filed under at the path the starter config names, and the stories, runs,
-and logs directories. Starter standards are templates; replace them with the
+Creates .harness/ with a starter config, starter standards, a copy of the
+harness's list of the kinds a brief may be filed under at the path the
+starter config names, and the stories, runs, and logs directories. No
+tracker script is installed: the starter config carries a commented tracker
+block that names the GitHub adapter the harness ships, with every setting at
+its default, and the command keys for a tracker no adapter covers. Starter standards are templates; replace them with the
 repository's real expectations before running stories. The list of kinds is
 this repository's own to edit.
 """

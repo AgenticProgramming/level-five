@@ -22,9 +22,10 @@ body, not the severity, not the confidence. Those are the parts a writer
 rephrases and re-rates between two writings of one piece of work, and an
 identity carrying them is an identity that drifts.
 
-**The paths a brief carries are bare repository-relative paths.** The reference
-sync command writes one searchable marker per entry of the payload's paths and
-the reference query command searches for the marker of a bare path, so a path
+**The paths a brief carries are bare repository-relative paths.** The GitHub
+adapter's sync job writes one searchable marker per entry of the payload's
+paths and its query job searches for the marker of a bare path, as a command
+for another tracker is asked to, so a path
 carrying a line number would be filed under a marker no scoped query ever asks
 for, and the dedupe both producers depend on would silently never match. The
 line is not lost: file:line evidence is the evidentiary standard and it lives
@@ -314,3 +315,91 @@ def payload(brief: dict, scope: str = "") -> dict:
         "scope": scope,
         "paths": list(bare_paths(brief)),
     }
+
+
+#: The field a brief names what it waits on under.
+BLOCKED_BY = "blocked_by"
+
+
+def resolve_blockers(brief: dict, own_key: str, target_root: Path,
+                     harness_root: Path | None = None) -> tuple[list, str]:
+    """What a brief's `blocked_by` names, resolved, or why it cannot be filed.
+
+    The one check brief filing and the inspection's filing hold a brief to.
+    Returns `(waits_on, problem)`: `waits_on` is what the outbox entry
+    records (`outbox.WAITS_ON`), and `problem` is empty where every entry
+    passed. Each entry names exactly one of `key` — an item already filed,
+    opaque and unchecked as every key is — or `slug`, another brief this
+    harness holds (queued, being sent or landed). A slug must name exactly
+    one such brief, read through the reading `outbox.local_index` makes of
+    the receipt index, the queue and the in-flight directory, and that brief
+    may be neither this one (`own_key`) nor one that already waits on this
+    one, directly or through others. A brief naming nothing passes with
+    nothing to record.
+    """
+    import outbox
+
+    named = brief.get(BLOCKED_BY)
+    if not named:
+        return [], ""
+    if not isinstance(named, list):
+        return [], f"{BLOCKED_BY} is not a list"
+    waits_on: list = []
+    held = None
+    for position, one in enumerate(named, 1):
+        said = f"{BLOCKED_BY} entry {position}"
+        fields = one if isinstance(one, dict) else {}
+        key = fields.get("key")
+        slug = fields.get("slug")
+        has_key = isinstance(key, str) and bool(key.strip())
+        has_slug = isinstance(slug, str) and bool(slug.strip())
+        if has_key == has_slug:
+            return [], (f"{said} must name exactly one of key or slug, and it "
+                        f"names {'both' if has_key else 'neither'}")
+        if has_key:
+            waits_on.append({"key": key})
+            continue
+        if held is None:
+            held, problem = outbox.held_entries(target_root, harness_root)
+            if problem:
+                return [], (f"{said} names the slug '{slug}', and the briefs "
+                            f"this harness holds could not be read: {problem}")
+        matches = sorted({entry["key"] for entry in held
+                          if isinstance(entry.get("identity"), dict)
+                          and entry["identity"].get("slug") == slug})
+        if not matches:
+            return [], (f"{said} names the slug '{slug}', which names no brief "
+                        "this harness holds (queued, being sent or landed)")
+        if len(matches) > 1:
+            return [], (f"{said} names the slug '{slug}', which names more than "
+                        f"one brief this harness holds: {', '.join(matches)}")
+        if matches[0] == own_key:
+            return [], f"{said} names the slug '{slug}', which is this brief itself"
+        if _waits_on(matches[0], own_key, held):
+            return [], (f"{said} names the slug '{slug}', a brief that already "
+                        "waits on this one, directly or through others")
+        waits_on.append({"slug": slug, "entry": matches[0]})
+    return waits_on, ""
+
+
+def _waits_on(start: str, sought: str, held: list) -> bool:
+    """Whether the held entry `start` waits on `sought`, directly or through others."""
+    import outbox
+
+    waits = {}
+    for entry in held:
+        records = entry.get(outbox.WAITS_ON) or []
+        waits.setdefault(entry["key"], set()).update(
+            one.get("entry") for one in records
+            if isinstance(one, dict) and one.get("entry"))
+    seen, frontier = set(), [start]
+    while frontier:
+        current = frontier.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        for blocker in waits.get(current, ()):
+            if blocker == sought:
+                return True
+            frontier.append(blocker)
+    return False
