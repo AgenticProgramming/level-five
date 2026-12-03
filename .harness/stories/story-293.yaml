@@ -1,0 +1,246 @@
+story:
+  id: story-293
+  title: A target on GitLab files briefs, detects duplicates, moves board items and records test passes through a built-in GitLab adapter
+  description: |
+    The harness can file briefs and track stories only on GitHub. A team whose code and issues live on GitLab, whether gitlab.com or a self-hosted instance, gets no filing, no duplicate detection, no board moves and no recorded test passes. This story is planned from the brief filed under 562.
+
+    This story adds a GitLab adapter beside the GitHub one, chosen by naming it in the configuration's tracker block. It talks to GitLab through glab, GitLab's own command-line tool, the way the GitHub adapter uses gh, so login and certificates stay glab's business and the harness never handles a token. A GitLab board's columns are labels, so a story's progress and a brief's classification are written as labels. Duplicate detection reads the project's open briefs, and closed ones marked rejected, and matches file paths exactly, because GitLab's search cannot combine terms with OR and misses some paths. A brief that waits on another becomes a "blocks" link on GitLab's paid tiers; on Free it becomes a "relates to" link plus a line naming the blocker, and the harness says the dependency was recorded only weakly. A passing test run is recorded as a commit status, trusted when a project member at Maintainer or above, or an account the configuration names, posted it. The code both adapters need moves into one shared module, so nothing of the GitHub adapter is copied. The README gains a GitLab setup checklist and a GitLab CI example, and the starter configuration offers a GitLab block.
+
+    It leaves alone what the harness asks of a tracker, each job and what it promises, which the GitLab adapter carries out exactly as the GitHub adapter does; the configured commands that reach a tracker no adapter covers; and how the GitHub adapter behaves, which this story rearranges without changing.
+
+    What GitLab answers, measured on 2026-12-03 against gitlab.com's public projects. GitLab's issue search reads every term as AND and has no OR: in gitlab-org/cli, `pagination` matched 61 issues, `tokens` 356, the two together 8, and `pagination OR tokens` 8. Its source agrees: `PgFullTextSearchable.build_tsquery` joins every term with `&`, and the fallback `Gitlab::SQL::Pattern.fuzzy_arel_match` reduces its terms with AND. So one search cannot cover several paths, and the GitHub adapter's batched search has no GitLab equivalent. The search is token based: a term standing alone, as the harness's markers stand, was found in 30 of 30 issues carrying a 40-character commit hash, across gitlab-org/cli and gitlab-org/gitlab-runner, and in 173 of 179 carrying a file path, the 6 missed all paths beginning `./`; a term inside a longer token, such as a URL, was missed in 13 of 30 and 7 of 56. One search cost 0.33 to 0.41 seconds and one page of 100 issues 1.3 to 2.0 seconds, so searching path by path would cost about 25 seconds for a 60-path scope against the query's 30-second default bound, while reading the open and rejected briefs costs a page per hundred; this repository's own tracker held 100 open issues, 158 closed as not planned and 487 in all, so 3 pages. The link type `is_blocked_by` once failed through GitLab's REST API (gitlab-org/gitlab#365796, closed as fixed on 2023-01-27); a link made from the blocker's side as `blocks` works before that fix and after it. GitLab enforces scoped labels, one label per `scope::`, only on Premium and Ultimate. GitLab's permissions table requires Planner or above to edit an issue's labels or description, Developer or above to create a commit status and Reporter or above to read one, and updating a protected branch's pipeline needs an account that may push or merge to that branch.
+
+    The adapter. `orchestration/gitlab_tracker.py` declares `NAME = "gitlab"` and `ADAPTER`, and `tracker.shipped()` names it beside GitHub's. Every glab call goes through `run_glab`, the adapter's one service seam, started through `process_tree.run_bounded` with the time the job has left, from the words `launching.glab_command` answers: found by the rule gh is found by, `launching.program_command`, with `L5_GLAB_COMMAND` (`launching.GLAB_COMMAND_VARIABLE`) naming a command started in its place on every system, and on Windows a `glab.exe` on PATH alone, a batch-file launcher refused. It calls only `glab api`, naming the method, the host where one is known (`--hostname`) and a body on stdin (`--input -`), never on the command line. It reads pages itself, by `page` and `per_page`, until one comes back short, rather than through `--paginate`, whose output shape differs between glab versions; and it never reads an HTTP status out of glab's words: whether an account is a member is asked of a member list filtered by user, which answers empty rather than failing. The token is glab's: its login (`glab auth login`, with `--hostname` for a self-managed GitLab) or `GITLAB_TOKEN` as glab reads it. The configuration names no token variable and the harness reads none.
+
+    Its settings, each declared once with its kind and default, the declaration winning where this list differs: `host`, empty leaving it to glab (the target's remote, `GITLAB_HOST`, else gitlab.com); `project`, empty meaning the project the target's git remote names as glab resolves it, otherwise a full path such as `group/subgroup/name` or a numeric id; `label` (`l5`) and `category_label_prefix` (`l5-`); `rejected_label` (`l5-rejected`), empty reporting nothing closed; `status_scope`, empty meaning no status labels and no moves, the boardless default GitHub's empty `project` is; `new_item_column`, `review_column`, `deferred_column`, `deferring_categories`, `overriding_path_prefixes` and the four moment columns, as GitHub's; `category_scope`, `severity_scope`, `confidence_scope`, `effort_scope`, `workflow_scope` and `area_scope`, empty writing that label nowhere; `dependency_link`, `relates_to` or `blocks`, default `relates_to`; `trusted_minimum_role`, one of GitLab's default roles, default `maintainer`; `trusted_accounts`; `read_attempts` (3) and `read_retry_seconds` (1). A status or classification label is written as `<scope>::<value>`.
+
+    Sync searches GitLab for the entry's key, restricted to descriptions, and takes an issue as filed under the key only where its description carries that key's marker exactly, so a search that over-matches never lands an entry on the wrong issue; where the key finds nothing it searches each alias the same way, and an entry landing under another key changes nothing on that issue. It creates an issue in one request carrying the title, the body with the markers GitHub's issues carry, and its labels: the filing label, the category label, each configured classification label and, where a status scope is set, the routed column's label, GitLab making any label the project lacks. On an issue found under its own key it adds, in one edit, whatever of those is missing, a status or classification label only where the issue has none in that scope, and writes nothing where nothing is missing. It then records each blocker, on its own key only. A number, or `#` and a number, names an issue of this project, and an issue's address names that issue wherever it is. It reads the links the issue already has. With `dependency_link: blocks` it links each missing blocker from the blocker's side as blocking this issue. With `relates_to` it links each missing blocker as related, writes a "Blocked by" line naming each blocker once into the description, outside the markers and the projection and added on a later sweep where missing, and says on stderr, in a line beginning `l5-weak-dependency:`, that the dependency was recorded only weakly and why. It prints the issue's address. A failure after the issue exists leaves the entry pending with exit 75, so the next sweep finds the issue by its key and finishes; a refused `blocks` link carries GitLab's words and a hint that Free and Community Edition offer only related links.
+
+    Query. The dedupe question is answered without searching: the adapter reads every open issue carrying the filing label, and every closed issue carrying it and the rejection label where one is set, and reports each whose description carries a path marker for an asked path, in the item GitHub's adapter reports: exactly the asked paths it carries, its title, its body without markers, its address as the key, and its kind from the recorded payload. A page that cannot be read fails the answer rather than shortening it. An issue whose filing label has been removed is not read; with `label` empty every open issue is. The cost grows with the open and rejected briefs rather than with the scope, and the comment where the reading is made records the measurement above, as `search_batch`'s declaration records GitHub's. The fetch question resolves a number, `#` and a number, or an issue's address, and answers the issue's number, its IID, as the canonical key, `#` and the number as the label, and the brief recorded on it, or no brief where none is recorded; a key naming no issue fails the answer, as GitHub's does.
+
+    Item resolves the key the same way. A document replaces the story's earlier projection region, or adds one, leaving the markers and any "Blocked by" line alone, in one edit. A status is then mapped to its column, an unknown token or a moment with no column refused whether or not a scope is set, and where `status_scope` is set every label in that scope is replaced by the column's label in one edit, the same on every tier; where it is empty a status moves nothing and fails nothing.
+
+    Pass posts a success status named `l5/suite-pass`, whose text names the tree and the runner as GitHub's does, on the commit in the project the question names (its `repo`, else the configured `project`, else the path the remote URL names, nested groups included), on the host it names (its `host`, else the configured `host`, else the remote URL's host). GitLab adds the status to the newest pipeline of that commit, or makes an external pipeline where the commit has none. Lookup reads, for each commit asked about, every status named `l5/suite-pass`, all of them rather than the latest only, page by page, and trusts one only where it succeeded, its text names exactly the tree asked about and, where asked, a runner beginning with the prefix, and its author is named in `trusted_accounts` or is a member of the project, directly or inherited, at `trusted_minimum_role` or above. A project or group access token posts as a bot user who is a member at the token's role, so its passes are trusted by that same rule, and naming its user trusts it whatever its role. A status read that fails is no pass, said with glab's words.
+
+    What both adapters share. Everything the GitHub adapter does that is not about GitHub moves into `orchestration/tracker_jobs.py`, and both adapters use it: the markers and how a filed body is composed and read back, how each job's question is read, the routing of a new item's column, the mapping of a moment to its column, the projection region, the pass text and its reading, the reading of a remote URL, and the frame a job runs in (its bound, reads asked again up to `read_attempts` and writes made once, the failure vocabulary with exit 75 for a sync, and the bounded tail of what the tool said). A setting both adapters declare with one name, kind, default and meaning is declared there once. The GitHub adapter keeps only what is about GitHub and behaves exactly as before. `adapters.Setting` gains choices for a text setting: a value outside them is refused when the configuration is read, naming the setting, the value and the choices; `dependency_link` and `trusted_minimum_role` declare theirs.
+
+    Telling a GitLab target what to set up. The README's tracker section gains a GitLab block and a "Setting up GitLab" checklist: install glab and log in, or set `GITLAB_TOKEN`, with `GITLAB_HOST` for a self-managed GitLab; the roles GitLab requires, as measured above; the block, with `host` and `project` where glab cannot tell them from the remote; board lists for the status labels; adding the rejection label when closing a brief nobody wants; `dependency_link: blocks` on Premium or Ultimate; and for CI a project access token in a masked variable and how its passes are trusted. Prerequisites lists glab beside gh, and the gh line says board moves need gh's `project` permission (`gh auth refresh -s project`), which a plain `gh auth login` does not grant. "On Windows" says glab is found as gh is. The CI section gains GitLab's pass, its trust rule and a GitLab CI job mirroring `.github/workflows/tests.yml`, which asks `l5-tracker lookup` before the suite and records a first-attempt pass through `l5-tracker pass`, and says requiring the pipeline before merging is the target's decision. The roadmap entry naming GitLab as next is removed. The starter configuration carries a commented GitLab block beside GitHub's, every setting at its default and its header saying it needs glab logged in, and a missing glab is refused with guidance (`launching.GLAB_GUIDANCE`) as a missing gh is. Nothing checks the setup ahead of first use, by the developer's decision: a step skipped is learned from the first job that fails, in glab's words.
+
+    What the change could break, from the questions planning works through.
+
+    A second implementation: the GitLab adapter would repeat everything in the GitHub adapter that is not about GitHub, and the two would drift; that code moves to `orchestration/tracker_jobs.py` and both use it, and a shared setting is declared once. In the validation machinery the suite holds a fake gh and no fake glab, so a fake glab joins it in `tests/conftest.py`; the helpers the GitHub tests already share, reading the template's commented tracker block (`tests/test_filed_query.py`) and reading an adapter job's answer (`tests/conftest.py`), are taken from their one home rather than copied. Searched in the system: `orchestration/`, namely the GitHub adapter, the tracker seam, the adapter convention and `launching`. Searched in the validation machinery: `tests/conftest.py`'s fakes and helpers and the GitHub adapter's test modules.
+
+    Another path doing the same job: the GitHub adapter moves onto the shared module in step. `scripts/l5-tracker`, the path CI asks through, is adapter-generic in code, but its usage names `OWNER/NAME` and states GitHub's trust rule alone, and its refusal names `adapter: github`; all three are corrected. The coordinator's pass publishing hands the remote URL, from which the GitLab adapter reads a nested group path. The configured-command route does the same jobs for other trackers and is left alone, as the brief asks. Looked in the places the sweep covered and beyond them in `scripts/`, `orchestration/suite_pass.py` and `plugin/`.
+
+    The second time through: a sync retried after a failure that followed the issue's creation finds the issue by its key and finishes; labels are added only where missing, links and "Blocked by" lines are read before they are written, the projection is replaced and so are the status scope's labels, so a retry, a resume or a later sweep adds nothing twice.
+
+    Validation that could pass either way: the fake glab answers as GitLab does where a wrong design would differ. Its search is AND only and over-matches, its Free mode keeps every label of a scope and refuses a `blocks` link, its pages come back short, and its members carry roles; the tests read the fake's record of what was asked and written rather than the adapter's own report.
+
+    Absent, unwritable or unreadable values: a missing glab is refused with guidance; a project or host glab cannot resolve fails the job with glab's words; a page that cannot be read is nothing known; a member list that cannot be read leaves that status untrusted, said; an empty status scope moves nothing, an empty filing label reads every open issue, and an empty rejection label reports nothing closed. Each failure reaches whoever reads that job's failure: the entry's last error, the inspection's dedupe line, l5-plan's publish line, l5-tracker's stderr.
+
+    Written statements made untrue: texts calling GitLab a tracker no adapter covers, or GitHub's the one adapter, in `orchestration/command_transport.py`, `filed_query.py`, `brief_filing.py`, `story_brief.py` and `target_init.py`, `scripts/l5-init`, `l5-sync` and `l5-tracker`, `schemas/harness-config.schema.json` and `schemas/story-brief.schema.json`, `templates/config.yaml`, `README.md`, and `.harness/docs/ARCHITECTURE.md`'s accounts of story-091 and story-093 and its tracker sections. `filed_query.py`'s argument that a question is scoped rather than a listing stays true of the question, and gains a sentence saying how the GitLab adapter answers it. `schemas/fetched-brief.schema.json` still names a deleted "reference script", and the `plugin/` skill's blocker-key example names GitHub's form alone; both are corrected. Looked in the source directories, `plugin/`, `README.md`, both architecture documents, `tests/` and `.github/`. Since story-290 the harness installs no copy of an adapter into a target, so there is no installed copy to correct.
+  workflow: story-workflow
+
+tasks:
+  - Move everything the GitHub adapter does that is not about GitHub into `orchestration/tracker_jobs.py`, with the settings both adapters share declared there once, and make the GitHub adapter use it, its behaviour unchanged.
+  - Give `adapters.Setting` choices for a text setting, a value outside them refused when the configuration is read, naming the setting, the value and the choices.
+  - Add `launching.glab_command`, `GLAB_COMMAND_VARIABLE` and `GLAB_GUIDANCE`, glab found by the rule `gh_command` finds gh by.
+  - Write `orchestration/gitlab_tracker.py`, its declared settings, its `run_glab` seam and the sync, query, item, pass and lookup jobs the description sets out, and name it in `tracker.shipped()`.
+  - Record in the code, where the dedupe reading and the key search are made, the measurements each rests on.
+  - Correct `scripts/l5-tracker`'s usage and trust sentence for both adapters, and have its refusal name the adapters the tracker seam ships.
+  - Add the GitLab block and its header to `templates/config.yaml`, and stop the template naming GitLab as a tracker no adapter covers.
+  - Write the README's GitLab setup checklist, block, prerequisites, Windows note, CI section and GitLab CI job; add gh's `project` permission; remove the roadmap entry naming GitLab as next.
+  - Correct the other texts the sweep found, the skill's blocker-key example, and the fetched-brief schema's mention of a deleted "reference script".
+  - Add a fake glab to `tests/conftest.py` and tests holding each acceptance criterion against it, in-process and through `l5-tracker`, on every system, and adapt the existing scans whose classification lists name what moved or must name the new module.
+  - Record the GitLab adapter, its measurements and decisions, and the shared module in `.harness/docs/ARCHITECTURE.md`, reconciling the sections it makes untrue.
+
+acceptance_criteria:
+  - A configuration naming `adapter: gitlab` with every setting at its declared default is accepted, and an undeclared setting, a value of the wrong kind or a value outside a setting's declared choices is refused before any work, naming it and, for a choice, listing the choices.
+  - Filing one entry twice lands it on one issue, including where the first attempt failed after the issue was created; an issue whose description carries the entry's key anywhere but in the key marker is never landed on; an entry whose own key finds nothing and one of whose aliases finds an issue lands on that issue and changes nothing on it.
+  - A newly filed issue carries the filing label, the category label, each configured classification label and, where a status scope is set, the routed column's label; on an issue found under its own key no label is added in a scope the issue already holds one in, and nothing is written where nothing is missing.
+  - The dedupe answer reports every open issue carrying the filing label, and every closed one carrying the rejection label, whose description carries a marker for an asked path, with exactly the asked paths it carries attributed; it reports no closed issue lacking the rejection label, and no closed issue at all where no rejection label is set; it reads pages until one comes back short, and a page that cannot be read fails the answer rather than shortening it.
+  - Fetching by a number, by `#` and a number, and by the issue's address each answers the issue's number as the key, `#` and the number as the label, and the brief recorded on it; an issue recording no brief answers without one.
+  - A document replaces the story's earlier projection without disturbing the markers; a status replaces every label in the status scope with the moment's label, against a GitLab that does not drop a scope's other labels itself; with no status scope a status moves nothing and fails nothing; an unknown status token is refused whether or not a scope is set; the document is written before the status.
+  - Under the default `dependency_link`, each blocker becomes a related link and one "Blocked by" line naming it, a later sweep of the same entry adds neither twice, the filing lands, and the sweep's report names the dependency as recorded weakly.
+  - Under `dependency_link: blocks`, each blocker is linked from the blocker's side as blocking the new issue, a link already there is left alone, and a refused link leaves the entry pending carrying what GitLab said.
+  - A pass posts a success status named `l5/suite-pass`, whose text names the tree and runner as GitHub's does, on the commit in the project the question names, a nested-group path included, on the host it names.
+  - The lookup trusts a pass whose author is named in `trusted_accounts` or is a project member at the minimum role or above, an access token's bot user by its role included; it trusts none from a member below that role, a non-member, a failed status, another tree or a runner outside the prefix; a status read that fails is no pass, said with glab's words.
+  - glab is found by the rule gh is found by: `L5_GLAB_COMMAND` names a command started in its place on every system, and on Windows a `glab.exe` on PATH alone is started and a batch-file launcher is refused, naming what was found.
+  - Every glab call goes through one bounded seam with the time its job has left, and a job past its bound answers as a command killed at it; reads are asked again up to `read_attempts` and writes made once; every failure carries a bounded tail of what glab said; no issue body is ever on glab's command line.
+  - `l5-tracker lookup` and `l5-tracker pass` answer through the GitLab adapter as they do through GitHub's, a nested-group `--repo` included, and its refusal of a configuration naming no adapter names each adapter the harness ships.
+  - Code both adapters need exists once: the GitHub adapter keeps no copy of what the shared module holds and the GitLab adapter writes none, and every existing test of a GitHub job passes with its assertions unchanged.
+  - The starter configuration offers a commented GitLab block whose settings, uncommented, read back as the GitLab adapter's declared defaults, beside the GitHub block, which still reads back as GitHub's.
+  - The README gives the GitLab setup checklist, glab in its prerequisites and Windows notes, gh's `project` permission, a GitLab CI example that asks the lookup before the suite and records a first-attempt pass, and a roadmap that no longer names GitLab as next.
+  - No text the sweep listed still says GitLab is reached only through configured commands or that GitHub's is the only adapter.
+  - `.harness/docs/ARCHITECTURE.md` records what the GitLab adapter does differently from GitHub's and why, with the measurements, and the shared module, and reconciles the sections this story makes untrue.
+
+technical_plan:
+  implementation_steps:
+    - Move the tracker-independent parts of `orchestration/github_tracker.py` into `orchestration/tracker_jobs.py`, switch the GitHub adapter to them, and run the GitHub adapter's test modules, which must pass unchanged.
+    - Add choices to `adapters.Setting` and its reading.
+    - Add `glab_command`, `GLAB_COMMAND_VARIABLE` and `GLAB_GUIDANCE` to `orchestration/launching.py`.
+    - Write `orchestration/gitlab_tracker.py` on the shared module, with the measurements recorded where the dedupe reading and the key search are made, and name it in `tracker.shipped()`.
+    - Correct `scripts/l5-tracker`, then the starter configuration's tracker section.
+    - Write the README changes.
+    - Correct the remaining texts the sweep listed, the skill's example and the three schema descriptions.
+    - Write the fake glab and the tests, and adapt the scans whose classification lists name what moved.
+    - Record the adapter in `.harness/docs/ARCHITECTURE.md`.
+  likely_file_changes:
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: New. What both tracker adapters' jobs share, moved out of the GitHub adapter, and the settings both declare.
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: Uses the shared module and keeps only what is about GitHub, its behaviour unchanged.
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: New. The GitLab adapter, its settings, its glab seam and its jobs.
+    - file: orchestration/tracker.py
+      stage: implementer
+      reason: shipped() names the GitLab adapter, and the module docstring says so.
+    - file: orchestration/adapters.py
+      stage: implementer
+      reason: A text setting may declare choices, refused outside them when the configuration is read.
+    - file: orchestration/launching.py
+      stage: implementer
+      reason: glab_command, GLAB_COMMAND_VARIABLE and GLAB_GUIDANCE, found by the rule gh is.
+    - file: orchestration/command_transport.py
+      stage: implementer
+      reason: Its docstring stops naming GitLab as a tracker no adapter covers.
+    - file: orchestration/filed_query.py
+      stage: implementer
+      reason: Its docstring stops naming GitLab as a tracker no adapter covers and says how the GitLab adapter answers a scoped question.
+    - file: orchestration/brief_filing.py
+      stage: implementer
+      reason: Its docstring names both built-in adapters.
+    - file: orchestration/story_brief.py
+      stage: implementer
+      reason: Its docstring's reason for bare paths covers the GitLab adapter's markers.
+    - file: orchestration/target_init.py
+      stage: implementer
+      reason: Its docstring stops saying only GitHub is reached through an adapter.
+    - file: scripts/l5-tracker
+      stage: implementer
+      reason: Usage, trust sentence and refusal for both adapters, the refusal naming the adapters the seam ships.
+    - file: scripts/l5-init
+      stage: implementer
+      reason: Its docstring names both commented tracker blocks.
+    - file: scripts/l5-sync
+      stage: implementer
+      reason: Its docstring names both built-in adapters.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The tracker description names both adapters and no longer calls GitHub's the one the harness ships.
+    - file: schemas/story-brief.schema.json
+      stage: implementer
+      reason: The bare-path reason and blocked_by's recording of a dependency cover the GitLab adapter.
+    - file: schemas/fetched-brief.schema.json
+      stage: implementer
+      reason: The canonical key's example names GitHub's and GitLab's forms rather than a deleted reference script.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: A commented GitLab block with every setting at its default, and the command keys no longer naming GitLab.
+    - file: plugin/skills/file-a-brief/SKILL.md
+      stage: implementer
+      reason: The blocker-key example names GitLab's forms beside GitHub's.
+    - file: README.md
+      stage: implementer
+      reason: The GitLab setup checklist and block, prerequisites, Windows note, CI section and job, gh's project permission, and the roadmap.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The fake glab, in the one home the fake gh has.
+    - file: tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: New. The GitLab adapter's sync, query, item, pass and lookup jobs against the fake glab.
+    - file: tests/test_each_gitlab_setting_governs_what_the_adapter_does.py
+      stage: tester
+      reason: New. One case per declared GitLab setting, read from the declaration, as GitHub's has.
+    - file: tests/test_a_gitlab_dependency_is_a_blocking_link_or_reported_as_weak.py
+      stage: tester
+      reason: New. Both dependency_link values, the weak report reaching the sweep's report, and a second sweep adding nothing.
+    - file: tests/test_a_gitlab_pass_is_trusted_by_role_or_by_name.py
+      stage: tester
+      reason: New. The lookup's trust rule by role, by name and for an access token's bot user.
+    - file: tests/test_glab_is_found_by_the_rule_gh_is_found_by.py
+      stage: tester
+      reason: New. glab_command on every system, naming the system.
+    - file: tests/test_an_adapter_setting_offering_choices_refuses_any_other.py
+      stage: tester
+      reason: New. A text setting's choices refused outside them when the configuration is read.
+    - file: tests/test_a_report_of_what_git_said_leads_with_its_reason.py
+      stage: tester
+      reason: Classification entries for the GitLab adapter's reads of glab's error output and for what moved to the shared module.
+    - file: tests/test_every_command_run_under_a_bound_goes_through_one_bounded_run.py
+      stage: tester
+      reason: The GitLab adapter among the callers of the bounded run.
+    - file: tests/test_filed_query.py
+      stage: tester
+      reason: The template's GitLab block read back as the GitLab adapter's defaults, beside the GitHub block.
+    - file: tests/test_l5_tracker_answers_as_the_adapters_lookup_and_pass.py
+      stage: tester
+      reason: GitLab's lookup and pass through l5-tracker, and its refusal naming both adapters.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: A section recording the GitLab adapter, its measurements and decisions, and the shared module, with the sections it makes untrue reconciled.
+
+scope:
+  modify:
+    - orchestration/tracker_jobs.py
+    - orchestration/gitlab_tracker.py
+    - orchestration/github_tracker.py
+    - orchestration/tracker.py
+    - orchestration/adapters.py
+    - orchestration/launching.py
+    - orchestration/command_transport.py
+    - orchestration/filed_query.py
+    - orchestration/brief_filing.py
+    - orchestration/story_brief.py
+    - orchestration/target_init.py
+    - scripts/l5-tracker
+    - scripts/l5-init
+    - scripts/l5-sync
+    - schemas/harness-config.schema.json
+    - schemas/story-brief.schema.json
+    - schemas/fetched-brief.schema.json
+    - templates/config.yaml
+    - plugin/skills/file-a-brief/SKILL.md
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - .harness/config.yaml (this repository reaches GitHub through the GitHub adapter, and its tracker block stays as it is because the GitHub tests read their board values from it)
+    - .github/workflows/ (this repository's own CI on GitHub, which the README's GitLab example mirrors; it gains no GitLab job, and its lookup and record steps keep asking l5-tracker exactly as they do)
+    - .harness/scripts/close-brief.sh (this repository's GitHub merge glue, installed into no target)
+    - The callers of the tracker seam, orchestration/outbox.py, outbox_sweep.py, item_update.py, suite_pass.py, brief_fetch.py, story_lookup.py, inspection.py, story_inspection.py, own_brief.py, brief_key.py, plan_approval.py, plan_run_offer.py, run_status.py, story_coordinator.py, harness_config.py and schema_validator.py, and scripts/l5-assist, l5-inspect, l5-plan, l5-run and l5-status (each asks a job through the seam, reads its answer in that job's own terms and refuses a tracker problem in the seam's words, which holds whichever adapter answers; the brief leaves the jobs and their contracts alone)
+    - The configured-command route, which is the four command keys, the refusal of an adapter beside them in tracker.choose, and tracker.run_command (the way to reach a tracker no adapter covers, which the brief leaves alone)
+    - schemas/filed-items.schema.json, outbox-entry.schema.json, story.schema.json, cross-run-history.schema.json, execution-history.schema.json, inspection-findings.schema.json and planning-record.schema.json (the shapes of what the jobs answer and of what the harness records about them, which no adapter defines; the filed-items and story examples name GitHub's forms, which stay true)
+    - prompts/ (no prompt names a tracker adapter, and the Inspector reads what is filed through the seam whichever adapter answers)
+    - .harness/docs/model-accounts.md (every section is marked planned and this story builds none of them; its runtime adapters follow the adapter convention, which gains only a text setting's choices)
+    - .harness/standards/ (the rules every judged stage is held to; nothing in this story changes one)
+
+verification_requirements:
+  - The whole suite passes, every existing test of a GitHub job with its assertions unchanged.
+  - The diff shows nothing both adapters need written twice: the GitHub adapter keeps no copy of what `orchestration/tracker_jobs.py` holds, and the GitLab adapter writes none.
+  - Each acceptance criterion is held by a test that fails when the behaviour it names breaks, asserting on the fake glab's record of what was asked and written rather than on the adapter's own report.
+  - The README's GitLab checklist, block and CI job name only settings the GitLab adapter declares, roles GitLab documents, and the labels and status the adapter writes.
+  - No text in the sweep's list still calls GitLab a tracker no adapter covers or GitHub's the only adapter.
+  - The measurements the dedupe reading and the key search rest on are recorded where those are made.
+
+constraints:
+  - What each tracker job is asked, what it answers and what its exit codes mean are unchanged, and the GitLab adapter answers in the same terms.
+  - The GitHub adapter's behaviour is unchanged for every configuration and every answer gh gives.
+  - The configured-command route is unchanged, namely the four command keys, the refusal of an adapter beside them and tracker.run_command.
+  - The GitLab adapter starts no process but glab, needs no bash and no jq, decides no operating-system difference itself, and never puts an issue body on glab's command line.
+  - The harness never reads, stores or prints a GitLab token.
+  - The schema edits are to descriptions alone, with no property, type, enum or required list changed.
+  - Standard library only.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-03 13:48:43
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 562
+brief_label: #562
