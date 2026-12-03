@@ -1541,6 +1541,7 @@ from conftest import (  # noqa: E402 - the fake tracker's names, from their one 
     ISSUE_VIEW_CALL,
     LABEL_ADD_CALL,
     LABEL_CREATE_CALL,
+    LABEL_LIST_CALL,
     STATUS_CREATE_CALL,
     STATUS_READ_CALL,
     TRACKER_EMPTY_VARIABLE as EMPTY_VARIABLE,
@@ -1775,6 +1776,23 @@ def issue_labels(ledger: Path, index: int = 0) -> list[str]:
 def repository_labels(ledger: Path) -> list[str]:
     """The labels the fake's repository holds, whoever made them."""
     return ledger_state(ledger)["labels"]
+
+
+def label_calls(ledger: Path) -> list[tuple[str, str]]:
+    """Every label create and label add, in order, with the label it named.
+
+    Since story-290 a filing creates the filing label before it creates the
+    issue, as well as a category's label after it, so which label a call
+    named is what tells the two creates apart.
+    """
+    named = []
+    for call in issue_calls(ledger):
+        argv = call["argv"]
+        if call["command"] == LABEL_CREATE_CALL:
+            named.append((LABEL_CREATE_CALL, argv[2]))
+        elif "--add-label" in argv:
+            named.append((LABEL_ADD_CALL, argv[argv.index("--add-label") + 1]))
+    return named
 
 
 def test_the_sync_job_writes_one_marker_per_path_the_payload_carries(
@@ -2368,20 +2386,24 @@ def test_a_category_whose_label_the_repository_lacks_is_created_then_applied(
     The control is below, in `test_the_same_filing_fails_when_the_create
     _makes_nothing`: the same filing against a fake whose create makes no
     label is refused the add, so the create here is what the filing rests on.
+
+    Since story-290 the filing label is created too, once, before the issue
+    is; the category's label is still created and then applied after it.
     """
     environment, ledger = stub_tracker(tmp_path)
     assert repository_labels(ledger) == []
     brief = a_filed_brief()
-    _, prefix = labels_of(copy)
+    every_entry, prefix = labels_of(copy)
     expected = f"{prefix}{brief['category']}"
 
     result = sync_to_the_board(copy, tmp_path, environment, key="k-new-label",
                                payload=brief)
     assert result.returncode == 0, result.stderr
-    assert repository_labels(ledger) == [expected]
+    assert repository_labels(ledger) == [every_entry, expected]
     assert expected in issue_labels(ledger)
-    assert [call["command"] for call in issue_calls(ledger)] == \
-        [LABEL_CREATE_CALL, LABEL_ADD_CALL]
+    assert label_calls(ledger) == [(LABEL_CREATE_CALL, every_entry),
+                                   (LABEL_CREATE_CALL, expected),
+                                   (LABEL_ADD_CALL, expected)]
 
 
 @pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
@@ -2393,12 +2415,21 @@ def test_the_same_filing_fails_when_the_create_makes_nothing(copy, tmp_path):
     made, and the fake refuses it as gh does. That is what makes the create
     the thing that carries the filing rather than a call that happens to be
     there: the filing is answered transiently with the issue filed, and the
-    repository holds no label.
+    repository holds no label but the one it started with.
 
     Both calls are asserted to have been asked, so the refusal is the add
     being refused rather than a filing that never reached its label work.
+
+    The repository starts holding the filing label: the fake refuses an issue
+    create naming a label the repository lacks, as gh does, and every label
+    create here makes nothing, so without it the filing would stop at the
+    issue's creation rather than reach the category's label, which is this
+    control's subject.
     """
     environment, ledger = stub_tracker(tmp_path)
+    every_entry, _ = labels_of(copy)
+    conftest.rewrite_tracker_ledger(
+        ledger, lambda state: state["labels"].append(every_entry))
     result = sync_to_the_board(copy, tmp_path, environment,
                                key="k-no-create", payload=a_filed_brief(),
                                breaking={EMPTY_VARIABLE: LABEL_CREATE_CALL})
@@ -2407,14 +2438,315 @@ def test_the_same_filing_fails_when_the_create_makes_nothing(copy, tmp_path):
                                                  result.stderr)
     assert attempts(ledger, LABEL_CREATE_CALL), "the create was never asked"
     assert attempts(ledger, LABEL_ADD_CALL), "the add was never asked"
-    assert repository_labels(ledger) == []
+    assert repository_labels(ledger) == [every_entry]
     assert len(ledger_state(ledger)["issues"]) == 1
+
+
+def filing_label_creates(ledger: Path, label: str) -> list[list[str]]:
+    """Every label create the fake was made that named `label`, letter case
+    ignored, as GitHub ignores it in a label's name."""
+    return [argv for argv in conftest.tracker_invocations(ledger, LABEL_CREATE_CALL)
+            if argv[2:3] and argv[2].casefold() == label.casefold()]
+
+
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_filing_into_a_repository_holding_no_labels_lands_carrying_the_filing_label(
+        copy, tmp_path):
+    """story-290: the filing label is created before the issue that carries it.
+
+    gh refuses to create an issue naming a label the repository lacks, and the
+    fake refuses it as gh does. So a first filing into a repository holding no
+    labels that lands with its issue carrying the filing label created the
+    label first: once, before the issue, a write the ledger counts as one
+    attempt. The entry carries no category, so the filing label is the only
+    label in play.
+
+    The control is the test below: the same filing against a fake whose label
+    create makes nothing is refused at the issue's creation.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    assert repository_labels(ledger) == []
+    every_entry, _ = labels_of(copy)
+    assert every_entry, "the settings driven name no filing label"
+
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-first-filing")
+
+    assert result.returncode == 0, result.stderr
+    assert issue_labels(ledger) == [every_entry]
+    assert repository_labels(ledger) == [every_entry]
+    assert len(filing_label_creates(ledger, every_entry)) == 1
+    called = attempts(ledger)
+    assert called.index(LABEL_CREATE_CALL) < called.index(ISSUE_CREATE_CALL), called
+
+
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_the_same_filing_is_refused_when_the_filing_label_is_never_created(
+        copy, tmp_path):
+    """The control for the filing above, on the fake: told to answer the label
+    create with nothing, so no label is made, the fake refuses the issue create
+    as gh does.
+
+    The issue create is asserted to have been asked, so the refusal is the
+    fake refusing an issue naming a label the repository lacks rather than a
+    filing that never reached its issue. The entry is left pending with no
+    issue filed, and what the fake said reaches the failure.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    every_entry, _ = labels_of(copy)
+
+    result = sync_to_the_board(copy, tmp_path, environment,
+                               key="k-no-filing-label",
+                               breaking={EMPTY_VARIABLE: LABEL_CREATE_CALL})
+
+    assert result.returncode == TRANSIENT_EXIT, (result.returncode,
+                                                 result.stderr)
+    assert attempts(ledger, ISSUE_CREATE_CALL) == [ISSUE_CREATE_CALL]
+    assert ledger_state(ledger)["issues"] == []
+    assert repository_labels(ledger) == []
+    assert every_entry in result.stderr and "not found" in result.stderr, \
+        result.stderr
+
+
+#: How the repository already holding the filing label spells it: exactly as
+#: the settings name it, or in the other letter case, which GitHub holds as
+#: the same label.
+AS_THE_SETTINGS_SPELL_IT = "as-configured"
+IN_ANOTHER_CASE = "in-another-case"
+
+#: A colour and description the repository gave its own label, the test's own.
+A_COLOUR_OF_THE_REPOSITORYS_OWN = "0e8a16"
+A_DESCRIPTION_OF_THE_REPOSITORYS_OWN = "the label this repository made for itself"
+
+
+@pytest.mark.parametrize("spelled", [AS_THE_SETTINGS_SPELL_IT, IN_ANOTHER_CASE])
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_filing_into_a_repository_already_holding_the_filing_label_leaves_it_as_it_was(
+        copy, spelled, tmp_path):
+    """story-290: a filing label the repository already holds is not written to.
+
+    The repository starts holding the filing label, read from the settings
+    driven, with a colour and description of the test's own, spelled as the
+    settings spell it or in the other letter case, which GitHub holds as the
+    same label. A new entry is filed, so an issue is created. The entry lands
+    with its issue carrying the label as the repository holds it, the label
+    keeps the colour and description the repository gave it, and no label
+    create named it. The entry carries no category, so no other label is in
+    play.
+
+    The control for that last absence is the test above,
+    `test_a_filing_into_a_repository_holding_no_labels_lands_carrying_the_filing_label`:
+    the same filing into a repository holding no label makes the filing
+    label's create once, before the issue, so the ledger sees such a create
+    where one is made. The control for the colour and
+    description is at the end of this test: a forced create over the same
+    label, made through the adapter's own way of starting gh, changes what
+    the same comparison reads, so it can fail.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    every_entry, _ = labels_of(copy)
+    assert every_entry, "the settings driven name no filing label"
+    seeded = every_entry if spelled == AS_THE_SETTINGS_SPELL_IT else every_entry.swapcase()
+    if spelled == IN_ANOTHER_CASE:
+        assert seeded != every_entry, f"{every_entry!r} has no letter case to change"
+    assert A_COLOUR_OF_THE_REPOSITORYS_OWN != github_tracker.CATEGORY_LABEL_COLOR
+    conftest.seed_label(ledger, seeded, color=A_COLOUR_OF_THE_REPOSITORYS_OWN,
+                        description=A_DESCRIPTION_OF_THE_REPOSITORYS_OWN)
+    as_seeded = conftest.tracker_label(ledger, seeded)
+
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-label-held")
+
+    assert result.returncode == 0, result.stderr
+    assert len(ledger_state(ledger)["issues"]) == 1
+    assert issue_labels(ledger) == [seeded]
+    assert repository_labels(ledger) == [seeded]
+    assert conftest.tracker_label(ledger, every_entry) == as_seeded
+    assert filing_label_creates(ledger, every_entry) == []
+
+    # The control: what a forced create over the label does, which is what a
+    # filing that wrote to it would do, is seen by the same comparison.
+    github_tracker.run_gh(
+        ["label", "create", every_entry,
+         "--color", github_tracker.CATEGORY_LABEL_COLOR,
+         "--description", "a description the repository never gave it", "--force"],
+        timeout=60, env=environment)
+    assert filing_label_creates(ledger, every_entry), \
+        "the ledger does not record a label create that was in fact made"
+    assert conftest.tracker_label(ledger, every_entry) != as_seeded
+
+
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_refused_read_of_the_repositorys_labels_is_asked_again(copy, tmp_path):
+    """story-290: the filing's read of the repository's labels is a read, and
+    a refused read is asked again.
+
+    The fake refuses the read once and answers it afterwards. The filing asks
+    it a second time, finds the repository holding no filing label, creates
+    the label once and lands with its issue carrying it. The attempt count is
+    read from the settings driven, so the test first holds that there is a
+    second attempt to show.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    every_entry, _ = labels_of(copy)
+    assert every_entry, "the settings driven name no filing label"
+    assert settings_of(copy)[READ_ATTEMPTS_SETTING] > 1, \
+        "the settings driven give a refused read no second attempt"
+
+    result = sync_to_the_board(
+        copy, tmp_path, environment, key="k-label-read-refused-once",
+        breaking={FAIL_VARIABLE: f"{LABEL_LIST_CALL}{REFUSAL_SEPARATOR}1"})
+
+    assert result.returncode == 0, result.stderr
+    assert issue_labels(ledger) == [every_entry]
+    assert len(attempts(ledger, LABEL_LIST_CALL)) == 2
+    assert len(filing_label_creates(ledger, every_entry)) == 1
+
+
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_read_of_the_repositorys_labels_refused_every_time_leaves_the_entry_pending(
+        copy, tmp_path):
+    """story-290: a filing that cannot learn whether the repository holds its
+    label creates nothing.
+
+    The fake refuses every read of the repository's labels. The filing asks
+    as many times as the settings driven allow, then leaves the entry pending
+    with neither the label nor the issue created, carrying what the fake said.
+
+    The control for the two empty attempt lists is the test above,
+    `test_a_refused_read_of_the_repositorys_labels_is_asked_again`: there the
+    same refusal is answered on a later attempt, the filing reaches the label's
+    create and the issue's, and the ledger records both.
+
+    The words the fake refused with are not written here: the adapter's own
+    read, as the ledger recorded it, is put to the same fake once more after
+    every ledger assertion, and what the fake says to that is what the filing
+    must carry.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    allowed = settings_of(copy)[READ_ATTEMPTS_SETTING]
+    refusing = {FAIL_VARIABLE: LABEL_LIST_CALL}
+
+    result = sync_to_the_board(copy, tmp_path, environment,
+                               key="k-label-read-refused", breaking=refusing)
+
+    assert result.returncode == TRANSIENT_EXIT, (result.returncode,
+                                                 result.stderr)
+    assert len(attempts(ledger, LABEL_LIST_CALL)) == allowed
+    assert attempts(ledger, LABEL_CREATE_CALL) == []
+    assert attempts(ledger, ISSUE_CREATE_CALL) == []
+    assert ledger_state(ledger)["issues"] == []
+
+    asked = conftest.tracker_invocations(ledger, LABEL_LIST_CALL)[0]
+    refused = github_tracker.run_gh(asked, timeout=60,
+                                    env={**environment, **refusing})
+    said = refused.stderr.strip()
+    assert refused.returncode not in (0, None) and said, refused
+    assert said in result.stderr, result.stderr
+
+
+#: What the repository called each of the labels it made for itself, the
+#: test's own; a label's number follows it.
+A_LABEL_THE_REPOSITORY_MADE = "a-label-the-repository-made"
+
+
+def seed_a_full_page_of_labels(ledger: Path, filing_label: str, *,
+                               filing_label_first: bool) -> None:
+    """Give the fake's repository as many labels of its own as the adapter's
+    read asks for, none of them the filing label in any letter case, with the
+    filing label made before them where `filing_label_first`.
+
+    The fake answers the read in the order the labels were made, cut at the
+    read's limit, so the filing label made first is on the page and the
+    filing label not made at all is not.
+    """
+    own = [f"{A_LABEL_THE_REPOSITORY_MADE}-{n}"
+           for n in range(github_tracker.LABEL_READ_LIMIT)]
+    assert all(name.casefold() != filing_label.casefold() for name in own), own
+    held = [filing_label] + own if filing_label_first else own
+    conftest.rewrite_tracker_ledger(ledger, lambda state: state["labels"].extend(held))
+
+
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_full_page_of_labels_without_the_filing_label_is_a_failure_to_know(
+        copy, tmp_path):
+    """story-290: a page of labels the read's limit filled may have been cut
+    short, so a filing label missing from it is not known to be missing.
+
+    The fake's repository holds as many labels as the read asks for, none of
+    them the filing label. The filing leaves the entry pending, naming the
+    limit, with neither the label nor the issue created.
+
+    The control for the absent label create is
+    `test_a_filing_into_a_repository_holding_no_labels_lands_carrying_the_filing_label`,
+    which shows the ledger records that create where one is made. The
+    control for the absent issue is the test below: the same full page with
+    the filing label on it files the issue.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    every_entry, _ = labels_of(copy)
+    assert every_entry, "the settings driven name no filing label"
+    seed_a_full_page_of_labels(ledger, every_entry, filing_label_first=False)
+
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-labels-full")
+
+    assert result.returncode == TRANSIENT_EXIT, (result.returncode,
+                                                 result.stderr)
+    assert attempts(ledger, LABEL_LIST_CALL), "the labels were never read"
+    assert filing_label_creates(ledger, every_entry) == []
+    assert attempts(ledger, ISSUE_CREATE_CALL) == []
+    assert ledger_state(ledger)["issues"] == []
+    assert str(github_tracker.LABEL_READ_LIMIT) in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_full_page_of_labels_holding_the_filing_label_files_the_issue(
+        copy, tmp_path):
+    """The control for the test above: the same full page, with the filing
+    label made before the rest so the page holds it, is an answer that the
+    repository holds the label. The filing lands with its issue carrying it
+    and creates no filing label.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    every_entry, _ = labels_of(copy)
+    assert every_entry, "the settings driven name no filing label"
+    seed_a_full_page_of_labels(ledger, every_entry, filing_label_first=True)
+
+    result = sync_to_the_board(copy, tmp_path, environment,
+                               key="k-labels-full-holding-it")
+
+    assert result.returncode == 0, result.stderr
+    assert issue_labels(ledger) == [every_entry]
+    assert filing_label_creates(ledger, every_entry) == []
+
+
+def test_an_empty_filing_label_creates_none_and_files_an_issue_carrying_none(
+        tmp_path):
+    """Where the label setting is empty there is no filing label: the filing
+    makes no label call, and its issue lands carrying no label.
+
+    The control is the filing above at the declared default, which creates the
+    filing label and lands carrying it, so the silence here is the empty
+    setting rather than label work that never happens.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+
+    result = sync_to_the_board(AT_ITS_DEFAULTS, tmp_path, environment,
+                               key="k-unlabelled", overrides={LABEL_SETTING: ""})
+
+    assert result.returncode == 0, result.stderr
+    assert len(ledger_state(ledger)["issues"]) == 1
+    assert issue_labels(ledger) == []
+    assert label_calls(ledger) == []
+    assert repository_labels(ledger) == []
 
 
 @pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_an_entry_carrying_no_category_adds_no_label_and_creates_none(
         copy, tmp_path):
-    """A non-brief entry files exactly as it did before this story.
+    """A non-brief entry gets no category label: it adds none and creates none.
+
+    The one label call it makes is the filing label's create, which every
+    filing makes before its issue since story-290, so the issue can be
+    created carrying it.
 
     The control is in the same drive: the same settings and the same fake over
     a payload that *is* a brief does create a label and does add one, so the
@@ -2426,14 +2758,14 @@ def test_an_entry_carrying_no_category_adds_no_label_and_creates_none(
     plain = sync_to_the_board(copy, tmp_path, environment, key="k-no-category")
     assert plain.returncode == 0, plain.stderr
     assert issue_labels(ledger) == [every_entry]
-    assert repository_labels(ledger) == []
-    assert issue_calls(ledger) == []
+    assert repository_labels(ledger) == [every_entry]
+    assert label_calls(ledger) == [(LABEL_CREATE_CALL, every_entry)]
 
     brief = sync_to_the_board(copy, tmp_path, environment, key="k-a-brief",
                               payload=a_filed_brief())
     assert brief.returncode == 0, brief.stderr
     assert len(issue_labels(ledger, 1)) == 2, issue_labels(ledger, 1)
-    assert repository_labels(ledger) != []
+    assert repository_labels(ledger) != [every_entry]
 
 
 @pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
@@ -2456,8 +2788,9 @@ def test_a_second_brief_of_the_same_category_files_over_the_label_it_made(
                                payload=brief)
     assert second.returncode == 0, second.stderr
 
-    _, prefix = labels_of(copy)
-    assert repository_labels(ledger) == [f"{prefix}{brief['category']}"]
+    every_entry, prefix = labels_of(copy)
+    assert repository_labels(ledger) == [every_entry,
+                                         f"{prefix}{brief['category']}"]
     assert issue_labels(ledger, 0) == issue_labels(ledger, 1)
 
 
@@ -2473,8 +2806,19 @@ def test_a_label_call_that_fails_after_the_issue_exists_is_transient(
     non-zero would fail the entry terminally and lose the entry. The calls are
     every issue or label call the adapter's sync job makes below the issue's
     creation, read out of it.
+
+    The failing run is a second run of an entry whose issue is already filed,
+    which is what puts the failing call below the issue's creation: since
+    story-290 a first filing also makes a label create above it, for the
+    filing label, and the fake refuses a call by its name wherever it is made.
     """
     environment, ledger = stub_tracker(tmp_path)
+    filed = sync_to_the_board(copy, tmp_path, environment, key="k-label-fails",
+                              payload=a_filed_brief())
+    assert filed.returncode == 0, filed.stderr
+    made_before = len(issue_calls(ledger, call))
+    assert len(ledger_state(ledger)["issues"]) == 1
+
     result = sync_to_the_board(copy, tmp_path, environment, key="k-label-fails",
                                payload=a_filed_brief(),
                                breaking={FAIL_VARIABLE: call})
@@ -2482,7 +2826,8 @@ def test_a_label_call_that_fails_after_the_issue_exists_is_transient(
     assert result.returncode == TRANSIENT_EXIT, (result.returncode,
                                                  result.stderr)
     assert len(ledger_state(ledger)["issues"]) == 1
-    assert issue_calls(ledger, call), f"the adapter never made the {call} call"
+    assert len(issue_calls(ledger, call)) > made_before, \
+        f"the adapter never made the {call} call"
 
 
 @pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)

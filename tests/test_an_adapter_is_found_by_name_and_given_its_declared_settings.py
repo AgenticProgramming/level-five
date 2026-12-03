@@ -105,6 +105,69 @@ def test_a_value_of_the_wrong_kind_is_refused_naming_the_setting_and_the_value(k
         assert declared.kind in problems[0], problems[0]
 
 
+#: An adapter whose two numbers each declare the most it can use, one with a
+#: reason and one without.
+BOUNDED = adapters.Adapter(
+    name="zzz-bounded",
+    settings=(
+        adapters.Setting("batch", adapters.POSITIVE_INTEGER, 4, maximum=10,
+                         maximum_reason="the service answers ten at a time"),
+        adapters.Setting("wait", adapters.NON_NEGATIVE_NUMBER, 1.0, maximum=2.5),
+    ),
+)
+
+#: Each bounded setting, a value just above its maximum, and its maximum, as
+#: the configuration reader hands values over.
+ABOVE_AND_AT = [
+    pytest.param(BOUNDED.settings[0], str(int(BOUNDED.settings[0].maximum) + 1),
+                 str(int(BOUNDED.settings[0].maximum)), id="whole-number"),
+    pytest.param(BOUNDED.settings[1], str(BOUNDED.settings[1].maximum + 0.5),
+                 str(BOUNDED.settings[1].maximum), id="number"),
+]
+
+
+@pytest.mark.parametrize("declared,above,at", ABOVE_AND_AT)
+def test_a_number_above_the_most_its_setting_declares_is_refused_naming_it(
+        declared, above, at):
+    """story-290: a numeric setting may declare the most the adapter can use.
+
+    A value above it is refused as a value of the wrong kind is: one problem,
+    naming the setting, the value and the maximum, with the declared reason
+    where there is one. The control is the value at the maximum, which reads,
+    so the refusal is the bound's rather than one made of any value given.
+    """
+    shipped = {BOUNDED.name: lambda: BOUNDED}
+
+    chosen, problems = adapters.read_block(
+        {adapters.ADAPTER_KEY: BOUNDED.name, declared.name: above}, shipped)
+
+    assert chosen is None
+    assert len(problems) == 1, problems
+    assert declared.name in problems[0], problems[0]
+    assert repr(above) in problems[0], problems[0]
+    assert str(declared.maximum) in problems[0].replace(repr(above), ""), problems[0]
+    assert declared.maximum_reason in problems[0], problems[0]
+
+    read, problems = adapters.read_block(
+        {adapters.ADAPTER_KEY: BOUNDED.name, declared.name: at}, shipped)
+    assert problems == [], problems
+    assert read.settings[declared.name] == declared.maximum
+
+
+def test_a_number_declaring_no_maximum_takes_any_value_of_its_kind():
+    """The bound is the declaration's and not the kind's: the fixture above
+    declares none for its whole number, which reads a value far past any
+    maximum the bounded adapter declares."""
+    named = setting_of(adapters.POSITIVE_INTEGER)
+    assert named.maximum is None
+    far = str(int(max(one.maximum for one in BOUNDED.settings)) * 1000)
+
+    chosen, problems = adapters.read_block(block(**{named.name: far}), SHIPPED)
+
+    assert problems == [], problems
+    assert chosen.settings[named.name] == int(far)
+
+
 def test_every_problem_a_block_carries_is_reported_together():
     wrong = setting_of(adapters.POSITIVE_INTEGER).name
     _, problems = adapters.read_block(

@@ -509,15 +509,21 @@ def test_the_item_jobs_body_write_is_not_repeated_either(tmp_path):
     The read above it is asserted beside it: that one answered on its first
     attempt, so the single write is the rule rather than a drive that stopped
     early.
+
+    Only the issue edits the item job made are counted: the filing that sets
+    the item up adds its category label with an issue edit of its own, under
+    the same name in the ledger.
     """
     environment, ledger = stub_tracker(tmp_path)
     url = an_item_already_filed(tmp_path, environment)
+    edits_by_the_filing = len(attempts(ledger, LABEL_ADD_CALL))
 
     result = the_item_job(tmp_path, environment, url, refused(LABEL_ADD_CALL),
                           document="what the story says")
 
     assert result.returncode != 0, result.stdout
-    assert attempts(ledger, LABEL_ADD_CALL) == [LABEL_ADD_CALL]
+    assert attempts(ledger, LABEL_ADD_CALL)[edits_by_the_filing:] == \
+        [LABEL_ADD_CALL]
     assert attempts(ledger, ISSUE_VIEW_CALL) == [ISSUE_VIEW_CALL]
 
 

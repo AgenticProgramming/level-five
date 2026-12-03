@@ -109,9 +109,9 @@ test_command: {test_command}
 # setting the adapter declares, shown at its default; a setting you leave out
 # takes that default, so "adapter: github" alone works. A setting the adapter
 # does not declare, or a value of the wrong kind, is refused before any work
-# starts, naming it. The columns and fields name your board's own, matched
-# with spaces and letter case ignored.
-#
+# starts, naming it. The columns and fields name your board's own: a field is
+# matched by name with spaces and letter case ignored, and a column exactly as
+# the board spells it.
 # tracker:
 #   adapter: github
 #   # The project board new briefs are put on — its number or URL — and who
@@ -121,7 +121,7 @@ test_command: {test_command}
 #   # The board's status field, by name.
 #   status_field: Status
 #   # The label every filed issue carries, and the prefix a brief's category
-#   # label is applied under (created where the repository lacks it).
+#   # label is applied under (each created where the repository lacks it).
 #   label: l5
 #   category_label_prefix: l5-
 #   # The column a new brief lands in, the column a brief routed for review
@@ -154,7 +154,8 @@ test_command: {test_command}
 #   # How many issues one search for what is filed may return, and how many
 #   # path markers one search carries. A batch whose page fills is asked again
 #   # one path at a time; a single path whose page fills is reported as
-#   # nothing known rather than as a partial answer.
+#   # nothing known rather than as a partial answer. The limit is refused
+#   # above 1000, the most results one GitHub search answers.
 #   search_limit: 500
 #   search_batch: 20
 #   # How many times a read GitHub refused is asked, and how many seconds

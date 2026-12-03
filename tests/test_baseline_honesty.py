@@ -2257,6 +2257,14 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "scripts/l5-inspect and orchestration/inspection.py, whose source is "
         "read to show that the entry point holds no decision and that the "
         "module reaches the queue one way",
+    "test_l5_tracker_answers_as_the_adapters_lookup_and_pass.py":
+        "the configurations l5-tracker is run under are written into "
+        "directories it owns; what it resolves live is the file that is its "
+        "subject, .github/workflows/tests.yml, because the claims are that "
+        "this repository's CI looks a pass up and records one by running "
+        "l5-tracker, gives it only jobs and flags it answers to, and builds no "
+        "question with jq — claims about the workflow this repository ships, "
+        "which a fixture workflow would only say back",
     "test_outbox.py":
         "one assertion, and what it claims is a deployment fact: that "
         "schemas/outbox-entry.schema.json is a file this repository ships and "

@@ -768,6 +768,11 @@ MAY_REACH_THE_SEAM = {
     str(Path("orchestration") / "story_coordinator.py"):
         "moves the item at the run's start and at its completion, and holds "
         "the one status move the planning move goes through",
+    # story-290: l5-tracker publishes nothing through the seam; it reads the
+    # bound its pass job is held to through the seam's reader of a bound.
+    str(Path("scripts") / "l5-tracker"):
+        "judges the bound its pass job is held to through item_update.bound_from, "
+        "and publishes nothing",
 }
 
 
@@ -795,9 +800,18 @@ def test_the_import_scan_reports_a_caller_when_there_is_one(tmp_path):
         {str(Path("orchestration") / "another_caller.py")}
 
 
+#: The one source reading each key. Since story-290 the command key is read by
+#: the tracker seam, the one place that says whether the item job is carried
+#: out by an adapter, the command or nothing; the bound is still read here.
+THE_ONE_READER = {
+    COMMAND_KEY: str(Path("orchestration") / "tracker.py"),
+    TIMEOUT_KEY: MODULE,
+}
+
+
 @pytest.mark.parametrize("key", (COMMAND_KEY, TIMEOUT_KEY))
 def test_the_module_is_the_only_source_that_reads_either_key(key):
-    assert sources_reading(key, REPO_ROOT) == {MODULE}
+    assert sources_reading(key, REPO_ROOT) == {THE_ONE_READER[key]}
 
 
 @pytest.mark.parametrize("key", (COMMAND_KEY, TIMEOUT_KEY))

@@ -39,6 +39,14 @@ limit is its `search_limit` setting. The subjects, kept apart:
     discriminating control is a limit the batched page fills and no per-path
     page does, where the fallback runs and answers whole.
 
+  * **a page limit above what one GitHub search answers is refused.** Since
+    story-290 the adapter declares GitHub's per-search cap beside its page
+    limit, and a limit above it is refused when the configuration is read, so
+    a page GitHub cut at its cap is never read as complete. Read from the
+    adapter's declaration rather than written here, and driven through the
+    harness, where the refusal is the query's reason and the fake is never
+    searched.
+
   * **the item cap and the bound this repository's configuration declares or
     leaves out.** `.harness/config.yaml` is a shipped artifact and the
     subject: whatever it declares at `filed_query_max_items` and
@@ -57,7 +65,9 @@ Every absence asserted here carries a demonstration that it can fail:
     which is the fallback and the batched search agreeing at this size;
   * "nothing was dropped from the answer" under a declared cap sits beside the
     same answer under the source default, where the excess is dropped and
-    named.
+    named;
+  * "the fake was never searched" under a limit above the cap sits beside the
+    same question at the cap, where the fake is searched and answers.
 
 Nothing here reaches a network or a model: the adapter is run against the fake
 `gh` `tests/conftest.py` writes, and every question through the harness goes
@@ -70,9 +80,12 @@ from pathlib import Path
 
 import pytest
 
+import adapters
 import conftest
 import filed_query
+import github_tracker
 import harness_config
+import tracker
 
 from test_a_filed_query_scales_with_its_scope import (  # noqa: F401
     BATCH,
@@ -374,6 +387,86 @@ def test_a_limit_only_the_batched_page_fills_still_falls_back_and_answers(
     assert {item.key for item in answer.items} == filed
     assert len(cost.batched) == 1
     assert paths_in(cost.per_path) == sorted(paths)
+
+
+# ==========================================================================
+# A page limit above what one GitHub search answers is refused
+#
+# A page is read as filled when it holds the limit. GitHub answers at most a
+# fixed number of results to one search however many are asked for, so under a
+# limit above that number a page cut at GitHub's cap holds fewer than the limit
+# and would read as complete. story-290 refuses such a limit when the
+# configuration is read. The cap is read from the adapter, which declares it
+# once, beside the setting it bounds.
+# ==========================================================================
+
+
+def search_limit_declaration() -> adapters.Setting:
+    """The adapter's declaration of its page limit."""
+    return next(one for one in github_tracker.SETTINGS
+                if one.name == SEARCH_LIMIT_SETTING)
+
+
+#: The most results one GitHub search answers, as the adapter declares it.
+SEARCH_CAP = github_tracker.SEARCH_RESULT_CAP
+
+
+def test_the_page_limit_is_bounded_by_the_cap_the_adapter_declares():
+    """The setting's declared maximum is the cap, and its default sits within it,
+    so "adapter: github" alone is never refused for it."""
+    declared = search_limit_declaration()
+    assert declared.maximum == SEARCH_CAP
+    assert declared.default <= SEARCH_CAP
+
+
+def test_a_page_limit_above_the_cap_is_refused_when_the_configuration_is_read():
+    """One problem, naming the setting, the value given and the cap.
+
+    The control is the same configuration at the cap, which carries no
+    problem, so the refusal is the value being above the cap rather than a
+    page limit refused whatever it is.
+    """
+    above = str(SEARCH_CAP + 1)
+
+    found = tracker.problems(conftest.tracker_block(**{SEARCH_LIMIT_SETTING: above}))
+
+    assert len(found) == 1, found
+    assert SEARCH_LIMIT_SETTING in found[0], found[0]
+    assert above in found[0], found[0]
+    assert str(SEARCH_CAP) in found[0].replace(above, ""), found[0]
+
+    assert tracker.problems(
+        conftest.tracker_block(**{SEARCH_LIMIT_SETTING: str(SEARCH_CAP)})) == []
+
+
+def test_a_query_under_a_page_limit_above_the_cap_asks_github_nothing(tmp_path):
+    """Through the harness, which never refuses a query: the refusal is the
+    answer's reason, the answer is nothing known, and the fake was never
+    searched — so no page cut at GitHub's cap is ever read as complete.
+
+    The control for "never searched" is the same question to the same fake at
+    the cap, which is searched and answers with the brief filed against the
+    scope.
+    """
+    environment, _ledger = stub_tracker(tmp_path)
+    paths = scope_of(BATCH)
+    filed = file_against(tmp_path, environment, "k-under-the-cap", [paths[0]])
+
+    refused, refused_cost = answer_for(
+        tmp_path, environment, paths,
+        block={SEARCH_LIMIT_SETTING: str(SEARCH_CAP + 1)})
+
+    assert knows_nothing(refused)
+    assert SEARCH_LIMIT_SETTING in refused.reason, refused.reason
+    assert refused_cost.made == []
+
+    at_the_cap, at_the_cap_cost = answer_for(
+        tmp_path, environment, paths,
+        block={SEARCH_LIMIT_SETTING: str(SEARCH_CAP)})
+
+    assert at_the_cap.answered is True, at_the_cap.reason
+    assert [item.key for item in at_the_cap.items] == [filed]
+    assert at_the_cap_cost.made, "the question at the cap made no search"
 
 
 # ==========================================================================

@@ -45,11 +45,21 @@ PAYLOAD_MARKER_PREFIX = "l5-payload: "
 KEY_MARKER_PREFIX = "l5-sync-key: "
 
 CATEGORY_LABEL_COLOR = "ededed"
+#: The most labels the filing's read of the repository's labels asks for; a
+#: page holding this many without the filing label is a failure to know.
+LABEL_READ_LIMIT = 1000
 PASS_CONTEXT = "l5/suite-pass"
 PASS_TEXT_LIMIT = 140
 ERROR_TAIL_LENGTH = 2048
 TRANSIENT = 75
 JOB_NAMES = (tracker.SYNC, tracker.QUERY, tracker.ITEM, tracker.PASS, tracker.LOOKUP)
+
+#: The most results one GitHub issue search answers, however many are asked
+#: for: GitHub documents that its search "provides up to 1,000 results for each
+#: search" (REST API, "Search", About search). A page cut at this cap holds
+#: fewer issues than a larger search_limit, so it would read as complete;
+#: search_limit is therefore refused above it when the configuration is read.
+SEARCH_RESULT_CAP = 1000
 
 _T = adapters.TEXT
 SETTINGS: tuple[adapters.Setting, ...] = (
@@ -82,7 +92,11 @@ SETTINGS: tuple[adapters.Setting, ...] = (
     adapters.Setting("trusted_accounts", adapters.TEXT_LIST, (),
                      "Accounts whose pass is trusted beside the owner and github-actions[bot]."),
     adapters.Setting("search_limit", adapters.POSITIVE_INTEGER, 500,
-                     "How many issues one search may return."),
+                     "How many issues one search may return.",
+                     maximum=SEARCH_RESULT_CAP,
+                     maximum_reason=(f"GitHub's issue search returns at most "
+                                     f"{SEARCH_RESULT_CAP} results, so a page cut there "
+                                     "would read as complete")),
     # GitHub's issue search reads OR as a union: measured on 2026-12-02 against
     # this repository, two path markers matching 11 issues each, 2 of them in
     # common, answered 20 together.
@@ -458,6 +472,33 @@ def _record_blockers(job: _Job, url: str, blockers: list[str]) -> None:
         existing.add(blocking)
 
 
+def _repository_holds_label(job: _Job, label: str) -> bool:
+    """Whether the repository already holds `label`, its labels read whole.
+
+    GitHub holds label names unique without regard to letter case, so each
+    label the repository holds is compared with `label` as a whole name, case
+    ignored; no search narrows the read, since one for `l5` also answers every
+    `l5-<category>` label. A page holding `LABEL_READ_LIMIT` labels without
+    `label` among them may have been cut short, so it is a failure to know
+    rather than an answer that the label is absent.
+    """
+    result = job.read(["label", "list", "--json", "name",
+                       "--limit", str(LABEL_READ_LIMIT)])
+    labels = _json(result.stdout) if result.returncode == 0 else None
+    if not isinstance(labels, list):
+        job.fail(f"the repository's labels could not be read, so neither the label "
+                 f"{label} nor the issue was created{_said(result)}")
+    wanted = label.strip().casefold()
+    if any(isinstance(one, dict) and str(one.get("name") or "").strip().casefold() == wanted
+           for one in labels):
+        return True
+    if len(labels) >= LABEL_READ_LIMIT:
+        job.fail(f"the repository holds at least {LABEL_READ_LIMIT} labels and {label} is "
+                 f"not among the {LABEL_READ_LIMIT} read, so whether it holds {label} is "
+                 "unknown and neither the label nor the issue was created")
+    return False
+
+
 def _sync(job: _Job, question: bytes) -> str:
     job.fail_code = TRANSIENT
     settings = job.settings
@@ -507,6 +548,21 @@ def _sync(job: _Job, question: bytes) -> str:
                 break
         if landed_on:
             return landed_on
+        # gh refuses to create an issue naming a label the repository lacks, so
+        # a read, asked again as every read is, finds out whether the
+        # repository holds the filing label, and only where it does not is the
+        # label created, as one write without --force. A filing label the
+        # repository already holds is not written to at all and keeps the
+        # colour and description the repository gave it. The category label
+        # below is created with --force instead, because the harness fixes its
+        # colour and description.
+        if settings["label"] and not _repository_holds_label(job, settings["label"]):
+            made = job.gh(["label", "create", settings["label"],
+                           "--color", CATEGORY_LABEL_COLOR,
+                           "--description", "filed by the l5 harness"])
+            if made.returncode != 0:
+                job.fail(f"the label {settings['label']} could not be created, so nothing "
+                         f"was created{_said(made)}")
         created = job.gh(["issue", "create", "--title", title, "--body-file", "-",
                           "--label", settings["label"]], input=body.encode("utf-8"))
         if created.returncode != 0:
@@ -872,13 +928,13 @@ def _lookup(job: _Job, question: bytes) -> str:
     host, repo = where
     owner = repo.split("/")[0]
     trusted = {owner, "github-actions[bot]", *job.settings["trusted_accounts"]}
-    unread = ""
+    unread: list[tuple[str, str]] = []
     for commit in commits:
         result = job.read(_api(host, ["--paginate",
                                       f"repos/{repo}/commits/{commit}/statuses?per_page=100"]))
         statuses = _statuses(result.stdout) if result.returncode == 0 else None
         if statuses is None:
-            unread += f" {commit}"
+            unread.append((commit, _said(result)))
             continue
         for status in statuses:
             if not isinstance(status, dict):
@@ -897,8 +953,12 @@ def _lookup(job: _Job, question: bytes) -> str:
                         "description": status.get("description"),
                         "created_at": status.get("created_at"), "url": status.get("url")})
     if unread:
-        job.fail(f"no trusted pass names tree {tree} in {repo}; the statuses of{unread} "
-                 "could not be read, which is no pass either")
+        # Each unread commit carries the tail of what gh said when its read was
+        # refused, so the failure says why and not only which.
+        said = "".join(f"; {commit}{words}" for commit, words in unread if words)
+        job.fail(f"no trusted pass names tree {tree} in {repo}; the statuses of "
+                 f"{' '.join(commit for commit, _ in unread)} could not be read, "
+                 f"which is no pass either{said}")
     job.fail(f"no trusted pass names tree {tree} on the commits asked about in {repo}")
 
 

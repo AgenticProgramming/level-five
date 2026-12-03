@@ -3386,6 +3386,8 @@ TRACKER_SLEEP_VARIABLE = "L5_STUB_SLEEPS_AT"
 #: A project subcommand answers to its own name (`item-add`, `item-edit`,
 #: `view`, `field-list`); every other call carries one of these.
 LABEL_CREATE_CALL = "label-create"
+#: The read of the labels the repository holds.
+LABEL_LIST_CALL = "label-list"
 LABEL_ADD_CALL = "issue-edit"
 ISSUE_CREATE_CALL = "issue-create"
 ISSUE_VIEW_CALL = "issue-view"
@@ -3410,7 +3412,8 @@ implementation:
 
   issue create        files an issue whose body is --body, or the file
                       --body-file names, or stdin where that is "-"; prints
-                      its URL.
+                      its URL. A --label the repository does not hold is
+                      refused before anything is filed, as gh does.
   issue list --search matches quoted terms joined by OR against each issue's
                       body; an issue matches when it carries any of them.
                       --limit is honoured, so a filled page is something the
@@ -3421,8 +3424,15 @@ implementation:
   issue edit          --body-file replaces the body (stdin where "-");
                       --add-label adds a label the repository holds, and
                       refuses one it does not, as gh does.
-  label create        gives the repository a label; a create over one that
-                      exists is refused unless --force is passed, as gh does.
+  label create        gives the repository a label with the --color and
+                      --description given; a create over one that exists is
+                      refused unless --force is passed, and with it replaces
+                      the colour and description given, as gh does.
+  label list --json   the labels the repository holds, oldest first, each
+                      with the fields asked for (name, color, description);
+                      --search keeps those whose name or description carries
+                      the text, case ignored, and --limit is honoured, at
+                      gh's default of 30 where none is given.
   project view / field-list / item-add / item-edit
                       the project's id, its fields, an item added (or the one
                       already there) and one single-select value set by ids.
@@ -3431,6 +3441,10 @@ implementation:
                       cursor, and addBlockedBy; any other query is refused.
   api (statuses)      a commit's statuses read newest first, and one status
                       posted, created by POSTS_AS or the stub's account.
+
+A label is held as GitHub holds one: its name is unique without regard to
+letter case, so a label named in any case is the one the repository holds,
+spelled as the repository spells it.
 
 Every invocation is recorded before it is answered, under `attempts` (its
 name) and `invocations` (its name and its whole argv), so a call asked twice
@@ -3540,6 +3554,7 @@ def call_name(argv):
         ("issue", "edit"): "@LABEL_ADD@",
         ("issue", "list"): "@ISSUE_LIST@",
         ("label", "create"): "@LABEL_CREATE@",
+        ("label", "list"): "@LABEL_LIST@",
     }
     if argv[:1] == ["project"] and len(argv) > 1:
         return argv[1]
@@ -3584,6 +3599,19 @@ def node_of(issue):
     return "I_%d" % issue["number"]
 
 
+def held_label(name):
+    """The label the repository holds under `name`, spelled as it holds it,
+    or None: GitHub holds label names unique without regard to letter case."""
+    found = [one for one in state["labels"] if one.casefold() == name.casefold()]
+    return found[0] if found else None
+
+
+def label_record(name):
+    details = state["label_details"].get(name, {})
+    return {"name": name, "color": details.get("color", ""),
+            "description": details.get("description", "")}
+
+
 def page(nodes, asked):
     size = int(os.environ.get("@PAGE_SIZE@") or 0) or max(len(nodes), 1)
     start = int(asked.get("after") or 0)
@@ -3611,12 +3639,18 @@ if told_to_answer_nothing(name):
 if argv[:2] == ["issue", "create"]:
     if told_to_fail("@ISSUE_CREATE@"):
         refuse("the stub was told to fail at issue create")
+    # gh reads an empty --label as no label, and refuses to create an issue
+    # naming one the repository does not hold, before anything is filed.
+    named = [one for one in [flag(argv, "--label", "")] if one]
+    for label in named:
+        if held_label(label) is None:
+            refuse("could not add label: '%s' not found" % label)
     number = len(issues) + 1
     issue = {
         "number": number,
         "title": flag(argv, "--title", ""),
         "body": the_body(argv),
-        "labels": [flag(argv, "--label")] if "--label" in argv else [],
+        "labels": [held_label(label) for label in named],
         "url": "https://tracker.invalid/issues/%d" % number,
         "state": "OPEN",
         "stateReason": None,
@@ -3653,10 +3687,10 @@ elif argv[:2] == ["issue", "edit"]:
     if added is None:
         refuse("the stub was asked for something it does not do: %s"
                % " ".join(argv))
-    if added not in state["labels"]:
+    if held_label(added) is None:
         refuse("could not add label: '%s' not found" % added)
-    if added not in found["labels"]:
-        found["labels"].append(added)
+    if held_label(added) not in found["labels"]:
+        found["labels"].append(held_label(added))
     save()
     print(found["url"])
 elif argv[:2] == ["label", "create"]:
@@ -3664,12 +3698,43 @@ elif argv[:2] == ["label", "create"]:
     if told_to_fail("@LABEL_CREATE@"):
         refuse("the stub was told to fail at label create")
     label = argv[2]
-    if label in state["labels"] and "--force" not in argv:
+    held = held_label(label)
+    if held is not None and "--force" not in argv:
         refuse("label with name \\"%s\\" already exists; use `--force` to "
                "update its color and description" % label)
-    if label not in state["labels"]:
+    given = {"color": flag(argv, "--color"),
+             "description": flag(argv, "--description")}
+    if held is None:
         state["labels"].append(label)
+        state["label_details"][label] = {one: value or ""
+                                         for one, value in given.items()}
+    else:
+        # gh's forced create updates the label it collides with, setting each
+        # of the colour and description it was given.
+        details = state["label_details"].setdefault(held, {})
+        details.update({one: value for one, value in given.items() if value})
     save()
+elif argv[:2] == ["label", "list"]:
+    record_issue_call("@LABEL_LIST@")
+    if told_to_fail("@LABEL_LIST@"):
+        refuse("the stub was told to fail at label list")
+    fields = [one for one in (flag(argv, "--json", "") or "").split(",") if one]
+    if not fields or "--jq" in argv or "--web" in argv:
+        refuse("the stub was asked for something it does not do: %s"
+               % " ".join(argv))
+    unknown = [one for one in fields if one not in ("name", "color", "description")]
+    if unknown:
+        refuse("Unknown JSON field: %s" % ", ".join(unknown))
+    limit = int(flag(argv, "--limit", "30"))
+    if limit < 1:
+        refuse("invalid limit: %d" % limit)
+    held = [label_record(name) for name in state["labels"]]
+    text = (flag(argv, "--search", "") or "").casefold()
+    if text:
+        held = [one for one in held
+                if text in one["name"].casefold()
+                or text in one["description"].casefold()]
+    print(json.dumps([{one: label[one] for one in fields} for label in held[:limit]]))
 elif argv[:2] == ["issue", "list"]:
     state["searches"].append(flag(argv, "--search", "") or "")
     save()
@@ -3824,6 +3889,7 @@ _FAKE_GH_NAMES = {
     "@PAGE_SIZE@": TRACKER_PAGE_SIZE_VARIABLE,
     "@SLEEP@": TRACKER_SLEEP_VARIABLE,
     "@LABEL_CREATE@": LABEL_CREATE_CALL,
+    "@LABEL_LIST@": LABEL_LIST_CALL,
     "@LABEL_ADD@": LABEL_ADD_CALL,
     "@ISSUE_CREATE@": ISSUE_CREATE_CALL,
     "@ISSUE_VIEW@": ISSUE_VIEW_CALL,
@@ -3850,7 +3916,10 @@ def fake_gh_text() -> str:
 def empty_tracker_state(projects: dict | None = None) -> dict:
     """What the fake holds before anything is asked of it."""
     return {
-        "issues": [], "labels": [], "projects": projects or {},
+        "issues": [], "projects": projects or {},
+        # The labels the repository holds, by name in the order they were
+        # made, and each one's colour and description by name.
+        "labels": [], "label_details": {},
         # Every board call (project subcommands and the item read), every
         # issue or label call, every status call and every dependency call,
         # each kept whatever it answered.
@@ -3929,6 +3998,27 @@ def rewrite_tracker_ledger(ledger: Path, change) -> None:
     state = tracker_ledger(ledger)
     change(state)
     ledger.write_text(json.dumps(state), encoding="utf-8")
+
+
+def seed_label(ledger: Path, name: str, *, color: str, description: str) -> None:
+    """Give the fake's repository the label `name`, carrying `color` and
+    `description`, as though the repository had made it itself."""
+    def give(state: dict) -> None:
+        state["labels"].append(name)
+        state["label_details"][name] = {"color": color, "description": description}
+    rewrite_tracker_ledger(ledger, give)
+
+
+def tracker_label(ledger: Path, name: str) -> dict | None:
+    """The label the fake's repository holds under `name`, case ignored as
+    GitHub ignores it: its name as held, its colour and its description."""
+    state = tracker_ledger(ledger)
+    held = [one for one in state["labels"] if one.casefold() == name.casefold()]
+    if not held:
+        return None
+    details = state["label_details"].get(held[0], {})
+    return {"name": held[0], "color": details.get("color", ""),
+            "description": details.get("description", "")}
 
 
 def tracker_attempts(ledger: Path, call: str | None = None) -> list[str]:

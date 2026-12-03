@@ -44,12 +44,19 @@ KINDS = (TEXT, TEXT_LIST, POSITIVE_INTEGER, NON_NEGATIVE_NUMBER)
 
 @dataclass(frozen=True)
 class Setting:
-    """One setting an adapter declares: its name, kind and default."""
+    """One setting an adapter declares: its name, kind and default.
+
+    A number may also declare `maximum`, the most the adapter can use, with
+    `maximum_reason` saying why; a value above it is refused like a value of
+    the wrong kind, naming the setting, the value and the maximum.
+    """
 
     name: str
     kind: str
     default: object
     description: str = ""
+    maximum: float | None = None
+    maximum_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -106,7 +113,7 @@ def read_value(setting: Setting, value) -> tuple[object, str]:
             number = 0
         if number <= 0:
             return None, f"{setting.name}: {shown} is not a positive whole number"
-        return number, ""
+        return number, _above_maximum(setting, number, shown)
     if setting.kind == NON_NEGATIVE_NUMBER:
         if isinstance(value, bool):
             return None, f"{setting.name}: {shown} is not a non-negative number"
@@ -116,8 +123,19 @@ def read_value(setting: Setting, value) -> tuple[object, str]:
             number = -1.0
         if not math.isfinite(number) or number < 0:
             return None, f"{setting.name}: {shown} is not a non-negative number"
-        return number, ""
+        return number, _above_maximum(setting, number, shown)
     return None, f"{setting.name}: declares a kind ({setting.kind!r}) the convention does not know"
+
+
+def _above_maximum(setting: Setting, number: float, shown: str) -> str:
+    """Why `number` is more than `setting` can use, or empty where it is not."""
+    if setting.maximum is None or number <= setting.maximum:
+        return ""
+    most = setting.maximum
+    if isinstance(most, float) and most.is_integer():
+        most = int(most)
+    reason = f": {setting.maximum_reason}" if setting.maximum_reason else ""
+    return f"{setting.name}: {shown} is more than {most}, the most it can be{reason}"
 
 
 def read_settings(adapter: Adapter, block: Mapping) -> tuple[dict | None, list[str]]:
