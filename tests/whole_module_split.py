@@ -1,7 +1,7 @@
 """The suite's own split into shares: whole test modules, dealt by recorded time.
 
 CI runs the Windows suite as a matrix of shares, each a pytest run of its own
-on a machine of its own, and `.github/workflows/tests.yml` says how many. This
+on a machine of its own, and `.github/workflows/windows.yml` says how many. This
 plugin gives each share its part of the suite. Told the share count and which
 share a run is, it adds up each test module's time from the times file it is
 given, deals the modules out, largest first, each to the share with the least

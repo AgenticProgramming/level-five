@@ -20,9 +20,10 @@ on:
   pull_request:
     types: [closed]
 
-# The default token cannot close an issue, and nothing tests.yml asks for
-# lets it: reading the repository, commit statuses, pull requests and the
-# run's artifacts, and writing commit statuses. contents: read is the
+# The default token cannot close an issue, and nothing tests.yml or
+# windows.yml asks for lets it: reading the repository, commit statuses and
+# pull requests, and writing commit statuses, in tests.yml; reading the
+# repository and the run's artifacts, in windows.yml. contents: read is the
 # checkout; issues: write is the close, and nothing here needs more than
 # those two.
 permissions:

@@ -8,17 +8,20 @@ across two files:
     ten-core laptop; and
   * where it names a worker count, the plugin that makes that flag a
     recognised argument is declared in a
-    tracked `requirements-dev.txt`, and the CI workflow installs *that file*
-    rather than a hand-written list that can silently disagree with the
-    configured command.
+    tracked `requirements-dev.txt`, and every pip install step of every
+    workflow under `.github/workflows/` installs *that file* rather than a
+    hand-written list that can silently disagree with the configured command.
+    The Linux test job's and the Windows jobs' installs live in different
+    workflows, so each workflow is read rather than one.
 
 Both subjects are live artifacts this repository ships, which is why this
 module reads them rather than a fixture: "the command this deployment
-configures pins no core count" and "the workflow this deployment runs installs
+configures pins no core count" and "the workflows this deployment runs install
 the declaration it tracks" are claims about what is shipped and are answerable
 from nothing else. The configuration is reached through
 `conftest.repository_config`, the one shared loader, rather than through a
-second spelling of the path; the CI workflow has no loader and is read as text.
+second spelling of the path; the CI workflows have no loader and are read as
+text.
 
 Every absence asserted here sits beside a demonstration that it can fail:
 
@@ -28,12 +31,12 @@ Every absence asserted here sits beside a demonstration that it can fail:
     reading answers `None`, which is read as naming no fixed count;
   * "the declared file is tracked" sits beside the same query for a name this
     repository does not track, which answers no;
-  * "CI hand-lists no test dependency" sits beside a mutated copy of the same
-    workflow text in which the install step is hand-listed again, which the
-    same scan reports.
+  * "CI hand-lists no test dependency" sits beside, for each workflow that
+    installs anything, a mutated copy of that workflow's text in which its
+    install steps are hand-listed again, which the same scan reports.
 
 Nothing here invokes a model, runs a suite, or writes into this repository: the
-one mutation is made to a string in memory.
+mutations are made to strings in memory.
 """
 import re
 import subprocess
@@ -47,15 +50,28 @@ from operating_system import POSIX
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-#: The CI workflow definition this repository ships. Read as text because what
-#: is asserted about it — which install command it runs — is not something a
-#: parsed view would state more honestly.
-CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "tests.yml"
+#: Where the CI workflow definitions this repository ships live. Each is read
+#: as text because what is asserted about it — which install command it runs —
+#: is not something a parsed view would state more honestly.
+CI_WORKFLOWS = REPO_ROOT / ".github" / "workflows"
+
+
+def ci_workflows() -> dict[str, str]:
+    """Every workflow under `.github/workflows/`, by file name, as text."""
+    return {path.name: path.read_text(encoding="utf-8")
+            for path in sorted(CI_WORKFLOWS.iterdir())
+            if path.suffix in (".yml", ".yaml")}
+
 
 #: The dependency declaration, named here for the assertion that it exists and
 #: names the plugin. Which file *CI* installs is not named here: it is read off
-#: the workflow below and compared against this one, so the two can disagree.
+#: the workflows below and compared against this one, so the two can disagree.
 DECLARATION = "requirements-dev.txt"
+
+#: The workflows whose install steps install the declaration, by file name:
+#: each is the subject of the control below that hand-lists its installs.
+INSTALLING_WORKFLOWS = sorted(name for name, text in ci_workflows().items()
+                              if f"pip install -r {DECLARATION}" in text)
 
 #: This repository's own configured suite command, through the shared loader.
 CONFIGURED_COMMAND = conftest.repository_config()["test_command"]
@@ -272,41 +288,48 @@ def test_the_plugin_the_configured_command_needs_is_the_one_declared():
 
 
 def test_ci_installs_from_the_file_this_repository_declares():
-    """Read off the workflow, not off a list kept beside it.
+    """Read off the workflows, not off a list kept beside them.
 
-    The file CI installs from is recovered from the workflow definition and
-    then asserted to be the tracked declaration — so the two can disagree, and
-    a workflow pointed at some other file fails here rather than passing
-    against a copy of its own answer.
+    The file each install step installs from is recovered from the workflow
+    definition holding it and then asserted to be the tracked declaration — so
+    the two can disagree, and a workflow pointed at some other file fails here
+    rather than passing against a copy of its own answer.
     """
-    text = CI_WORKFLOW.read_text(encoding="utf-8")
-    installed = requirement_files(text)
-    # Every install step, in every job, installs from the declaration: the
-    # workflow has a job per system, and each installs, so the list holds the
-    # declaration once per install step and nothing else.
-    steps = _install_arguments(text)
-    assert steps, "no pip install step was found at all"
-    assert installed == [DECLARATION] * len(steps), installed
-    for name in installed:
-        assert tracked(name), name
-        assert (REPO_ROOT / name).is_file(), name
+    found = 0
+    for name, text in ci_workflows().items():
+        installed = requirement_files(text)
+        # Every install step, in every job of every workflow, installs from
+        # the declaration, so each workflow's list holds the declaration once
+        # per install step and nothing else.
+        steps = _install_arguments(text)
+        found += len(steps)
+        assert installed == [DECLARATION] * len(steps), (name, installed)
+        for installed_name in installed:
+            assert tracked(installed_name), (name, installed_name)
+            assert (REPO_ROOT / installed_name).is_file(), (name, installed_name)
+    assert found, "no pip install step was found in any workflow"
 
 
 def test_ci_hand_lists_no_test_dependency():
-    text = CI_WORKFLOW.read_text(encoding="utf-8")
-    assert _install_arguments(text), "no pip install step was found at all"
-    assert hand_listed_packages(text) == []
+    workflows = ci_workflows()
+    assert any(_install_arguments(text) for text in workflows.values()), \
+        "no pip install step was found in any workflow"
+    assert {name: hand_listed_packages(text)
+            for name, text in workflows.items()
+            if hand_listed_packages(text)} == {}
 
 
-def test_the_same_scan_reports_a_hand_listed_install():
-    """The control, driven against a mutated copy of the shipped text.
+@pytest.mark.parametrize("workflow", INSTALLING_WORKFLOWS)
+def test_the_same_scan_reports_a_hand_listed_install(workflow):
+    """The control, driven against a mutated copy of each installing
+    workflow's shipped text, so no workflow's installs go unread.
 
-    The mutation is the change this story made, undone: the install step is
+    The mutation is the change this story made, undone: the install steps are
     pointed back at a hand-listed `pytest`. The copy lives in memory and is
-    never written into this repository, so nothing here can leave the workflow
+    never written into this repository, so nothing here can leave a workflow
     definition altered.
     """
-    text = CI_WORKFLOW.read_text(encoding="utf-8")
+    text = ci_workflows()[workflow]
     mutated = text.replace(f"pip install -r {DECLARATION}", "pip install pytest")
     assert mutated != text
 

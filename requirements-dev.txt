@@ -12,7 +12,7 @@
 # because a suite that is green in the first and missing the plugin in the
 # second dies on an unrecognized argument in the clean-clone check.
 #
-# The Windows suite in .github/workflows/tests.yml is split into shares, one
+# The Windows suite in .github/workflows/windows.yml is split into shares, one
 # share per job, by the suite's own split, tests/whole_module_split.py, which
 # lives with the tests and needs nothing installed. pytest-split must not be
 # installed beside it: both declare the same options, --splits, --group,

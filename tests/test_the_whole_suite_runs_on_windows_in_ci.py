@@ -1,8 +1,31 @@
-"""CI runs the whole suite on Windows, on every pull request and push to main,
-as parallel shares of whole test modules on the oldest interpreter the project
+"""CI runs the whole suite on Windows in a workflow of its own, which runs on a
+schedule, when started by hand and on a pull request changing a path its
+filter selects, and on nothing else; the paths that filter selects are
+exactly the ones the code declares Windows-sensitive; and no other workflow
+runs a job on Windows. The suite runs there as parallel shares of whole test
+modules on the interpreter the Linux test job sets up, the oldest the project
 supports, and one verdict reports the Windows result, holding the suite's
 ceiling on inconclusive results over every share; nothing on Windows trusts a
 pass recorded elsewhere or records one.
+
+The Windows workflow is triggered by `schedule`, `workflow_dispatch` and
+`pull_request` with a `paths` filter, and by no other event. The schedule
+names a time to run at, and nothing here holds which. The filter names one
+literal path to a line, never a pattern, and the paths it selects are exactly
+the declared ones: each module `operating_system.LAYER` lists, the platform
+layer, at its path beside `operating_system` itself; each module under
+`tests/` in which a call of `conftest.windows_only` marks a test, found with
+the suite's one reader of where a marker is applied, which lives in
+`tests/conftest.py` and which the skip scan reads too; and the files the
+Windows run is made of, which are the workflow's own file, the split the
+shares deal by, the judgement the verdict runs, the times file the shares'
+suite command hands the split and every requirements file a Windows job's
+install step names, read by the reader `tests/test_suite_parallelism.py`
+holds those installs with. A declared path the filter does not select, and a
+selected path no declaration names, are each reported naming the path and the
+workflow file that holds the filter. No workflow under `.github/workflows/`
+but the Windows one has a job whose runner, written in its `runs-on` or read
+there from its matrix, is a Windows one.
 
 The Windows suite is a matrix of shares. Together they run the tests the
 configured test command names: each share runs one command, narrowed only by
@@ -12,7 +35,8 @@ the share's own number, each share listed once. Through the shipped split and
 the times file the shares are given, every test the configured command
 collects runs in exactly one of the shares the matrix lists, each module's
 tests in the same one, and no share is dealt nothing. No share carries a
-condition, and one failing cancels none of the others. Each share passes the
+condition, so each runs on every trigger the workflow names, and one failing
+cancels none of the others. Each share passes the
 record option `tests/machine_load.py` declares, and hands the record over
 whatever its suite's outcome, under a name no other share or attempt uses. The
 verdict runs after the shares whatever their outcome, downloads every share's
@@ -28,9 +52,16 @@ accept long paths before a share checks out, which a Windows checkout of this
 repository's deepest fixtures needs, and each share reports its slowest tests,
 at whatever count it names.
 
-The subject is the shipped workflow, `.github/workflows/tests.yml`, read as
-the subset of YAML's block style it is written in. Every expectation is
-derived rather than typed: the interpreter from the other jobs, the tests from
+The subject is the shipped workflows, each read as the subset of YAML's block
+style it is written in: chiefly `.github/workflows/windows.yml`; beside it
+`.github/workflows/tests.yml`, whose Linux test job sets up the interpreter
+the shares' is compared with and runs the steps that look up and record a
+trusted pass, which the controls copy into the Windows jobs; and every
+workflow under `.github/workflows/`, for which of them runs a job on Windows.
+Every expectation is derived rather than typed: the interpreter from the
+Linux test job and the verdict, the declared paths from
+`operating_system.LAYER`, from where `conftest.windows_only` is applied and
+from the files the Windows jobs name, the tests from
 the configured test command, the record option and the judgement from
 `tests/machine_load.py`, the split's options from `tests/whole_module_split.py`,
 which takes the share count and the share by the names `tests/machine_load.py`
@@ -45,13 +76,15 @@ its own script, through the suite's POSIX shell, once for each result GitHub
 gives a job a later job needs, passing only on success. What reading the
 workflow cannot establish -- how
 GitHub reports a matrix's result to the job that needs it, how it lists
-artifacts across attempts, and how long a share takes -- is not asserted here.
-Each check is shown reporting a copy of the shipped workflow with its property
-taken away; the split's check is shown over a collection built for it, so no
-control collects the suite again.
+artifacts across attempts, how long a share takes, whether it honours the
+paths filter and when it fires the schedule -- is not asserted here.
+Each check is shown reporting a copy of the shipped workflows with its
+property taken away; the split's check is shown over a collection built for
+it, so no control collects the suite again.
 """
 from __future__ import annotations
 
+import ast
 import fnmatch
 import functools
 import os
@@ -67,11 +100,32 @@ import pytest
 import command_words
 import conftest
 import machine_load
+import operating_system
 import whole_module_split
 from operating_system import POSIX, WINDOWS
+from test_suite_parallelism import requirement_files
 
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = HARNESS_ROOT / ".github" / "workflows" / "tests.yml"
+WORKFLOW = HARNESS_ROOT / ".github" / "workflows" / "windows.yml"
+
+#: The Linux workflow, whose test job sets up the interpreter the shares' is
+#: compared with and looks up and records a trusted pass: the steps the
+#: controls below copy into the Windows jobs are taken from it.
+LINUX_WORKFLOW = HARNESS_ROOT / ".github" / "workflows" / "tests.yml"
+
+#: Where GitHub reads every workflow this repository ships.
+WORKFLOWS = WORKFLOW.parent
+
+
+def repository_path(path: Path) -> str:
+    """`path` as the repository names it: from its root, in forward slashes."""
+    return path.resolve().relative_to(HARNESS_ROOT).as_posix()
+
+
+#: The Windows workflow and the Linux one, as a path filter and a report name
+#: them.
+WORKFLOW_PATH = repository_path(WORKFLOW)
+LINUX_WORKFLOW_PATH = repository_path(LINUX_WORKFLOW)
 
 
 # --------------------------------------------------------------------------
@@ -196,6 +250,19 @@ def parsed(text: str) -> dict:
 def shipped() -> dict:
     """The shipped workflow, read afresh, so a test may change its copy."""
     return parsed(WORKFLOW.read_text(encoding="utf-8"))
+
+
+def linux_workflow() -> dict:
+    """The shipped Linux workflow, read afresh."""
+    return parsed(LINUX_WORKFLOW.read_text(encoding="utf-8"))
+
+
+def every_workflow() -> dict[str, dict]:
+    """Every workflow under `.github/workflows/`, read afresh, by its path from
+    the repository's root."""
+    return {repository_path(path): parsed(path.read_text(encoding="utf-8"))
+            for path in sorted(WORKFLOWS.iterdir())
+            if path.suffix in (".yml", ".yaml")}
 
 
 def strings_in(node) -> list[str]:
@@ -367,18 +434,27 @@ def python_versions(job: dict) -> list[str]:
             and "python-version" in step["with"]]
 
 
-def interpreter_problems(workflow: dict) -> list[str]:
+def interpreter_problems(workflow: dict, linux: dict | None = None) -> list[str]:
     """What stops the shares running on the interpreter the other jobs set
-    up."""
+    up: the Linux test job, in the Linux workflow, and the verdict beside
+    them. `linux` is the Linux workflow, read afresh where it is None."""
+    linux = linux_workflow() if linux is None else linux
     key, job = share_job(workflow)
     versions = python_versions(job)
     if not versions:
         return ["the shares set up no interpreter"]
-    return [f"{other} sets up {python_versions(lines)}, where the shares set "
-            f"up {versions}"
-            for other, lines in workflow["jobs"].items()
-            if other != key and python_versions(lines)
-            and python_versions(lines) != versions]
+    others = [(f"{LINUX_WORKFLOW_PATH}'s {other}", lines)
+              for other, lines in linux["jobs"].items() if python_versions(lines)]
+    problems = [] if others else [
+        f"no job of {LINUX_WORKFLOW_PATH} sets up an interpreter for the "
+        f"shares' to be compared with"]
+    others += [(f"{WORKFLOW_PATH}'s {other}", lines)
+               for other, lines in workflow["jobs"].items()
+               if other != key and python_versions(lines)]
+    return problems + [f"{other} sets up {python_versions(lines)}, where the "
+                       f"shares set up {versions}"
+                       for other, lines in others
+                       if python_versions(lines) != versions]
 
 
 #: pytest's option asking for a report of the slowest tests, which takes the
@@ -634,13 +710,28 @@ def whole_module_problems_over_a_built_collection(workflow: dict) -> list[str]:
     return whole_module_problems(workflow, list(built_collection()))
 
 
+def triggers(workflow: dict) -> dict:
+    """The events `workflow` runs on, by name, each beside what narrows it:
+    its `on`, written as a mapping, a list of events or one event."""
+    on = workflow.get("on")
+    if isinstance(on, dict):
+        return on
+    if isinstance(on, list):
+        return {str(event): None for event in on}
+    return {on: None} if isinstance(on, str) and on else {}
+
+
 def condition_problems(workflow: dict) -> list[str]:
-    """What stops every share running on every trigger, to its end whatever
-    another share's outcome."""
+    """What stops every share running on each trigger the workflow names, to
+    its end whatever another share's outcome."""
     _, job = share_job(workflow)
+    named = list(triggers(workflow))
     problems = []
+    if not named:
+        problems.append("the workflow names no trigger for the shares to run on")
     if job.get("if") is not None:
-        problems.append(f"the shares run only if {job['if']}")
+        problems.append(f"the shares run only if {job['if']}, where the "
+                        f"workflow runs them on {', '.join(named)}")
     fail_fast = (job.get("strategy") or {}).get("fail-fast")
     if str(fail_fast).lower() != "false":
         problems.append(f"fail-fast is {fail_fast}, where GitHub cancels every "
@@ -1009,6 +1100,167 @@ def pass_problems(workflow: dict) -> list[str]:
 
 
 # --------------------------------------------------------------------------
+# When the Windows workflow runs, and which workflow runs on Windows
+# --------------------------------------------------------------------------
+
+#: GitHub's names for the events the Windows workflow runs on -- a schedule,
+#: a run started by hand, and a pull request -- and for the one it must not,
+#: a push; with the keys under which a schedule names its time and a pull
+#: request's trigger names the paths it is filtered by.
+SCHEDULE = "schedule"
+BY_HAND = "workflow_dispatch"
+PULL_REQUEST = "pull_request"
+PUSH = "push"
+CRON = "cron"
+PATHS = "paths"
+
+#: The events the Windows workflow runs on, and no others.
+WINDOWS_EVENTS = (SCHEDULE, BY_HAND, PULL_REQUEST)
+
+#: The characters GitHub reads in a path filter as a pattern rather than as a
+#: path's own.
+PATTERN_CHARACTERS = "*?+[]!\\"
+
+
+def filter_paths(workflow: dict) -> list[str]:
+    """The paths the workflow's pull_request trigger is filtered by, or none."""
+    narrowed = triggers(workflow).get(PULL_REQUEST)
+    paths = narrowed.get(PATHS) if isinstance(narrowed, dict) else None
+    return [str(path) for path in paths] if isinstance(paths, list) else []
+
+
+def trigger_problems(workflow: dict) -> list[str]:
+    """What stops the workflow running on a schedule, when started by hand and
+    on a pull request changing a path its filter selects, and on nothing
+    else. Which time the schedule names is not asked."""
+    on = triggers(workflow)
+    problems = [f"{WORKFLOW_PATH} runs on {event} too, where it runs only on "
+                f"{', '.join(WINDOWS_EVENTS)}"
+                for event in on if event not in WINDOWS_EVENTS]
+    problems += [f"{WORKFLOW_PATH} does not run on {event}"
+                 for event in WINDOWS_EVENTS if event not in on]
+    schedule = on.get(SCHEDULE)
+    if SCHEDULE in on and not any(
+            isinstance(entry, dict) and entry.get(CRON)
+            for entry in (schedule if isinstance(schedule, list) else [])):
+        problems.append(f"{WORKFLOW_PATH}'s schedule names no time to run at")
+    if PULL_REQUEST in on and not filter_paths(workflow):
+        problems.append(f"{WORKFLOW_PATH} runs on every pull request, where a "
+                        f"{PATHS} filter narrows it to one changing a path the "
+                        f"filter selects")
+    return problems
+
+
+def module_path(module) -> str:
+    """The path of an imported module's file, as the repository names it."""
+    return repository_path(Path(module.__file__))
+
+
+def platform_layer_paths() -> list[str]:
+    """The path of each module `operating_system.LAYER` lists, beside
+    `operating_system` itself."""
+    home = Path(operating_system.__file__).resolve().parent
+    return [repository_path(home / f"{name}.py")
+            for name in operating_system.LAYER]
+
+
+#: The suite's marker for a test of what only Windows can do, by its name in
+#: conftest, where it is defined, and the folder holding the suite's modules.
+WINDOWS_ONLY = conftest.windows_only.__name__
+TESTS_DIR = Path(conftest.__file__).resolve().parent
+
+
+@functools.cache
+def windows_only_test_modules() -> tuple[str, ...]:
+    """Every module under `tests/` in which a call of `conftest.windows_only`
+    marks a test, found with the suite's one reader of where a marker is
+    applied. Read once a session, since no test changes a module."""
+    return tuple(repository_path(module)
+                 for module in sorted(TESTS_DIR.glob("*.py"))
+                 if conftest.tests_marked_by(
+                     ast.parse(module.read_text(encoding="utf-8")),
+                     WINDOWS_ONLY))
+
+
+def installed_requirements(workflow: dict) -> list[str]:
+    """Every requirements file a job of `workflow` installs, read by the
+    reader `tests/test_suite_parallelism.py` holds every workflow's installs
+    with."""
+    runs = "\n".join(step_text(workflow, job, step, "run")
+                     for job in workflow["jobs"].values()
+                     for step in steps_of(job))
+    return sorted(set(requirement_files(runs)))
+
+
+def declared_paths(workflow: dict) -> dict[str, str]:
+    """Each path the Windows workflow's filter is drawn from, beside the
+    declaration that names it: the platform layer, the test modules marking a
+    Windows-only test, and the files the Windows run is made of, the times
+    file and the requirements read off the workflow's own jobs."""
+    declared = {path: "a module of the platform layer operating_system.LAYER "
+                      "lists" for path in platform_layer_paths()}
+    declared.update({path: f"a test module marking a test with conftest."
+                           f"{WINDOWS_ONLY}"
+                     for path in windows_only_test_modules()})
+    declared[WORKFLOW_PATH] = "the Windows workflow's own file"
+    declared[module_path(whole_module_split)] = "the split the shares deal by"
+    declared[judgement()] = "the judgement the verdict runs"
+    declared.update({path: "the times file the shares are handed"
+                     for path in values_of(share_words(workflow),
+                                           DURATIONS_PATH)})
+    declared.update({path: "a requirements file a Windows job installs"
+                     for path in installed_requirements(workflow)})
+    return declared
+
+
+def filter_problems(workflow: dict) -> list[str]:
+    """What stops the Windows workflow's paths filter selecting exactly the
+    declared paths, one literal path to a line: each is reported naming the
+    path and the workflow file that holds the filter."""
+    selected = filter_paths(workflow)
+    if not selected:
+        return [f"{WORKFLOW_PATH} has no {PATHS} filter to select a path"]
+    declared = declared_paths(workflow)
+    patterns = [path for path in selected
+                if any(character in path for character in PATTERN_CHARACTERS)]
+    problems = [f"{WORKFLOW_PATH}'s {PATHS} filter lists {path}, a pattern "
+                f"rather than one literal path" for path in patterns]
+    problems += [f"{path}, {why}, is not selected by the {PATHS} filter in "
+                 f"{WORKFLOW_PATH}; list it there"
+                 for path, why in declared.items() if path not in selected]
+    problems += [f"{path} is selected by the {PATHS} filter in "
+                 f"{WORKFLOW_PATH}, and no declaration names it; take it out "
+                 f"there" for path in selected
+                 if path not in declared and path not in patterns]
+    return problems
+
+
+def runs_on_windows(job: dict) -> bool:
+    """Whether `job` runs on a Windows runner: one its `runs-on` names, itself
+    or through the matrix value it reads."""
+    runners = strings_in(job.get("runs-on"))
+    if any("matrix." in runner for runner in runners):
+        runners += strings_in((job.get("strategy") or {}).get("matrix"))
+    return any(runner.lower().startswith("windows") for runner in runners)
+
+
+def windows_elsewhere_problems(workflows: dict[str, dict]) -> list[str]:
+    """What runs a job on Windows in a workflow other than the Windows one,
+    and what stops the reading seeing the Windows workflow's own."""
+    windows = workflows.get(WORKFLOW_PATH) or {}
+    problems = [] if any(runs_on_windows(job) for job in
+                         (windows.get("jobs") or {}).values()) else [
+        f"no job of {WORKFLOW_PATH} is read as running on Windows, so a job "
+        f"elsewhere that does would not be seen either"]
+    return problems + [
+        f"{name}'s job {key} runs on Windows, which only {WORKFLOW_PATH}'s "
+        f"jobs do" for name, workflow in workflows.items()
+        if name != WORKFLOW_PATH
+        for key, job in (workflow.get("jobs") or {}).items()
+        if runs_on_windows(job)]
+
+
+# --------------------------------------------------------------------------
 # The shipped workflow has each property
 # --------------------------------------------------------------------------
 
@@ -1021,6 +1273,7 @@ def test_the_reader_finds_every_job_its_runner_the_shares_and_the_verdict():
 
 
 def test_the_shares_run_on_windows_on_the_interpreter_the_other_jobs_set_up():
+    """The Linux test job's, read from the Linux workflow, and the verdict's."""
     assert interpreter_problems(shipped()) == []
 
 
@@ -1042,6 +1295,10 @@ def test_every_collected_test_runs_in_exactly_one_share_with_its_module_whole(
 
 
 def test_every_share_runs_on_every_trigger_and_none_cancels_another():
+    """On each trigger the Windows workflow names -- its schedule, a run
+    started by hand and a pull request its filter selects, read from the
+    workflow rather than named here -- every share runs: none carries a
+    condition, and fail-fast is off."""
     assert condition_problems(shipped()) == []
 
 
@@ -1075,6 +1332,51 @@ def test_the_judgement_is_handed_nothing_but_the_shares_records():
 
 def test_neither_the_shares_nor_the_verdict_looks_for_a_pass_or_records_one():
     assert pass_problems(shipped()) == []
+
+
+def test_the_windows_workflow_runs_weekly_by_hand_and_on_a_filtered_pull_request_only():
+    assert trigger_problems(shipped()) == []
+
+
+def test_the_filter_selects_exactly_the_paths_the_code_declares_windows_sensitive():
+    assert filter_problems(shipped()) == []
+
+
+def test_every_declaration_the_filter_is_drawn_from_names_a_file_the_checkout_holds():
+    """The filter's check has something to compare: the platform layer and
+    the Windows-only test modules each name at least one module, and every
+    declared path is a file the checkout holds, so a derivation that pointed
+    somewhere else is seen here rather than matched by a filter pointing
+    there too."""
+    declared = declared_paths(shipped())
+    assert platform_layer_paths() and windows_only_test_modules(), declared
+    assert [path for path in declared
+            if not (HARNESS_ROOT / path).is_file()] == [], declared
+
+
+def test_no_workflow_but_the_windows_one_runs_a_job_on_windows():
+    workflows = every_workflow()
+    assert WORKFLOW_PATH in workflows and len(workflows) > 1, list(workflows)
+    assert windows_elsewhere_problems(workflows) == []
+
+
+def test_a_path_the_filter_and_the_declarations_disagree_on_is_reported_naming_it_and_the_workflow():
+    """In each direction: a declared path left out of the filter, and a path
+    the filter selects that no declaration names -- the suite's conftest,
+    which the filter leaves out by choice. Each is reported naming the path
+    and the workflow file the filter is in, which is where the line is
+    added or taken out."""
+    workflow = shipped()
+    left_out = installed_requirements(workflow)[0]
+    added = module_path(conftest)
+    assert added not in declared_paths(workflow), added
+    filter_paths_held = triggers(workflow)[PULL_REQUEST][PATHS]
+    filter_paths_held.remove(left_out)
+    filter_paths_held.append(added)
+    problems = filter_problems(workflow)
+    for path in (left_out, added):
+        assert [problem for problem in problems
+                if path in problem and WORKFLOW_PATH in problem], (path, problems)
 
 
 def reports_slowest_tests(words: list[str]) -> bool:
@@ -1123,10 +1425,23 @@ def _option_value_replaced(workflow: dict, option: str, value: str) -> None:
         re.escape(option) + r"(=|\s+)\S+", f"{option} {value}", run, count=1))
 
 
-def _another_interpreter(workflow: dict) -> None:
-    for step in steps_of(_shares(workflow)):
+def _another_interpreter_for(job: dict) -> None:
+    for step in steps_of(job):
         if isinstance(step.get("with"), dict) and "python-version" in step["with"]:
             step["with"]["python-version"] = f"not {step['with']['python-version']}"
+
+
+def _another_interpreter(workflow: dict) -> None:
+    _another_interpreter_for(_shares(workflow))
+
+
+def _every_windows_job_on_another_interpreter(workflow: dict) -> None:
+    # The shares and the verdict alike, so only the Linux test job, in the
+    # other workflow, is left setting up the interpreter they left.
+    for job in workflow["jobs"].values():
+        _another_interpreter_for(job)
+    assert all(python_versions(job) == python_versions(_shares(workflow))
+               for job in workflow["jobs"].values() if python_versions(job))
 
 
 def _a_path_beside_the_tests(workflow: dict) -> None:
@@ -1204,7 +1519,10 @@ def _the_matrix_read_beyond_the_group(workflow: dict) -> None:
 
 
 def _a_condition_on_the_shares(workflow: dict) -> None:
-    _shares(workflow)["if"] = "github.event_name == 'push'"
+    # Run only on the first of the workflow's own triggers, so the shares
+    # skip every other trigger it names.
+    first = next(iter(triggers(workflow)))
+    _shares(workflow)["if"] = f"github.event_name == '{first}'"
 
 
 def _fail_fast_on(workflow: dict) -> None:
@@ -1335,27 +1653,134 @@ def _a_failed_share_passed(workflow: dict) -> None:
     assert step["run"] != before, "the copy was not changed"
 
 
-def _the_pass_scripts_steps(workflow: dict) -> list[dict]:
+def _the_pass_scripts_steps() -> list[dict]:
+    """The Linux workflow's steps naming the pass script, read afresh."""
     script = recorded_pass_script()
-    found = [step for job in workflow["jobs"].values() for step in steps_of(job)
+    linux = parsed(LINUX_WORKFLOW.read_text(encoding="utf-8"))
+    found = [step for job in linux["jobs"].values() for step in steps_of(job)
              if any(script in text for text in strings_in(step))]
-    assert found, "no job's step names the pass script to copy"
+    assert found, f"no step of {LINUX_WORKFLOW.name} names the pass script to copy"
     return found
 
 
 def _a_pass_looked_up_by_a_share(workflow: dict) -> None:
-    _shares(workflow)["steps"] += _the_pass_scripts_steps(workflow)
+    _shares(workflow)["steps"] += _the_pass_scripts_steps()
 
 
 def _a_pass_recorded_by_the_verdict(workflow: dict) -> None:
-    verdict_job(workflow)["steps"] += _the_pass_scripts_steps(workflow)
+    verdict_job(workflow)["steps"] += _the_pass_scripts_steps()
+
+
+def _a_push_trigger(workflow: dict) -> None:
+    triggers(workflow)[PUSH] = None
+
+
+def _the_filter_removed(workflow: dict) -> None:
+    triggers(workflow)[PULL_REQUEST].pop(PATHS)
+
+
+def _a_trigger_removed(event: str):
+    def take_away(workflow: dict) -> None:
+        del triggers(workflow)[event]
+    return take_away
+
+
+def _a_schedule_naming_no_time(workflow: dict) -> None:
+    for entry in triggers(workflow)[SCHEDULE]:
+        entry.pop(CRON)
+
+
+def _the_filter(workflow: dict) -> list:
+    return triggers(workflow)[PULL_REQUEST][PATHS]
+
+
+def _left_out_of_the_filter(which):
+    """Take out of the filter the path `which` names, given the workflow."""
+    def take_away(workflow: dict) -> None:
+        path = which(workflow)
+        assert path in _the_filter(workflow), f"{path} is not there to leave out"
+        _the_filter(workflow).remove(path)
+    return take_away
+
+
+def _a_path_no_declaration_names(workflow: dict) -> None:
+    # The suite's conftest, which the filter leaves out by choice.
+    added = module_path(conftest)
+    assert added not in declared_paths(workflow), added
+    _the_filter(workflow).append(added)
+
+
+def _a_pattern_in_the_filter(workflow: dict) -> None:
+    # Every platform-layer module's folder, as one pattern beside the paths.
+    folder = PurePosixPath(platform_layer_paths()[0]).parent
+    _the_filter(workflow).append(f"{folder}/*.py")
+
+
+def _a_windows_job_back_in_the_linux_workflow(workflows: dict) -> None:
+    key, job = share_job(workflows[WORKFLOW_PATH])
+    workflows[LINUX_WORKFLOW_PATH]["jobs"][key] = job
+
+
+def _the_linux_jobs_on_windows_through_their_matrix(workflows: dict) -> None:
+    # Each Linux job's runner read from a matrix listing the shares' runner
+    # beside its own, as a workflow running one job on several systems does.
+    windows_runner = share_job(workflows[WORKFLOW_PATH])[1]["runs-on"]
+    for job in workflows[LINUX_WORKFLOW_PATH]["jobs"].values():
+        job["strategy"] = {"matrix": {"runner": [job["runs-on"],
+                                                 windows_runner]}}
+        job["runs-on"] = expression("matrix.runner")
+
+
+def _a_workflow_of_its_own_on_windows(workflows: dict) -> None:
+    key, job = share_job(workflows[WORKFLOW_PATH])
+    another = repository_path(WORKFLOWS / "another.yml")
+    assert another not in workflows, another
+    workflows[another] = {"jobs": {key: job}}
 
 
 #: Each check, beside a change to a copy of the workflow that takes away the
-#: property it holds.
+#: property it holds; and, where the check reads every workflow rather than
+#: the Windows one alone, the reading the copy is made of.
 TAKEN_AWAY = {
     "the shares on an interpreter of their own":
         (interpreter_problems, _another_interpreter),
+    "every Windows job on an interpreter the Linux test job does not set up":
+        (interpreter_problems, _every_windows_job_on_another_interpreter),
+    "a push trigger added": (trigger_problems, _a_push_trigger),
+    "the paths filter removed": (trigger_problems, _the_filter_removed),
+    "the schedule removed": (trigger_problems, _a_trigger_removed(SCHEDULE)),
+    "workflow_dispatch removed": (trigger_problems, _a_trigger_removed(BY_HAND)),
+    "the pull request trigger removed":
+        (trigger_problems, _a_trigger_removed(PULL_REQUEST)),
+    "a schedule naming no time": (trigger_problems, _a_schedule_naming_no_time),
+    "a platform-layer module left out of the filter":
+        (filter_problems,
+         _left_out_of_the_filter(lambda workflow: platform_layer_paths()[0])),
+    "a Windows-only test module left out of the filter":
+        (filter_problems,
+         _left_out_of_the_filter(
+             lambda workflow: windows_only_test_modules()[0])),
+    "the workflow's own path left out of the filter":
+        (filter_problems, _left_out_of_the_filter(lambda workflow: WORKFLOW_PATH)),
+    "the times file the shares are handed left out of the filter":
+        (filter_problems,
+         _left_out_of_the_filter(
+             lambda workflow: values_of(share_words(workflow),
+                                        DURATIONS_PATH)[0])),
+    "a path no declaration names added to the filter":
+        (filter_problems, _a_path_no_declaration_names),
+    "a pattern added to the filter": (filter_problems, _a_pattern_in_the_filter),
+    "the filter removed, leaving it nothing to select":
+        (filter_problems, _the_filter_removed),
+    "a Windows job put back in the Linux workflow":
+        (windows_elsewhere_problems, _a_windows_job_back_in_the_linux_workflow,
+         every_workflow),
+    "the Linux jobs run on Windows through their matrix":
+        (windows_elsewhere_problems,
+         _the_linux_jobs_on_windows_through_their_matrix, every_workflow),
+    "a workflow of its own running a job on Windows":
+        (windows_elsewhere_problems, _a_workflow_of_its_own_on_windows,
+         every_workflow),
     "a path beside the configured tests":
         (collection_problems, _a_path_beside_the_tests),
     "an option narrowing what the shares collect":
@@ -1456,8 +1881,8 @@ TAKEN_AWAY = {
 @pytest.mark.parametrize("taken_away", sorted(TAKEN_AWAY))
 def test_each_check_reports_the_workflow_with_its_property_taken_away(
         taken_away):
-    check, take_away = TAKEN_AWAY[taken_away]
-    workflow = shipped()
+    check, take_away, *reading = TAKEN_AWAY[taken_away]
+    workflow = (reading[0] if reading else shipped)()
     assert check(workflow) == [], "the shipped workflow lacks the property"
     take_away(workflow)
     assert check(workflow), taken_away

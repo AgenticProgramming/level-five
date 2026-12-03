@@ -81,15 +81,6 @@ ONE_SYSTEM_MODULES = frozenset({"fcntl", "termios", "tty", "pty", "resource",
                                 "readline", "curses"})
 
 
-def _called(node: ast.Call) -> str:
-    func = node.func
-    if isinstance(func, ast.Attribute):
-        return func.attr
-    if isinstance(func, ast.Name):
-        return func.id
-    return ""
-
-
 def _asks_the_system(node: ast.AST) -> bool:
     for child in ast.walk(node):
         if isinstance(child, ast.Attribute) and child.attr in SYSTEM_WORDS:
@@ -111,14 +102,6 @@ def _marker_bodies(tree: ast.Module) -> set[ast.AST]:
         if isinstance(node, ast.FunctionDef) and node.name in MARKERS:
             inside |= set(ast.walk(node))
     return inside
-
-
-def _parents(tree: ast.Module) -> dict[ast.AST, ast.AST]:
-    parents = {}
-    for node in ast.walk(tree):
-        for child in ast.iter_child_nodes(node):
-            parents[child] = node
-    return parents
 
 
 def _defines(tree: ast.Module, names: list[str]) -> list[ast.AST] | None:
@@ -143,29 +126,16 @@ def _defines(tree: ast.Module, names: list[str]) -> list[ast.AST] | None:
 #: The markers that keep the test they mark from running on Windows.
 KEEPING_OFF_WINDOWS = (SKIPPED_ON_WINDOWS, POSIX_ONLY, POSIX_TEST_MACHINERY)
 
-#: The name pytest reads a module's or a class's marks from.
-PYTESTMARK = "pytestmark"
-
 
 def _keeps_off_windows(node: ast.AST, bound: set[str]) -> bool:
     """Whether `node` calls a marker keeping a test off Windows, or names one bound."""
     for child in ast.walk(node):
-        if isinstance(child, ast.Call) and _called(child) in KEEPING_OFF_WINDOWS:
+        if (isinstance(child, ast.Call)
+                and conftest.called_name(child) in KEEPING_OFF_WINDOWS):
             return True
         if isinstance(child, ast.Name) and child.id in bound:
             return True
     return False
-
-
-def _assigned(statement: ast.stmt) -> tuple[list[str], ast.AST | None]:
-    """The names `statement` binds by assignment, and the value it binds them to."""
-    if isinstance(statement, ast.Assign):
-        return ([target.id for target in statement.targets
-                 if isinstance(target, ast.Name)], statement.value)
-    if (isinstance(statement, ast.AnnAssign) and statement.value is not None
-            and isinstance(statement.target, ast.Name)):
-        return [statement.target.id], statement.value
-    return [], None
 
 
 def _bound_off_windows(body: list[ast.stmt], bound: set[str]) -> set[str]:
@@ -178,7 +148,7 @@ def _bound_off_windows(body: list[ast.stmt], bound: set[str]) -> set[str]:
     while True:
         grown = set(bound)
         for statement in body:
-            names, value = _assigned(statement)
+            names, value = conftest.assigned(statement)
             if value is not None and _keeps_off_windows(value, grown):
                 grown.update(names)
         if grown == bound:
@@ -194,7 +164,7 @@ def _skipped_on_windows(tree: ast.Module, chain: list[ast.AST]) -> bool:
     or in the `pytestmark` of its module or a class holding it.
     """
     bound = _bound_off_windows(tree.body, set())
-    if PYTESTMARK in bound:
+    if conftest.PYTESTMARK in bound:
         return True
     for definition in chain:
         if any(_keeps_off_windows(decorator, bound)
@@ -202,7 +172,7 @@ def _skipped_on_windows(tree: ast.Module, chain: list[ast.AST]) -> bool:
             return True
         if isinstance(definition, ast.ClassDef):
             bound = _bound_off_windows(definition.body, bound)
-            if PYTESTMARK in bound:
+            if conftest.PYTESTMARK in bound:
                 return True
     return False
 
@@ -257,86 +227,6 @@ def _argument(node: ast.Call, position: int, keyword: str) -> ast.AST | None:
                  if given.arg == keyword), None)
 
 
-def _tests_in(definition: ast.AST) -> list[ast.AST]:
-    """The tests `definition` is: itself, or every test a class holds."""
-    if isinstance(definition, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        return [definition]
-    if isinstance(definition, ast.ClassDef):
-        held = []
-        for node in definition.body:
-            if isinstance(node, ast.ClassDef) or (
-                    isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and node.name.startswith("test")):
-                held += _tests_in(node)
-        return held
-    return []
-
-
-def _references(node: ast.AST, names: set[str]) -> bool:
-    return any(isinstance(child, ast.Name) and child.id in names
-               for child in ast.walk(node))
-
-
-def _decorated_through(scope: list[ast.stmt], names: set[str]) -> list[ast.AST]:
-    """Every test in `scope` whose decorators, or a class's holding it, name `names`."""
-    marked = []
-    for node in scope:
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
-                                 ast.ClassDef)):
-            continue
-        if any(_references(decorator, names) for decorator in node.decorator_list):
-            marked += _tests_in(node)
-        elif isinstance(node, ast.ClassDef):
-            marked += _decorated_through(node.body, names)
-    return marked
-
-
-def _bound_through(scope: list[ast.stmt], names: set[str]) -> set[str]:
-    """`names` with every name `scope` binds to a value naming one of them."""
-    names = set(names)
-    while True:
-        grown = set(names)
-        for statement in scope:
-            bound, value = _assigned(statement)
-            if value is not None and _references(value, grown):
-                grown.update(bound)
-        if grown == names:
-            return names
-        names = grown
-
-
-def marked_tests(node: ast.Call, tree: ast.Module,
-                 parents: dict[ast.AST, ast.AST]) -> list[ast.AST]:
-    """The tests the marker call `node` keeps off Windows.
-
-    The definition it decorates, a test a class it decorates holds, every
-    test a `pytestmark` it is bound to covers, or every test decorated through
-    a name it is bound to — directly, in a `pytest.param`'s marks, or through
-    another name bound to that one. A marker applied inside a test's own body
-    marks that test.
-    """
-    child, ancestor = node, parents.get(node)
-    while ancestor is not None:
-        if isinstance(ancestor, (ast.FunctionDef, ast.AsyncFunctionDef,
-                                 ast.ClassDef)):
-            if child in ancestor.decorator_list:
-                return _tests_in(ancestor)
-            return [ancestor] if ancestor.name.startswith("test") else []
-        if isinstance(ancestor, (ast.Assign, ast.AnnAssign)):
-            scope_owner = parents.get(ancestor)
-            scope = getattr(scope_owner, "body", tree.body)
-            names, _ = _assigned(ancestor)
-            if PYTESTMARK in names:
-                if isinstance(scope_owner, ast.ClassDef):
-                    return _tests_in(scope_owner)
-                return [test for statement in tree.body
-                        for test in _tests_in(statement)]
-            bound = _bound_through(scope, set(names))
-            return _decorated_through(tree.body, bound)
-        child, ancestor = ancestor, parents.get(ancestor)
-    return []
-
-
 def _named_in(node: ast.AST) -> set[str]:
     """Every name `node` reaches by: a name, an attribute, a parameter."""
     found = set()
@@ -371,7 +261,7 @@ def _definitions(tree: ast.Module, *,
                     defined.setdefault(alias.asname, []).append(
                         ast.Name(id=alias.name))
             continue
-        names, value = _assigned(statement)
+        names, value = conftest.assigned(statement)
         for name in names:
             defined.setdefault(name, []).append(statement)
     return defined
@@ -421,7 +311,7 @@ def machinery_problems(node: ast.Call, tree: ast.Module,
     problems = []
     if not _written(_argument(node, 1, "why")):
         problems.append("gives no written reason")
-    tests = marked_tests(node, tree, parents)
+    tests = conftest.marked_tests(node, tree, parents)
     if not tests:
         problems.append("marks no test whose reach of the helper can be read")
     for test in tests:
@@ -434,12 +324,12 @@ def skip_problems(source: str, root: Path) -> list[str]:
     """Every system-conditioned skip in `source` that the rule does not allow."""
     tree = ast.parse(source)
     exempt = _marker_bodies(tree)
-    parents = _parents(tree)
+    parents = conftest.parent_nodes(tree)
     problems = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or node in exempt:
             continue
-        called = _called(node)
+        called = conftest.called_name(node)
         if called == SKIPPED_ON_WINDOWS:
             if not node.args:
                 problems.append(f"{ast.unparse(node)} names no counterpart")

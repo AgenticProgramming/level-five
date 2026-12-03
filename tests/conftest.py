@@ -216,6 +216,144 @@ def posix_only(module: str, why: str):
         reason=f"calls {module}'s POSIX half, which Windows does not have: {why}")
 
 
+# --------------------------------------------------------------------------
+# Where a marker is applied.
+#
+# Which tests a call of one of the markers above marks, read from a module's
+# source rather than from a collection, so a module is read the same way on
+# every system whichever tests its markers skip there. Its one home is here:
+# tests/test_a_windows_skip_names_the_test_that_checks_windows.py reads it to
+# find the tests a skip keeps off Windows, and
+# tests/test_the_whole_suite_runs_on_windows_in_ci.py to find the modules
+# that mark a test with `windows_only`.
+# --------------------------------------------------------------------------
+
+#: The name pytest reads a module's or a class's marks from.
+PYTESTMARK = "pytestmark"
+
+
+def called_name(node: ast.Call) -> str:
+    """The name a call is made by, however qualified."""
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    if isinstance(func, ast.Name):
+        return func.id
+    return ""
+
+
+def parent_nodes(tree: ast.Module) -> dict[ast.AST, ast.AST]:
+    """Each node of `tree` beside the node holding it."""
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+    return parents
+
+
+def assigned(statement: ast.stmt) -> tuple[list[str], ast.AST | None]:
+    """The names `statement` binds by assignment, and the value it binds them to."""
+    if isinstance(statement, ast.Assign):
+        return ([target.id for target in statement.targets
+                 if isinstance(target, ast.Name)], statement.value)
+    if (isinstance(statement, ast.AnnAssign) and statement.value is not None
+            and isinstance(statement.target, ast.Name)):
+        return [statement.target.id], statement.value
+    return [], None
+
+
+def tests_in(definition: ast.AST) -> list[ast.AST]:
+    """The tests `definition` is: itself, or every test a class holds."""
+    if isinstance(definition, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return [definition]
+    if isinstance(definition, ast.ClassDef):
+        held = []
+        for node in definition.body:
+            if isinstance(node, ast.ClassDef) or (
+                    isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and node.name.startswith("test")):
+                held += tests_in(node)
+        return held
+    return []
+
+
+def _references(node: ast.AST, names: set[str]) -> bool:
+    return any(isinstance(child, ast.Name) and child.id in names
+               for child in ast.walk(node))
+
+
+def _decorated_through(scope: list[ast.stmt], names: set[str]) -> list[ast.AST]:
+    """Every test in `scope` whose decorators, or a class's holding it, name `names`."""
+    marked = []
+    for node in scope:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef)):
+            continue
+        if any(_references(decorator, names) for decorator in node.decorator_list):
+            marked += tests_in(node)
+        elif isinstance(node, ast.ClassDef):
+            marked += _decorated_through(node.body, names)
+    return marked
+
+
+def _bound_through(scope: list[ast.stmt], names: set[str]) -> set[str]:
+    """`names` with every name `scope` binds to a value naming one of them."""
+    names = set(names)
+    while True:
+        grown = set(names)
+        for statement in scope:
+            bound, value = assigned(statement)
+            if value is not None and _references(value, grown):
+                grown.update(bound)
+        if grown == names:
+            return names
+        names = grown
+
+
+def marked_tests(node: ast.Call, tree: ast.Module,
+                 parents: dict[ast.AST, ast.AST]) -> list[ast.AST]:
+    """The tests the marker call `node` marks.
+
+    The definition it decorates, a test a class it decorates holds, every
+    test a `pytestmark` it is bound to covers, or every test decorated through
+    a name it is bound to — directly, in a `pytest.param`'s marks, or through
+    another name bound to that one. A marker applied inside a test's own body
+    marks that test. `parents` is `parent_nodes(tree)`.
+    """
+    child, ancestor = node, parents.get(node)
+    while ancestor is not None:
+        if isinstance(ancestor, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef)):
+            if child in ancestor.decorator_list:
+                return tests_in(ancestor)
+            return [ancestor] if ancestor.name.startswith("test") else []
+        if isinstance(ancestor, (ast.Assign, ast.AnnAssign)):
+            scope_owner = parents.get(ancestor)
+            scope = getattr(scope_owner, "body", tree.body)
+            names, _ = assigned(ancestor)
+            if PYTESTMARK in names:
+                if isinstance(scope_owner, ast.ClassDef):
+                    return tests_in(scope_owner)
+                return [test for statement in tree.body
+                        for test in tests_in(statement)]
+            bound = _bound_through(scope, set(names))
+            return _decorated_through(tree.body, bound)
+        child, ancestor = ancestor, parents.get(ancestor)
+    return []
+
+
+def tests_marked_by(tree: ast.Module, marker: str) -> list[ast.AST]:
+    """Every test a call of the marker named `marker` marks in `tree`.
+
+    A call that marks no test — the marker's own definition holds none, and
+    a source written into a string is not a call — adds nothing.
+    """
+    parents = parent_nodes(tree)
+    return [test for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and called_name(node) == marker
+            for test in marked_tests(node, tree, parents)]
+
+
 def posix_shell() -> str:
     """The POSIX shell a fake written as a shell script is started through.
 
