@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Ask the tracker adapter to look up or record a passing suite run.
+
+Usage:
+  l5-tracker lookup --repo OWNER/NAME [--host HOST] --tree TREE
+                    [--version-prefix PREFIX] --commit SHA [--commit SHA ...]
+  l5-tracker pass --commit SHA --tree TREE [--runner-version TEXT]
+                  [--repo OWNER/NAME [--host HOST]]
+
+The two jobs a repository's CI asks of the tracker, so CI can skip a suite
+the harness already ran on exactly the same files, and record its own pass
+for the next run. Run it from a checkout of the harness, inside the
+repository whose configuration names the adapter; the target repository is
+found by walking up from the current directory to the nearest
+.harness/config.yaml.
+
+lookup prints the trusted pass it found, as one JSON document, and exits
+zero; it exits non-zero, saying why on stderr, where no pass named by its
+repository's owner, GitHub's Actions bot or a configured trusted account
+names exactly the tree (and, where asked, a runner version beginning with
+the prefix) on any commit asked about, and where the statuses could not be
+read at all. pass records one success status on the commit naming the tree
+and the runner's version, and exits non-zero where it could not.
+
+It answers only through the adapter the configuration's tracker block names,
+held to suite_pass_timeout_seconds or its default, and refuses where the
+configuration names no adapter or reaches its tracker in a way the harness
+cannot use.
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+HARNESS_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
+
+import harness_config  # noqa: E402
+import item_update  # noqa: E402
+import launching  # noqa: E402
+import suite_pass  # noqa: E402
+import tracker  # noqa: E402
+
+PROCESS = "l5-tracker"
+
+
+def arguments(argv) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog=PROCESS, description=__doc__.split("\n\n")[1])
+    jobs = parser.add_subparsers(dest="job", required=True, metavar="{lookup,pass}")
+    lookup = jobs.add_parser("lookup", help="look for a trusted pass of a tree")
+    lookup.add_argument("--repo", required=True)
+    lookup.add_argument("--host", default="")
+    lookup.add_argument("--tree", required=True)
+    lookup.add_argument("--version-prefix", default="")
+    lookup.add_argument("--commit", action="append", required=True)
+    passed = jobs.add_parser("pass", help="record a pass of a tree on a commit")
+    passed.add_argument("--commit", required=True)
+    passed.add_argument("--tree", required=True)
+    passed.add_argument("--runner-version", default="")
+    passed.add_argument("--repo", default="")
+    passed.add_argument("--host", default="")
+    return parser.parse_args(argv)
+
+
+def question(given: argparse.Namespace) -> dict:
+    """The question the adapter's job is asked, from the flags given."""
+    asked = {"tree": given.tree}
+    if given.repo:
+        asked["repo"] = given.repo
+    if given.host:
+        asked["host"] = given.host
+    if given.job == tracker.LOOKUP:
+        asked["commits"] = [one for one in given.commit if one]
+        if given.version_prefix:
+            asked["version_prefix"] = given.version_prefix
+    else:
+        asked["commit"] = given.commit
+        if given.runner_version:
+            asked["runner_version"] = given.runner_version
+    return asked
+
+
+def main(argv=None) -> int:
+    given = arguments(sys.argv[1:] if argv is None else argv)
+    target_root = harness_config.find_target_root(Path.cwd())
+    config = harness_config.load_config(target_root)
+    problems = tracker.problems(config)
+    if problems:
+        print(tracker.refusal_text(target_root, problems), file=sys.stderr)
+        return 1
+    if not tracker.adapter_named(config):
+        print(f"{PROCESS}: {target_root / '.harness' / 'config.yaml'} names no "
+              "tracker adapter, so there is nothing to ask; name one in its "
+              "tracker block (adapter: github)", file=sys.stderr)
+        return 1
+    timeout, problem = item_update.bound_from(
+        suite_pass.declared_bound(config), suite_pass.TIMEOUT_KEY,
+        suite_pass.DEFAULT_TIMEOUT_SECONDS, "a suite-pass job")
+    if problem:
+        print(f"{PROCESS}: {problem}", file=sys.stderr)
+        return 1
+    carrier, problem = tracker.carrier(config, given.job)
+    if carrier is None:
+        print(f"{PROCESS}: {problem or 'no adapter carries this job'}",
+              file=sys.stderr)
+        return 1
+    answer = carrier.run(json.dumps(question(given), sort_keys=True).encode("utf-8"),
+                         timeout, cwd=str(target_root), env=tracker.environment())
+    sys.stdout.write(answer.stdout.decode("utf-8", "replace"))
+    sys.stderr.write(answer.stderr.decode("utf-8", "replace"))
+    if answer.launch_problem:
+        print(f"{PROCESS}: {answer.launch_problem}", file=sys.stderr)
+        return 1
+    if answer.timed_out:
+        print(f"{PROCESS}: the {given.job} job ran past its bound of {timeout} "
+              "seconds and was stopped", file=sys.stderr)
+        return 1
+    return answer.returncode if answer.returncode is not None else 1
+
+
+if __name__ == "__main__":
+    # UTF-8 streams on every system, and on Windows no program found in the
+    # current directory: the platform layer's first act for every entry point.
+    launching.startup()
+    sys.exit(main())

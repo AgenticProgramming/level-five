@@ -37,6 +37,18 @@
         "type": "string"
       }
     },
+    "waits_on": {
+      "type": "array",
+      "description": "What the brief this entry files waits on, as its blocked_by resolved when it was filed: per blocked_by entry, either {\"key\": ...}, an item already filed named by its key as written and unchecked, or {\"slug\": ..., \"entry\": ...}, another brief this harness holds named by its slug, with the key of the held entry that slug resolved to. Outside the payload, so it survives the landing that drops the payload and a later filing can tell what already waits on what. A drain attempts this entry after the entries it waits on, and offers it to the tracker only once every slug's entry has landed; until then the entry stays pending with its attempt counted and a last_error naming each slug and its entry's state. Once offered, the tracker is handed the reference of each blocker (a key as written, a slug's landed reference) beside the entry under \"blockers\", which is never written into the entry. Optional, and absent on an entry waiting on nothing.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": { "type": "string" },
+          "slug": { "type": "string" },
+          "entry": { "type": "string" }
+        }
+      }
+    },
     "reference": {
       "type": "string",
       "description": "What the provider answered with when the entry landed — the provider's own name for what was filed. Absent unless the state is landed."

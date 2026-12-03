@@ -1,0 +1,297 @@
+story:
+  id: story-290
+  title: GitHub is a built-in tracker adapter chosen by a tracker block, configured commands remain for trackers no adapter covers, and a brief can name what it is blocked by
+  description: |
+    Today the harness reaches GitHub through a 1,600-line bash script that l5-init copies into every repository using the harness, and each repository's configuration names that script once for each thing the harness asks of a tracker: file a brief, find what is already filed, put an approved plan on its issue and move the issue across the board, record a passing test run, and look one up. Because every repository holds its own copy, a fix to the script never reaches copies already installed; the harness's own tests can check only the harness's copy; and the script needs bash and jq, so it cannot run on Windows.
+
+    This story moves that work into the harness. A repository chooses its tracker with a tracker block in its configuration, and GitHub becomes the first built-in adapter: every setting the script kept as a constant at its top becomes a setting of that block with the same default, so "adapter: github" alone works. The four command keys stay as the way to reach a tracker no adapter covers, and a configuration naming both is refused before any work starts. The script and this repository's copy of it are deleted, and the tests that drove the script now drive the adapter against the same fake tracker, on every system. A brief can also name the briefs it is blocked by: the queue files a blocker first, an entry whose blocker has not reached the tracker waits for it, and the adapter records the dependency on GitHub. CI looks up and records test passes through a new l5-tracker command instead of the script. The story also takes in five open briefs about defects in the code it rewrites.
+
+    It leaves alone what the harness asks of a tracker: each job and what it promises, and the queue's states, claims and retry rules, which the adapter and the queue keep exactly. A repository that already installed the script keeps working through its command keys. This repository's own glue that closes a brief when its story merges stays a bash script, because it runs only in this repository's Linux CI.
+
+    This story is planned from the brief filed under 561. It folds in the briefs filed under 288 (which already covers 18, 80 and 81), 360, 100, 295 (which covers 76 and 77) and 406 (which covers 98 and 99), each about code this story rewrites; those five are closed as superseded once this plan is written. Three other open briefs touch the same files and are not folded. The ones filed under 492 and 391 change what a job promises the harness, which 561 keeps. The one filed under 278 stays open for two things this story does not do: how an inspection reports a dedupe answer cut at its item cap, and a fallback in case a tracker stops reading a batched search as a union. Its other parts are covered here: the fact it says nothing establishes, whether GitHub's search reads OR as a union, is established below, and the command contracts this story writes include the scaling rule and say what an item move does where no board is configured.
+
+    The adapter convention. The brief asks for a convention the planned runtime adapters of .harness/docs/model-accounts.md can follow, not a tracker convenience, so the generic part lives in a module of its own that the tracker seam uses. An adapter is declared by a configuration block naming it (adapter: <name>) with its settings beside it. It is found by name among the adapters the harness ships, an unknown name refused with a list of those shipped. It is given its settings through its own declaration of each setting's name, kind (text, list of text, positive whole number, non-negative number) and default: the block is read against that declaration, a setting it does not declare or a value of the wrong kind is refused naming it, and an absent setting takes its default. And it is tested against a fake, because it reaches its service through one seam the suite can replace.
+
+    The configuration file. harness_config.load_config reads key: value lines and lists of - item lines, and nothing nested. It gains one form: a key with nothing after it whose lines beneath are indented key: value lines is a mapping, and inside a mapping a key with nothing after it opens a list of - item lines indented beneath it. Comments, quoting and per-system lines are as today, and a tracker@windows block takes the place of tracker whole. The story parser reads nested blocks, but by the story dialect's rule that a trailing # is part of a value, where configuration cuts every line at #, so the reader gains the form under its own rules rather than borrowing that parser. schemas/harness-config.schema.json declares tracker; the keys beside adapter are the named adapter's declared settings.
+
+    The tracker seam. A new module answers, for each job, how it is carried out: by the adapter the tracker block names, by the job's configured command, or not at all. A configuration naming an adapter together with any of sync_command, filed_query_command, item_update_command or suite_pass_command is refused, naming each of those keys it carries, because the jobs must agree about the markers an item carries and a mix would quietly break dedupe. l5-run's pre-flight (beside the undeclared-key refusal), l5-plan, l5-inspect and l5-assist (beside the brief-kinds refusal), l5-sync, l5-tracker and the brief-filing entry point refuse a tracker problem before any work. The paths that never refuse (a sweep, a dedupe query, a key resolution, an item move, a pass publish) take it as their reason, and file, ask, move or publish nothing. Each job is held to the bound its command is held to today (sync_timeout_seconds, filed_query_timeout_seconds, item_update_timeout_seconds, suite_pass_timeout_seconds, or their defaults), judged before whether the job is configured, so an unusable bound is reported whether or not anything is configured (76). Every place that asks whether a job is configured by reading its command key asks the seam instead: outbox_sweep.build_transport, filed_query.resolve_settings and brief_fetch through it, inspection.ask_what_is_filed, item_update.publish, story_coordinator.status_would_be_sent and item_status_would_be_sent, story_coordinator._publish_suite_pass, own_brief.files_anything and scripts/l5-sync. The three places that start a configured command (command_transport, filed_query.run_bounded and item_update.invoke) share one helper for splitting, launching, bounding and reading back its stderr, each keeping its own reading of what the command printed and its exit code (295, 77).
+
+    The GitHub adapter. A new module carries out every job of templates/scripts/github.sh as of this story's base revision, with every behaviour its header states, and writes the same markers (l5-sync-key, l5-path, l5-payload, l5-story-begin and l5-story-end), so issues filed by the script and by the adapter are one body of issues, each found, deduped against, fetched and published onto by the other. It runs gh through the platform layer: the words that start gh are found the way the words that start claude are, through one function shared with launching.claude_command rather than a copy of it (an override variable split by the running system's rules, otherwise the program on PATH alone, and on Windows never a batch file, since a title or search text on its command line could be read as commands there), and every call goes through process_tree.run_bounded with the time its job has left. It needs no bash and no jq, and no body travels on gh's command line, which Windows caps at 32,767 characters: create and edit hand the body over by file or stdin. A read is asked again up to the configured attempts with the configured wait between; a write is made exactly once. Every failure carries a bounded tail of what gh said (18); an item's board fields are read whole, by paging, or the read is a failure to know (80); one rule matches a configured field name for reading and writing (81). Every constant and environment variable at the top of the script becomes a declared setting with the template's default, and a wait or attempt count it cannot use is refused when the configuration is read (360). The names are the implementer's to settle; for example project, project_owner (@me), status_field (Status), label (l5), category_label_prefix (l5-), new_item_column, review_column, deferred_column, deferring_categories, overriding_path_prefixes, the six classification field names, planning_column (Planning), planned_column (Planned), in_progress_column (In progress), ready_to_merge_column (Ready to merge), trusted_accounts, search_limit (500), search_batch (20), read_attempts (3) and read_retry_seconds (1). GitHub's issue search reads OR as a union: measured on 2026-12-02 against this repository, two path markers matching 11 issues each, 2 of them in common, answered 20 together. That measurement is recorded where the batching is declared, as the script recorded its own. The suite can put a command of its own in place of gh on every system, for a call made in the test's own process and for one made by an entry point the test runs as a separate process.
+
+    A brief can name what it waits on. schemas/story-brief.schema.json gains an optional blocked_by list, each entry naming either an item already filed, by its key (opaque and unchecked, as every key is), or another brief this harness holds (queued, being sent or landed), by its slug. It is payload and not part of what a brief is filed under, so editing it never files a duplicate. brief_filing and the inspection's filing hold it to one check: each entry names exactly one of the two, and a slug names exactly one brief this harness holds, read through the reading outbox.local_index already makes of the receipt index, the queue and the in-flight directory, neither the brief itself nor one that already waits on it, directly or through others. Brief filing refuses one that fails, naming the slug and why; the inspection drops such a finding with a named reason, as it drops any malformed finding. The entry records which held entry each slug resolved to, and the drain attempts an entry after the entries it waits on. Before an entry reaches the adapter or a command, each blocker it waits on must have landed; otherwise it is deferred without reaching the tracker, pending with its attempt counted and a last error naming the slug and the blocker's state (pending, failed or found nowhere), the transient outcome a failed board write has today. An entry whose blockers have landed is handed over with the tracker reference of every blocker, a key as written or a slug's landed reference; the payload keeps blocked_by as the brief wrote it, and a configured command may ignore the list. The GitHub adapter records each dependency after the item exists, inside the same idempotent filing, through GitHub's issue dependencies (addBlockedBy), leaving one already recorded alone; a failure leaves the entry pending. An adapter may report a dependency recorded only weakly: the entry lands, and the sweep's report (l5-sync's, and the line a run's sweep writes) names it and what the adapter said. GitHub's never does. An entry landing on an item it was already filed under by another key changes nothing on that item, dependencies included. The file-a-brief skill learns the field, both forms, the refusal and the warning.
+
+    l5-tracker and CI. scripts/l5-tracker lookup and pass take flags (--repo with an optional --host, --tree, --version-prefix and --commit, repeated, for lookup; --commit, --tree and --runner-version for pass), answer with the output and exit status the script's jobs did, and refuse where the configuration names no adapter. .github/workflows/tests.yml's lookup and record steps call them and build no question with jq. The README says a repository's CI runs l5-tracker from a checkout of the harness.
+
+    Init, the starter configuration, this repository. l5-init installs no script and makes no .harness/scripts/. templates/config.yaml carries a commented tracker block with every GitHub setting and its default, states the refusal, and keeps the four command keys as the way to reach a tracker no adapter covers, now stating their contracts from the deleted script's header, including the rule that one dedupe question carries the whole scope under one timeout. This repository's .harness/config.yaml moves to adapter: github with the board values its copy carried (project 1, new items and review in Inbox, Deferred with its category and path lists, the six field names, In Progress, Implementation Complete) and drops the four command keys.
+
+    What is deleted. templates/scripts/github.sh and .harness/scripts/github.sh. A test that drove a job of the script is re-pointed at the adapter's job, keeping its assertions. A test whose subject is the script itself (its two copies differing only in settings, its template naming no project, its jq handling, its dispatcher, its being one file) is removed and recorded, and where the property survives in another form it is asserted of that form: the adapter's defaults name no project, l5-tracker refuses an unknown job, the adapter starts no git.
+
+    Moved configuration (100, 406). The notes saying a tracker command moved under a run (the sweep's, the coordinator's item-status one, and story_inspection's query one) also say so when the tracker block moved. The sweep's note asks about the configuration its transport was built from, through the seam rather than a second spelling of the key (100). The completion sweep's notes reach the terminal, beside the ready-to-merge line, and the comments saying a line written there would make the next run's clean-tree pre-flight refuse are corrected to the reasons that hold (406).
+
+    This run's own tracker steps. A run reads its configuration once, at its start, so this story's own run still names the script it deletes. Once the script is gone from the run's tree, this run's inspections get no tracker dedupe (local dedupe still runs), its completion sweep leaves entries pending for the next sweep, its item is not moved to ready-to-merge and is moved by hand, and no suite pass is published, so CI runs the suite on the pull request. Each is reported where it happens; the developer accepted this in planning on 2026-12-02. The run is also likely to stop on its $250 run ceiling or a stage's per-turn cap and be resumed with l5-run, which the developer accepted in planning too.
+
+    What the change could break, from the questions planning works through.
+
+    A second implementation: the adapter duplicates the script's jobs only until the script is deleted in this same story. In the system, orchestration/, scripts/, hooks/, templates/ and .harness/scripts/ were searched: the only other code reaching GitHub is close-brief.sh, which uses gh to read one issue's state and close it and is left as this repository's glue. In the machinery that validates the system, tests/ was searched: the suite already holds a fake gh, the stub in tests/test_filed_query.py that other modules import, and the adapter's tests use it, moved to one home and extended, rather than a second fake; tests/test_a_merge_closes_the_brief.py keeps its own stub for close-brief.sh, which the adapter never calls. The configuration block, the slug lookup, the program lookup and the command runner each reuse what exists, as above.
+
+    Another path doing the same job: every place named under the tracker seam that asks whether a job is configured, and the three places that start a configured command, move together; so do the three moved-configuration notes, CI's lookup and record steps, and the inspection's filing, held to the same blocked_by check as brief filing. Looked for in the source directories, the architecture documents and tests/, and beyond them in .github/workflows/, README.md, .harness/config.yaml, .harness/scripts/, .gitattributes and the open briefs on the board.
+
+    Second time through: a filing re-run after a partial failure finds its item by key and finishes the label, board and dependency work there, leaving a recorded dependency alone; a projection published again replaces that story's block; a resumed or later run reads the tracker block again and is refused again if it is mixed; a blocker that lands between sweeps lets its dependent file on the next one; this run holds the configuration it started with, as above.
+
+    Whether the validation can fail: the fake refuses what gh refuses (a label applied before it is created, an invocation it does not know), records every call and every write, and can be told to fail a given call, fill a page or answer with no node. So a filing that skips the search creates a second issue, a write made twice shows two attempts, a filled page read as complete misses items, and a Status written over a value already set changes the fake's value, each turning a test red. Every absence asserted carries a control, and the adapter's tests run in-process on Windows too.
+
+    A value that is absent, unwritable or unreadable: gh absent or not logged in fails each job in its own terms with gh's words (the filing is retried later, the query knows nothing, the item is not moved, the pass is not recorded, the lookup finds no pass); a bad tracker block is refused before work starts, naming the key, and is the reason the paths that never refuse do nothing; a blocker that has not landed, has failed or is found nowhere leaves its dependent pending, naming it; a slug naming nothing is refused at filing; a key-form blocker GitHub does not know leaves the entry pending with GitHub's words until someone fixes the brief, since the key is not checked at filing.
+
+    Written statements made untrue, found in the same places: the module docstrings of command_transport (which records the original decision against built-in providers), filed_query, item_update, suite_pass, outbox_sweep, own_brief, brief_filing, brief_fetch, story_lookup, story_brief, plan_approval, story_coordinator, run_status, harness_config and target_init; the usage texts of l5-init, l5-sync, l5-run and l5-plan; the schema descriptions of harness-config (the four command keys, and its statement of what types a value takes), filed-items, fetched-brief, story (brief_key, brief_label), planning-record (brief_key, brief_label) and story-brief; templates/config.yaml; .harness/config.yaml; README.md (the CI and trusted-accounts sections, the per-system example, the Windows prerequisite, the roadmap and the scripts table); the comments in tests.yml, .gitattributes and close-brief.sh; the file-a-brief skill; and ARCHITECTURE.md.
+  workflow: story-workflow
+
+tasks:
+  - Implementer - Write the adapter convention as a module of its own - a configuration block naming its adapter, a lookup among the adapters the harness ships that refuses an unknown name listing them, settings read against the adapter's declaration of each setting's name, kind and default, and one replaceable seam to the service - usable by another kind of adapter without depending on the tracker.
+  - Implementer - Teach harness_config.load_config the mapping block, holding key-value lines and lists of items beneath its keys, under the configuration's existing comment, quoting and per-system rules, and declare tracker in schemas/harness-config.schema.json.
+  - Implementer - Write the tracker seam - for each job, whether the named adapter, the job's configured command or nothing carries it out - refusing an adapter named together with any of the four command keys, naming each key present, and refusing an unknown adapter, an undeclared setting and a value of the wrong kind. Make l5-run's pre-flight, l5-plan, l5-inspect, l5-assist, l5-sync, l5-tracker and the brief-filing entry point refuse such a problem before any work, let the paths that never refuse take it as their reason, and judge each job's bound before whether the job is configured.
+  - Implementer - Replace the copies of splitting, launching, bounding and reading back a configured command in command_transport, filed_query and item_update with one shared helper, each caller keeping its own reading of the command's output and exit code.
+  - Implementer - Write the GitHub adapter, carrying out every job and behaviour the deleted script's header states with its markers, settings and defaults, gh found through a function shared with the one that finds claude and run through process_tree.run_bounded within its job's bound, no body on gh's command line, reads retried and writes made once, every failure carrying a bounded tail of gh's words, board fields read whole or reported as unknown, one field-name rule for reading and writing, an unusable read wait or attempt count refused when the configuration is read, and the 2026-12-02 OR measurement recorded where the batching is declared.
+  - Implementer - Make every place that asks whether a job is configured ask the seam, and route each job to the adapter in-process or to its configured command exactly as today.
+  - Implementer - Add blocked_by - the brief schema field, the filing check brief_filing and the inspection's filing share, the outbox entry's record of which held entry each slug resolved to, the drain attempting an entry after those it waits on, the deferral before handover, the blockers' tracker references handed to the adapter or command, the GitHub adapter's dependency recording, and the weak-dependency warning in the sweep's report.
+  - Implementer - Extend the moved-configuration notes of the sweep, the coordinator's item status and story_inspection's query to the tracker block, have the sweep's note read the configuration its transport was built from through the seam, show the completion sweep's notes on the terminal beside the ready-to-merge line, and correct the comments giving the next run's clean-tree pre-flight as the reason that sweep writes nothing.
+  - Implementer - Add scripts/l5-tracker with its lookup and pass jobs, thin over orchestration, and move the lookup and record steps of .github/workflows/tests.yml to it.
+  - Implementer - Make l5-init install a commented tracker block and no script, rewrite templates/config.yaml to document the block, every GitHub setting with its default, the refusal and the four commands' contracts, move this repository's .harness/config.yaml to the tracker block with its board values, delete templates/scripts/github.sh and .harness/scripts/github.sh, and correct the comment naming the script in .harness/scripts/close-brief.sh and in .gitattributes.
+  - Implementer - Correct every written statement the description lists, rewrite the README sections on recording passes and trusted accounts for the settings that replace editing the script, add a README section on moving a repository from its copy of the script to the adapter that says the script is no longer maintained, and teach the file-a-brief skill blocked_by.
+  - Tester - Move the fake tracker the suite already holds to one home and extend it for every call the adapter makes that the script did not (a body given by file on create, reading and adding dependencies, paged field values), reachable on every system both in the test's own process and from an entry point run as a separate process.
+  - Tester - Re-point every test that drove a job of the script at the adapter's job, keeping what it asserts. Remove each test whose subject was the script itself and record it in test-results.json under removed_tests with the criterion "it can no longer fail" and the reason that its subject is deleted by this story, naming the form the property now takes where it survives. A test whose behaviour is asserted instead by a test of the adapter in another module is recorded with the criterion "another test asserts the same behaviour at the same point and fails in every case this one does", naming that test.
+  - Tester - Assert every behaviour of every job of the GitHub adapter against the fake, the folded defects included, each assertion of an absence with its control, on every system.
+  - Tester - Assert the configuration's mapping block, the tracker seam's refusals at each entry point the description names, their consumption on the paths that never refuse, and that a configuration naming only command keys behaves exactly as before.
+  - Tester - Prove that tracker and each GitHub setting govern what the harness does, reading every name and default from the adapter's declaration, and add the permanent mention for the interpreter line of scripts/l5-tracker.
+  - Tester - Assert blocked_by end to end, l5-tracker and the CI steps that call it, l5-init's starter configuration, the moved-configuration notes for the tracker block, and the completion sweep's notes on the terminal.
+  - Documenter - Describe the adapter convention, the tracker block and its refusal, the GitHub adapter, blocked_by and l5-tracker in .harness/docs/ARCHITECTURE.md, correct every section that describes the script as what the harness runs, and record that story-091's decision against built-in providers was reversed and why.
+
+acceptance_criteria:
+  - A target whose configuration names only adapter github files, dedupes, fetches, publishes, moves items, and records and looks up passes through the built-in adapter, run in-process with every setting at its declared default, starting no process but gh for any job, and nothing it does needs bash or jq.
+  - Every value the deleted script took from a constant at its top or from the environment is a declared setting of the GitHub adapter defaulting to the value the template carried, and changing it in the tracker block changes what the adapter does.
+  - l5-run's pre-flight, l5-plan, l5-inspect, l5-assist, l5-sync, l5-tracker and the brief-filing entry point each refuse before any work a configuration naming an adapter together with any of the four command keys (one message naming every such key present and why), one naming no adapter or an unknown one (listing those shipped), a setting the adapter does not declare (listing those declared), and a value of the wrong kind (naming the key and the value); on a path that never refuses, the same problem is that path's reason and nothing is filed, asked, moved or published.
+  - A configuration naming only command keys behaves exactly as before, through the same child-process path, and one naming neither files, asks, publishes and records nothing.
+  - The adapter's filing searches by the entry's key before creating anything and finishes an item found there rather than filing it again; searches an entry's other keys only where its own finds nothing and lands on an item found under one, leaving it exactly as filed; leaves the entry pending on any failure after the item exists so a later sweep finishes the same item; creates a missing category label before applying it; skips a board field or option the board lacks, saying so in its reason, and still lands; sets a Status only where the board reports it empty, by the routing rule; and answers with the issue's address.
+  - The adapter's dedupe searches path markers in batches of the configured size, re-asks one path at a time a batch whose search fails or whose page fills, refuses as nothing known a per-path page that fills, naming the path and the limit, reports open items and items closed as not planned and not items closed as completed, and gives each item its address as key, its body without markers as summary, the asked paths it carries, and the kind its recorded payload names; its fetch answers the issue's number as key, # and the number as label, and the recorded brief whole, or no brief where none is recorded.
+  - The adapter's item job writes the projection between markers naming the story, replacing that story's earlier block or appending one, and keeps every other marker in the body; moves the item to the column the setting for that moment names, wherever it is; moves nothing and fails nothing for a status where no board is configured; and writes a document before a status, so a status that cannot be honoured leaves the projection in place and reports failure.
+  - The adapter's pass is one success status under the pass context on the given commit in the given repository, named directly or by push address on any host, with a text naming the tree and the runner's version, made once; its lookup trusts only a success status in that repository under that context created by the owner, GitHub's Actions bot or a configured trusted account, whose text names exactly the tree and, where asked, a version beginning with the prefix, and anything else or any failure to read is no pass.
+  - Every read the adapter makes is asked again up to the configured attempts with the configured wait between, every write is made once, and each job ends within the bound its configured command would be held to, answering as a command killed at that bound answers.
+  - Every failure the adapter reports carries a bounded tail of what gh said, an item's board fields are read whole or the read is a failure to know, one rule matches a configured field name for reading and for writing, and a read wait or attempt count the adapter cannot use is refused when the configuration is read.
+  - Issues the deleted script filed are found by key, deduped against, fetched and published onto by the adapter, and the adapter's issues are found the same way by a copy of the script.
+  - No body travels on gh's command line, so a brief of any length GitHub accepts files and publishes on Windows, where gh is found on PATH alone and is never a batch file.
+  - l5-tracker's lookup and pass answer with the output and exit status the script's lookup and pass jobs did and refuse where no adapter is configured, and CI's lookup and record steps call them and build no question with jq.
+  - l5-init writes a commented tracker block and installs no script, and templates/config.yaml documents every GitHub setting with its default, the refusal, and the four commands' contracts, including that one dedupe question carries the whole scope under one timeout.
+  - This repository's configuration carries a tracker block with the board values its copy of the script carried and none of the four command keys.
+  - Both copies of the script are deleted, no text in the harness names either as something a target installs or runs, and the README says how a repository running a copy moves to the adapter and that the script is no longer maintained.
+  - A brief can name its blockers by key or by slug; filing refuses an entry naming both or neither and a slug resolving to no brief this harness holds, to more than one, to the brief itself or to a brief already waiting on it, and the inspection's filing drops such a finding with a named reason; a blocker in the same drain is attempted first; an entry whose blocker has not landed waits pending with a reason naming it, without reaching the tracker; once its blockers have landed the adapter records each dependency on GitHub, leaves recorded ones alone and leaves the entry pending where recording fails; a configured command is handed the blockers' tracker references and may ignore them; and a dependency an adapter reports as recorded weakly lands the entry while the sweep's report names it.
+  - One helper starts every configured tracker command, and an unusable bound is reported whether or not a command is configured.
+  - The moved-configuration notes cover the tracker block, the sweep's note asks about the configuration its transport was built from, a run's completion sweep notes reach the terminal, and no comment gives the next run's clean-tree pre-flight as the reason that sweep writes nothing.
+  - The adapter convention's generic part - a declared block, a lookup by name, settings read against a declaration, and a replaceable service seam - is a module another kind of adapter can use without depending on the tracker.
+  - Every behaviour a removed or re-pointed script test asserted is asserted of the adapter on every system, and each removal is recorded with its criterion and reason.
+
+technical_plan:
+  likely_file_changes:
+    - file: orchestration/adapters.py
+      stage: implementer
+      reason: New. The adapter convention's generic part - a declared block, a lookup by name, settings read against a declaration.
+    - file: orchestration/tracker.py
+      stage: implementer
+      reason: New. The tracker seam - which way each job is carried out, the refusals, and each job's bound.
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: New. The GitHub adapter carrying out every job the deleted script did, plus dependency recording.
+    - file: orchestration/harness_config.py
+      stage: implementer
+      reason: The mapping block in load_config and the docstring stating the format.
+    - file: orchestration/launching.py
+      stage: implementer
+      reason: One function finds the words that start claude and the words that start gh.
+    - file: orchestration/command_transport.py
+      stage: implementer
+      reason: The shared command helper, and a docstring no longer recording the decision against built-in providers as standing.
+    - file: orchestration/filed_query.py
+      stage: implementer
+      reason: Asks the seam and the shared helper, and states the contract without the deleted script.
+    - file: orchestration/item_update.py
+      stage: implementer
+      reason: Asks the seam, judges the bound before whether a command is configured, and uses the shared helper.
+    - file: orchestration/suite_pass.py
+      stage: implementer
+      reason: Its docstring and settings read for the adapter as well as the command.
+    - file: orchestration/outbox.py
+      stage: implementer
+      reason: The entry's record of what it waits on, the drain's order, and a filing's weak-dependency warning reaching the notes.
+    - file: orchestration/outbox_sweep.py
+      stage: implementer
+      reason: The transport through the seam, the blocker deferral and handover, and the moved note asked of what the transport was built from.
+    - file: orchestration/brief_fetch.py
+      stage: implementer
+      reason: Fetch and key resolution through the seam.
+    - file: orchestration/brief_filing.py
+      stage: implementer
+      reason: The blocked_by check and its refusal outcome, and the entry point's tracker refusal.
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: Whether a query is configured asked of the seam, and findings held to the blocked_by check.
+    - file: orchestration/own_brief.py
+      stage: implementer
+      reason: Whether a brief can be sent asked of the seam.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The pre-flight refusal, the status and pass questions through the seam, the moved notes, and the completion sweep's notes on the terminal.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The moved query note covers the tracker block.
+    - file: scripts/l5-tracker
+      stage: implementer
+      reason: New entry point with the lookup and pass jobs.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: The tracker refusal beside the brief-kinds refusal, and its usage text.
+    - file: scripts/l5-sync
+      stage: implementer
+      reason: The tracker refusal, and its usage text.
+    - file: scripts/l5-init
+      stage: implementer
+      reason: Its usage text no longer names reference tracker commands.
+    - file: orchestration/target_init.py
+      stage: implementer
+      reason: Installs no script and makes no .harness/scripts/.
+    - file: schemas/story-brief.schema.json
+      stage: implementer
+      reason: The blocked_by field.
+    - file: schemas/outbox-entry.schema.json
+      stage: implementer
+      reason: The record of which held entries an entry waits on.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: Declares tracker, and the command keys' descriptions stop naming the deleted script.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: The commented tracker block and the command contracts.
+    - file: templates/scripts/github.sh
+      stage: implementer
+      reason: Deleted.
+    - file: .harness/config.yaml
+      stage: implementer
+      reason: Moves to the tracker block with this repository's board values.
+    - file: .harness/scripts/github.sh
+      stage: implementer
+      reason: Deleted.
+    - file: .github/workflows/tests.yml
+      stage: implementer
+      reason: The lookup and record steps call l5-tracker.
+    - file: README.md
+      stage: implementer
+      reason: The CI, trusted-accounts, per-system and Windows sections, the scripts table, the roadmap, and moving from the script to the adapter.
+    - file: plugin/skills/file-a-brief/SKILL.md
+      stage: implementer
+      reason: blocked_by, its refusal and its warning.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The one home of the fake tracker.
+    - file: tests/test_filed_query.py
+      stage: tester
+      reason: Its drives of the script re-pointed at the adapter, and its script-form tests removed.
+    - file: tests/test_the_reference_script_publishes_and_finds_a_trusted_pass.py
+      stage: tester
+      reason: Its pass and lookup drives move to the adapter.
+    - file: tests/test_the_reference_script_reads_jq_without_carriage_returns.py
+      stage: tester
+      reason: Its subject, the script's jq handling, is deleted.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: tester
+      reason: The proof that tracker governs.
+    - file: tests/test_no_target_stack_in_harness_source.py
+      stage: tester
+      reason: The permanent mention for scripts/l5-tracker's interpreter line.
+    - file: tests/test_a_moved_tracker_command_is_named.py
+      stage: tester
+      reason: The moved tracker block and the completion sweep's notes on the terminal.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The adapter convention, the tracker block, the GitHub adapter, blocked_by and l5-tracker, and the sections describing the script.
+
+scope:
+  modify:
+    - orchestration/adapters.py
+    - orchestration/tracker.py
+    - orchestration/github_tracker.py
+    - orchestration/harness_config.py
+    - orchestration/launching.py
+    - orchestration/command_transport.py
+    - orchestration/filed_query.py
+    - orchestration/item_update.py
+    - orchestration/suite_pass.py
+    - orchestration/outbox.py
+    - orchestration/outbox_sweep.py
+    - orchestration/brief_fetch.py
+    - orchestration/brief_filing.py
+    - orchestration/inspection.py
+    - orchestration/own_brief.py
+    - orchestration/story_coordinator.py
+    - orchestration/story_inspection.py
+    - orchestration/plan_approval.py
+    - orchestration/story_brief.py
+    - orchestration/story_lookup.py
+    - orchestration/run_status.py
+    - orchestration/target_init.py
+    - scripts/l5-tracker
+    - scripts/l5-init
+    - scripts/l5-sync
+    - scripts/l5-run
+    - scripts/l5-plan
+    - scripts/l5-inspect
+    - scripts/l5-assist
+    - schemas/harness-config.schema.json
+    - schemas/story-brief.schema.json
+    - schemas/outbox-entry.schema.json
+    - schemas/filed-items.schema.json
+    - schemas/fetched-brief.schema.json
+    - schemas/story.schema.json
+    - schemas/planning-record.schema.json
+    - templates/config.yaml
+    - templates/scripts/github.sh
+    - .harness/config.yaml
+    - .harness/scripts/github.sh
+    - .harness/scripts/close-brief.sh
+    - .gitattributes
+    - .github/workflows/tests.yml
+    - README.md
+    - plugin/skills/file-a-brief/SKILL.md
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - .github/workflows/close-brief-on-merge.yml (this repository's merge glue, which closes the brief a merged story was planned from on Linux and names neither deleted script)
+    - .harness/docs/model-accounts.md (its sections are planned intent for runtime adapters this story does not build, and its pointer to the adapter convention this story establishes stays true)
+    - prompts/ (no prompt states a tracker command's contract or names the script, and the brief schema reaches the Inspector and the planner by injection, so blocked_by reaches them with no prompt edit)
+    - workflows/ (no workflow definition names a tracker, and the stages and their restrictions are what this story runs under)
+    - .github/test-durations.json (a measured record; the split deals the modules the suite collects and gives a test it holds no time for the average, so a test this story adds, renames or removes needs no edit here)
+
+verification_requirements:
+  - Read templates/scripts/github.sh at the story's base revision job by job against the GitHub adapter, and confirm each behaviour its header states is carried out, or changed only where a folded brief asks.
+  - Confirm by script that no file outside the blocked record directories and the archived runs names either deleted script as something installed or run.
+  - Confirm the adapter's tests and the blocked_by tests run on Windows rather than being skipped for want of bash or jq.
+  - Confirm every recorded removal names a test whose subject was the script, and that every job behaviour a removed test asserted has a test of the adapter asserting it.
+  - Confirm the mixed-configuration refusal names every command key present, at each entry point the description names.
+  - Confirm the README, the starter configuration, the file-a-brief skill and the architecture document describe what the code now does.
+
+constraints:
+  - What each tracker job promises the harness is unchanged.
+  - The queue's states, claims, retry rules and totality are unchanged; an entry waiting on a blocker gets the transient outcome a failed board write already gets, a sweep still never raises or refuses, a query is still total, and an item move and a pass publish still refuse nothing.
+  - A target configuring commands gets exactly today's behaviour through them.
+  - The adapter needs no bash and no jq, starts no git, decides no operating-system difference outside the platform layer, and starts gh only through it.
+  - Every configuration read is written in the idiom the declared-keys scan resolves.
+  - The harness outside the adapter still parses no status and infers no policy from what a tracker answers.
+  - No test holds a setting's name or default to a typed copy; each is read from the adapter's declaration.
+  - .harness/scripts/close-brief.sh behaves exactly as before and only its comment naming the script changes, and .gitattributes keeps its rule and only its comment changes.
+  - No test is weakened; the behaviour of every removed script test is asserted of the adapter.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-02 08:56:15
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 561
+brief_label: #561

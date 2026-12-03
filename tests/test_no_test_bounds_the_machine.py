@@ -476,9 +476,10 @@ CLASSIFICATION = {
     # return at once, its outcome is what is asserted, and a run that reaches
     # the limit raises TimeoutExpired naming it. Nothing is waited for that a
     # busy machine could make late, so these read no clock and report nothing
-    # through the helper.
-    "test_a_brief_follows_its_story.py": ONLY_STOPS_A_HANG,
-    "test_a_failed_board_read_is_tried_again.py": ONLY_STOPS_A_HANG,
+    # through the helper. Here, l5-tracker run as a separate process against
+    # the fake tracker.
+    "test_l5_tracker_answers_as_the_adapters_lookup_and_pass.py":
+        ONLY_STOPS_A_HANG,
     # A child process holding a lock, told to end by closing its input or
     # killed, and waited for under a limit that only stops one that never ends:
     # a holder told to end, or killed, ends at once on a machine of any speed.
@@ -489,8 +490,6 @@ CLASSIFICATION = {
     # the harness process, waited for under a limit that only stops one that
     # never ends, once the process it waits for has been killed.
     "test_a_long_command_keeps_the_machine_awake.py": ONLY_STOPS_A_HANG,
-    "test_a_kind_missing_from_the_list_is_tried_as_an_old_name.py":
-        ONLY_STOPS_A_HANG,
     "test_every_planning_outcome_that_leaves_a_plan_names_the_run_that_offers_it.py":
         ONLY_STOPS_A_HANG,
     "test_inspection.py": ONLY_STOPS_A_HANG,
@@ -502,8 +501,6 @@ CLASSIFICATION = {
     "test_terminal_sessions_start_in_the_declared_permission_mode.py":
         ONLY_STOPS_A_HANG,
     "test_the_queue_holds_work_and_the_index_holds_receipts.py":
-        ONLY_STOPS_A_HANG,
-    "test_the_reference_script_publishes_and_finds_a_trusted_pass.py":
         ONLY_STOPS_A_HANG,
     "test_workflow_proposal.py": ONLY_STOPS_A_HANG,
     # The same limit on its runner, which only stops a hang, and one control
@@ -518,16 +515,6 @@ CLASSIFICATION = {
     # the blocked offer alone, which a program blocked for good reaches on a
     # machine of any speed.
     "test_plan_run_offer.py": CARRIES_PRECONDITIONS,
-    # Each of these two modules has a case that drives the tracker script
-    # directly, running it to the end under a limit that only stops a hang, as
-    # the modules above do. Each module's queries are another matter: they go
-    # through filed_query.query under the harness's own default bound,
-    # deliberately not overridden, so a run slowed past that bound fails,
-    # naming the bound in the answer's reason. The harness default is a bound
-    # the harness ships, not a window the test chose on the machine.
-    "test_a_filed_query_answers_against_a_tracker_of_any_size.py":
-        ONLY_STOPS_A_HANG,
-    "test_a_filed_query_scales_with_its_scope.py": ONLY_STOPS_A_HANG,
 }
 
 #: The shared helpers that report through `machine_load` on a caller's behalf —

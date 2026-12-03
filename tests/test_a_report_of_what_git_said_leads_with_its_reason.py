@@ -417,6 +417,26 @@ NOT_GIT = {
         "the runner's answer to being asked its version, which some runners "
         "write on their error output: the command is the target's test "
         "runner, not git",
+    # story-290: the shared launch of a configured tracker command, and the
+    # GitHub adapter's calls of gh, read the error output of commands that are
+    # never git.
+    ("orchestration/tracker.py", "run_command", "run.stderr"):
+        "a configured tracker command's error output, handed back whole in the "
+        "outcome each of its callers reads in its own terms: the command is the "
+        "target's tracker command, not git",
+    ("orchestration/github_tracker.py", "run_gh", "run.stderr"):
+        "gh's error output, decoded and handed back whole in the answer to one "
+        "gh call: the command is gh, not git",
+    ("orchestration/github_tracker.py", "_said", "result.stderr"):
+        "the bounded tail of what gh said, which every failure of an adapter "
+        "job carries: the command is gh, not git",
+    ("orchestration/github_tracker.py", "_sync", "created.stderr"):
+        "gh's answer to an issue create, searched for the new issue's address "
+        "beside its standard output: the command is gh, not git",
+    ("scripts/l5-tracker", "main", "answer.stderr"):
+        "what the adapter's lookup or pass job said, passed through to this "
+        "command's own error stream as the deleted script's jobs said it: the "
+        "job runs gh, not git",
 }
 
 #: The second kind: a read that only builds the finished command and hands it

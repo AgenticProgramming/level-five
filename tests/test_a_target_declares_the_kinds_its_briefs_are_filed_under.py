@@ -1631,21 +1631,43 @@ def stated_installs(source: str) -> tuple[tuple[str, ...], list, str]:
     return directories, copied, default
 
 
+#: The directory the pre-story script installed the tracker script into, and
+#: the template directory it copied it from. The GitHub adapter runs inside
+#: the harness now, so `l5-init` installs nothing there: this is the one thing
+#: the pre-story script installed that it no longer does, by intent.
+RETIRED_INSTALL = "scripts"
+
+
 def test_l5_init_installs_everything_it_installed_before(tmp_path):
     """Every directory the pre-story script created, every template it copied
     byte for byte with executables still executable, the configuration with
     the same default test command — and beside them exactly one file more,
-    the list."""
-    directories, copied, default = stated_installs(l5_init_before_this_story())
+    the list — except the tracker script and the directory made for it, which
+    the adapter running inside the harness retired.
+
+    The parse of the pre-story script is shown to have seen the retired
+    install: that directory among those it created, and a copy made executable
+    out of the template directory of the same name. So what is left out below
+    is what the parse found, and its absence from the target is asserted
+    beside the rest.
+    """
+    all_directories, all_copied, default = stated_installs(
+        l5_init_before_this_story())
+    assert RETIRED_INSTALL in all_directories, all_directories
+    assert (RETIRED_INSTALL, True) in [
+        (directory, executable) for directory, _, executable in all_copied], \
+        all_copied
+    directories = tuple(one for one in all_directories if one != RETIRED_INSTALL)
+    copied = [one for one in all_copied if one[0] != RETIRED_INSTALL]
     # What the parse has to have found for the comparison to be one: the
-    # directories, a default, and templates copied both as they are and made
-    # executable.
+    # directories that remain, a default, and the templates copied as they are.
     assert directories and default, (directories, default)
-    assert {executable for *_, executable in copied} == {True, False}, copied
+    assert copied and not any(executable for *_, executable in copied), copied
 
     target = tmp_path / "fresh"
     assert initialise(target).returncode == 0
     harness_dir = target / ".harness"
+    assert not (harness_dir / RETIRED_INSTALL).exists()
     for directory in directories:
         assert (harness_dir / directory).is_dir(), directory
 

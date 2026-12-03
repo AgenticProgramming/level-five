@@ -1,0 +1,104 @@
+"""The GitHub CLI is found by the one rule Claude Code is found by.
+
+The override variable names the command on every system, split by that
+system's own rules. Without it, on macOS and Linux it is the bare program
+name, looked up on PATH when it is started; on Windows it is a program found
+on PATH alone, never in the current directory, and a batch file found there
+is refused naming it. Both programs are found through one lookup.
+
+What only Windows does is driven on every system by naming the system to the
+lookup, with empty files standing in for programs.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+import command_words
+import launching
+from operating_system import POSIX, WINDOWS
+
+EXE = launching.PROGRAM_SUFFIXES[0]
+
+
+def a_program(directory: Path, name: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    program = directory / name
+    program.write_bytes(b"")
+    return program
+
+
+@pytest.mark.parametrize("system", [POSIX, WINDOWS])
+def test_the_override_names_gh_on_each_system_split_by_that_systems_rules(
+        system, tmp_path):
+    program = a_program(tmp_path / "xyzzy tools", f"xyzzy-gh{EXE}")
+    words = [str(program), r"C:\xyzzy\fake gh.py", "--flag"]
+    named = command_words.join(words, system=system)
+    assert launching.gh_command(system=system, environ={
+        launching.GH_COMMAND_VARIABLE: named, "PATH": ""}) == words
+
+
+def test_on_posix_without_the_override_gh_is_the_bare_program_name(tmp_path):
+    assert launching.gh_command(system=POSIX, environ={"PATH": str(tmp_path)}) == [
+        launching.GH]
+
+
+def test_on_windows_gh_is_the_program_found_on_path(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    program = a_program(tmp_path / "bin", f"{launching.GH}{EXE}")
+    environ = {"PATH": f"{empty};{program.parent}"}
+    assert launching.gh_command(system=WINDOWS, environ=environ) == [str(program)]
+
+
+def test_on_windows_a_gh_in_the_current_directory_is_never_started(
+        tmp_path, monkeypatch):
+    here = tmp_path / "repository"
+    a_program(here, f"{launching.GH}{EXE}")
+    monkeypatch.chdir(here)
+    elsewhere = tmp_path / "bin"
+    elsewhere.mkdir()
+    for path in (f"{elsewhere}", f".;{elsewhere}", ""):
+        with pytest.raises(launching.ProgramUnavailable) as refused:
+            launching.gh_command(system=WINDOWS, environ={"PATH": path})
+        assert launching.GH_GUIDANCE in str(refused.value)
+    # The control: the same program, on PATH, is found, so the refusals above
+    # are the current directory being left out rather than a program the
+    # lookup cannot recognise.
+    assert launching.gh_command(system=WINDOWS, environ={"PATH": str(here)}) == [
+        str(here / f"{launching.GH}{EXE}")]
+
+
+@pytest.mark.parametrize("suffix", launching.BATCH_SUFFIXES)
+def test_on_windows_a_batch_file_found_for_gh_is_refused_naming_it(suffix, tmp_path):
+    launcher = a_program(tmp_path / "npm", f"{launching.GH}{suffix}")
+    for environ in ({"PATH": str(launcher.parent)},
+                    {launching.GH_COMMAND_VARIABLE: str(launcher), "PATH": ""}):
+        with pytest.raises(launching.ProgramUnavailable) as refused:
+            launching.gh_command(system=WINDOWS, environ=environ)
+        assert str(launcher) in str(refused.value)
+        assert launching.GH_GUIDANCE in str(refused.value)
+    # The control: a program beside the batch file is found, so the refusal
+    # is the batch file's and not a directory the lookup does not read.
+    program = a_program(launcher.parent, f"{launching.GH}{EXE}")
+    assert launching.gh_command(system=WINDOWS, environ={
+        "PATH": str(launcher.parent)}) == [str(program)]
+
+
+def test_gh_and_claude_code_are_found_through_one_lookup(monkeypatch):
+    asked = []
+
+    def lookup(program, variable, **rest):
+        asked.append((program, variable, rest["system"], rest["environ"]))
+        return [f"found-{program}"]
+
+    monkeypatch.setattr(launching, "program_command", lookup)
+    environ = {"PATH": "xyzzy-path"}
+    assert launching.gh_command(system=WINDOWS, environ=environ) == [
+        f"found-{launching.GH}"]
+    assert launching.claude_command(system=WINDOWS, environ=environ) == [
+        f"found-{launching.CLAUDE}"]
+    assert asked == [
+        (launching.GH, launching.GH_COMMAND_VARIABLE, WINDOWS, environ),
+        (launching.CLAUDE, launching.CLAUDE_COMMAND_VARIABLE, WINDOWS, environ)]

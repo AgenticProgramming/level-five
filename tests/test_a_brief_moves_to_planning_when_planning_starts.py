@@ -18,9 +18,9 @@ criteria state it:
     and the reason, and planning goes on exactly as it would have;
   * the move reaches the item-update seam through the same status move the
     run's start and completion use;
-  * the status tokens are distinct, and both copies of the reference item
-    command map the planning token to an option read from the environment,
-    so a question carrying it moves the item to whatever option that names;
+  * the status tokens are distinct, and the GitHub adapter maps the planning
+    token to a column read from a setting declared for it, so a question
+    carrying it moves the item to whatever column that names;
   * no schema this story touched counts the moments, and every one that lists
     them lists the planning move.
 
@@ -30,9 +30,9 @@ publishing target `tests/test_a_planned_story_is_published_onto_its_item.py`
 builds, with an item command this module writes through that module's
 `recording`: beside each question it records whether the planning session had
 begun — whether the stub session's log exists yet — and the directory it was
-run in. The reference script is run as it ships against the stub tracker
-`tests/test_filed_query.py` wrote. No status token, option name or bound is
-written here: each is read off `item_update` or off the scripts.
+run in. The GitHub adapter's item job is run as it ships against the fake
+tracker `tests/conftest.py` holds. No status token, column setting or bound is
+written here: each is read off `item_update` or off the adapter.
 
 Every absence asserted here sits beside a presence the same reading reports:
 "the session had not begun" beside the publish question, recorded after it had;
@@ -57,18 +57,13 @@ import plan_approval
 import story_coordinator
 import worktrees
 
-from test_a_brief_follows_its_story import (
-    ENVIRONMENT_ASSIGNMENT,
-    TOKEN_CASE,
-    board_status_options,
-)
+from test_a_brief_follows_its_story import board_status_options
 from test_a_planned_story_is_published_onto_its_item import (
-    INSTALLED_ITEM,
     NAMES_NONE,
-    TEMPLATE_ITEM,
+    STATUS_COLUMN_SETTING,
     a_publishing_target,
     an_item_already_filed,
-    move_through_the_reference_script,
+    move_through_the_adapter,
     one_publish,
     plan_session,
     questions_asked,
@@ -80,11 +75,15 @@ from test_a_planned_story_is_published_onto_its_item import (
     reserved_in,
 )
 from test_filed_query import (
+    AT_ITS_DEFAULTS,
+    DEFAULTS,
     REPO_ROOT,
+    THIS_REPOSITORY,
     THIS_TARGETS_STATUS_FIELD,
     board_items,
+    board_settings_for,
     gh_column_key,
-    needs_jq,
+    settings_of,
     stub_tracker,
 )
 from test_plan_from_a_brief import KEY
@@ -355,7 +354,7 @@ def test_with_no_key_or_no_command_the_status_move_invokes_nothing(tmp_path: Pat
 
 
 # --------------------------------------------------------------------------
-# The token, and the reference script
+# The token, and the GitHub adapter
 # --------------------------------------------------------------------------
 
 
@@ -363,54 +362,29 @@ def test_the_planning_token_is_the_first_of_the_status_tokens():
     assert len(set(item_update.STATUSES)) == len(item_update.STATUSES)
 
 
-def option_variables(text: str) -> dict[str, tuple[str, str]]:
-    """Each token the script maps, with the environment variable its option is
-    read from and the option the script falls back to."""
-    constants = {match.group("constant"): (match.group("variable"),
-                                           match.group("default"))
-                 for match in ENVIRONMENT_ASSIGNMENT.finditer(text)}
-    return {match.group("token"): constants[match.group("constant")]
-            for match in TOKEN_CASE.finditer(text)
-            if match.group("constant") in constants}
+def test_the_planning_token_names_a_column_setting_with_a_default_of_its_own():
+    """The adapter reads the column the planning token moves an item to from a
+    setting declared for it, and declares a column for it to fall back to, so
+    a target that configures nothing still has somewhere for the move to go.
+
+    The default is read from the adapter's declaration rather than written
+    here, and it is held to being a column rather than to which one.
+    """
+    column = STATUS_COLUMN_SETTING[PLANNING]
+    assert column in DEFAULTS, (column, sorted(DEFAULTS))
+    assert str(DEFAULTS[column]).strip(), column
 
 
-COPIES = {"the template": TEMPLATE_ITEM, "the installed copy": INSTALLED_ITEM}
-
-
-@pytest.mark.parametrize("copy", sorted(COPIES))
-def test_each_copy_maps_the_planning_token_to_an_option_read_from_the_environment(
-        copy: str):
-    """Named the way the other tokens' variables are named, with a fallback of
-    its own; and both copies read the same variable."""
-    mapped = option_variables(COPIES[copy].read_text(encoding="utf-8"))
-    assert PLANNING in mapped, mapped
-    variable, default = mapped[PLANNING]
-    assert default.strip(), mapped[PLANNING]
-    for token, (other, _) in mapped.items():
-        assert other.replace(token.upper(), PLANNING.upper()) == variable, \
-            (token, other, variable)
-    template = option_variables(TEMPLATE_ITEM.read_text(encoding="utf-8"))
-    assert template[PLANNING][0] == variable
-
-
-def test_the_mapping_reader_reports_a_copy_that_does_not_map_the_token():
-    """The control for the mapping found above: the template with its planning
-    case taken out maps every other token and not this one."""
-    text = TEMPLATE_ITEM.read_text(encoding="utf-8")
-    without = "\n".join(line for line in text.splitlines()
-                        if not re.match(rf"^\s*{re.escape(PLANNING)}\)", line))
-    assert without != text
-    mapped = option_variables(without)
-    assert PLANNING not in mapped
-    assert set(mapped) == set(option_variables(text)) - {PLANNING}
-
-
-@needs_jq
-@pytest.mark.parametrize("copy", sorted(COPIES))
-def test_a_question_carrying_the_planning_token_moves_the_item_to_the_option_configured(
+@pytest.mark.parametrize("copy", [THIS_REPOSITORY, AT_ITS_DEFAULTS])
+def test_a_question_carrying_the_planning_token_moves_the_item_to_the_column_configured(
         tmp_path: Path, copy: str):
-    """The variable pointed at a column the filed item is not already in, so
-    the item landing there is the move rather than where it started."""
+    """The setting pointed at a column the filed item is not already in, so
+    the item landing there is the move rather than where it started.
+
+    Run under this repository's own tracker block and under the adapter's
+    declared defaults, handed the board this repository's block names, so the
+    planning setting is the only thing the move reads that differs.
+    """
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
     field = gh_column_key(THIS_TARGETS_STATUS_FIELD)
@@ -418,11 +392,12 @@ def test_a_question_carrying_the_planning_token_moves_the_item_to_the_option_con
     started = before[0].get(field) if before else None
     elsewhere = next(option for option in board_status_options(ledger)
                      if option != started)
-    variable, _ = option_variables(COPIES[copy].read_text(encoding="utf-8"))[PLANNING]
 
-    result = move_through_the_reference_script(
+    result = move_through_the_adapter(
         tmp_path, environment, key=item, story_id="story-231", status=PLANNING,
-        script=COPIES[copy], extra={variable: elsewhere})
+        copy=copy,
+        overrides={**board_settings_for(copy),
+                   STATUS_COLUMN_SETTING[PLANNING]: elsewhere})
 
     assert result.returncode == 0, result.stderr
     assert board_items(ledger)[0][field] == elsewhere

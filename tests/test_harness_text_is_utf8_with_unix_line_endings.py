@@ -8,8 +8,8 @@ with `str` carries backslashes. So the harness names UTF-8 wherever it opens
 text, a file or a pipe; names `\\n` as the line ending wherever it writes a
 text file; decodes a configured command's output with replacement, so output
 that is not valid UTF-8 never stops a run; writes repository-relative paths
-with forward slashes; installs the tracker script byte for byte; and checks
-this repository out with Unix line endings through `.gitattributes`.
+with forward slashes; installs every template byte for byte; and checks this
+repository out with Unix line endings through `.gitattributes`.
 
 The writes are made for real, so on Windows they show what Windows writes.
 What a Mac cannot show — that a write naming no line ending would have been
@@ -61,34 +61,34 @@ def test_an_append_is_utf8_with_the_line_endings_it_was_given(tmp_path):
     assert path.read_bytes() == (TEXT + "more\n").encode("utf-8")
 
 
-def test_the_tracker_script_is_installed_byte_for_byte(tmp_path):
+def test_a_template_is_installed_byte_for_byte(tmp_path):
     templates = tmp_path / "templates"
     templates.mkdir()
-    shipped = b"#!/usr/bin/env bash\nset -eu\r\necho caf\xc3\xa9\n"
-    (templates / "tracker.sh").write_bytes(shipped)
+    shipped = b"# a template\nset -eu\r\necho caf\xc3\xa9\n"
+    (templates / "template.md").write_bytes(shipped)
     installed = tmp_path / "installed"
     installed.mkdir()
-    target_init._install(templates, "*.sh", installed, mode=0o755)
-    assert (installed / "tracker.sh").read_bytes() == shipped
+    target_init._install(templates, "*.md", installed)
+    assert (installed / "template.md").read_bytes() == shipped
 
 
-def test_a_text_copy_would_not_have_kept_the_script_byte_for_byte(tmp_path):
+def test_a_text_copy_would_not_have_kept_the_template_byte_for_byte(tmp_path):
     # The control for the byte comparison above: the copy it replaced, text in
     # and text out, does not keep these bytes on any system.
-    template = tmp_path / "tracker.sh"
+    template = tmp_path / "template.md"
     template.write_bytes(b"set -eu\r\necho\n")
-    copy = tmp_path / "copy.sh"
+    copy = tmp_path / "copy.md"
     copy.write_text(template.read_text(encoding="utf-8"), encoding="utf-8")
     assert copy.read_bytes() != template.read_bytes()
 
 
-def test_l5_init_installs_the_shipped_tracker_script_as_it_is_shipped(tmp_path):
+def test_l5_init_installs_the_shipped_standards_as_they_are_shipped(tmp_path):
     assert target_init.initialize(tmp_path) == 0
-    shipped = sorted((HARNESS_ROOT / "templates" / "scripts").glob("*.sh"))
+    shipped = sorted((HARNESS_ROOT / "templates" / "standards").glob("*.md"))
     assert shipped
-    for script in shipped:
-        installed = tmp_path / ".harness" / "scripts" / script.name
-        assert installed.read_bytes() == script.read_bytes(), script.name
+    for template in shipped:
+        installed = tmp_path / ".harness" / "standards" / template.name
+        assert installed.read_bytes() == template.read_bytes(), template.name
     assert b"\r\n" not in (tmp_path / ".harness" / "config.yaml").read_bytes()
 
 
@@ -108,7 +108,7 @@ def test_a_configured_command_whose_output_is_not_utf8_is_answered_and_never_rai
 
 def test_this_repository_checks_out_with_unix_line_endings_on_every_system():
     for relative in ("orchestration/launching.py", "scripts/l5-run",
-                     "templates/scripts/github.sh", "README.md"):
+                     "orchestration/github_tracker.py", "README.md"):
         asked = subprocess.run(
             ["git", "-C", str(HARNESS_ROOT), "check-attr", "eol", "--", relative],
             capture_output=True, text=True, encoding="utf-8", check=True)

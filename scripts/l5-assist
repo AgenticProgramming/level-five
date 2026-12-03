@@ -31,6 +31,7 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 import context_assembler  # noqa: E402
 import harness_config  # noqa: E402
 import launching  # noqa: E402
+import tracker  # noqa: E402
 import workflow_selection  # noqa: E402
 
 #: The skills the harness ships to the sessions it starts. Loaded for the
@@ -80,6 +81,12 @@ def main() -> None:
         )
         if problems:
             sys.exit("\n".join(problems))
+        # Beside it, a tracker the configuration reaches in a way the harness
+        # cannot use: a brief filed from the session would wait for a reason
+        # nobody was shown.
+        problems = tracker.problems(config)
+        if problems:
+            sys.exit(tracker.refusal_text(target_root, problems))
         permission = harness_config.interactive_permission_mode(config)
         if permission.problems:
             sys.exit("\n".join(permission.problems))

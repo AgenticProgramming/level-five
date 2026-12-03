@@ -2,10 +2,14 @@
 
 The target repository's .harness/config.yaml is written in a deliberately
 small line format of the harness's own. It borrows YAML's look — `key: value`
-pairs and lists of `- item` lines — but is read by the rules the next
-paragraph states rather than by YAML's, so a line YAML would read
+pairs, lists of `- item` lines, and one level of block (a key whose indented
+lines beneath it are its own `key: value` pairs and lists, as the `tracker`
+block is written) — but is read by the rules the next paragraph and
+`load_config` state rather than by YAML's, so a line YAML would read
 differently, or refuse, is read as those rules say. Parsing it directly keeps
-the harness free of third-party dependencies.
+the harness free of third-party dependencies. The story parser reads nested
+blocks too, but by the story dialect's rule that a trailing `#` is part of a
+value, so configuration reads its block under its own rules instead.
 
 A `#` begins a comment wherever it falls on a line, inside quotes as well,
 so no value holds one. Every value, on a `key: value` line or as a list item,
@@ -156,34 +160,62 @@ def load_config(target_root: Path) -> dict:
     """The target's configuration, each value read by `configured_value`.
 
     A line is cut at its first `COMMENT`, wherever it falls. A `key: value`
-    line sets the key; a key with nothing after it opens a list, and each
-    `- item` line beneath it appends an item. Every value and item is read
-    through `configured_value`, and each per-system line is resolved for
-    this system before the configuration is answered.
+    line sets the key. A key with nothing after it opens a list, and each
+    `- item` line beneath it appends an item — unless the lines beneath it
+    are indented `key: value` lines, which makes it a block: a mapping of
+    those keys, ended by the next unindented line. Inside a block a key with
+    nothing after it opens a list of `- item` lines indented beneath it, and
+    nothing nests deeper. Every value and item is read through
+    `configured_value`, and each per-system line is resolved for this
+    system before the configuration is answered — inside a block as well,
+    and a block written `key@windows` takes the place of `key` whole.
     """
     path = target_root / ".harness" / "config.yaml"
     if not path.is_file():
         raise FileNotFoundError(
             f"No .harness/config.yaml under {target_root}; run l5-init first."
         )
+    lines = [raw.split(COMMENT, 1)[0].rstrip()
+             for raw in path.read_text(encoding="utf-8").splitlines()]
+    lines = [line for line in lines if line.strip()]
     config: dict = {}
-    current_list: str | None = None
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.split(COMMENT, 1)[0].rstrip()
-        if not line.strip():
-            continue
-        if line.lstrip().startswith("- ") and current_list:
-            config[current_list].append(configured_value(line.strip()[2:]))
+    current_list: list | None = None
+    block: dict | None = None
+    for position, line in enumerate(lines):
+        if not line[:1].isspace() and block is not None:
+            block, current_list = None, None
+        if line.lstrip().startswith("- ") and current_list is not None:
+            current_list.append(configured_value(line.strip()[2:]))
         elif ":" in line:
             key, _, value = line.partition(":")
             key, value = key.strip(), configured_value(value)
+            into = config if block is None else block
             if value:
-                config[key] = value
+                into[key] = value
+                current_list = None
+            elif block is None and _opens_block(lines, position):
+                block = config[key] = {}
                 current_list = None
             else:
-                config[key] = []
-                current_list = key
+                into[key] = current_list = []
+    for key, value in config.items():
+        if isinstance(value, dict):
+            config[key] = per_system_config.resolve_lines(value)
     return _for_this_system(config)
+
+
+def _opens_block(lines: list[str], position: int) -> bool:
+    """Whether the key with nothing after it at `position` opens a block.
+
+    It does where the next line is indented and is not a list item: the
+    lines beneath it are its own `key: value` lines.
+    """
+    if position + 1 >= len(lines):
+        return False
+    following = lines[position + 1]
+    return (following[:1].isspace()
+            and not following.lstrip().startswith("- ")
+            and ":" in following)
 
 
 def _for_this_system(config: dict) -> dict:
@@ -239,8 +271,11 @@ def _rendered_value(value) -> str:
     report whose two halves are `''` and `'x'` reads as a value that lost its
     contents rather than as one that was never there.
     """
-    if value is None or value == "" or value == []:
+    if value is None or value == "" or value == [] or value == {}:
         return "nothing"
+    if isinstance(value, dict):
+        settings = ", ".join(f"{key}: {setting}" for key, setting in value.items())
+        return f"a block of {settings}"
     return f"'{value}'"
 
 

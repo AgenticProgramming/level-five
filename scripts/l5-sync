@@ -18,14 +18,15 @@ or a poisoned entry, naming each one. A poisoned file — one that is not an
 entry — is named and left exactly as it is: the harness cannot know what a
 human meant by it.
 
-A target files an entry by configuring sync_command, one command the harness
+A target files an entry through the adapter its configuration's tracker
+block names — GitHub's is built in and runs in this process — or, for a
+tracker no adapter covers, through sync_command, one command the harness
 invokes per entry and knows nothing else about the tracker through: the entry
 on stdin, a reference on stdout, and an exit code saying landed, retry or
-stop. A reference implementation ships at templates/scripts/github.sh — one
-file answering all three of a target's tracker commands, dispatching on its
-first argument — installed into a target's .harness/scripts/ by l5-init. With
-no sync_command configured this says that no transport is configured, reports
-the queue as it stands, and applies the same exit rule.
+stop. A configuration naming an adapter together with any tracker command
+key, or a tracker block the harness cannot use, is refused before anything is
+read or filed. With neither configured this says that no transport is
+configured, reports the queue as it stands, and applies the same exit rule.
 """
 import sys
 from pathlib import Path
@@ -37,6 +38,7 @@ import harness_config  # noqa: E402
 import launching  # noqa: E402
 import outbox  # noqa: E402
 import outbox_sweep  # noqa: E402
+import tracker  # noqa: E402
 
 #: The refusable half of the drain, imported rather than defined here so this
 #: script and the sweeps inside a run cannot drift about what a transport is.
@@ -79,6 +81,11 @@ def main() -> int:
         return 1
     target_root = harness_config.find_target_root(Path.cwd())
     config = harness_config.load_config(target_root)
+    tracker_problems = tracker.problems(config)
+    if tracker_problems:
+        print(tracker.refusal_text(target_root, tracker_problems),
+              file=sys.stderr)
+        return 1
     # Both bounds are checked above the command, for the reason the timeout
     # check already sat above it: a target that declares a bound the harness
     # cannot obey is told so whether or not it has a command to file with.

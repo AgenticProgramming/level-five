@@ -161,6 +161,7 @@ import git_process
 import harness_config
 import inspection
 import story_brief
+import tracker
 
 #: The maximum number of files one inspection may take into scope after the
 #: expansion below, whichever of the two a run makes — the one before the
@@ -1708,19 +1709,17 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
     for said in getattr(report, "unaccounted_said", ()):
         _note(run_dir, f"{label}: {said}")
     # Beside that note, and on the same terms: a run that holds a filed-query
-    # command the tree no longer names launched its dedupe as a command this
-    # tree does not have, so an empty answer means a stale path rather than an
-    # empty tracker. Said whether or not dedupe answered, because a query that
-    # ran against a stale-but-existing command answered for a tracker the tree
-    # no longer points at, which is the same doubt reached by a different road.
+    # command or a tracker block the tree no longer names launched its dedupe
+    # the way this tree no longer says to, so an empty answer means a stale
+    # path rather than an empty tracker. Said whether or not dedupe answered,
+    # because a query that ran against a stale-but-existing command answered
+    # for a tracker the tree no longer points at, which is the same doubt
+    # reached by a different road.
     #
-    # The key is the query seam's own constant, reached through `inspection`
-    # rather than by importing the seam here: which modules reach that seam is
-    # a declared set, and noticing a moved command is not reaching it.
-    moved = harness_config.moved_command(
-        config, target_root, inspection.filed_query.COMMAND_KEY
-    )
-    if moved is not None:
+    # What moved is asked of the tracker seam, which compares both the block
+    # and the query's command key; noticing a moved configuration is not
+    # reaching the query seam itself.
+    for moved in tracker.moved(config, target_root, tracker.QUERY):
         _note(
             run_dir,
             f"{label}: {moved.describe()}, so the dedupe query answered for a "

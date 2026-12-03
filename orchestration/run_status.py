@@ -3,10 +3,10 @@
 All logic for the l5-status command lives here; the script only parses
 arguments and delegates. Nothing in this module writes anything — no file, ref
 or lock in any tree or git directory — and it fetches nothing, contacts no
-remote, invokes no tracker command and builds no transport. Every question it
+remote, asks the tracker nothing and builds no transport. Every question it
 asks of git is a local read. That is true of both listings and of the detail
 view: a brief key given to `l5-status` is resolved by `story_lookup` — the one
-place that asks the target's tracker command, once — before anything here is
+place that asks the target's tracker (its adapter or its query command), once — before anything here is
 asked, and `l5-status` hands this module only a story number. The one function
 here handed a brief key is `recorded_elsewhere`, which `l5-plan` asks: it
 compares that key for equality with the keys stories recorded and asks no

@@ -57,28 +57,27 @@ implementation. The subjects are kept apart deliberately:
   * **the seam and its absence of callers.** Scans over `orchestration/` and
     `scripts/`, each shown reporting a violation planted in a throwaway root.
 
-  * **the reference commands.** `templates/scripts/github.sh`,
-    `scripts/l5-init` and this repository's own `.harness/` are live harness
+  * **the GitHub adapter.** `orchestration/github_tracker.py`, `scripts/l5-init`
+    and this repository's own `.harness/config.yaml` are live harness
     artifacts and are the subjects of the assertions that name them: what
-    this repository ships is read as it ships. One file answers every job,
-    dispatching on its first argument, so the sync branch and the query
-    branch are two branches of one subject rather than two files that have to
-    be held to agreeing. It is then run against a stub tracker this module
-    wrote, so "the pair agrees" is a fact about what the branches do rather
-    than about what the header says.
+    this repository ships is read as it ships. One adapter answers every job
+    the tracker seam asks, so the sync job and the query job are two jobs of
+    one subject declaring their markers once rather than two files that have
+    to be held to agreeing. It is run in this process against the fake `gh`
+    conftest writes, so "the pair agrees" is a fact about what the jobs do
+    rather than about what a declaration says.
 
-  * **the board, through both copies of the merged script.** The mechanics are
-    the template's and the values are this target's, so the same assertions
-    are made of both: the installed `.harness/scripts/github.sh` on its own
-    values with nothing in its environment, and `templates/scripts/github.sh`
-    handed exactly the two values the installed copy sets. An entry reaches
-    the board in the configured column; every failure below the issue's
-    creation exits with the code the transport reads as transient, with the
-    issue still filed; an entry whose board call
-    failed reaches the board on the next sweep with no second issue created;
-    an item the board already reports a Status for is left where it is; and
-    an item the listing did not return at all is answered transiently rather
-    than overwritten.
+  * **the board, on two readings of the adapter's settings.** The mechanics
+    are the adapter's and the values are a target's, so the same assertions
+    are made of both: this repository's own tracker block, handed nothing
+    beside it, and the adapter's declared defaults handed exactly the board
+    values that block sets. An entry reaches the board in the configured
+    column; every failure below the issue's creation answers with the code
+    the transport reads as transient, with the issue still filed; an entry
+    whose board call failed reaches the board on the next sweep with no
+    second issue created; an item the board already reports a Status for is
+    left where it is; and an item whose field values could not be read is
+    answered transiently rather than overwritten.
 
   * **the classification a filed brief carries.** A brief's category reaches
     the issue as a second label beside the one every entry gets, and its
@@ -92,30 +91,28 @@ implementation. The subjects are kept apart deliberately:
     option it does not offer — costs that field alone and the entry still
     lands.
 
-  * **the column a filed brief lands in.** Routing rather than a verdict: the
-    installed copy is driven with nothing set in its environment over a
+  * **the column a filed brief lands in.** Routing rather than a verdict:
+    this repository's tracker block is driven with nothing beside it over a
     deferring category, the same category under a path the rule overrides on,
     a path that merely begins like one, a category no list names, a payload
     carrying no paths and an entry that is not a brief at all — and the column
     each reaches is asserted. Every category and every path driven is chosen
-    out of the two lists that copy declares rather than written here. A copy
-    of it declaring no deferred column is driven over the same cases and files
-    every one of them at its `STATUS_OPTION`, which is what a target that has
-    configured none of this gets, and a brief a person then moves out of the
-    column it landed in is left where they put it.
+    out of the two lists that block declares rather than written here. The
+    same block with its deferred column emptied is driven over the same cases
+    and files every one of them at its new-item column, which is what a
+    target that has configured none of this gets, and a brief a person then
+    moves out of the column it landed in is left where they put it.
 
-  * **the split between the two copies.** The template carries no project, no
-    column and no field name, the installed copy carries all of them, and
-    every line the two do not share is one of the editable constant
-    assignments — asserted as the shape of the difference rather than as byte
-    identity, which the installed copy is meant to break.
+  * **what a target that configures nothing gets.** The adapter's declared
+    defaults name no project, no column, no field and no deferring category,
+    while this repository's block names every one of them — asserted of the
+    declaration the adapter reads its settings against, so a value particular
+    to this deployment cannot reach every other target as a default.
 
-  * **what the byte comparison used to guarantee.** That the file this
-    repository runs is the file its suite exercises is asserted behaviourally
-    in its place: the installed sync script files a brief, and the command
-    this repository has configured as its `filed_query_command` — read out of
-    `.harness/config.yaml` rather than named here — answers for it and
-    fetches it back whole.
+  * **this repository's own configuration, end to end.** The sync job files a
+    brief on this repository's tracker block, and the harness's own query and
+    fetch, handed the configuration `.harness/config.yaml` holds, answer for
+    it and fetch it back whole.
 
 Every absence asserted here carries a demonstration that it can fail:
 
@@ -132,51 +129,46 @@ Every absence asserted here carries a demonstration that it can fail:
   * "`filed_query.py` is the only source that reads the command key" and "no
     source imports it" each sit beside a throwaway root with a second reader
     and an importer planted in it, which the same scans report;
-  * "the two scripts use the same marker" sits beside a rendering of one of
-    them with the marker changed, which the same extraction reports;
   * "a payload carrying no paths writes no path marker" sits beside the same
     filing with paths, whose body carries one marker per path;
   * "no item was added" and "no `item-edit` was made" each sit beside the same
     drive with nothing broken, where the item is added and the Status written,
-    which the stub's record of every project call it was made shows;
+    which the fake's record of every board call it was made shows;
   * "no second issue was created" sits beside a filing under a different key,
     which does create one;
-  * "the template names no project, no column and no field" sits beside the
-    same extraction over the installed copy, which names all of them;
-  * "the template names neither column the routing chooses between" sits
-    beside the same search over a copy of the template with both names
-    planted in it, which reports each;
+  * "the defaults name no project, no column and no field" sits beside the
+    same search over this repository's settings, which names them;
+  * "the defaults name neither column the routing chooses between" sits
+    beside the same search over the defaults with both names set, which
+    reports each;
   * "a payload carrying no category adds no label and creates none" sits beside
     the same filing of a brief, which does both;
   * "the field the board already reports is not edited" sits beside a field
-    cleared on the same item, which is written by the same invocation;
-  * "the label the script creates is what lets it be applied" sits beside a
-    rendering of the same script with the create taken out, which the stub
-    refuses the add for;
-  * "the two copies differ only in constant values" sits beside a rendering of
-    the template differing in a line of mechanics, which the same predicate
-    reports;
-  * "neither sync script invokes git" sits beside a rendering of one with a
-    commit added, which the same scan reports;
-  * "no field-name lookup states a rule of its own" sits beside two renderings
-    of the template — one whose id lookup matches the board verbatim and one
-    whose read spells the normalization inline — each of which the scan that
-    exists to catch it reports.
+    cleared on the same item, which is written by the same filing;
+  * "the label the sync job creates is what lets it be applied" sits beside
+    the same filing against a fake told to answer the create with nothing,
+    which refuses the add;
+  * "a filing lists no project" sits beside the fake invoked with the listing
+    directly, which its ledger records;
+  * "a job the adapter does not answer to prints nothing and reaches nothing"
+    sits beside the same question asked as the sync job, which files an
+    issue and prints its reference;
+  * "no job but the sync answers a failure with the transient code" sits
+    beside the sync job failed below the issue's creation, which does.
 
 Every command driven as a `filed_query_command` here is a file this module
 wrote, and `fixture_command_problems` is what makes that a checked property
-rather than a habit. Nothing here reaches a network: the two reference
-scripts are run against a stub `gh` this module wrote, first on `PATH`.
+rather than a habit. Nothing here reaches a network: the GitHub adapter is
+run against the fake `gh` conftest writes, named through
+`launching.GH_COMMAND_VARIABLE`.
 """
 from __future__ import annotations
 
 import ast
 import difflib
+import inspect
 import json
-import os
 import re
-import shutil
-import stat
 import subprocess
 import sys
 import time
@@ -185,16 +177,18 @@ from typing import NamedTuple
 
 import pytest
 
+import adapters
 import brief_fetch
 import command_transport
-import command_words
 import conftest
 import filed_query
+import github_tracker
 import harness_config
 import harness_source
 import launching
 import machine_load
 import schema_validator
+import tracker
 from conftest import (  # the shared kill bounds and helpers, from their one home
     CHILD_SLEEP_SECONDS,
     KILL_BOUND_SECONDS,
@@ -207,128 +201,104 @@ from conftest import (  # the shared kill bounds and helpers, from their one hom
     the_kill_landed_before_the_child_could_write,
     wait_until,
 )
-from operating_system import POSIX
 
 REPO_ROOT = Path(filed_query.__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "scripts"
 TEMPLATES = REPO_ROOT / "templates"
 
-#: Where a target's tracker commands are installed, and the reference commands
-#: themselves, derived from what the harness ships rather than written here:
-#: the template directory is what l5-init copies the tracker commands from.
-SCRIPTS_DIR = "scripts"
-REFERENCE_SCRIPTS = sorted(
-    path.name for path in (TEMPLATES / SCRIPTS_DIR).glob("*.sh"))
+#: The jobs of the tracker seam this module and the modules importing it drive,
+#: named as the seam names them.
+SYNC_JOB = tracker.SYNC
+QUERY_JOB = tracker.QUERY
+ITEM_JOB = tracker.ITEM
 
-#: The jobs of the one reference command that this module and the modules
-#: importing it drive, named by the argument that selects each. Each answers
-#: one of the harness's configured commands, and being arguments to one file
-#: rather than a file each is what this module's subject now is.
-SYNC_JOB = "sync"
-QUERY_JOB = "query"
-ITEM_JOB = "item"
-
-#: The two copies of that command: the one the harness ships to every other
-#: target, and the one this repository actually files its own briefs through.
-TEMPLATE_SCRIPT = TEMPLATES / SCRIPTS_DIR / "github.sh"
-INSTALLED_SCRIPT = REPO_ROOT / ".harness" / SCRIPTS_DIR / "github.sh"
-
-#: How an editable constant is written in a tracker script: one name, one
-#: environment variable, one default, on one line. Both copies state their
-#: values this way, which is what lets the difference between them be read as
-#: values rather than as text.
-CONSTANT_ASSIGNMENT = re.compile(
-    r'^(?P<name>[A-Z][A-Z0-9_]*)="\$\{(?P<variable>L5_[A-Z0-9_]+)'
-    r':-(?P<default>[^}]*)\}"', re.MULTILINE)
+#: The GitHub adapter's declaration — every setting's name and its default —
+#: read from the adapter rather than written here.
+DECLARED_SETTINGS = github_tracker.ADAPTER.declared()
+DEFAULTS = github_tracker.ADAPTER.defaults()
 
 
-def sync_constants(text: str) -> dict[str, tuple[str, str]]:
-    """Each editable constant a tracker script declares: name → (variable, default).
+def setting(name: str) -> str:
+    """One setting of the GitHub adapter this suite drives by name.
 
-    Read off the script rather than listed here, so a constant that was renamed
-    or dropped is a resolution that fails rather than an override that silently
-    stops overriding anything.
+    Resolved against the adapter's declaration, so a setting renamed or
+    dropped there fails while this module is collected, naming it, rather
+    than becoming an override that quietly overrides nothing. This is the one
+    place the suite names a setting; its default is never written beside it.
     """
-    return {found.group("name"): (found.group("variable"),
-                                  found.group("default"))
-            for found in CONSTANT_ASSIGNMENT.finditer(text)}
+    assert name in DECLARED_SETTINGS, (
+        f"the GitHub adapter declares no {name!r}; it declares {DECLARED_SETTINGS}")
+    return name
 
 
-TEMPLATE_CONSTANTS = sync_constants(TEMPLATE_SCRIPT.read_text(encoding="utf-8"))
+#: The settings that place a filing on the board and the columns its routing
+#: chooses between.
+PROJECT_SETTING = setting("project")
+PROJECT_OWNER_SETTING = setting("project_owner")
+STATUS_FIELD_SETTING = setting("status_field")
+STATUS_OPTION_SETTING = setting("new_item_column")
+REVIEW_COLUMN_SETTING = setting("review_column")
+DEFERRED_COLUMN_SETTING = setting("deferred_column")
+DEFERRING_CATEGORIES_SETTING = setting("deferring_categories")
+OVERRIDING_PREFIXES_SETTING = setting("overriding_path_prefixes")
 
-#: The prefix every one of those variables shares, derived from the template
-#: rather than spelled here — it is what `stub_tracker` strips out of the
-#: environment so a copy driven "with nothing set" really has nothing set.
-#: Since the jobs became one file it is the prefix they all share rather than
-#: any one job's, which is what makes stripping it strip every job's.
-SYNC_VARIABLE_PREFIX = os.path.commonprefix(
-    [variable for variable, _ in TEMPLATE_CONSTANTS.values()])
+#: The columns the item job moves an item to, one for each status token.
+IN_PROGRESS_OPTION_SETTING = setting("in_progress_column")
+ITEM_BRANCH_OPTION_SETTINGS = (setting("planning_column"),
+                               setting("planned_column"),
+                               IN_PROGRESS_OPTION_SETTING,
+                               setting("ready_to_merge_column"))
 
-#: What the shared constants are named, which is the whole of the claim that
-#: no job carries its own copy of them.
-PROJECT_CONSTANT = "L5_TRACKER_PROJECT"
-PROJECT_OWNER_CONSTANT = "L5_TRACKER_PROJECT_OWNER"
-STATUS_FIELD_CONSTANT = "L5_TRACKER_STATUS_FIELD"
-SHARED_CONSTANTS = (PROJECT_CONSTANT, PROJECT_OWNER_CONSTANT,
-                    STATUS_FIELD_CONSTANT)
+#: The settings bounding what is asked and how often, and the labels a filing
+#: carries.
+SEARCH_LIMIT_SETTING = setting("search_limit")
+SEARCH_BATCH_SETTING = setting("search_batch")
+READ_ATTEMPTS_SETTING = setting("read_attempts")
+TRUSTED_ACCOUNTS_SETTING = setting("trusted_accounts")
+LABEL_SETTING = setting("label")
+CATEGORY_LABEL_PREFIX_SETTING = setting("category_label_prefix")
 
-#: The names that would say a job kept a copy of one of those. Written out
-#: rather than derived, because what is asserted is that none of them is there.
-RETIRED_PER_JOB_CONSTANTS = (
-    "L5_SYNC_PROJECT", "L5_SYNC_PROJECT_OWNER", "L5_SYNC_STATUS_FIELD",
-    "L5_ITEM_PROJECT", "L5_ITEM_PROJECT_OWNER", "L5_ITEM_STATUS_FIELD",
-)
-
-#: What the installed copy declares, read once here and derived from below, so
-#: that every board value this module and the modules importing it use comes
-#: from one reading of the file that decides them.
-INSTALLED_CONSTANTS = sync_constants(
-    INSTALLED_SCRIPT.read_text(encoding="utf-8"))
+#: This repository's own tracker block, as its configuration holds it, and
+#: the settings the adapter reads from it. Every board value this module and
+#: the modules importing it use comes from this one reading of the file that
+#: decides them.
+THIS_REPOSITORYS_BLOCK = {
+    name: value for name, value in
+    harness_config.load_config(REPO_ROOT)[tracker.TRACKER_KEY].items()
+    if name != adapters.ADAPTER_KEY}
+THIS_REPOSITORYS_SETTINGS = conftest.tracker_settings(**THIS_REPOSITORYS_BLOCK)
 
 
-def this_targets(constant: str,
-                 constants: dict[str, tuple[str, str]] | None = None) -> str:
-    """What a tracker script declares for one of its board constants.
+def this_targets(name: str, settings: dict | None = None):
+    """What this repository's tracker block sets for one of the adapter's settings.
 
-    Read out of the script rather than written down, because a value written
-    here is this suite's second copy of a configured value: a target that
-    renamed the column its filings land in, or moved to another board, would
-    have to edit this module to keep the suite green, and a configuration
-    change would arrive as a test failure.
-
-    What the writing-down was for is kept by two claims that name no value.
-    The first is here: a declared value must be non-empty, so a target that has
-    configured no board fails while this module is collected rather than
-    passing every board assertion vacuously. The second is the drive — the
-    installed copy is run with nothing set in its environment, so the board it
-    reaches is the one it declares rather than one this module handed it.
-
-    `constants` is a reading other than the installed one, which is how the
-    same derivation is applied to a copy declaring invented values.
+    Read out of the configuration rather than written down, because a value
+    written here is this suite's second copy of a configured value. A value
+    must be non-empty, so a repository that has configured no board fails
+    while this module is collected rather than passing every board assertion
+    vacuously. `settings` is a reading other than this repository's, which is
+    how the same derivation is applied to settings declaring invented values.
     """
-    _, declared = (INSTALLED_CONSTANTS if constants is None
-                   else constants)[constant]
-    assert declared, f"{constant} declares no value, so no board is configured"
+    declared = (THIS_REPOSITORYS_SETTINGS if settings is None else settings)[name]
+    assert declared, f"{name} declares no value, so no board is configured"
     return declared
 
 
-#: The board this deployment files against, and the column a newly filed entry
-#: lands in, each read out of `.harness/scripts/github.sh`.
-STATUS_OPTION_CONSTANT = "STATUS_OPTION"
-THIS_TARGETS_PROJECT = this_targets(PROJECT_CONSTANT)
-THIS_TARGETS_PROJECT_OWNER = this_targets(PROJECT_OWNER_CONSTANT)
-THIS_TARGETS_STATUS_FIELD = this_targets(STATUS_FIELD_CONSTANT)
-THIS_TARGETS_STATUS_OPTION = this_targets(STATUS_OPTION_CONSTANT)
+#: The board this repository files against, and the column a newly filed
+#: entry lands in, each read out of its tracker block.
+THIS_TARGETS_PROJECT = this_targets(PROJECT_SETTING)
+THIS_TARGETS_PROJECT_OWNER = this_targets(PROJECT_OWNER_SETTING)
+THIS_TARGETS_STATUS_FIELD = this_targets(STATUS_FIELD_SETTING)
+THIS_TARGETS_STATUS_OPTION = this_targets(STATUS_OPTION_SETTING)
 
 
 def gh_column_key(field_name: str) -> str:
-    """The key gh gives a field's column on an item `item-list` reports.
+    """The key the fake gives a field's column on an item it holds.
 
     The field's name with its spaces removed and its case lowered. This is the
-    one place the suite outside the stub spells that keying, so a read of a
-    board column — the Status field this target declares included — goes
-    through here rather than typing the key; the stub's own `board_key` stays
-    as the fake's statement of how it keys.
+    one place the suite outside the fake spells that keying, so a read of a
+    board column goes through here rather than typing the key; the fake's own
+    `board_key` stays as the fake's statement of how it keys.
     """
     return field_name.replace(" ", "").lower()
 
@@ -338,60 +308,40 @@ def gh_column_key(field_name: str) -> str:
 A_COLUMN_A_HUMAN_MOVED_IT_TO = "In progress"
 
 #: The rule that decides which column a filed brief lands in: the two columns
-#: it chooses between, and the two lists it decides with. All four are read out
-#: of `.harness/scripts/github.sh` for the reason the column above is — which
-#: categories defer, which paths override and what the two columns are called
-#: are this target's judgements about its own backlog, and a copy of any of
-#: them here would be a second answer to a question the file already answers.
-REVIEW_COLUMN_CONSTANT = "REVIEW_COLUMN"
-DEFERRED_COLUMN_CONSTANT = "DEFERRED_COLUMN"
-DEFERRING_CATEGORIES_CONSTANT = "DEFERRING_CATEGORIES"
-OVERRIDING_PREFIXES_CONSTANT = "OVERRIDING_PATH_PREFIXES"
+#: it chooses between, and the two lists it decides with, each read out of this
+#: repository's tracker block — which categories defer, which paths override
+#: and what the two columns are called are this repository's judgements about
+#: its own backlog, and a copy of any of them here would be a second answer to
+#: a question the configuration already answers.
+THIS_TARGETS_REVIEW_COLUMN = this_targets(REVIEW_COLUMN_SETTING)
+THIS_TARGETS_DEFERRED_COLUMN = this_targets(DEFERRED_COLUMN_SETTING)
+THIS_TARGETS_DEFERRING_CATEGORIES = this_targets(DEFERRING_CATEGORIES_SETTING)
+THIS_TARGETS_OVERRIDING_PREFIXES = this_targets(OVERRIDING_PREFIXES_SETTING)
 
-#: The two lists are bound whole rather than split, because what the derivation
-#: promises is that a declared value is non-empty and a tuple is not a value
-#: the script declares. They are split where they are used, just below.
-THIS_TARGETS_REVIEW_COLUMN = this_targets(REVIEW_COLUMN_CONSTANT)
-THIS_TARGETS_DEFERRED_COLUMN = this_targets(DEFERRED_COLUMN_CONSTANT)
-THIS_TARGETS_DEFERRING_CATEGORIES = this_targets(DEFERRING_CATEGORIES_CONSTANT)
-THIS_TARGETS_OVERRIDING_PREFIXES = this_targets(OVERRIDING_PREFIXES_CONSTANT)
+#: Which of those settings name a column on the board, and which name a list
+#: the rule decides with.
+COLUMN_SETTINGS = (STATUS_OPTION_SETTING, REVIEW_COLUMN_SETTING,
+                   DEFERRED_COLUMN_SETTING)
+LIST_SETTINGS = (DEFERRING_CATEGORIES_SETTING, OVERRIDING_PREFIXES_SETTING)
 
-#: Which of those constants name a column on the board, and which name a list
-#: the rule decides with. The distinction is what keeps a whitespace-separated
-#: list out of anything that expects the name of a board option.
-COLUMN_CONSTANTS = (STATUS_OPTION_CONSTANT, REVIEW_COLUMN_CONSTANT,
-                    DEFERRED_COLUMN_CONSTANT)
-LIST_CONSTANTS = (DEFERRING_CATEGORIES_CONSTANT, OVERRIDING_PREFIXES_CONSTANT)
-
-#: The columns the item branch moves an item to, one for each status token, by
-#: the names the script declares them under. Bound apart from the columns
-#: above, which are the ones a filing's routing chooses between; these are
-#: board columns all the same, so they are read the way those are and the board
-#: the stub seeds offers them.
-IN_PROGRESS_OPTION_CONSTANT = "IN_PROGRESS_OPTION"
-ITEM_BRANCH_OPTION_CONSTANTS = ("PLANNING_OPTION", "PLANNED_OPTION",
-                                IN_PROGRESS_OPTION_CONSTANT,
-                                "READY_TO_MERGE_OPTION")
-
-#: The two lists as the script reads them: whitespace-separated data, split
-#: here rather than where they are bound.
-DEFERRING_CATEGORIES = tuple(THIS_TARGETS_DEFERRING_CATEGORIES.split())
-OVERRIDING_PREFIXES = tuple(THIS_TARGETS_OVERRIDING_PREFIXES.split())
+#: The two lists as the adapter reads them.
+DEFERRING_CATEGORIES = tuple(THIS_TARGETS_DEFERRING_CATEGORIES)
+OVERRIDING_PREFIXES = tuple(THIS_TARGETS_OVERRIDING_PREFIXES)
 
 
 class Axis(NamedTuple):
     """One part of a brief's classification, on its way to the board.
 
-    `payload_field` is what the brief calls it, `constant` is what the
-    tracker script names its board field with, `field_name` is what this deployment
-    calls that field on its board, `values` is every value the field may
-    be written with, as the board names the option it lands on, and `members`
-    is each of those values as it is declared — what a brief carries in its
-    payload, an integer for the severity — in the same order.
+    `payload_field` is what the brief calls it, `setting` is the adapter's
+    setting naming its board field, `field_name` is what this repository calls
+    that field on its board, `values` is every value the field may be written
+    with, as the board names the option it lands on, and `members` is each of
+    those values as it is declared — what a brief carries in its payload, an
+    integer for the severity — in the same order.
     """
 
     payload_field: str
-    constant: str
+    setting: str
     field_name: str
     values: tuple[str, ...]
     members: tuple
@@ -429,14 +379,11 @@ def declared_values(name: str) -> tuple[str, ...]:
     return tuple(option_name(value) for value in declared_enum(name))
 
 
-def axis(payload_field: str, constant: str, members) -> Axis:
-    """One axis, its board field name read out of the installed copy.
+def axis(payload_field: str, name: str, members) -> Axis:
+    """One axis, its board field name read out of this repository's tracker block.
 
-    The field names are read for the reason the Status values above are: they
-    are what this target calls the classification's columns, and a target that
-    renamed one of them would otherwise have to edit this module. The values
-    are not written here either, for a different reason: they are the schema's
-    and the harness's, and restating them would be a second list beside them.
+    The values are not written here either: they are the schema's and the
+    harness's, and restating them would be a second list beside them.
     `members` is that list as it is declared, so a brief can carry each one in
     the type the schema gives it, and each is rendered to the option it lands
     on beside it.
@@ -450,30 +397,28 @@ def axis(payload_field: str, constant: str, members) -> Axis:
     values = tuple(option_name(member) for member in members)
     assert len(values) >= 2 and all(values), (
         f"the {payload_field} axis resolves to {members!r}")
-    return Axis(payload_field, constant, this_targets(constant), values,
+    return Axis(payload_field, setting(name), this_targets(name), values,
                 members)
 
 
-#: The fields a brief's classification is written into, under the names
-#: `.harness/scripts/github.sh` declares for them.
+#: The fields a brief's classification is written into, under the names this
+#: repository's tracker block declares for them.
 CLASSIFICATION = (
-    axis("category", "CATEGORY_FIELD", declared_enum("category")),
-    axis("severity", "SEVERITY_FIELD", declared_enum("severity")),
-    axis("confidence", "CONFIDENCE_FIELD", declared_enum("confidence")),
-    axis("effort", "EFFORT_FIELD", declared_enum("effort")),
+    axis("category", "category_field", declared_enum("category")),
+    axis("severity", "severity_field", declared_enum("severity")),
+    axis("confidence", "confidence_field", declared_enum("confidence")),
+    axis("effort", "effort_field", declared_enum("effort")),
     #: The workflow a brief is planned under is not an enum: the acceptable
     #: names are the definitions the harness holds, so they are read from the
     #: same listing the coordinator refuses an unknown name against.
-    axis("workflow", "WORKFLOW_FIELD", harness_config.workflow_names(REPO_ROOT)),
+    axis("workflow", "workflow_field", harness_config.workflow_names(REPO_ROOT)),
 )
 
-#: Every constant this target's board values are read out of, so the module
-#: holding the suite to reading them asks about the names this reading uses
-#: rather than about a second list beside it.
-BOARD_CONSTANTS = (PROJECT_CONSTANT, PROJECT_OWNER_CONSTANT,
-                   STATUS_FIELD_CONSTANT) + COLUMN_CONSTANTS + LIST_CONSTANTS \
-    + ITEM_BRANCH_OPTION_CONSTANTS \
-    + tuple(one.constant for one in CLASSIFICATION)
+#: Every setting this repository's board values are read out of.
+BOARD_SETTINGS = (PROJECT_SETTING, PROJECT_OWNER_SETTING,
+                  STATUS_FIELD_SETTING) + COLUMN_SETTINGS + LIST_SETTINGS \
+    + ITEM_BRANCH_OPTION_SETTINGS \
+    + tuple(one.setting for one in CLASSIFICATION)
 
 #: A category the routing defers and one it does not, chosen out of the two
 #: lists this target declares and the categories the brief schema allows, so
@@ -1345,8 +1290,11 @@ def planted_root(tmp_path: Path, name: str, source: str) -> Path:
 
 
 def test_the_query_module_is_the_only_source_that_reads_the_command_key():
+    # story-290 moved the read into the tracker seam, the one place that says
+    # whether the query is answered by an adapter, the command or nothing; it
+    # is still exactly one source.
     assert sources_reading(COMMAND_KEY, REPO_ROOT) == \
-        {str(Path("orchestration") / "filed_query.py")}
+        {str(Path("orchestration") / "tracker.py")}
 
 
 def test_the_scan_reports_a_second_source_reading_the_command_key(tmp_path):
@@ -1417,124 +1365,36 @@ def test_the_import_scan_reports_a_caller_when_there_is_one(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# The reference commands
+# The markers every filed item carries
 # --------------------------------------------------------------------------
 
-#: How the marker the reference script uses is stated in it. One assignment on
-#: one line, which is what makes it readable without the script being parsed as
-#: a shell program.
-MARKER_ASSIGNMENT = re.compile(r'^PATH_MARKER_PREFIX="(?P<marker>.*)"$',
-                               re.MULTILINE)
-
-#: The string an item's paths have been recorded under since story-093, written
-#: here rather than read out of the subject: the claim is that the merge left
-#: it alone, so items already filed stay findable, and a test that read the
-#: value out of its own subject would pass whatever it had been changed to.
+#: The strings an item's key, paths and payload have been recorded under since
+#: they were first filed — by the script this harness used to install and by
+#: the GitHub adapter alike. Written here rather than read out of the subject,
+#: as a digest every key already filed was built with is: the claim is that
+#: the adapter writes what is already on the tracker, so items filed before it
+#: stay findable, and a test that read the value out of its own subject would
+#: pass whatever it had been changed to.
 PATH_MARKER = "l5-path: "
+KEY_MARKER = "l5-sync-key: "
+PAYLOAD_MARKER = "l5-payload: "
 
 
-def branch_source(text: str, name: str) -> str:
-    """The body of one job's branch, from its `name() {` line to the closing
-    brace in the first column.
+def test_the_adapter_writes_the_markers_every_filed_item_already_carries():
+    """Declared once in the adapter, and the strings already on the tracker.
 
-    Read by shape rather than by parsing shell, which is enough for the one
-    question asked of it: whether the statement of a shared rule is inside a
-    branch, and therefore a copy, or above them all and therefore shared.
+    The sync job writes each of them and the query job searches the path
+    marker and decodes the payload marker by the same declaration, which the
+    drives below establish end to end: a brief filed by the sync job is found
+    by the query job and fetched back whole.
     """
-    opening = f"\n{name}() {{\n"
-    start = text.index(opening) + len(opening)
-    return text[start:text.index("\n}\n", start)]
-
-
-#: The helper every read in a tracker script goes through, by the name the
-#: script gives it. Written here rather than derived: what the scans below take
-#: it out of is this function, and a script that renamed it is a resolution
-#: that fails rather than a scan that quietly stopped seeing anything.
-RETRY_HELPER = "retry_read"
-
-
-def named_outside(text: str, name: str, function: str) -> list[str]:
-    """Every line naming `name` that is neither its own declaration nor part of
-    `function`'s body.
-
-    Read by shape, for the same reason `branch_source` is: what is asked of it
-    is whether a constant is read anywhere but the one place that is supposed
-    to read it.
-    """
-    inside = branch_source(text, function).splitlines()
-    return [line for line in text.splitlines()
-            if name in line
-            and not line.startswith(f"{name}=")
-            and line not in inside]
-
-
-def board_variables(text: str) -> set[str]:
-    """Every environment variable a board value could reach this script
-    through.
-
-    A constant one of these scripts declares decides something about the
-    tracker it talks to — which project, whose, which field, which column,
-    which label, how much of an answer to ask for — unless the only code that
-    reads it is the helper that asks a refused read again, which decides how
-    many times to ask and how long to wait between attempts and reaches no
-    call of its own. So the scan is every variable the script declares, less
-    the ones named nowhere but that helper.
-
-    Derived rather than listed, for the reason `sync_constants` is: a constant
-    added to a script joins this by being added, and one that was renamed is a
-    resolution that fails rather than a name that has quietly stopped matching
-    anything.
-    """
-    return {variable
-            for name, (variable, _default) in sync_constants(text).items()
-            if named_outside(text, name, RETRY_HELPER)}
-
-
-def declared_marker(text: str) -> str | None:
-    found = MARKER_ASSIGNMENT.search(text)
-    return None if found is None else found.group("marker")
-
-
-def test_the_pair_writes_and_searches_for_the_same_marker():
-    """Declared once in the one shipped script, so there is nothing to drift.
-
-    A live harness artifact and the subject of the assertion: what makes the
-    sync branch's work findable by the query branch is that the marker is one
-    string, and until the two were one file nothing in the harness could
-    enforce it. What is asserted is therefore that the file states it exactly
-    once and that both branches refer to that statement rather than to a rule
-    of their own.
-    """
-    shipped = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    marker = declared_marker(shipped)
-    assert marker, "the script declares no path marker"
-    assert len(MARKER_ASSIGNMENT.findall(shipped)) == 1, \
-        "the path marker is stated more than once"
-    assert marker == PATH_MARKER
-
-    # The string is what the two branches were held to agreeing about, and it
-    # is unchanged by the merge, so an item already filed stays findable.
-    writes = branch_source(shipped, "do_sync")
-    searches = branch_source(shipped, "do_query")
-    assert "PATH_MARKER_PREFIX" in writes
-    assert "PATH_MARKER_PREFIX" in searches
-    for branch in (writes, searches):
-        assert MARKER_ASSIGNMENT.search(branch) is None
-
-
-def test_the_marker_comparison_reports_a_pair_that_drifted(tmp_path):
-    """The control: the same extraction over a rendering of one script with
-    its marker changed, which must come back different."""
-    shipped = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    drifted = MARKER_ASSIGNMENT.sub('PATH_MARKER_PREFIX="l5-other-marker: "',
-                                    shipped, count=1)
-    assert drifted != shipped
-    assert declared_marker(drifted) != declared_marker(shipped)
-    assert declared_marker(drifted) == "l5-other-marker: "
+    assert github_tracker.PATH_MARKER_PREFIX == PATH_MARKER
+    assert github_tracker.KEY_MARKER_PREFIX == KEY_MARKER
+    assert github_tracker.PAYLOAD_MARKER_PREFIX == PAYLOAD_MARKER
 
 
 # --------------------------------------------------------------------------
-# scripts/l5-init installs both halves
+# scripts/l5-init installs no script and writes a commented tracker block
 # --------------------------------------------------------------------------
 
 
@@ -1551,39 +1411,75 @@ def initialized(tmp_path: Path) -> Path:
     return root
 
 
-def test_a_freshly_initialized_target_has_every_job_of_the_family(initialized):
-    """A target that got one job without the others would have filing with no
-    dedupe behind it, or a projection nothing could be planned from — the
-    half-a-pair state the family exists to avoid, and one a single file makes
-    unreachable.
+#: Where l5-init used to install the tracker script, relative to `.harness/`.
+#: Named rather than derived: what is asserted is that nothing is made there.
+RETIRED_SCRIPTS_DIR = "scripts"
 
-    What is asserted is what `.harness/scripts/` holds against what
-    `templates/scripts/` holds: the directory is the declaration, so a second
-    reference command shipped later is installed with no edit here.
+
+def test_a_freshly_initialized_target_installs_no_tracker_script(initialized):
+    """No script is installed and no directory made for one: every job of the
+    tracker is the adapter's, run inside the harness.
+
+    The control is beside the absence: the same target does hold its
+    `.harness/` and its configuration, so the absence is of the scripts
+    directory rather than of everything l5-init writes.
     """
-    assert REFERENCE_SCRIPTS, "the harness ships no reference tracker command"
-    installed = initialized / ".harness" / SCRIPTS_DIR
-    assert installed.is_dir(), SCRIPTS_DIR
-    assert sorted(path.name for path in installed.iterdir()) == REFERENCE_SCRIPTS
-    for name in REFERENCE_SCRIPTS:
-        copy = installed / name
-        assert copy.read_bytes() == \
-            (TEMPLATES / SCRIPTS_DIR / name).read_bytes()
-        # Windows keeps no executable bit, and a target there names the bash
-        # that runs the script; where the system keeps one, the copy has it.
-        if not conftest.ON_WINDOWS:
-            assert copy.stat().st_mode & stat.S_IXUSR
-        assert os.access(copy, os.X_OK)
+    harness = initialized / ".harness"
+    assert (harness / "config.yaml").is_file()
+    assert not (harness / RETIRED_SCRIPTS_DIR).exists()
+
+
+def commented_tracker_block(text: str) -> str:
+    """The tracker block a starter configuration carries commented out,
+    uncommented: from its `# tracker:` line to the first comment line that is
+    not indented beneath it."""
+    opening = f"# {tracker.TRACKER_KEY}:"
+    lines = text.splitlines()
+    start = lines.index(opening)
+    block = [lines[start][2:]]
+    for line in lines[start + 1:]:
+        if not line.startswith("#   "):
+            break
+        block.append(line[2:])
+    return "\n".join(block) + "\n"
+
+
+def test_a_freshly_initialized_target_carries_every_tracker_setting_commented_at_its_default(
+        initialized, tmp_path):
+    """Uncommented, the starter configuration's tracker block names the GitHub
+    adapter and every setting it declares, each read back as its declared
+    default — so "adapter: github" alone and the block as written agree.
+
+    The block is commented, so the target reaches no tracker until it opts in:
+    the configuration as written names none.
+    """
+    config = harness_config.load_config(initialized)
+    assert tracker.TRACKER_KEY not in config
+    assert tracker.problems(config) == []
+
+    written = (initialized / ".harness" / "config.yaml").read_text(encoding="utf-8")
+    uncommented = tmp_path / "uncommented"
+    (uncommented / ".harness").mkdir(parents=True)
+    (uncommented / ".harness" / "config.yaml").write_text(
+        commented_tracker_block(written), encoding="utf-8")
+    block = harness_config.load_config(uncommented)[tracker.TRACKER_KEY]
+
+    assert set(block) - {adapters.ADAPTER_KEY} == set(DECLARED_SETTINGS)
+    choice = tracker.choose({tracker.TRACKER_KEY: block})
+    assert choice.problems == ()
+    assert choice.chosen.adapter.name == github_tracker.NAME
+    assert choice.chosen.settings == DEFAULTS
 
 
 def test_a_freshly_initialized_target_gets_none_of_the_three_old_directories(
         initialized):
-    """The three directories the merged file replaces are not created.
+    """The three directories an earlier layout used are not created.
 
     A target that got them would carry empty directories nothing installs into
     and nothing reads, and a reader of a fresh target would have two places to
     look for one command.
     """
+    assert (initialized / ".harness").is_dir()
     for gone in ("sync", "query", "item"):
         assert not (initialized / ".harness" / gone).exists(), gone
 
@@ -1603,724 +1499,99 @@ def test_a_freshly_initialized_target_sets_none_of_the_three_new_keys(
         assert f"# {key}:" in written, key
 
 
-def test_this_repository_carries_the_installed_tracker_script():
-    """A shipped artifact, so this repository's own `.harness/` is the subject.
+def test_this_repository_reaches_its_tracker_through_the_adapter_alone():
+    """This repository's configuration names the GitHub adapter, carries none
+    of the four command keys, and is one the tracker seam reads with no
+    problem — so every one of its jobs is the adapter's.
 
-    The reference implementation is exercised by the repository that ships it,
-    which is what stops the template being a file nobody ever runs — and the
-    pair is what makes holding one half of it wrong.
-
-    The installed copy is deliberately not byte-identical to its template — it
-    carries the project this repository files against, which is exactly what a
-    template must not carry — so what is asserted here is that it is present
-    and runnable, and the comparison that it differs only in the constant
-    assignments at the top is made below. What the byte comparison used to
-    guarantee, that the file this repository runs is the file its suite
-    exercises, is asserted behaviourally instead: the installed copy is driven
-    end to end through the same stub tracker the template is.
+    The control: the same configuration with one command key added beside the
+    block is refused, naming the key, so the empty list of problems is a
+    configuration that was read rather than one the seam could not see.
     """
-    for template in sorted((TEMPLATES / SCRIPTS_DIR).glob("*.sh")):
-        installed = REPO_ROOT / ".harness" / SCRIPTS_DIR / template.name
-        assert installed.is_file()
-        assert os.access(installed, os.X_OK)
+    config = harness_config.load_config(REPO_ROOT)
+    assert tracker.problems(config) == []
+    assert tracker.adapter_named(config) == github_tracker.NAME
+    for key in tracker.COMMAND_KEYS.values():
+        assert key not in config, key
+    for job in tracker.JOBS:
+        assert tracker.configured(config, job), job
+
+    a_key = next(iter(tracker.COMMAND_KEYS.values()))
+    mixed = tracker.problems({**config, a_key: "./another-way-in"})
+    assert mixed and a_key in mixed[0]
 
 
 # --------------------------------------------------------------------------
-# The pair, run against a stub tracker this module wrote
+# The GitHub adapter, run against the fake tracker
 #
-# The two shipped scripts are the subject here, so they are run as they ship.
-# What they talk to is not: `gh` is a stub written below and placed first on
-# PATH, so nothing reaches a network and no real tracker is involved. `jq` is
-# the scripts' own stated dependency and is not something this module can
-# stand in for, so these are skipped where it is absent and the assertions
-# that need neither — the marker comparison above — carry the claim there.
+# The adapter is run in this process — its job's own function, or the harness
+# reaching it through the tracker seam — against the fake `gh` written by
+# `conftest.fake_tracker`, its one home, and named through
+# `launching.GH_COMMAND_VARIABLE`. Nothing reaches a network, nothing needs
+# bash or jq, and every drive runs on every system.
 # --------------------------------------------------------------------------
 
-JQ = shutil.which("jq")
-
-#: How the two shipped scripts are launched here. A template is a file to be
-#: copied rather than a file to be run — `l5-init` is what makes the installed
-#: copy executable — so the interpreter its shebang names is stated instead of
-#: the executable bit being relied on. What is under test is still the shipped
-#: text: these are the templates, read and run as they ship.
-#:
-#: Named rather than looked up on macOS and Linux, as it always was. On
-#: Windows it is the bash Git for Windows installs beside the sh the suite's
-#: shell-script fakes start through: a bare `bash` there can be found in the
-#: system directory before PATH, where it is the launcher for a Linux
-#: subsystem rather than the shell the scripts are written for.
-INTERPRETER = (str(Path(conftest.posix_shell()).with_name("bash.exe"))
-               if conftest.ON_WINDOWS else "bash")
-
-
-def reference_script(job: str) -> str:
-    """The shipped script answering `job`, as a command line that will launch.
-
-    A configured command is split into words before it is run, so the job's
-    argument rides on the command line exactly as a target's configuration
-    spells it.
-    """
-    return command_words.join([INTERPRETER, launching.posix_path(TEMPLATE_SCRIPT), job])
-
-needs_jq = pytest.mark.skipif(
-    JQ is None,
-    reason="the reference scripts state jq as their dependency and it is "
-           "absent here; the marker comparison holds the pairing claim without it")
-
-#: What the stub tracker records, and where. An environment variable rather
-#: than a path compiled into the stub, so one stub serves both scripts.
-LEDGER_VARIABLE = "L5_STUB_LEDGER"
-
-#: How a test tells the stub to break on purpose. Two variables rather than
-#: one, because the two failures they cause are different claims: a call that
-#: fails is a tracker the sync cannot write to, and a read that answers with no
-#: such node is a board the sync cannot *read* — which the script must not
-#: mistake for an item whose Status is empty.
-#:
-#: What the first names is a call rather than a project subcommand: the label
-#: work happens above the board work and every one of its calls is made after
-#: the issue exists, so it answers the same way and is failed the same way.
-FAIL_VARIABLE = "L5_STUB_FAILS_AT"
-
-#: What separates a call's name from a count of refusals in FAIL_VARIABLE. A
-#: name on its own is refused every time it is made; a name and a count are
-#: refused that many times and then answered, which is the tracker that dropped
-#: one connection and was fine on the next attempt. Every call name below is
-#: written without this character, so the two halves cannot be confused.
-REFUSAL_SEPARATOR = ":"
-
-#: What a test names in FAIL_VARIABLE to answer a call with nothing rather than
-#: refusing it: the call exits zero and prints no output at all. That is not a
-#: refusal and must not be read as one — a board that answers is a board that
-#: was reached, and a read whose answer is empty is a board configured wrongly
-#: rather than a connection that dropped.
-EMPTY_VARIABLE = "L5_STUB_ANSWERS_NOTHING_AT"
-
-#: What a test names in FAIL_VARIABLE to fail the two calls the label work
-#: makes. The project subcommands are named there by their own names, which is
-#: why these two carry the issue-side spelling rather than colliding with
-#: `item-edit`.
-LABEL_CREATE_CALL = "label-create"
-LABEL_ADD_CALL = "issue-edit"
-
-#: The two calls made against an issue rather than against the board: the
-#: create the sync branch files with, and the read of one issue the query and
-#: item branches make. Named for the same reason the label calls are — neither
-#: is a project subcommand, so neither has a name to be recorded under unless
-#: the stub gives it one.
-ISSUE_CREATE_CALL = "issue-create"
-ISSUE_VIEW_CALL = "issue-view"
-
-#: How the ledger names the read the sync makes of one item's own field values.
-#: The project subcommands are recorded under their own names; this one is not
-#: a project subcommand, so — like the two label calls above — it carries a
-#: name of the stub's rather than one taken from an argument.
-GRAPHQL_CALL = "api-graphql"
-
-#: What a test names in FAIL_VARIABLE to fail a search. The first fails every
-#: search the invocation makes; the second fails only a search carrying more
-#: than one term, which is the batched form — so a stub told that one answers a
-#: per-path search and refuses a batched one, which is exactly the tracker the
-#: query branch's fallback exists for.
-ISSUE_LIST_CALL = "issue-list"
-BATCHED_SEARCH_CALL = "batched-search"
-
-#: How the ledger names a read of one commit's statuses and a status posted on
-#: one — the read the reference script's lookup job makes and the write its
-#: publishing job makes. Neither is a project subcommand, so, like the label
-#: calls above, each carries a name of the stub's rather than one taken from an
-#: argument, and a test names either in FAIL_VARIABLE to refuse it.
-STATUS_READ_CALL = "status-read"
-STATUS_CREATE_CALL = "status-create"
-
-#: Who a status the stub is asked to post is created by. An environment
-#: variable rather than a ledger field, so a test says who posts on the one
-#: invocation that posts. Where it is unset the creator is `STUB_ACCOUNT`, an
-#: account no repository a test names is owned by.
-POSTS_AS_VARIABLE = "L5_STUB_POSTS_AS"
-STUB_ACCOUNT = "the-stubs-own-account"
-
-#: What makes that read answer with no such node while the item is in fact on
-#: the board. That is what a tracker whose read has not caught up with an add
-#: looks like, and it is the case the script must answer transiently rather
-#: than read as a set of empty fields.
-OMIT_VARIABLE = "L5_STUB_ITEM_READ_REPORTS_NOTHING"
-
-#: How long the shipped scripts wait before asking a refused read again, read
-#: out of the script's own constant rather than written here, and set to zero
-#: in the environment every drive against the stub inherits. No test here pays
-#: the wait and none measures it: what makes a retry observable is what the
-#: stub was asked for and what it answered, which is in the ledger.
-RETRY_WAIT_VARIABLE = TEMPLATE_CONSTANTS["READ_RETRY_SECONDS"][0]
-
-#: How many attempts a read is given before the command gives up, read out of
-#: the same place, and the variable that overrides it. Resolved here rather
-#: than in each module that counts attempts, so what a refused read costs is
-#: one reading of the script for the whole suite — and a constant that was
-#: renamed or dropped is a resolution that fails rather than a count quietly
-#: standing for something else.
-READ_ATTEMPTS_VARIABLE, READ_ATTEMPTS_DEFAULT = \
-    TEMPLATE_CONSTANTS["READ_ATTEMPTS"]
-READ_ATTEMPTS = int(READ_ATTEMPTS_DEFAULT)
-
-def stub_overrides(stub_bin: Path, ledger: Path) -> dict[str, str]:
-    """Everything `stub_tracker` puts into the environment it hands back.
-
-    Stated once because two kinds of reader need it. A test that drives a
-    script as a subprocess is handed the whole environment; a test that drives
-    one from inside this process puts the stub on `PATH` for the duration and
-    sets these names into its own environment rather than handing one over. A
-    variable added here reaches both — which is what stops the second kind
-    being forgotten, and for the wait below being forgotten would mean a drive
-    that refuses a read waiting for real between attempts with nothing going
-    red.
-    """
-    return {
-        "PATH": f"{stub_bin}{os.pathsep}{os.environ.get('PATH', '')}",
-        LEDGER_VARIABLE: str(ledger),
-        # The scripts ask a refused read again, and nothing driven against
-        # this stub waits between attempts: the wait is what a dropped
-        # connection needs and no test here is a dropped connection. Set once
-        # here rather than per test, so a module that refuses a read pays
-        # nothing for it.
-        RETRY_WAIT_VARIABLE: "0",
-    }
-
-
-#: What a process driving the stub needs in its environment, for the readers
-#: that set those names one at a time rather than handing an environment over.
-#: Derived from the overrides above rather than written out beside them, so the
-#: two cannot come to disagree: a variable added there is in this tuple by
-#: having been added. The two paths that resolve it here stand for nothing —
-#: what is wanted is the names.
-STUB_ENVIRONMENT = tuple(stub_overrides(Path("a-stub"), Path("a-ledger")))
-
-STUB_GH = '''#!INTERPRETER
-"""A stub `gh`, standing in for a tracker and its project board. It reaches no
-network.
-
-It implements exactly the invocations the reference scripts make and exits
-non-zero on anything else, which is what keeps it a fake tracker rather than a
-second implementation:
-
-  issue create        appends to the ledger and prints a URL, carrying the
-                      label it was created with.
-  issue list --search matches the search text against each issue's body. The
-                      search is read as quoted terms joined by OR, because the
-                      query script batches several path markers into one
-                      search, and an issue matches when its body contains any
-                      of them; a search carrying no quotes is one term. --limit
-                      is honoured, so a page filled to the limit -- which is
-                      how the query script learns a batch may have been
-                      truncated -- is something this stub can produce. Every
-                      search is recorded in the ledger in the order it was
-                      made, so how many searches a scope cost is readable
-                      rather than inferred.
-  issue view          prints one issue's body by the key the create printed --
-                      the invocation the query script makes to answer a
-                      brief-fetch question -- or its url where url is the one
-                      field asked for, which is what the item-update script's
-                      status branch needs to name the issue to a board.
-  issue edit          given --body-file, replaces the issue's whole body with
-                      that file, which is the one edit the item-update script
-                      makes; given --add-label,
-                      adds a label to an issue, beside the ones it carries. A
-                      label the repository does not hold is refused, as gh
-                      refuses it, which is what makes "created before it was
-                      applied" something this stub can report rather than
-                      something a test has to take on trust.
-  label create        gives the repository a label. A create over a label that
-                      already exists is refused unless --force is passed, again
-                      as gh does it, so a filing that is idempotent here is
-                      idempotent for the reason it claims to be.
-  project item-add    adds the url to a project, or reports the item already
-                      there rather than adding a second one, which is the
-                      behaviour the sync script's retry depends on.
-  api graphql         one item's own field values, looked up by the node id the
-                      invocation carries. A field the item has no value for
-                      contributes no node at all, which is how the real answer
-                      reports one, and an empty node stands beside them for a
-                      value of a type the query's fragment does not match — so
-                      a script that read a missing field as an empty string and
-                      a script that could not tell them apart are
-                      distinguishable here. An item the read cannot resolve is
-                      answered with a null node rather than with an empty list
-                      of values, which is the distinction the sync script's
-                      transient exit rests on.
-  project view        the project's node id.
-  project field-list  the project's fields and their options, by name.
-  project item-edit   sets one single-select field on one item, by ids. The
-                      value lands under the key gh names that field's column
-                      after -- its name with the spaces removed and the case
-                      lowered -- so a board carrying five fields is read back
-                      field by field rather than as one column.
-  api (statuses)      a commit's statuses, read with a GET of
-                      repos/<owner>/<name>/commits/<sha>/statuses and answered
-                      newest first, as GitHub lists them; and one status posted
-                      with --method POST to repos/<owner>/<name>/statuses/<sha>,
-                      kept under that repository and that commit, carrying the
-                      url GitHub gives a status in that repository and, as its
-                      creator, the account POSTS_AS_VARIABLE names or
-                      STUB_ACCOUNT where it names none. --hostname is accepted
-                      and recorded. Each status call is recorded under
-                      `status_calls` before it is answered or refused, so the
-                      host a call named and a call that was refused are both
-                      readable.
-
-The ledger holds the issues, the repository's labels, the projects and every
-board invocation that was made — the project subcommands under their own names
-and the item read under GRAPHQL_CALL — so a test can assert on a call that was
-*not* made as well as on one that was. A subcommand this stub does not
-implement is recorded before it is refused, so an invocation the sync script
-must no longer make is visible in the ledger rather than only in its exit
-status. FAIL_VARIABLE names calls that must exit non-zero, and OMIT_VARIABLE
-makes the item read answer with no such node.
-
-Beside those, the ledger holds one entry per invocation of any kind, in the
-order they were made, under `attempts`. That is what makes a call asked twice
-distinguishable from a call asked once: a read the scripts ask again after a
-refusal appears there twice, and a write that is not repeated appears once,
-whatever either of them exited. It is a record of what the stub was asked for
-rather than of what it did, which is why it is kept apart from the three
-lists above rather than folded into them.
-
-A name in FAIL_VARIABLE may carry a separator and a count after it, in which
-case the stub refuses that call that many times and answers afterwards. How
-many times it has already refused is held in the ledger, because every call is
-a fresh process. A name in EMPTY_VARIABLE is answered with no output and a
-zero exit, which is a board that was reached and said nothing rather than a
-call that failed.
-"""
-import json
-import os
-import re
-import sys
-
-# What the script reads back is UTF-8 on every system, as the script writes
-# it; Windows would otherwise encode stdout in the locale's code page.
-sys.stdout.reconfigure(encoding="utf-8")
-
-
-def flag(argv, name, default=None):
-    return argv[argv.index(name) + 1] if name in argv else default
-
-
-argv = sys.argv[1:]
-ledger = os.environ["LEDGER_VARIABLE"]
-state = json.load(open(ledger))
-issues = state["issues"]
-projects = state["projects"]
-
-
-def save():
-    json.dump(state, open(ledger, "w"))
-
-
-def refuse(message):
-    sys.stderr.write(message + "\\n")
-    sys.exit(1)
-
-
-def told_to_fail(call):
-    """Whether this invocation of `call` is one a test told the stub to refuse.
-
-    An entry in FAIL_VARIABLE is a call's name, which refuses it every time it
-    is made, or a name and a count, which refuses it that many times and then
-    answers. The count of refusals already spent is held in the ledger: each
-    call is a fresh process, so counting anywhere else would refuse the first
-    call for ever and never reach the answer.
-    """
-    for entry in (os.environ.get("FAIL_VARIABLE", "") or "").split(","):
-        name, _, limit = entry.partition("REFUSAL_SEPARATOR")
-        if name != call:
-            continue
-        if not limit:
-            return True
-        spent = state["refusals"].get(call, 0)
-        if spent >= int(limit):
-            return False
-        state["refusals"][call] = spent + 1
-        save()
-        return True
-    return False
-
-
-def told_to_answer_nothing(call):
-    """Whether this call is one a test told the stub to answer with nothing.
-
-    Distinct from a refusal in the one respect that matters here: the call
-    exits zero. That is a tracker that was reached and had nothing to say,
-    which is what a project naming no id, a field list naming no fields and an
-    issue naming no URL all look like from inside the scripts.
-    """
-    return call in (os.environ.get("EMPTY_VARIABLE", "") or "").split(",")
-
-
-STATUS_ENDPOINT = re.compile(
-    r"^repos/(?P<repository>[^/]+/[^/]+)/"
-    r"(?:commits/(?P<read>[^/?]+)/statuses|statuses/(?P<create>[^/?]+))"
-    r"(?:[?].*)?$")
-
-
-def status_call(argv):
-    """The status call one `gh api` invocation makes, or None.
-
-    Answered as (name, repository, commit): STATUS_READ_CALL for a GET of a
-    commit's statuses and STATUS_CREATE_CALL for a POST to a repository's
-    statuses. Any other api invocation, and either endpoint asked with the
-    other method, is not a status call this stub answers.
-    """
-    if argv[:1] != ["api"] or argv[1:2] == ["graphql"]:
-        return None
-    posting = (flag(argv, "--method", "GET") or "GET").upper() == "POST"
-    for word in argv[1:]:
-        found = STATUS_ENDPOINT.match(word)
-        if found is None:
-            continue
-        if found.group("read") and not posting:
-            return ("STATUS_READ_CALL", found.group("repository"),
-                    found.group("read"))
-        if found.group("create") and posting:
-            return ("STATUS_CREATE_CALL", found.group("repository"),
-                    found.group("create"))
-        return None
-    return None
-
-
-def call_name(argv):
-    """What one invocation is recorded under.
-
-    The project subcommands answer to their own names, as the ledger's board
-    calls always have; everything else carries the name this module gave it,
-    because none of them is a subcommand of anything the ledger already keys
-    by.
-    """
-    status = status_call(argv)
-    if status is not None:
-        return status[0]
-    named = {
-        ("issue", "create"): "ISSUE_CREATE_CALL",
-        ("issue", "view"): "ISSUE_VIEW_CALL",
-        ("issue", "edit"): "LABEL_ADD_CALL",
-        ("issue", "list"): "ISSUE_LIST_CALL",
-        ("label", "create"): "LABEL_CREATE_CALL",
-        ("api", "graphql"): "GRAPHQL_CALL",
-    }
-    if argv[:1] == ["project"] and len(argv) > 1:
-        return argv[1]
-    return named.get(tuple(argv[:2]), "something the stub does not do")
-
-
-def board_key(name):
-    """The key gh reports one field's value under, from the field's name."""
-    return name.replace(" ", "").lower()
-
-
-def search_terms(argv):
-    """The terms one --search carries, as a search of quoted terms joined by OR.
-
-    The query script batches several path markers into one search, so a search
-    is one or more quoted runs with OR between them and it matches an issue
-    whose body contains any of them. A search carrying no quotes at all is one
-    term, which is what the fetch and the sync branch's own searches look like.
-    """
-    text = flag(argv, "--search", "") or ""
-    quoted = re.findall(r'"([^"]*)"', text)
-    if quoted:
-        return [term for term in quoted if term]
-    return [text] if text else []
-
-
-def record_issue_call(command):
-    """One call made against the issue itself, kept whatever it answers.
-
-    Held apart from the project calls rather than beside them, so an assertion
-    that no project call was made stays an assertion about the board.
-    """
-    state["issue_calls"].append({"command": command, "argv": argv})
-    save()
-
-
-# Every invocation, whatever it asks for and whatever it goes on to answer,
-# recorded before anything else happens to it. A call the scripts ask again
-# after a refusal is two entries here and a call they make once is one, which
-# is how a retry is observed: by what the tracker was asked for rather than by
-# how long the invocation took.
-state["attempts"].append(call_name(argv))
-save()
-
-if told_to_answer_nothing(call_name(argv)):
-    sys.exit(0)
-
-if argv[:2] == ["issue", "create"]:
-    if told_to_fail("ISSUE_CREATE_CALL"):
-        refuse("the stub was told to fail at issue create")
-    number = len(issues) + 1
-    issue = {
-        "number": number,
-        "title": flag(argv, "--title", ""),
-        "body": flag(argv, "--body", ""),
-        "labels": [flag(argv, "--label")] if "--label" in argv else [],
-        "url": "https://tracker.invalid/issues/%d" % number,
-        "state": "OPEN",
-        "stateReason": None,
-    }
-    issues.append(issue)
-    save()
-    print(issue["url"])
-elif argv[:2] == ["issue", "view"]:
-    if told_to_fail("ISSUE_VIEW_CALL"):
-        refuse("the stub was told to fail at issue view")
-    # One issue by the key `issue create` printed, which for this stub is the
-    # url and for a real tracker is whatever that tracker's own key is. The
-    # number is accepted too, because the reference sync falls back to it.
-    wanted = argv[2]
-    found = [issue for issue in issues
-             if wanted in (issue["url"], str(issue["number"]))]
-    if not found:
-        refuse("no issue is filed under %s" % wanted)
-    # Which field was asked for. The body is what the query script and the
-    # item-update script's document branch ask for, and stays the answer to a
-    # view naming no field at all; the url is what the item-update script's
-    # status branch asks for, because a board takes an issue by url rather
-    # than by body.
-    # The query script's fetch asks for the body and the number together, with
-    # no --jq, and a real gh answers that with one JSON object carrying both.
-    asked_for = (flag(argv, "--json", "") or "").split(",")
-    if sorted(asked_for) == ["body", "number"] and "--jq" not in argv:
-        print(json.dumps({"body": found[0]["body"],
-                          "number": found[0]["number"]}))
-    else:
-        print(found[0]["url"] if asked_for == ["url"] else found[0]["body"])
-elif argv[:2] == ["issue", "edit"]:
-    # The one edit the sync script makes: a label added beside the ones the
-    # issue carries rather than replacing them.
-    record_issue_call("LABEL_ADD_CALL")
-    if told_to_fail("LABEL_ADD_CALL"):
-        refuse("the stub was told to fail at issue edit")
-    wanted = argv[2]
-    found = [issue for issue in issues
-             if wanted in (issue["url"], str(issue["number"]))]
-    if not found:
-        refuse("no issue is filed under %s" % wanted)
-    replacement = flag(argv, "--body-file")
-    if replacement is not None:
-        # The one edit the item-update script makes: the whole body replaced
-        # with the file it wrote. Held here beside the label edit rather than
-        # in a stub of its own, because the third member of the family writes
-        # to the same item the other two read, and a second stub could not
-        # report that it left their markers alone.
-        found[0]["body"] = open(replacement, encoding="utf-8").read()
-        save()
-        print(found[0]["url"])
-        sys.exit(0)
-    added = flag(argv, "--add-label")
-    if added is None:
-        refuse("the stub was asked for something it does not do: %s"
-               % " ".join(argv))
-    if added not in state["labels"]:
-        refuse("the repository has no label %s" % added)
-    if added not in found[0]["labels"]:
-        found[0]["labels"].append(added)
-    save()
-elif argv[:2] == ["label", "create"]:
-    record_issue_call("LABEL_CREATE_CALL")
-    if told_to_fail("LABEL_CREATE_CALL"):
-        refuse("the stub was told to fail at label create")
-    name = argv[2]
-    if name in state["labels"] and "--force" not in argv:
-        refuse("the label %s already exists" % name)
-    if name not in state["labels"]:
-        state["labels"].append(name)
-    save()
-elif argv[:2] == ["issue", "list"]:
-    state["searches"].append(flag(argv, "--search", "") or "")
-    save()
-    if told_to_fail("ISSUE_LIST_CALL"):
-        refuse("the stub was told to fail at issue list")
-    # The shape of the search is asked first, so that a count of refusals
-    # named against the batched form is spent on a batched search rather than
-    # on the per-path searches that may precede one.
-    if len(search_terms(argv)) > 1 and told_to_fail("BATCHED_SEARCH_CALL"):
-        refuse("the stub was told to fail at a batched search")
-    fields = (flag(argv, "--json", "") or "").split(",")
-    terms = search_terms(argv)
-    matched = [issue for issue in issues
-               if any(term in issue["body"] for term in terms)]
-    limit = flag(argv, "--limit")
-    if limit is not None:
-        # gh returns at most --limit items, and a page filled to the limit is
-        # how the query script learns its batch may have been truncated. A stub
-        # that answered past the limit could not report that at all.
-        matched = matched[:int(limit)]
-    if "--jq" in argv:
-        # The one program the sync script asks for: the first url, or nothing.
-        print(matched[0]["url"] if matched else "")
-    else:
-        print(json.dumps([{name: issue.get(name) for name in fields}
-                          for issue in matched]))
-elif argv[:2] == ["api", "graphql"]:
-    # One item's own field values, by the node id the invocation carries.
-    # Recorded in the same ledger the project subcommands are, so "the read was
-    # made once" and "the listing was not made at all" are both readable there.
-    state["calls"].append({"command": "GRAPHQL_CALL", "argv": argv})
-    save()
-    if told_to_fail("GRAPHQL_CALL"):
-        refuse("the stub was told to fail at api graphql")
-    variables = dict(pair.split("=", 1)
-                     for index, pair in enumerate(argv)
-                     if index and argv[index - 1] == "-f" and "=" in pair)
-    wanted = variables.get("item")
-    holding = [project for project in projects.values()
-               for one in project["items"] if one["id"] == wanted]
-    if os.environ.get("OMIT_VARIABLE") or not holding:
-        # No such node: a well formed answer that describes no item. It is
-        # deliberately not an item carrying an empty list of values, because
-        # those two are what the sync script must tell apart.
-        print(json.dumps({"data": {"node": None}}))
-    else:
-        project = holding[0]
-        item = [one for one in project["items"] if one["id"] == wanted][0]
-        # An empty node stands for a field value of a type the query's inline
-        # fragment does not match, which is what the real answer carries for
-        # every value that is not a single select.
-        nodes = [{}]
-        for field in project["fields"]:
-            held = item.get(board_key(field["name"]))
-            if held:
-                nodes.append({"name": held, "field": {"name": field["name"]}})
-        print(json.dumps({"data": {"node": {"fieldValues": {"nodes": nodes}}}}))
-elif status_call(argv) is not None:
-    name, repository, commit = status_call(argv)
-    # Recorded before the refusal below, for the reason the board calls are:
-    # a call a test told the stub to fail is still a call the test can see.
-    state["status_calls"].append({"command": name, "argv": argv,
-                                  "host": flag(argv, "--hostname", "") or ""})
-    save()
-    if told_to_fail(name):
-        refuse("the stub was told to fail at %s" % name)
-    held = state["statuses"].setdefault(repository, {}).setdefault(commit, [])
-    if name == "STATUS_READ_CALL":
-        # Newest first, which is the order GitHub lists a commit's statuses in.
-        print(json.dumps(list(reversed(held))))
-    else:
-        fields = dict(pair.split("=", 1)
-                      for index, pair in enumerate(argv)
-                      if index and argv[index - 1] in ("-f", "-F") and "=" in pair)
-        status = {
-            # The url GitHub gives a status: in the repository it was posted
-            # in, which is what lets a reader tell where a status lives.
-            "url": "https://api.tracker.invalid/repos/%s/statuses/%s"
-                   % (repository, commit),
-            "state": fields.get("state"),
-            "context": fields.get("context"),
-            "description": fields.get("description"),
-            "creator": {"login": os.environ.get("POSTS_AS_VARIABLE")
-                                 or "STUB_ACCOUNT"},
-            "created_at": "2026-01-01T00:00:%02dZ" % len(held),
-        }
-        held.append(status)
-        save()
-        print(json.dumps(status))
-elif argv[:1] == ["project"]:
-    subcommand = argv[1]
-    # Recorded before the refusal below, so a call a test told the stub to fail
-    # is still a call the test can see was made.
-    state["calls"].append({"command": subcommand, "argv": argv})
-    save()
-    if told_to_fail(subcommand):
-        refuse("the stub was told to fail at project %s" % subcommand)
-
-    if subcommand == "item-edit":
-        # By ids, which is what the real one takes. Every id must resolve, so a
-        # script that passed a field id where a project id belongs is reported
-        # rather than quietly writing.
-        project_id = flag(argv, "--project-id")
-        owned = [one for one in projects.values() if one["id"] == project_id]
-        if not owned:
-            refuse("no project is known by the id %s" % project_id)
-        project = owned[0]
-        fields = [one for one in project["fields"]
-                  if one["id"] == flag(argv, "--field-id")]
-        options = [one for one in (fields[0].get("options", []) if fields else [])
-                   if one["id"] == flag(argv, "--single-select-option-id")]
-        items = [one for one in project["items"] if one["id"] == flag(argv, "--id")]
-        if not (fields and options and items):
-            refuse("project %s has no such item, field or option: %s"
-                   % (project_id, " ".join(argv)))
-        items[0][board_key(fields[0]["name"])] = options[0]["name"]
-        save()
-        print(json.dumps(items[0]))
-    else:
-        owner = flag(argv, "--owner")
-        project = projects.get("%s/%s" % (owner, argv[2]))
-        if project is None:
-            refuse("no project %s is owned by %s" % (argv[2], owner))
-        if subcommand == "view":
-            print(json.dumps({"id": project["id"], "title": project["title"]}))
-        elif subcommand == "field-list":
-            print(json.dumps({"fields": project["fields"]}))
-        elif subcommand == "item-add":
-            url = flag(argv, "--url")
-            found = [one for one in project["items"] if one["url"] == url]
-            if found:
-                item = found[0]
-            else:
-                item = {"id": "PVTI_%d" % (len(project["items"]) + 1), "url": url}
-                project["items"].append(item)
-                save()
-            print(json.dumps({"id": item["id"], "type": "Issue",
-                              "url": item["url"]}))
-        else:
-            refuse("the stub was asked for something it does not do: %s"
-                   % " ".join(argv))
-else:
-    refuse("the stub was asked for something it does not do: %s"
-           % " ".join(argv))
-'''
+from conftest import (  # noqa: E402 - the fake tracker's names, from their one home
+    BATCHED_SEARCH_CALL,
+    DEPENDENCY_ADD_CALL,
+    DEPENDENCY_READ_CALL,
+    GRAPHQL_CALL,
+    ISSUE_CREATE_CALL,
+    ISSUE_LIST_CALL,
+    ISSUE_VIEW_CALL,
+    LABEL_ADD_CALL,
+    LABEL_CREATE_CALL,
+    LABEL_LIST_CALL,
+    STATUS_CREATE_CALL,
+    STATUS_READ_CALL,
+    TRACKER_EMPTY_VARIABLE as EMPTY_VARIABLE,
+    TRACKER_FAIL_VARIABLE as FAIL_VARIABLE,
+    TRACKER_LEDGER_VARIABLE as LEDGER_VARIABLE,
+    TRACKER_OMIT_VARIABLE as OMIT_VARIABLE,
+    TRACKER_PAGE_SIZE_VARIABLE as PAGE_SIZE_VARIABLE,
+    TRACKER_POSTS_AS_VARIABLE as POSTS_AS_VARIABLE,
+    TRACKER_REFUSAL_SEPARATOR as REFUSAL_SEPARATOR,
+    TRACKER_STUB_ACCOUNT as STUB_ACCOUNT,
+)
+
+#: What a process driving the fake needs in its environment.
+STUB_ENVIRONMENT = conftest.FAKE_TRACKER_ENVIRONMENT
+
+#: How many attempts a read is given before a job gives up, read out of the
+#: adapter's declaration.
+READ_ATTEMPTS = DEFAULTS[READ_ATTEMPTS_SETTING]
 
 
 def classification_fields() -> list[dict]:
     """The five fields a brief's classification is written into, as the board
     holds them: each single-select, each offering every value the schema or the
-    harness allows.
-
-    Built from `CLASSIFICATION` rather than written out, so a category added to
-    the brief schema is an option on this board without this module being
-    edited — which is the same property the sync script has and the reason it
-    enumerates nothing itself.
-    """
+    harness allows."""
     return [
         {
-            "id": f"PVTSSF_{axis.payload_field}",
-            "name": axis.field_name,
+            "id": f"PVTSSF_{one.payload_field}",
+            "name": one.field_name,
             "type": "SINGLE_SELECT",
-            "options": [{"id": f"opt-{axis.payload_field}-{value}",
-                         "name": value}
-                        for value in axis.values],
+            "options": [{"id": f"opt-{one.payload_field}-{value}", "name": value}
+                        for value in one.values],
         }
-        for axis in CLASSIFICATION
+        for one in CLASSIFICATION
     ]
 
 
 def status_options() -> list[dict]:
-    """The columns the stub's Status field offers.
+    """The columns the fake's Status field offers.
 
-    Every column one of this target's constants names — the one a copy that
-    routes nothing files at, the two the rule chooses between, and the ones the
-    item branch moves an item to — then the item branch's columns as the
-    template declares them, and two columns nothing files into beside them, so
+    Every column this repository's tracker block names — the one a filing
+    routed nowhere lands in, the two the rule chooses between, and the ones
+    the item job moves an item to — then the item job's columns at their
+    declared defaults, and two columns nothing files into beside them, so
     resolving an option by name is a resolution rather than the only option
-    there was. Built from the constants rather than listed, and de-duplicated
-    by name, because a target whose review column *is* the column it filed
-    into before this rule existed declares one name twice and a board cannot
-    offer one option twice. A template column declared empty names no option
-    and is left out.
+    there was. De-duplicated by name, because a board cannot offer one option
+    twice; a column declared empty names no option and is left out.
     """
-    names = [this_targets(constant)
-             for constant in COLUMN_CONSTANTS + ITEM_BRANCH_OPTION_CONSTANTS]
-    names += [TEMPLATE_CONSTANTS[constant][1]
-              for constant in ITEM_BRANCH_OPTION_CONSTANTS]
+    names = [THIS_REPOSITORYS_SETTINGS[name]
+             for name in COLUMN_SETTINGS + ITEM_BRANCH_OPTION_SETTINGS]
+    names += [DEFAULTS[name] for name in ITEM_BRANCH_OPTION_SETTINGS]
     names += [A_COLUMN_A_HUMAN_MOVED_IT_TO, "Done"]
     options: list[dict] = []
     for name in names:
@@ -2330,14 +1601,12 @@ def status_options() -> list[dict]:
 
 
 def seeded_board() -> dict:
-    """The board the stub starts with: this target's project, a Status field
-    with the options a project of this kind has, and the five classification
-    fields beside it.
+    """The board the fake starts with: this repository's project, a Status
+    field offering the columns above, and the five classification fields.
 
     A Title field sits beside the Status field so that resolving the Status
     field's id by name is a resolution rather than a choice of the only field
-    there is, and columns nothing files into sit beside the ones this target
-    declares so that resolving the option by name is the same.
+    there is.
     """
     return {
         f"{THIS_TARGETS_PROJECT_OWNER}/{THIS_TARGETS_PROJECT}": {
@@ -2358,102 +1627,121 @@ def seeded_board() -> dict:
 
 
 def stub_tracker(tmp_path: Path) -> tuple[dict, Path]:
-    """A `gh` this module wrote, first on PATH, and the ledger it writes to.
+    """The fake `gh` holding the seeded board, the environment naming it, and its ledger."""
+    return conftest.fake_tracker(tmp_path, projects=seeded_board())
 
-    Every variable the sync scripts read their board values out of is stripped
-    from the environment rather than inherited, so a copy driven with nothing
-    set is driven with nothing set — which is the whole claim of the test that
-    files through the installed copy on this target's own values.
 
-    What is put back afterwards is `stub_overrides` and nothing else: the stub
-    on PATH, the ledger it writes to, and a wait of zero between the attempts a
-    refused read is given. None of them can decide which board is reached,
-    which is what lets the strip and the put-back coexist.
+#: The two settings the adapter is driven on against the fake's board: this
+#: repository's own tracker block, and the adapter's declared defaults — which
+#: name no board — handed the board values this repository's block sets where
+#: a drive reaches the board.
+THIS_REPOSITORY = "this-repository"
+AT_ITS_DEFAULTS = "defaults"
+BOTH_SYNC_COPIES = [
+    pytest.param(THIS_REPOSITORY, id=THIS_REPOSITORY),
+    pytest.param(AT_ITS_DEFAULTS, id=AT_ITS_DEFAULTS),
+]
+
+
+def settings_of(copy: str, **overrides) -> dict:
+    """The adapter's settings for one of the two, with `overrides` set beside them."""
+    block = dict(THIS_REPOSITORYS_BLOCK) if copy == THIS_REPOSITORY else {}
+    return conftest.tracker_settings(**{**block, **overrides})
+
+
+def board_settings_for(copy: str) -> dict:
+    """What one of the two needs set to file against the fake's board.
+
+    This repository's block needs nothing, which is the point of it. The
+    defaults name no project, no column and no field by design, so they are
+    handed exactly the values this repository's block sets for those.
     """
-    directory = tmp_path / "stub-bin"
-    ledger = tmp_path / "tracker-ledger.json"
-    fixture_file(directory, "gh",
-                 STUB_GH.replace("INTERPRETER", launching.posix_path(sys.executable))
-                        .replace("LEDGER_VARIABLE", LEDGER_VARIABLE)
-                        .replace("FAIL_VARIABLE", FAIL_VARIABLE)
-                        .replace("EMPTY_VARIABLE", EMPTY_VARIABLE)
-                        .replace("OMIT_VARIABLE", OMIT_VARIABLE)
-                        .replace("REFUSAL_SEPARATOR", REFUSAL_SEPARATOR)
-                        .replace("GRAPHQL_CALL", GRAPHQL_CALL)
-                        .replace("LABEL_CREATE_CALL", LABEL_CREATE_CALL)
-                        .replace("LABEL_ADD_CALL", LABEL_ADD_CALL)
-                        .replace("BATCHED_SEARCH_CALL", BATCHED_SEARCH_CALL)
-                        .replace("ISSUE_CREATE_CALL", ISSUE_CREATE_CALL)
-                        .replace("ISSUE_VIEW_CALL", ISSUE_VIEW_CALL)
-                        .replace("ISSUE_LIST_CALL", ISSUE_LIST_CALL)
-                        .replace("STATUS_READ_CALL", STATUS_READ_CALL)
-                        .replace("STATUS_CREATE_CALL", STATUS_CREATE_CALL)
-                        .replace("POSTS_AS_VARIABLE", POSTS_AS_VARIABLE)
-                        .replace("STUB_ACCOUNT", STUB_ACCOUNT))
-    ledger.write_text(json.dumps(
-        {"issues": [], "labels": [], "projects": seeded_board(),
-         "calls": [], "issue_calls": [],
-         # Every status posted, by repository and then by commit, and every
-         # status call made, refused ones included.
-         "statuses": {}, "status_calls": [],
-         # One entry per `issue list --search`, in the order the searches were
-         # made, so how many searches a scope cost is readable rather than
-         # inferred from how long the script took.
-         "searches": [],
-         # One entry per invocation of any kind, in the order they were made,
-         # so a call that was asked again after a refusal is distinguishable
-         # from one that was asked once.
-         "attempts": [],
-         # How many times each named call has already been refused, for the
-         # refusals a test asks for by count rather than outright.
-         "refusals": {}}),
-        encoding="utf-8")
-    environment = {
-        name: value for name, value in os.environ.items()
-        if not name.startswith(SYNC_VARIABLE_PREFIX)
+    if copy == THIS_REPOSITORY:
+        return {}
+    return {
+        PROJECT_SETTING: THIS_TARGETS_PROJECT,
+        STATUS_OPTION_SETTING: THIS_TARGETS_STATUS_OPTION,
+        **{one.setting: one.field_name for one in CLASSIFICATION},
     }
-    environment.update(stub_overrides(directory, ledger))
-    return environment, ledger
 
 
-def run_the_sync(script: Path, tmp_path: Path, environment: dict, *,
+def the_column_a_filing_lands_in(copy: str) -> str:
+    """Where a brief no list names and no path overrides lands, for one of the two.
+
+    Settings declaring no deferred column route nothing and file at the
+    column a new item lands in, which is the defaults, driven at the value
+    `board_settings_for` hands them.
+    """
+    routing = settings_of(copy)[DEFERRED_COLUMN_SETTING]
+    return THIS_TARGETS_REVIEW_COLUMN if routing else THIS_TARGETS_STATUS_OPTION
+
+
+def run_the_sync(copy: str, tmp_path: Path, environment: dict, *,
                  key: str, payload: dict,
                  extra: dict | None = None,
                  fields: dict | None = None,
-                 interpreter: str | None = None) -> subprocess.CompletedProcess:
-    """One invocation of a sync script on one entry, whatever it exits.
+                 overrides: dict | None = None,
+                 settings: dict | None = None) -> conftest.TrackerRun:
+    """One run of the adapter's sync job on one entry, whatever it answers.
 
-    `extra` is what the invocation's environment carries beside the stub's;
-    `fields` is what the entry on stdin carries beside its key, identity,
-    state and payload, for a caller handing the script an entry field the
-    queue writes only on some entries. `interpreter` is the shell it is run
-    under where that is not `INTERPRETER`, for a caller whose environment's
-    PATH would not find that one.
+    `extra` is what the run's environment carries beside the fake's — most
+    often what the fake is to be broken with; `overrides` is settings set
+    beside `copy`'s; `fields` is what the entry carries beside its key,
+    identity, state and payload; `settings` replaces `copy`'s whole.
     """
     entry = {"key": key, "identity": {"kind": "finding"}, "state": "pending",
              "payload": payload, **(fields or {})}
-    return subprocess.run(
-        [interpreter or INTERPRETER, launching.posix_path(script), SYNC_JOB],
-        input=json.dumps(entry), capture_output=True, text=True, timeout=60,
-        cwd=tmp_path,
-        env={**environment, **(extra or {}),
-             command_transport.KEY_ENVIRONMENT_VARIABLE: key})
+    return conftest.run_tracker_job(
+        SYNC_JOB, entry,
+        settings if settings is not None else settings_of(copy, **(overrides or {})),
+        {**environment, **(extra or {}),
+         command_transport.KEY_ENVIRONMENT_VARIABLE: key},
+        cwd=tmp_path)
 
 
-def file_through_the_reference_sync(tmp_path: Path, environment: dict, *,
-                                    key: str, payload: dict,
-                                    script: Path | None = None,
-                                    extra: dict | None = None,
-                                    fields: dict | None = None) -> str:
-    """One entry filed by a sync script, and the reference it named."""
-    result = run_the_sync(script or TEMPLATE_SCRIPT, tmp_path, environment,
-                          key=key, payload=payload, extra=extra, fields=fields)
+def file_through_the_adapter(tmp_path: Path, environment: dict, *,
+                             key: str, payload: dict,
+                             copy: str = AT_ITS_DEFAULTS,
+                             extra: dict | None = None,
+                             fields: dict | None = None,
+                             overrides: dict | None = None) -> str:
+    """One entry filed by the sync job, and the reference it named."""
+    result = run_the_sync(copy, tmp_path, environment, key=key, payload=payload,
+                          extra=extra, fields=fields, overrides=overrides)
     assert result.returncode == 0, result.stderr
     return result.stdout.strip().splitlines()[-1]
 
 
-def ledger_state(ledger: Path) -> dict:
-    return json.loads(ledger.read_text(encoding="utf-8"))
+def sync_to_the_board(copy: str, tmp_path: Path, environment: dict, *,
+                      key: str, payload: dict | None = None,
+                      breaking: dict | None = None,
+                      overrides: dict | None = None) -> conftest.TrackerRun:
+    """One run of the sync job against the fake's board.
+
+    `breaking` is what this run alone carries in its environment — most often
+    what the fake is to be broken with, so a test can drive the same key twice
+    with the board failing the first time and answering the second; and
+    `overrides` a setting changed for this run alone.
+    """
+    return run_the_sync(
+        copy, tmp_path, environment, key=key, payload=payload or AN_ENTRY,
+        extra=breaking,
+        overrides={**board_settings_for(copy), **(overrides or {})})
+
+
+def asked_the_adapter(tmp_path: Path, environment: dict, *, paths=ASKED,
+                      **block) -> filed_query.Answer:
+    """One dedupe question put through the harness's own query to a
+    configuration naming the adapter with `block` beside it, the fake in this
+    process's environment."""
+    with conftest.tracker_environment(environment):
+        return filed_query.query(paths, conftest.tracker_block(**block),
+                                 target_root=tmp_path)
+
+
+#: The ledger's readers.
+ledger_state = conftest.tracker_ledger
+attempts = conftest.tracker_attempts
 
 
 def bodies(ledger: Path) -> list[str]:
@@ -2461,19 +1749,15 @@ def bodies(ledger: Path) -> list[str]:
 
 
 def board_items(ledger: Path) -> list[dict]:
-    """The items on this target's project, as the stub holds them."""
+    """The items on this repository's project, as the fake holds them."""
     projects = ledger_state(ledger)["projects"]
     return projects[
         f"{THIS_TARGETS_PROJECT_OWNER}/{THIS_TARGETS_PROJECT}"]["items"]
 
 
 def project_calls(ledger: Path, command: str | None = None) -> list[dict]:
-    """Every board invocation the stub was made, optionally by name.
-
-    The project subcommands are recorded under their own names and the read of
-    one item's field values under `GRAPHQL_CALL`, so an assertion that a
-    particular call was *not* made is made of the same ledger either way.
-    """
+    """Every board call the fake was made, optionally by name: the project
+    subcommands under their own names and the item read under `GRAPHQL_CALL`."""
     return [call for call in ledger_state(ledger)["calls"]
             if command is None or call["command"] == command]
 
@@ -2484,198 +1768,194 @@ def issue_calls(ledger: Path, command: str | None = None) -> list[dict]:
             if command is None or call["command"] == command]
 
 
-def attempts(ledger: Path, command: str | None = None) -> list[str]:
-    """Every invocation the stub was made, by name, in the order it was made.
-
-    Whatever each one answered: a call that was refused is here beside a call
-    that was answered, which is what makes "asked again after a refusal"
-    something a test reads rather than infers. Held apart from the three lists
-    above because those record what the stub *did* — a search it ran, a board
-    call it made, a label call it was given — and this records what it was
-    asked for.
-    """
-    return [name for name in ledger_state(ledger)["attempts"]
-            if command is None or name == command]
-
-
 def issue_labels(ledger: Path, index: int = 0) -> list[str]:
     """The labels one filed issue carries."""
     return ledger_state(ledger)["issues"][index]["labels"]
 
 
 def repository_labels(ledger: Path) -> list[str]:
-    """The labels the stub's repository holds, whoever made them."""
+    """The labels the fake's repository holds, whoever made them."""
     return ledger_state(ledger)["labels"]
 
 
-@needs_jq
-def test_the_sync_script_writes_one_marker_per_path_the_payload_carries(
+def label_calls(ledger: Path) -> list[tuple[str, str]]:
+    """Every label create and label add, in order, with the label it named.
+
+    Since story-290 a filing creates the filing label before it creates the
+    issue, as well as a category's label after it, so which label a call
+    named is what tells the two creates apart.
+    """
+    named = []
+    for call in issue_calls(ledger):
+        argv = call["argv"]
+        if call["command"] == LABEL_CREATE_CALL:
+            named.append((LABEL_CREATE_CALL, argv[2]))
+        elif "--add-label" in argv:
+            named.append((LABEL_ADD_CALL, argv[argv.index("--add-label") + 1]))
+    return named
+
+
+def test_the_sync_job_writes_one_marker_per_path_the_payload_carries(
         tmp_path):
     environment, ledger = stub_tracker(tmp_path)
-    file_through_the_reference_sync(
+    file_through_the_adapter(
         tmp_path, environment, key="k-with-paths",
         payload={"title": "something to file", "body": "what it says",
                  "paths": list(ASKED)})
 
     body = bodies(ledger)[0]
-    marker = declared_marker(
-        TEMPLATE_SCRIPT.read_text(encoding="utf-8"))
+    marker = github_tracker.PATH_MARKER_PREFIX
     for path in ASKED:
         assert f"{marker}{path}" in body, path
 
 
-@needs_jq
 def test_a_payload_carrying_no_paths_files_exactly_as_it_did_before(tmp_path):
     """The addition is additive.
 
-    The control is the filing above: the same script, the same stub, a payload
-    differing only in that it carries paths, whose body *does* carry the
-    marker — so the absence here is the guard rather than a marker that is
-    never written.
+    The control is the filing above: the same adapter, the same fake, a
+    payload differing only in that it carries paths, whose body *does* carry
+    the marker — so the absence here is the guard rather than a marker that
+    is never written.
     """
     environment, ledger = stub_tracker(tmp_path)
-    reference = file_through_the_reference_sync(
+    reference = file_through_the_adapter(
         tmp_path, environment, key="k-without-paths",
         payload={"title": "something to file", "body": "what it says"})
     assert reference.startswith("https://tracker.invalid/")
 
-    marker = declared_marker(
-        TEMPLATE_SCRIPT.read_text(encoding="utf-8"))
+    marker = github_tracker.PATH_MARKER_PREFIX
     without = bodies(ledger)[0]
     assert marker not in without
     assert "what it says" in without
     assert "k-without-paths" in without
 
-    file_through_the_reference_sync(
+    file_through_the_adapter(
         tmp_path, environment, key="k-with-paths",
         payload={"title": "something else", "body": "what it says",
                  "paths": [ASKED[0]]})
     assert marker in bodies(ledger)[1]
 
 
-@needs_jq
-def test_the_query_script_finds_what_the_sync_script_filed(tmp_path):
+def test_the_query_job_finds_what_the_sync_job_filed(tmp_path):
     """The pair, driven end to end through the harness's own query.
 
-    The shipped query script is the configured command, so what is asserted is
-    an `Answer` the module built out of the reference implementation's stdout
-    — which is the whole path a target gets when it installs both halves.
+    The query is put to a configuration naming the adapter, so what is
+    asserted is an `Answer` the module built out of the query job's answer —
+    which is the whole path a target gets when it names the adapter.
     """
     environment, _ = stub_tracker(tmp_path)
-    url = file_through_the_reference_sync(
+    url = file_through_the_adapter(
         tmp_path, environment, key="k-1",
         payload={"title": "the parser drops the last token",
                  "body": "what it says", "paths": list(ASKED)})
 
-    previous = dict(os.environ)
-    os.environ.update({key: environment[key] for key in STUB_ENVIRONMENT})
-    try:
-        answer = asked(reference_script(QUERY_JOB), tmp_path)
-        unrelated = asked(reference_script(QUERY_JOB), tmp_path,
-                          paths=("src/nothing-is-filed-against-this.py",))
-    finally:
-        os.environ.clear()
-        os.environ.update(previous)
+    answer = asked_the_adapter(tmp_path, environment)
+    unrelated = asked_the_adapter(
+        tmp_path, environment, paths=("src/nothing-is-filed-against-this.py",))
 
     assert answer.answered is True, answer.reason
     assert [item.key for item in answer.items] == [url]
     assert answer.items[0].title == "the parser drops the last token"
     assert set(answer.items[0].paths) == set(ASKED)
 
-    # Nothing is filed against a path the sync script never wrote a marker
-    # for, and the query says so as an answer rather than as a silence.
+    # Nothing is filed against a path the sync job never wrote a marker for,
+    # and the query says so as an answer rather than as a silence.
     assert unrelated.answered is True, unrelated.reason
     assert unrelated.items == ()
 
 
-@needs_jq
-def test_the_query_script_answers_nothing_known_when_its_search_fails(tmp_path):
-    """A search that failed makes the whole answer unreliable, so the script
-    exits non-zero and the harness reads that as nothing known.
+def test_the_query_job_answers_nothing_known_when_its_search_fails(tmp_path):
+    """A search that failed makes the whole answer unreliable, so the query
+    job fails and the harness reads that as nothing known.
 
-    The stub is asked for something it does not do — no ledger is written, so
-    `gh issue list` finds no ledger to read and the script's own failure path
-    runs — by pointing the ledger variable at a directory.
+    The fake cannot answer at all — its ledger variable names a directory, so
+    every `gh issue list` it is asked fails before it reads anything — and
+    the job's own failure path runs once every attempt has been refused.
     """
     environment, _ = stub_tracker(tmp_path)
     broken = {**environment, LEDGER_VARIABLE: str(tmp_path)}
 
-    previous = dict(os.environ)
-    os.environ.update({key: broken[key] for key in STUB_ENVIRONMENT})
-    try:
-        answer = asked(reference_script(QUERY_JOB), tmp_path)
-    finally:
-        os.environ.clear()
-        os.environ.update(previous)
+    answer = asked_the_adapter(tmp_path, broken)
 
     assert knows_nothing(answer)
 
 
 # --------------------------------------------------------------------------
-# The board, driven through both copies of the sync script
+# The board, driven on both readings of the adapter's settings
 #
-# The mechanics are the template's and the values are this target's, so the
-# same assertions are made of both copies: the installed one on its own values
-# with nothing in its environment, and the template on the two values the
-# installed copy sets, handed to it through the variables the template itself
-# declares for them. A mechanic that works in one and not the other is a
-# failing test here rather than an unnoticed divergence.
+# The mechanics are the adapter's and the values are a target's, so the same
+# assertions are made of both: this repository's tracker block with nothing
+# beside it, and the adapter's declared defaults handed the board values that
+# block sets. A mechanic that works on one and not the other is a failing test
+# here rather than an unnoticed divergence.
 # --------------------------------------------------------------------------
 
-BOTH_SYNC_COPIES = [
-    pytest.param(INSTALLED_SCRIPT, id="installed"),
-    pytest.param(TEMPLATE_SCRIPT, id="template"),
-]
-
-#: Every project subcommand the shipped script invokes, read off the script
-#: rather than listed here: the claim below is about *every* call made after
-#: the issue exists, and a call added to the script without being added to this
+#: Every project subcommand the adapter invokes, read out of its source rather
+#: than listed here: the claim below is about *every* call made after the
+#: issue exists, and a call added to the adapter without being added to this
 #: list would be a claim quietly narrowed.
 PROJECT_SUBCOMMANDS = sorted(set(re.findall(
-    r"gh project ([a-z-]+)", TEMPLATE_SCRIPT.read_text(encoding="utf-8"))))
+    r'\["project", "([a-z-]+)"', inspect.getsource(github_tracker))))
 # Refused when empty: the sweep over every call made after the issue exists
 # would then hold only the item read and claim every call quietly.
-assert PROJECT_SUBCOMMANDS, "the shipped template invokes no project subcommand"
+assert PROJECT_SUBCOMMANDS, "the GitHub adapter invokes no project subcommand"
 
-#: Every board call the script makes, under the names the ledger records them
+#: Every board call the adapter makes, under the names the ledger records them
 #: by. The project subcommands answer to their own names and the item read —
-#: how the script asks for one item's own field values, which is not a project
-#: subcommand — answers to the stub's.
+#: how the adapter asks for one item's own field values, which is not a
+#: project subcommand — answers to the fake's.
 BOARD_CALLS = tuple(PROJECT_SUBCOMMANDS) + (GRAPHQL_CALL,)
+
+
+def project_subcommand(name: str) -> str:
+    """One of the project subcommands a test names on its own, refused unless
+    the adapter makes it, so a subcommand the adapter stopped making fails
+    while this module is collected rather than becoming a call that is never
+    asserted on."""
+    assert name in PROJECT_SUBCOMMANDS, (
+        f"the GitHub adapter makes no project {name}; it makes {PROJECT_SUBCOMMANDS}")
+    return name
+
+
+#: The board calls tests here name one at a time: the read of the project, the
+#: read of its fields, the add of an item and the write of one field's value.
+PROJECT_VIEW_CALL = project_subcommand("view")
+FIELD_LIST_CALL = project_subcommand("field-list")
+ITEM_ADD_CALL = project_subcommand("item-add")
+ITEM_EDIT_CALL = project_subcommand("item-edit")
 
 #: What the transport reads as "the entry stays pending and a later sweep
 #: retries it", bound to the code the transport itself reads, so every
-#: transient assertion holds the script to what the transport does with it.
+#: transient assertion holds the adapter to what the transport does with it.
 TRANSIENT_EXIT = command_transport.TRANSIENT_EXIT_CODE
 
 
-def calls_below_the_issue(text: str) -> list[str]:
-    """Every call a script's sync branch makes against an issue or a label once
-    the issue exists, under the name the stub records it by (`<noun>-<verb>`):
-    each `gh issue` or `gh label` invocation below its `gh issue create` line,
-    comments left out."""
-    sync = branch_source(text, "do_sync")
-    creation = "gh issue create"
-    below = sync[sync.index(creation) + len(creation):]
+def calls_below_the_issue(source: str) -> list[str]:
+    """Every call the sync job makes against an issue or a label once the
+    issue exists, under the name the fake records it by (`<noun>-<verb>`):
+    each `issue` or `label` invocation below the job's issue create, comments
+    left out."""
+    creation = '["issue", "create"'
+    below = source[source.index(creation) + len(creation):]
     return sorted({
         f"{noun}-{verb}" for line in below.splitlines()
         if not line.lstrip().startswith("#")
-        for noun, verb in re.findall(r"\bgh (issue|label) ([a-z-]+)", line)})
+        for noun, verb in re.findall(r'\["(issue|label)", "([a-z-]+)"', line)})
 
 
-#: Those calls in the shipped template, read off it rather than listed here,
-#: for the reason the project subcommands are: the claim is about *every* call
-#: made after the issue exists, and one added to the script is then a case
-#: without this module being edited.
+#: Those calls in the adapter's sync job, read out of it rather than listed
+#: here, for the reason the project subcommands are: the claim is about
+#: *every* call made after the issue exists, and one added to the job is then
+#: a case without this module being edited.
 CALLS_BELOW_THE_ISSUE = calls_below_the_issue(
-    TEMPLATE_SCRIPT.read_text(encoding="utf-8"))
+    inspect.getsource(github_tracker._sync))
 # Refused when empty: the sweep over the label calls would then hold nothing.
 assert CALLS_BELOW_THE_ISSUE, \
-    "the shipped template's sync branch makes no issue or label call below " \
-    "the issue's creation"
+    "the GitHub adapter's sync job makes no issue or label call below the " \
+    "issue's creation"
 
 #: The payload the board tests file. Nothing about the board depends on its
-#: shape, so it is the smallest thing the sync script can file.
+#: shape, so it is the smallest thing the sync job can file.
 AN_ENTRY = {"title": "the parser drops the last token",
             "body": "what it says", "paths": list(ASKED)}
 
@@ -2703,88 +1983,12 @@ def a_filed_brief() -> dict:
     }
 
 
-def board_environment_for(script: Path) -> dict:
-    """What a copy needs in its environment to file against the stub's board.
-
-    The installed copy needs nothing, which is the point of it. The template
-    carries no project, no column and no field name by design, so it is handed
-    exactly the values the installed copy sets in its own text.
-    """
-    if script == INSTALLED_SCRIPT:
-        return {}
-    return {
-        TEMPLATE_CONSTANTS[PROJECT_CONSTANT][0]: THIS_TARGETS_PROJECT,
-        TEMPLATE_CONSTANTS[STATUS_OPTION_CONSTANT][0]: THIS_TARGETS_STATUS_OPTION,
-        **{TEMPLATE_CONSTANTS[axis.constant][0]: axis.field_name
-           for axis in CLASSIFICATION},
-    }
-
-
-def a_copy_declaring(values: dict[str, str], text: str | None = None) -> str:
-    """The installed copy with the named constants' defaults rewritten.
-
-    A rendering of the shipped file rather than a script written here, so the
-    copy that is driven is the one this target runs in every respect except
-    the values it declares. Used both for a copy declaring another board and
-    for a copy declaring no deferred column, which is the target that has
-    configured none of the routing. `text` is another copy's text to render
-    the same way, where the copy is not the installed one.
-    """
-    def rewrite(found) -> str:
-        replacement = values.get(found.group("name"))
-        if replacement is None:
-            return found.group(0)
-        return (f'{found.group("name")}="${{{found.group("variable")}'
-                f':-{replacement}}}"')
-
-    return CONSTANT_ASSIGNMENT.sub(
-        rewrite, INSTALLED_SCRIPT.read_text(encoding="utf-8")
-        if text is None else text)
-
-
-def the_column_a_filing_lands_in(script: Path) -> str:
-    """Where a brief no list names and no path overrides lands, for one copy.
-
-    That one outcome and no other, deliberately: the rule's own outcomes are
-    asserted by the drives below, against the values read out of the copy that
-    decides them, and a second statement of the rule here would be the thing
-    those drives exist instead of. What this answers is where the filings the
-    rest of this module makes land — none of them carries a category the
-    routing defers or a path it overrides on — so those assertions name the
-    column the routed filing reaches rather than the one it used to.
-
-    A copy declaring no deferred column routes nothing and files at its
-    `STATUS_OPTION`, which is the template, driven at the value
-    `board_environment_for` hands it.
-    """
-    routing = sync_constants(
-        script.read_text(encoding="utf-8"))[DEFERRED_COLUMN_CONSTANT][1]
-    return THIS_TARGETS_REVIEW_COLUMN if routing else THIS_TARGETS_STATUS_OPTION
-
-
-def sync_to_the_board(script: Path, tmp_path: Path, environment: dict, *,
-                      key: str, payload: dict | None = None,
-                      breaking: dict | None = None):
-    """One invocation of `script` against the stub's board.
-
-    `breaking` is whatever this invocation alone is driven with beside the
-    board values — most often what the stub is to be broken with, so a test can
-    drive the same key twice with the board failing the first time and
-    answering the second, and sometimes a board value overridden for one
-    invocation.
-    """
-    return run_the_sync(
-        script, tmp_path, environment, key=key, payload=payload or AN_ENTRY,
-        extra={**board_environment_for(script), **(breaking or {})})
-
-
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_an_entry_filed_with_a_project_configured_lands_on_the_board(
-        script, tmp_path):
+        copy, tmp_path):
     """The item exists and its Status is the configured option."""
     environment, ledger = stub_tracker(tmp_path)
-    result = sync_to_the_board(script, tmp_path, environment, key="k-board")
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-board")
 
     assert result.returncode == 0, result.stderr
     url = result.stdout.strip().splitlines()[-1]
@@ -2794,78 +1998,75 @@ def test_an_entry_filed_with_a_project_configured_lands_on_the_board(
     assert len(items) == 1, items
     assert items[0]["url"] == url
     assert items[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == \
-        the_column_a_filing_lands_in(script)
+        the_column_a_filing_lands_in(copy)
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 @pytest.mark.parametrize("subcommand", BOARD_CALLS)
 def test_every_failure_after_the_issue_exists_is_transient(
-        subcommand, script, tmp_path):
+        subcommand, copy, tmp_path):
     """The issue is the record and the board is a view of it.
 
-    Each board call the script makes is failed in turn — the project
+    Each board call the sync job makes is failed in turn — the project
     subcommands and the read of the item's own field values alike — and each
-    must exit with the transport's transient code rather than 0 or 1: a zero
+    must answer with the transport's transient code rather than 0 or 1: a zero
     would report an entry as landed with the board call lost, and any other
     non-zero would fail the entry terminally and lose it. The issue is filed either way, which is what
     makes the retry the next sweep performs find it rather than create a second
     one.
     """
     environment, ledger = stub_tracker(tmp_path)
-    result = sync_to_the_board(script, tmp_path, environment, key="k-fails",
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-fails",
                                breaking={FAIL_VARIABLE: subcommand})
 
     assert result.returncode == TRANSIENT_EXIT, (result.returncode, result.stderr)
     assert len(ledger_state(ledger)["issues"]) == 1
     assert project_calls(ledger, subcommand), \
-        f"the script never made the {subcommand} call"
+        f"the adapter never made the {subcommand} call"
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_board_failure_leaves_the_entry_pending_with_no_item(
-        script, tmp_path):
+        copy, tmp_path):
     """The first half of the retry, stated on its own.
 
-    The control is the test above it: the same script, the same stub and the
+    The control is the test above it: the same settings, the same fake and the
     same entry with nothing broken files an item — so "no item" here is the
     board call having failed rather than a board nothing ever reaches.
     """
     environment, ledger = stub_tracker(tmp_path)
-    result = sync_to_the_board(script, tmp_path, environment, key="k-retry",
-                               breaking={FAIL_VARIABLE: "item-add"})
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-retry",
+                               breaking={FAIL_VARIABLE: ITEM_ADD_CALL})
 
     assert result.returncode == TRANSIENT_EXIT, result.stderr
     assert len(ledger_state(ledger)["issues"]) == 1
     assert board_items(ledger) == []
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_the_next_sweep_reaches_the_board_for_an_issue_already_created(
-        script, tmp_path):
+        copy, tmp_path):
     """The repair, driven rather than read.
 
-    One key, two invocations, the board failing on the first and answering on
-    the second. The second invocation's search finds the issue the first one
-    created, and the whole claim is that it goes on to do the board work
-    anyway: a script whose found-existing path answers and returns leaves the
-    board empty here forever.
+    One key, two runs, the board failing on the first and answering on the
+    second. The second run's search finds the issue the first one created,
+    and the whole claim is that it goes on to do the board work anyway: a job
+    whose found-existing path answers and returns leaves the board empty here
+    forever.
 
-    The absence — no second issue — is controlled beside itself: a third
-    invocation under a *different* key does create one, so the count staying at
-    one is idempotency rather than a stub that stopped filing.
+    The absence — no second issue — is controlled beside itself: a third run
+    under a *different* key does create one, so the count staying at one is
+    idempotency rather than a fake that stopped filing.
     """
     environment, ledger = stub_tracker(tmp_path)
 
-    failed = sync_to_the_board(script, tmp_path, environment, key="k-twice",
-                               breaking={FAIL_VARIABLE: "item-add"})
+    failed = sync_to_the_board(copy, tmp_path, environment, key="k-twice",
+                               breaking={FAIL_VARIABLE: ITEM_ADD_CALL})
     assert failed.returncode == TRANSIENT_EXIT, failed.stderr
     assert board_items(ledger) == []
     created = ledger_state(ledger)["issues"][0]["url"]
 
-    retried = sync_to_the_board(script, tmp_path, environment, key="k-twice")
+    retried = sync_to_the_board(copy, tmp_path, environment, key="k-twice")
     assert retried.returncode == 0, retried.stderr
     assert retried.stdout.strip().splitlines()[-1] == created
 
@@ -2874,32 +2075,31 @@ def test_the_next_sweep_reaches_the_board_for_an_issue_already_created(
     assert len(items) == 1, items
     assert items[0]["url"] == created
     assert items[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == \
-        the_column_a_filing_lands_in(script)
+        the_column_a_filing_lands_in(copy)
 
-    other = sync_to_the_board(script, tmp_path, environment, key="k-a-different-one")
+    other = sync_to_the_board(copy, tmp_path, environment, key="k-a-different-one")
     assert other.returncode == 0, other.stderr
     assert len(ledger_state(ledger)["issues"]) == 2
     assert len(board_items(ledger)) == 2
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_an_item_whose_status_the_board_reports_is_left_where_it_is(
-        script, tmp_path):
+        copy, tmp_path):
     """Nothing moves an item out of the column a human put it in.
 
     The write and its absence are driven in one test so each controls the
-    other: the first invocation finds an empty Status and writes, which is
-    observed both in the item and in the `item-edit` the stub recorded; a human
-    then moves the item; and the second invocation over the same entry makes no
+    other: the first filing finds an empty Status and writes, which is
+    observed both in the item and in the `item-edit` the fake recorded; a human
+    then moves the item; and the second filing over the same entry makes no
     `item-edit` at all and leaves the value alone.
     """
     environment, ledger = stub_tracker(tmp_path)
-    first = sync_to_the_board(script, tmp_path, environment, key="k-settled")
+    first = sync_to_the_board(copy, tmp_path, environment, key="k-settled")
     assert first.returncode == 0, first.stderr
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
-        the_column_a_filing_lands_in(script)
-    assert len(project_calls(ledger, "item-edit")) == 1
+        the_column_a_filing_lands_in(copy)
+    assert len(project_calls(ledger, ITEM_EDIT_CALL)) == 1
 
     state = ledger_state(ledger)
     project = state["projects"][
@@ -2909,17 +2109,17 @@ def test_an_item_whose_status_the_board_reports_is_left_where_it_is(
     state["calls"] = []
     ledger.write_text(json.dumps(state), encoding="utf-8")
 
-    again = sync_to_the_board(script, tmp_path, environment, key="k-settled")
+    again = sync_to_the_board(copy, tmp_path, environment, key="k-settled")
     assert again.returncode == 0, again.stderr
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
         A_COLUMN_A_HUMAN_MOVED_IT_TO
-    assert project_calls(ledger, "item-edit") == []
+    assert project_calls(ledger, ITEM_EDIT_CALL) == []
 
 
 #: The two ways the item's own field values can fail to be obtained, as the
-#: stub is told to produce them: a read that answers with no such node while
+#: fake is told to produce them: a read that answers with no such node while
 #: the item is in fact there, and a read that fails outright. Both are a
-#: failure to know rather than a set of empty fields, and the script must
+#: failure to know rather than a set of empty fields, and the sync job must
 #: answer both the same way.
 WAYS_OF_NOT_KNOWING = [
     pytest.param({OMIT_VARIABLE: "1"}, id="no-such-node"),
@@ -2927,11 +2127,10 @@ WAYS_OF_NOT_KNOWING = [
 ]
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 @pytest.mark.parametrize("breaking", WAYS_OF_NOT_KNOWING)
 def test_an_item_whose_field_values_were_not_obtained_is_a_failure_to_know(
-        breaking, script, tmp_path):
+        breaking, copy, tmp_path):
     """A read that did not describe the item is not an empty Status.
 
     The item is on the board and the read either fails or answers with no such
@@ -2945,7 +2144,7 @@ def test_an_item_whose_field_values_were_not_obtained_is_a_failure_to_know(
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_filed_brief()
-    blind = sync_to_the_board(script, tmp_path, environment, key="k-unread",
+    blind = sync_to_the_board(copy, tmp_path, environment, key="k-unread",
                               payload=brief, breaking=breaking)
 
     assert blind.returncode == TRANSIENT_EXIT, (blind.returncode, blind.stderr)
@@ -2954,18 +2153,18 @@ def test_an_item_whose_field_values_were_not_obtained_is_a_failure_to_know(
     assert gh_column_key(THIS_TARGETS_STATUS_FIELD) not in items[0], items[0]
     for axis in CLASSIFICATION:
         assert board_field_value(ledger, axis.field_name) == "", axis.field_name
-    assert project_calls(ledger, "item-edit") == []
+    assert project_calls(ledger, ITEM_EDIT_CALL) == []
 
-    seeing = sync_to_the_board(script, tmp_path, environment, key="k-unread",
+    seeing = sync_to_the_board(copy, tmp_path, environment, key="k-unread",
                                payload=brief)
     assert seeing.returncode == 0, seeing.stderr
     assert gh_column_key(THIS_TARGETS_STATUS_FIELD) in board_items(ledger)[0]
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
-        the_column_a_filing_lands_in(script)
+        the_column_a_filing_lands_in(copy)
     for axis in CLASSIFICATION:
         assert board_field_value(ledger, axis.field_name) == \
             str(brief[axis.payload_field]), axis.field_name
-    assert len(project_calls(ledger, "item-edit")) == 1 + len(CLASSIFICATION)
+    assert len(project_calls(ledger, ITEM_EDIT_CALL)) == 1 + len(CLASSIFICATION)
 
 
 def digits_beside(message: str, *names: str) -> str:
@@ -2980,11 +2179,10 @@ def digits_beside(message: str, *names: str) -> str:
     return "".join(character for character in message if character.isdigit())
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 @pytest.mark.parametrize("breaking", WAYS_OF_NOT_KNOWING)
 def test_the_transient_answer_names_the_item_and_the_project_and_no_count(
-        breaking, script, tmp_path):
+        breaking, copy, tmp_path):
     """A developer reading that line is not told about a bound.
 
     The message the script used to give named the size of a listing, which was
@@ -2996,7 +2194,7 @@ def test_the_transient_answer_names_the_item_and_the_project_and_no_count(
     of the tree, does report a number.
     """
     environment, ledger = stub_tracker(tmp_path)
-    blind = sync_to_the_board(script, tmp_path, environment, key="k-unread",
+    blind = sync_to_the_board(copy, tmp_path, environment, key="k-unread",
                               breaking=breaking)
     assert blind.returncode == TRANSIENT_EXIT, blind.stderr
 
@@ -3012,37 +2210,23 @@ def test_the_transient_answer_names_the_item_and_the_project_and_no_count(
         "the reduction reports no number in a message that names a bound"
 
 
-@needs_jq
-def test_the_installed_copy_files_to_this_targets_board_with_nothing_set(
+def test_this_repositorys_block_files_to_its_own_board_with_nothing_beside_it(
         tmp_path):
-    """This deployment's own wiring, rather than the test's environment.
+    """This deployment's own wiring, rather than anything the drive supplies.
 
-    None of the variables the script could read a board value out of is in the
-    environment this runs under — asserted against the names the script itself
-    declares, not assumed — so the project and the column the item lands in can
-    only have come out of `.harness/scripts/github.sh` itself.
-
-    What that scan leaves out is the pair only the retry helper reads: how many
-    times a refused read is asked again, and how long it waits between
-    attempts. The suite sets that wait to zero in every drive against the stub,
-    and neither of them can decide which board is reached or which column an
-    item lands in. That the narrowing kept everything that can is asserted
-    beside it — the constants naming the project, its owner, the Status field
-    and the column a filing lands in are all still scanned — and the control is
-    the project variable planted into a copy of the same environment, which the
-    same scan reports. Without that, "none of them is here" would pass just as
-    happily over a scan that had stopped looking.
+    The settings the sync job is handed are this repository's tracker block as
+    the adapter reads it, with nothing overridden — asserted rather than
+    assumed — so the project and the column the item lands in can only have
+    come out of `.harness/config.yaml` itself. The one setting every drive
+    against the fake sets, how long a refused read waits before it is asked
+    again, cannot decide which board is reached or which column an item lands
+    in.
     """
     environment, ledger = stub_tracker(tmp_path)
-    scanned = board_variables(INSTALLED_SCRIPT.read_text(encoding="utf-8"))
-    assert set(SHARED_CONSTANTS) <= scanned, scanned
-    assert INSTALLED_CONSTANTS[STATUS_OPTION_CONSTANT][0] in scanned, scanned
-    assert [name for name in environment if name in scanned] == []
+    handed = settings_of(THIS_REPOSITORY)
+    assert handed == THIS_REPOSITORYS_SETTINGS
 
-    planted = {**environment, PROJECT_CONSTANT: THIS_TARGETS_PROJECT}
-    assert [name for name in planted if name in scanned] == [PROJECT_CONSTANT]
-
-    result = run_the_sync(INSTALLED_SCRIPT, tmp_path, environment,
+    result = run_the_sync(THIS_REPOSITORY, tmp_path, environment,
                           key="k-this-target", payload=AN_ENTRY)
     assert result.returncode == 0, result.stderr
 
@@ -3054,23 +2238,23 @@ def test_the_installed_copy_files_to_this_targets_board_with_nothing_set(
         THIS_TARGETS_REVIEW_COLUMN
 
 
-@needs_jq
-def test_the_template_with_no_project_configured_files_exactly_as_before(
+def test_the_defaults_with_no_project_configured_file_exactly_as_before(
         tmp_path):
     """A target that configures no project must file as it always has.
 
-    The template is run with nothing set, which is what every other target gets
-    until it edits its installed copy: the issue is filed, the reference is
-    named, and the board is not touched at all. The control is the same
-    template under the two values above, which does add an item.
+    The adapter is run at its declared defaults, which is what every target
+    naming only the adapter gets: the issue is filed, the reference is named,
+    and the board is not touched at all. The control is the same defaults
+    handed the board values this repository sets, which does add an item.
 
-    Between the two, the template is given a project and a column declared
-    empty, which is the column it ships with: the item is added, and nothing
-    writes its Status. That absence is controlled by the configured drive after
-    it, whose item does carry a Status, written by an `item-edit`.
+    Between the two, the defaults are given a project and a new-item column
+    declared empty, which is the column they ship with: the item is added,
+    and nothing writes its Status. That absence is controlled by the
+    configured drive after it, whose item does carry a Status, written by an
+    `item-edit`.
     """
     environment, ledger = stub_tracker(tmp_path)
-    result = run_the_sync(TEMPLATE_SCRIPT, tmp_path, environment,
+    result = run_the_sync(AT_ITS_DEFAULTS, tmp_path, environment,
                           key="k-no-project", payload=AN_ENTRY)
 
     assert result.returncode == 0, result.stderr
@@ -3082,17 +2266,17 @@ def test_the_template_with_no_project_configured_files_exactly_as_before(
 
     status_column = gh_column_key(THIS_TARGETS_STATUS_FIELD)
     no_column = run_the_sync(
-        TEMPLATE_SCRIPT, tmp_path, environment, key="k-no-column",
+        AT_ITS_DEFAULTS, tmp_path, environment, key="k-no-column",
         payload=AN_ENTRY,
-        extra={TEMPLATE_CONSTANTS[PROJECT_CONSTANT][0]: THIS_TARGETS_PROJECT,
-               TEMPLATE_CONSTANTS[STATUS_OPTION_CONSTANT][0]: ""})
+        overrides={PROJECT_SETTING: THIS_TARGETS_PROJECT,
+                   STATUS_OPTION_SETTING: ""})
     assert no_column.returncode == 0, no_column.stderr
     added = board_items(ledger)
     assert len(added) == 1, added
     assert status_column not in added[0], added[0]
-    assert project_calls(ledger, "item-edit") == []
+    assert project_calls(ledger, ITEM_EDIT_CALL) == []
 
-    configured = sync_to_the_board(TEMPLATE_SCRIPT, tmp_path, environment,
+    configured = sync_to_the_board(AT_ITS_DEFAULTS, tmp_path, environment,
                                    key="k-with-a-project")
     assert configured.returncode == 0, configured.stderr
     assert len(board_items(ledger)) == 2
@@ -3100,17 +2284,17 @@ def test_the_template_with_no_project_configured_files_exactly_as_before(
               if one["url"] == configured.stdout.strip().splitlines()[-1]]
     assert len(landed) == 1, board_items(ledger)
     assert status_column in landed[0], landed[0]
-    assert project_calls(ledger, "item-edit") != []
+    assert project_calls(ledger, ITEM_EDIT_CALL) != []
 
 
 # --------------------------------------------------------------------------
 # The classification a filed brief carries: one label and five board fields
 #
-# The same two copies are driven, for the same reason. What is written is the
-# payload's own classification, and the values driven are resolved from the
-# brief schema and from the harness's workflow listing rather than written
-# here, so a category added to the schema is a case in the sweep below without
-# this module being edited.
+# The same two readings of the settings are driven, for the same reason. What
+# is written is the payload's own classification, and the values driven are
+# resolved from the brief schema and from the harness's workflow listing
+# rather than written here, so a category added to the schema is a case in
+# the sweep below without this module being edited.
 # --------------------------------------------------------------------------
 
 
@@ -3119,15 +2303,15 @@ def a_brief_carrying(**overrides) -> dict:
     return {**a_filed_brief(), **overrides}
 
 
-def label_constants(script: Path) -> tuple[str, str]:
+def labels_of(copy: str) -> tuple[str, str]:
     """The label every entry gets and the prefix a category's label carries.
 
-    Read off whichever copy is being driven rather than written here, so the
-    installed copy is held to its own values and the template to its own — and
-    a copy that overrode either is driven against what it overrode it to.
+    Read out of whichever settings are being driven rather than written here,
+    so this repository's block is held to its own values and the defaults to
+    the adapter's declared ones.
     """
-    constants = sync_constants(script.read_text(encoding="utf-8"))
-    return constants["LABEL"][1], constants["CATEGORY_LABEL_PREFIX"][1]
+    settings = settings_of(copy)
+    return settings[LABEL_SETTING], settings[CATEGORY_LABEL_PREFIX_SETTING]
 
 
 def stub_project(state: dict) -> dict:
@@ -3138,18 +2322,16 @@ def stub_project(state: dict) -> dict:
 def board_field_value(ledger: Path, field_name: str) -> str:
     """What the board holds for one field of the item it carries.
 
-    Keyed the way gh keys an item's columns, through `gh_column_key`, which is
-    the same derivation the stub makes and the sync script reads back through.
+    Keyed the way the fake keys an item's columns, through `gh_column_key`,
+    which is the same derivation the fake makes and reports values back under.
     """
     item = board_items(ledger)[0]
     return item.get(gh_column_key(field_name), "")
 
 
 def rewrite_the_board(ledger: Path, change) -> None:
-    """Edit the stub's project in place, as a board somebody else changed."""
-    state = ledger_state(ledger)
-    change(stub_project(state))
-    ledger.write_text(json.dumps(state), encoding="utf-8")
+    """Edit the fake's project in place, as a board somebody else changed."""
+    conftest.rewrite_tracker_ledger(ledger, lambda state: change(stub_project(state)))
 
 
 def board_without_the_field(ledger: Path, field_name: str) -> None:
@@ -3171,134 +2353,427 @@ def board_without_the_option(ledger: Path, field_name: str,
     rewrite_the_board(ledger, drop)
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
-def test_a_filed_brief_carries_its_category_as_a_second_label(script, tmp_path):
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_filed_brief_carries_its_category_as_a_second_label(copy, tmp_path):
     """The label a developer scanning the tracker reads the category off.
 
     Beside the label every entry has always carried rather than in place of it,
     and made of the configured prefix and the payload's own category — neither
-    of which this test writes: both are read off the copy being driven.
+    of which this test writes: both are read out of the settings being driven.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_filed_brief()
-    every_entry, prefix = label_constants(script)
+    every_entry, prefix = labels_of(copy)
 
-    result = sync_to_the_board(script, tmp_path, environment, key="k-labelled",
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-labelled",
                                payload=brief)
     assert result.returncode == 0, result.stderr
     assert issue_labels(ledger) == [every_entry,
                                     f"{prefix}{brief['category']}"]
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_category_whose_label_the_repository_lacks_is_created_then_applied(
-        script, tmp_path):
-    """The label is made by the script rather than by hand.
+        copy, tmp_path):
+    """The label is made by the sync job rather than by hand.
 
-    The stub's repository starts with no labels at all and refuses to add one
+    The fake's repository starts with no labels at all and refuses to add one
     it does not hold, exactly as gh refuses it — so a filing that lands with
     the label on the issue can only have created it first. The order is read
     off the calls as well, so "created then applied" is a sequence rather than
     an inference from the outcome.
 
-    The control is below, in `test_the_same_filing_fails_when_the_create_is
-    _taken_out`: the same script with the create removed is refused by the same
-    stub, so the create here is what the filing rests on.
+    The control is below, in `test_the_same_filing_fails_when_the_create
+    _makes_nothing`: the same filing against a fake whose create makes no
+    label is refused the add, so the create here is what the filing rests on.
+
+    Since story-290 the filing label is created too, once, before the issue
+    is; the category's label is still created and then applied after it.
     """
     environment, ledger = stub_tracker(tmp_path)
     assert repository_labels(ledger) == []
     brief = a_filed_brief()
-    _, prefix = label_constants(script)
+    every_entry, prefix = labels_of(copy)
     expected = f"{prefix}{brief['category']}"
 
-    result = sync_to_the_board(script, tmp_path, environment, key="k-new-label",
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-new-label",
                                payload=brief)
     assert result.returncode == 0, result.stderr
-    assert repository_labels(ledger) == [expected]
+    assert repository_labels(ledger) == [every_entry, expected]
     assert expected in issue_labels(ledger)
-    assert [call["command"] for call in issue_calls(ledger)] == \
-        [LABEL_CREATE_CALL, LABEL_ADD_CALL]
+    assert label_calls(ledger) == [(LABEL_CREATE_CALL, every_entry),
+                                   (LABEL_CREATE_CALL, expected),
+                                   (LABEL_ADD_CALL, expected)]
 
 
-@needs_jq
-def test_the_same_filing_fails_when_the_create_is_taken_out(tmp_path):
-    """The control for the create above, on a rendering rather than the tree.
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_the_same_filing_fails_when_the_create_makes_nothing(copy, tmp_path):
+    """The control for the create above, on the fake rather than the adapter.
 
-    The shipped template with its label create removed is a script that applies
-    a label nothing made, and the stub refuses it — which is what makes the
-    create in the shipped script the thing that carries the filing rather than
-    a call that happens to be there.
+    The fake is told to answer the label create with nothing — reached, a zero
+    exit, and no label made — so the add that follows applies a label nothing
+    made, and the fake refuses it as gh does. That is what makes the create
+    the thing that carries the filing rather than a call that happens to be
+    there: the filing is answered transiently with the issue filed, and the
+    repository holds no label but the one it started with.
+
+    Both calls are asserted to have been asked, so the refusal is the add
+    being refused rather than a filing that never reached its label work.
+
+    The repository starts holding the filing label: the fake refuses an issue
+    create naming a label the repository lacks, as gh does, and every label
+    create here makes nothing, so without it the filing would stop at the
+    issue's creation rather than reach the category's label, which is this
+    control's subject.
     """
     environment, ledger = stub_tracker(tmp_path)
-    shipped = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    stripped = without_the_label_create(shipped)
-    assert stripped != shipped
-    assert "gh label create" not in stripped
-
-    rendered = fixture_file(tmp_path / "no-create", "github.sh", stripped)
-    result = sync_to_the_board(rendered, tmp_path, environment,
-                               key="k-no-create", payload=a_filed_brief())
+    every_entry, _ = labels_of(copy)
+    conftest.rewrite_tracker_ledger(
+        ledger, lambda state: state["labels"].append(every_entry))
+    result = sync_to_the_board(copy, tmp_path, environment,
+                               key="k-no-create", payload=a_filed_brief(),
+                               breaking={EMPTY_VARIABLE: LABEL_CREATE_CALL})
 
     assert result.returncode == TRANSIENT_EXIT, (result.returncode,
                                                  result.stderr)
-    assert repository_labels(ledger) == []
+    assert attempts(ledger, LABEL_CREATE_CALL), "the create was never asked"
+    assert attempts(ledger, LABEL_ADD_CALL), "the add was never asked"
+    assert repository_labels(ledger) == [every_entry]
     assert len(ledger_state(ledger)["issues"]) == 1
 
 
-def without_the_label_create(text: str) -> str:
-    """The same script with the whole call that creates the label removed.
+def filing_label_creates(ledger: Path, label: str) -> list[list[str]]:
+    """Every label create the fake was made that named `label`, letter case
+    ignored, as GitHub ignores it in a label's name."""
+    return [argv for argv in conftest.tracker_invocations(ledger, LABEL_CREATE_CALL)
+            if argv[2:3] and argv[2].casefold() == label.casefold()]
 
-    Removed as a command rather than as a line, because the invocation is
-    continued across several of them, so what is left is a script that reaches
-    the add with nothing having been created.
+
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_filing_into_a_repository_holding_no_labels_lands_carrying_the_filing_label(
+        copy, tmp_path):
+    """story-290: the filing label is created before the issue that carries it.
+
+    gh refuses to create an issue naming a label the repository lacks, and the
+    fake refuses it as gh does. So a first filing into a repository holding no
+    labels that lands with its issue carrying the filing label created the
+    label first: once, before the issue, a write the ledger counts as one
+    attempt. The entry carries no category, so the filing label is the only
+    label in play.
+
+    The control is the test below: the same filing against a fake whose label
+    create makes nothing is refused at the issue's creation.
     """
-    kept, dropping = [], False
-    for line in text.splitlines(keepends=True):
-        if line.lstrip().startswith("gh label create"):
-            dropping = True
-        if dropping:
-            if not line.rstrip("\n").endswith("\\"):
-                dropping = False
-            continue
-        kept.append(line)
-    return "".join(kept)
+    environment, ledger = stub_tracker(tmp_path)
+    assert repository_labels(ledger) == []
+    every_entry, _ = labels_of(copy)
+    assert every_entry, "the settings driven name no filing label"
+
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-first-filing")
+
+    assert result.returncode == 0, result.stderr
+    assert issue_labels(ledger) == [every_entry]
+    assert repository_labels(ledger) == [every_entry]
+    assert len(filing_label_creates(ledger, every_entry)) == 1
+    called = attempts(ledger)
+    assert called.index(LABEL_CREATE_CALL) < called.index(ISSUE_CREATE_CALL), called
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_the_same_filing_is_refused_when_the_filing_label_is_never_created(
+        copy, tmp_path):
+    """The control for the filing above, on the fake: told to answer the label
+    create with nothing, so no label is made, the fake refuses the issue create
+    as gh does.
+
+    The issue create is asserted to have been asked, so the refusal is the
+    fake refusing an issue naming a label the repository lacks rather than a
+    filing that never reached its issue. The entry is left pending with no
+    issue filed, and what the fake said reaches the failure.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    every_entry, _ = labels_of(copy)
+
+    result = sync_to_the_board(copy, tmp_path, environment,
+                               key="k-no-filing-label",
+                               breaking={EMPTY_VARIABLE: LABEL_CREATE_CALL})
+
+    assert result.returncode == TRANSIENT_EXIT, (result.returncode,
+                                                 result.stderr)
+    assert attempts(ledger, ISSUE_CREATE_CALL) == [ISSUE_CREATE_CALL]
+    assert ledger_state(ledger)["issues"] == []
+    assert repository_labels(ledger) == []
+    assert every_entry in result.stderr and "not found" in result.stderr, \
+        result.stderr
+
+
+#: How the repository already holding the filing label spells it: exactly as
+#: the settings name it, or in the other letter case, which GitHub holds as
+#: the same label.
+AS_THE_SETTINGS_SPELL_IT = "as-configured"
+IN_ANOTHER_CASE = "in-another-case"
+
+#: A colour and description the repository gave its own label, the test's own.
+A_COLOUR_OF_THE_REPOSITORYS_OWN = "0e8a16"
+A_DESCRIPTION_OF_THE_REPOSITORYS_OWN = "the label this repository made for itself"
+
+
+@pytest.mark.parametrize("spelled", [AS_THE_SETTINGS_SPELL_IT, IN_ANOTHER_CASE])
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_filing_into_a_repository_already_holding_the_filing_label_leaves_it_as_it_was(
+        copy, spelled, tmp_path):
+    """story-290: a filing label the repository already holds is not written to.
+
+    The repository starts holding the filing label, read from the settings
+    driven, with a colour and description of the test's own, spelled as the
+    settings spell it or in the other letter case, which GitHub holds as the
+    same label. A new entry is filed, so an issue is created. The entry lands
+    with its issue carrying the label as the repository holds it, the label
+    keeps the colour and description the repository gave it, and no label
+    create named it. The entry carries no category, so no other label is in
+    play.
+
+    The control for that last absence is the test above,
+    `test_a_filing_into_a_repository_holding_no_labels_lands_carrying_the_filing_label`:
+    the same filing into a repository holding no label makes the filing
+    label's create once, before the issue, so the ledger sees such a create
+    where one is made. The control for the colour and
+    description is at the end of this test: a forced create over the same
+    label, made through the adapter's own way of starting gh, changes what
+    the same comparison reads, so it can fail.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    every_entry, _ = labels_of(copy)
+    assert every_entry, "the settings driven name no filing label"
+    seeded = every_entry if spelled == AS_THE_SETTINGS_SPELL_IT else every_entry.swapcase()
+    if spelled == IN_ANOTHER_CASE:
+        assert seeded != every_entry, f"{every_entry!r} has no letter case to change"
+    assert A_COLOUR_OF_THE_REPOSITORYS_OWN != github_tracker.CATEGORY_LABEL_COLOR
+    conftest.seed_label(ledger, seeded, color=A_COLOUR_OF_THE_REPOSITORYS_OWN,
+                        description=A_DESCRIPTION_OF_THE_REPOSITORYS_OWN)
+    as_seeded = conftest.tracker_label(ledger, seeded)
+
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-label-held")
+
+    assert result.returncode == 0, result.stderr
+    assert len(ledger_state(ledger)["issues"]) == 1
+    assert issue_labels(ledger) == [seeded]
+    assert repository_labels(ledger) == [seeded]
+    assert conftest.tracker_label(ledger, every_entry) == as_seeded
+    assert filing_label_creates(ledger, every_entry) == []
+
+    # The control: what a forced create over the label does, which is what a
+    # filing that wrote to it would do, is seen by the same comparison.
+    github_tracker.run_gh(
+        ["label", "create", every_entry,
+         "--color", github_tracker.CATEGORY_LABEL_COLOR,
+         "--description", "a description the repository never gave it", "--force"],
+        timeout=60, env=environment)
+    assert filing_label_creates(ledger, every_entry), \
+        "the ledger does not record a label create that was in fact made"
+    assert conftest.tracker_label(ledger, every_entry) != as_seeded
+
+
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_refused_read_of_the_repositorys_labels_is_asked_again(copy, tmp_path):
+    """story-290: the filing's read of the repository's labels is a read, and
+    a refused read is asked again.
+
+    The fake refuses the read once and answers it afterwards. The filing asks
+    it a second time, finds the repository holding no filing label, creates
+    the label once and lands with its issue carrying it. The attempt count is
+    read from the settings driven, so the test first holds that there is a
+    second attempt to show.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    every_entry, _ = labels_of(copy)
+    assert every_entry, "the settings driven name no filing label"
+    assert settings_of(copy)[READ_ATTEMPTS_SETTING] > 1, \
+        "the settings driven give a refused read no second attempt"
+
+    result = sync_to_the_board(
+        copy, tmp_path, environment, key="k-label-read-refused-once",
+        breaking={FAIL_VARIABLE: f"{LABEL_LIST_CALL}{REFUSAL_SEPARATOR}1"})
+
+    assert result.returncode == 0, result.stderr
+    assert issue_labels(ledger) == [every_entry]
+    assert len(attempts(ledger, LABEL_LIST_CALL)) == 2
+    assert len(filing_label_creates(ledger, every_entry)) == 1
+
+
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_read_of_the_repositorys_labels_refused_every_time_leaves_the_entry_pending(
+        copy, tmp_path):
+    """story-290: a filing that cannot learn whether the repository holds its
+    label creates nothing.
+
+    The fake refuses every read of the repository's labels. The filing asks
+    as many times as the settings driven allow, then leaves the entry pending
+    with neither the label nor the issue created, carrying what the fake said.
+
+    The control for the two empty attempt lists is the test above,
+    `test_a_refused_read_of_the_repositorys_labels_is_asked_again`: there the
+    same refusal is answered on a later attempt, the filing reaches the label's
+    create and the issue's, and the ledger records both.
+
+    The words the fake refused with are not written here: the adapter's own
+    read, as the ledger recorded it, is put to the same fake once more after
+    every ledger assertion, and what the fake says to that is what the filing
+    must carry.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    allowed = settings_of(copy)[READ_ATTEMPTS_SETTING]
+    refusing = {FAIL_VARIABLE: LABEL_LIST_CALL}
+
+    result = sync_to_the_board(copy, tmp_path, environment,
+                               key="k-label-read-refused", breaking=refusing)
+
+    assert result.returncode == TRANSIENT_EXIT, (result.returncode,
+                                                 result.stderr)
+    assert len(attempts(ledger, LABEL_LIST_CALL)) == allowed
+    assert attempts(ledger, LABEL_CREATE_CALL) == []
+    assert attempts(ledger, ISSUE_CREATE_CALL) == []
+    assert ledger_state(ledger)["issues"] == []
+
+    asked = conftest.tracker_invocations(ledger, LABEL_LIST_CALL)[0]
+    refused = github_tracker.run_gh(asked, timeout=60,
+                                    env={**environment, **refusing})
+    said = refused.stderr.strip()
+    assert refused.returncode not in (0, None) and said, refused
+    assert said in result.stderr, result.stderr
+
+
+#: What the repository called each of the labels it made for itself, the
+#: test's own; a label's number follows it.
+A_LABEL_THE_REPOSITORY_MADE = "a-label-the-repository-made"
+
+
+def seed_a_full_page_of_labels(ledger: Path, filing_label: str, *,
+                               filing_label_first: bool) -> None:
+    """Give the fake's repository as many labels of its own as the adapter's
+    read asks for, none of them the filing label in any letter case, with the
+    filing label made before them where `filing_label_first`.
+
+    The fake answers the read in the order the labels were made, cut at the
+    read's limit, so the filing label made first is on the page and the
+    filing label not made at all is not.
+    """
+    own = [f"{A_LABEL_THE_REPOSITORY_MADE}-{n}"
+           for n in range(github_tracker.LABEL_READ_LIMIT)]
+    assert all(name.casefold() != filing_label.casefold() for name in own), own
+    held = [filing_label] + own if filing_label_first else own
+    conftest.rewrite_tracker_ledger(ledger, lambda state: state["labels"].extend(held))
+
+
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_full_page_of_labels_without_the_filing_label_is_a_failure_to_know(
+        copy, tmp_path):
+    """story-290: a page of labels the read's limit filled may have been cut
+    short, so a filing label missing from it is not known to be missing.
+
+    The fake's repository holds as many labels as the read asks for, none of
+    them the filing label. The filing leaves the entry pending, naming the
+    limit, with neither the label nor the issue created.
+
+    The control for the absent label create is
+    `test_a_filing_into_a_repository_holding_no_labels_lands_carrying_the_filing_label`,
+    which shows the ledger records that create where one is made. The
+    control for the absent issue is the test below: the same full page with
+    the filing label on it files the issue.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    every_entry, _ = labels_of(copy)
+    assert every_entry, "the settings driven name no filing label"
+    seed_a_full_page_of_labels(ledger, every_entry, filing_label_first=False)
+
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-labels-full")
+
+    assert result.returncode == TRANSIENT_EXIT, (result.returncode,
+                                                 result.stderr)
+    assert attempts(ledger, LABEL_LIST_CALL), "the labels were never read"
+    assert filing_label_creates(ledger, every_entry) == []
+    assert attempts(ledger, ISSUE_CREATE_CALL) == []
+    assert ledger_state(ledger)["issues"] == []
+    assert str(github_tracker.LABEL_READ_LIMIT) in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_full_page_of_labels_holding_the_filing_label_files_the_issue(
+        copy, tmp_path):
+    """The control for the test above: the same full page, with the filing
+    label made before the rest so the page holds it, is an answer that the
+    repository holds the label. The filing lands with its issue carrying it
+    and creates no filing label.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    every_entry, _ = labels_of(copy)
+    assert every_entry, "the settings driven name no filing label"
+    seed_a_full_page_of_labels(ledger, every_entry, filing_label_first=True)
+
+    result = sync_to_the_board(copy, tmp_path, environment,
+                               key="k-labels-full-holding-it")
+
+    assert result.returncode == 0, result.stderr
+    assert issue_labels(ledger) == [every_entry]
+    assert filing_label_creates(ledger, every_entry) == []
+
+
+def test_an_empty_filing_label_creates_none_and_files_an_issue_carrying_none(
+        tmp_path):
+    """Where the label setting is empty there is no filing label: the filing
+    makes no label call, and its issue lands carrying no label.
+
+    The control is the filing above at the declared default, which creates the
+    filing label and lands carrying it, so the silence here is the empty
+    setting rather than label work that never happens.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+
+    result = sync_to_the_board(AT_ITS_DEFAULTS, tmp_path, environment,
+                               key="k-unlabelled", overrides={LABEL_SETTING: ""})
+
+    assert result.returncode == 0, result.stderr
+    assert len(ledger_state(ledger)["issues"]) == 1
+    assert issue_labels(ledger) == []
+    assert label_calls(ledger) == []
+    assert repository_labels(ledger) == []
+
+
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_an_entry_carrying_no_category_adds_no_label_and_creates_none(
-        script, tmp_path):
-    """A non-brief entry files exactly as it did before this story.
+        copy, tmp_path):
+    """A non-brief entry gets no category label: it adds none and creates none.
 
-    The control is in the same drive: the same script and the same stub over a
-    payload that *is* a brief does create a label and does add one, so the
+    The one label call it makes is the filing label's create, which every
+    filing makes before its issue since story-290, so the issue can be
+    created carrying it.
+
+    The control is in the same drive: the same settings and the same fake over
+    a payload that *is* a brief does create a label and does add one, so the
     absence here is the guard rather than label work that never happens.
     """
     environment, ledger = stub_tracker(tmp_path)
-    every_entry, _ = label_constants(script)
+    every_entry, _ = labels_of(copy)
 
-    plain = sync_to_the_board(script, tmp_path, environment, key="k-no-category")
+    plain = sync_to_the_board(copy, tmp_path, environment, key="k-no-category")
     assert plain.returncode == 0, plain.stderr
     assert issue_labels(ledger) == [every_entry]
-    assert repository_labels(ledger) == []
-    assert issue_calls(ledger) == []
+    assert repository_labels(ledger) == [every_entry]
+    assert label_calls(ledger) == [(LABEL_CREATE_CALL, every_entry)]
 
-    brief = sync_to_the_board(script, tmp_path, environment, key="k-a-brief",
+    brief = sync_to_the_board(copy, tmp_path, environment, key="k-a-brief",
                               payload=a_filed_brief())
     assert brief.returncode == 0, brief.stderr
     assert len(issue_labels(ledger, 1)) == 2, issue_labels(ledger, 1)
-    assert repository_labels(ledger) != []
+    assert repository_labels(ledger) != [every_entry]
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_second_brief_of_the_same_category_files_over_the_label_it_made(
-        script, tmp_path):
+        copy, tmp_path):
     """The create is idempotent, which is what makes it safe on every filing.
 
-    The stub refuses a create over a label that already exists unless the
+    The fake refuses a create over a label that already exists unless the
     create says it means to update it, as gh does — so a second brief of one
     category landing here is the create being genuinely idempotent rather than
     the case never arising.
@@ -3306,47 +2781,58 @@ def test_a_second_brief_of_the_same_category_files_over_the_label_it_made(
     environment, ledger = stub_tracker(tmp_path)
     brief = a_filed_brief()
 
-    first = sync_to_the_board(script, tmp_path, environment, key="k-one",
+    first = sync_to_the_board(copy, tmp_path, environment, key="k-one",
                               payload=brief)
     assert first.returncode == 0, first.stderr
-    second = sync_to_the_board(script, tmp_path, environment, key="k-two",
+    second = sync_to_the_board(copy, tmp_path, environment, key="k-two",
                                payload=brief)
     assert second.returncode == 0, second.stderr
 
-    _, prefix = label_constants(script)
-    assert repository_labels(ledger) == [f"{prefix}{brief['category']}"]
+    every_entry, prefix = labels_of(copy)
+    assert repository_labels(ledger) == [every_entry,
+                                         f"{prefix}{brief['category']}"]
     assert issue_labels(ledger, 0) == issue_labels(ledger, 1)
 
 
-@needs_jq
 @pytest.mark.parametrize("call", CALLS_BELOW_THE_ISSUE)
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_label_call_that_fails_after_the_issue_exists_is_transient(
-        call, script, tmp_path):
+        call, copy, tmp_path):
     """The label work sits below the issue's creation, so it answers as the
     board work does: the transport's transient code, the issue filed, the entry
     pending for a later sweep.
 
     A zero would report an entry as landed with its label lost, and any other
     non-zero would fail the entry terminally and lose the entry. The calls are
-    every issue or label call the template's sync branch makes below the
-    issue's creation, read off it.
+    every issue or label call the adapter's sync job makes below the issue's
+    creation, read out of it.
+
+    The failing run is a second run of an entry whose issue is already filed,
+    which is what puts the failing call below the issue's creation: since
+    story-290 a first filing also makes a label create above it, for the
+    filing label, and the fake refuses a call by its name wherever it is made.
     """
     environment, ledger = stub_tracker(tmp_path)
-    result = sync_to_the_board(script, tmp_path, environment, key="k-label-fails",
+    filed = sync_to_the_board(copy, tmp_path, environment, key="k-label-fails",
+                              payload=a_filed_brief())
+    assert filed.returncode == 0, filed.stderr
+    made_before = len(issue_calls(ledger, call))
+    assert len(ledger_state(ledger)["issues"]) == 1
+
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-label-fails",
                                payload=a_filed_brief(),
                                breaking={FAIL_VARIABLE: call})
 
     assert result.returncode == TRANSIENT_EXIT, (result.returncode,
                                                  result.stderr)
     assert len(ledger_state(ledger)["issues"]) == 1
-    assert issue_calls(ledger, call), f"the script never made the {call} call"
+    assert len(issue_calls(ledger, call)) > made_before, \
+        f"the adapter never made the {call} call"
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_filed_brief_carries_its_classification_on_the_board(
-        script, tmp_path):
+        copy, tmp_path):
     """The five fields, written from the five values the payload carries.
 
     The severity is asserted where it is written rather than separately: the
@@ -3358,7 +2844,7 @@ def test_a_filed_brief_carries_its_classification_on_the_board(
     brief = a_filed_brief()
     assert isinstance(brief["severity"], int), brief["severity"]
 
-    result = sync_to_the_board(script, tmp_path, environment, key="k-classified",
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-classified",
                                payload=brief)
     assert result.returncode == 0, result.stderr
 
@@ -3366,13 +2852,12 @@ def test_a_filed_brief_carries_its_classification_on_the_board(
         assert board_field_value(ledger, axis.field_name) == \
             str(brief[axis.payload_field]), axis.field_name
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
-        the_column_a_filing_lands_in(script)
+        the_column_a_filing_lands_in(copy)
 
     # One edit per field written, the Status among them, and nothing repeated.
-    assert len(project_calls(ledger, "item-edit")) == 1 + len(CLASSIFICATION)
+    assert len(project_calls(ledger, ITEM_EDIT_CALL)) == 1 + len(CLASSIFICATION)
 
 
-@needs_jq
 @pytest.mark.parametrize("axis,member,value", [
     pytest.param(axis, member, value, id=f"{axis.payload_field}-{value}")
     for axis in CLASSIFICATION
@@ -3390,28 +2875,27 @@ def test_every_value_the_schema_and_the_harness_allow_reaches_the_board(
     it is declared — the severity an integer, as the schema types it — and the
     board is compared with the option that value is named by.
 
-    Driven through the installed copy, which is the one this deployment files
-    with; that the template behaves identically is what the parametrization
-    over both copies above holds.
+    Driven on this repository's tracker block, which is the one this
+    deployment files with; that the defaults behave identically is what the
+    parametrization over both readings above holds.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_brief_carrying(**{axis.payload_field: member})
 
-    result = sync_to_the_board(INSTALLED_SCRIPT, tmp_path, environment,
+    result = sync_to_the_board(THIS_REPOSITORY, tmp_path, environment,
                                key=f"k-{axis.payload_field}-{value}",
                                payload=brief)
     assert result.returncode == 0, result.stderr
     assert board_field_value(ledger, axis.field_name) == value
 
     if axis.payload_field == "category":
-        _, prefix = label_constants(INSTALLED_SCRIPT)
+        _, prefix = labels_of(THIS_REPOSITORY)
         assert f"{prefix}{value}" in issue_labels(ledger)
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_field_the_project_does_not_have_costs_that_field_alone(
-        script, tmp_path):
+        copy, tmp_path):
     """A board without a column is not a filing that failed.
 
     gh cannot create a project field, so a field the board does not have is
@@ -3425,7 +2909,7 @@ def test_a_field_the_project_does_not_have_costs_that_field_alone(
     board_without_the_field(ledger, missing.field_name)
     brief = a_filed_brief()
 
-    result = sync_to_the_board(script, tmp_path, environment, key="k-no-field",
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-no-field",
                                payload=brief)
 
     assert result.returncode == 0, result.stderr
@@ -3433,17 +2917,16 @@ def test_a_field_the_project_does_not_have_costs_that_field_alone(
     assert board_field_value(ledger, missing.field_name) == ""
     assert len(board_items(ledger)) == 1
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
-        the_column_a_filing_lands_in(script)
+        the_column_a_filing_lands_in(copy)
     for axis in CLASSIFICATION:
         if axis is not missing:
             assert board_field_value(ledger, axis.field_name) == \
                 str(brief[axis.payload_field]), axis.field_name
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_field_whose_options_lack_the_value_costs_that_field_alone(
-        script, tmp_path):
+        copy, tmp_path):
     """A column that does not offer the value is the same answer as no column.
 
     The field is there and the option is not, which is what a board configured
@@ -3456,7 +2939,7 @@ def test_a_field_whose_options_lack_the_value_costs_that_field_alone(
     board_without_the_option(ledger, narrowed.field_name,
                              str(brief[narrowed.payload_field]))
 
-    result = sync_to_the_board(script, tmp_path, environment, key="k-no-option",
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-no-option",
                                payload=brief)
 
     assert result.returncode == 0, result.stderr
@@ -3469,14 +2952,13 @@ def test_a_field_whose_options_lack_the_value_costs_that_field_alone(
                 str(brief[axis.payload_field]), axis.field_name
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_the_project_the_fields_and_the_item_are_read_once_per_filing(
-        script, tmp_path):
+        copy, tmp_path):
     """Six writes rather than six reads each.
 
     Each of the three reads is asserted to have been made exactly once: an
-    upper bound alone would pass a script that made none of them, and this
+    upper bound alone would pass a filing that made none of them, and this
     filing needs all three, so the equality carries both halves. The third is
     the read of this item's own field values, which every one of the six writes
     consults and which none of them may repeat.
@@ -3485,12 +2967,12 @@ def test_the_project_the_fields_and_the_item_are_read_once_per_filing(
     rather than an assumption.
     """
     environment, ledger = stub_tracker(tmp_path)
-    result = sync_to_the_board(script, tmp_path, environment, key="k-read-once",
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-read-once",
                                payload=a_filed_brief())
     assert result.returncode == 0, result.stderr
 
-    assert len(project_calls(ledger, "item-edit")) == 1 + len(CLASSIFICATION)
-    for subcommand in ("view", "field-list", GRAPHQL_CALL):
+    assert len(project_calls(ledger, ITEM_EDIT_CALL)) == 1 + len(CLASSIFICATION)
+    for subcommand in (PROJECT_VIEW_CALL, FIELD_LIST_CALL, GRAPHQL_CALL):
         assert len(project_calls(ledger, subcommand)) == 1, \
             (subcommand, project_calls(ledger, subcommand))
 
@@ -3505,10 +2987,9 @@ def test_the_project_the_fields_and_the_item_are_read_once_per_filing(
 A_FIELD_NAME_CARRYING_A_SPACE = "Some Category"
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_field_whose_name_carries_a_space_is_written_once_and_then_left(
-        script, tmp_path):
+        copy, tmp_path):
     """A board naming a field with a space resolves as one naming it without.
 
     The read keys a value by the field's name as the board declares it, and the
@@ -3529,11 +3010,10 @@ def test_a_field_whose_name_carries_a_space_is_written_once_and_then_left(
             if field["name"] == axis.field_name:
                 field["name"] = A_FIELD_NAME_CARRYING_A_SPACE
     rewrite_the_board(ledger, rename)
-    spaced = {TEMPLATE_CONSTANTS[axis.constant][0]:
-              A_FIELD_NAME_CARRYING_A_SPACE}
+    spaced = {axis.setting: A_FIELD_NAME_CARRYING_A_SPACE}
 
-    first = sync_to_the_board(script, tmp_path, environment, key="k-spaced",
-                              payload=brief, breaking=spaced)
+    first = sync_to_the_board(copy, tmp_path, environment, key="k-spaced",
+                              payload=brief, overrides=spaced)
     assert first.returncode == 0, first.stderr
     written = board_field_value(ledger, A_FIELD_NAME_CARRYING_A_SPACE)
     assert written == str(brief[axis.payload_field]), written
@@ -3542,11 +3022,11 @@ def test_a_field_whose_name_carries_a_space_is_written_once_and_then_left(
     state["calls"] = []
     ledger.write_text(json.dumps(state), encoding="utf-8")
 
-    again = sync_to_the_board(script, tmp_path, environment, key="k-spaced",
-                              payload=brief, breaking=spaced)
+    again = sync_to_the_board(copy, tmp_path, environment, key="k-spaced",
+                              payload=brief, overrides=spaced)
     assert again.returncode == 0, again.stderr
     assert board_field_value(ledger, A_FIELD_NAME_CARRYING_A_SPACE) == written
-    assert project_calls(ledger, "item-edit") == [], \
+    assert project_calls(ledger, ITEM_EDIT_CALL) == [], \
         "a field the board already reports was written over"
 
 
@@ -3566,10 +3046,9 @@ def in_a_case_the_board_does_not_use(name: str) -> str:
     return swapped
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_status_field_configured_in_another_case_is_resolved_and_written(
-        script, tmp_path):
+        copy, tmp_path):
     """A target that configures `status` against a board titled `Status` files.
 
     The read of the item's current value has always ignored case, so the field
@@ -3584,23 +3063,22 @@ def test_a_status_field_configured_in_another_case_is_resolved_and_written(
     comparison and not a board rewritten to suit it.
     """
     environment, ledger = stub_tracker(tmp_path)
-    named = {TEMPLATE_CONSTANTS[STATUS_FIELD_CONSTANT][0]:
+    named = {STATUS_FIELD_SETTING:
              in_a_case_the_board_does_not_use(THIS_TARGETS_STATUS_FIELD)}
 
-    result = sync_to_the_board(script, tmp_path, environment,
+    result = sync_to_the_board(copy, tmp_path, environment,
                                key="k-status-in-another-case",
-                               payload=a_filed_brief(), breaking=named)
+                               payload=a_filed_brief(), overrides=named)
 
     assert result.returncode == 0, result.stderr
     assert len(board_items(ledger)) == 1
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
-        the_column_a_filing_lands_in(script)
+        the_column_a_filing_lands_in(copy)
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_classification_field_configured_in_another_case_reaches_the_board(
-        script, tmp_path):
+        copy, tmp_path):
     """The same disagreement on a classification field, where it was quieter.
 
     A classification field whose id resolves to nothing is said on stderr and
@@ -3612,24 +3090,22 @@ def test_a_classification_field_configured_in_another_case_reaches_the_board(
     environment, ledger = stub_tracker(tmp_path)
     axis = CLASSIFICATION[0]
     brief = a_filed_brief()
-    named = {TEMPLATE_CONSTANTS[axis.constant][0]:
-             in_a_case_the_board_does_not_use(axis.field_name)}
+    named = {axis.setting: in_a_case_the_board_does_not_use(axis.field_name)}
 
-    result = sync_to_the_board(script, tmp_path, environment,
+    result = sync_to_the_board(copy, tmp_path, environment,
                                key="k-classification-in-another-case",
-                               payload=brief, breaking=named)
+                               payload=brief, overrides=named)
 
     assert result.returncode == 0, result.stderr
     assert board_field_value(ledger, axis.field_name) == \
         str(brief[axis.payload_field]), result.stderr
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
-        the_column_a_filing_lands_in(script)
+        the_column_a_filing_lands_in(copy)
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_status_option_configured_in_another_case_still_resolves_to_nothing(
-        script, tmp_path):
+        copy, tmp_path):
     """What the field-name rule widened, the option-name rule did not.
 
     An option is the value a person reads off the board, and the board's own
@@ -3644,155 +3120,102 @@ def test_a_status_option_configured_in_another_case_still_resolves_to_nothing(
     written, and the same read reports it.
 
     Every column a filing can be routed to is configured in that other case,
-    rather than the one a copy that routes nothing files at: whichever of them
-    the copy being driven ends up writing, the name it carries is one the
-    board does not spell that way.
+    rather than only the one settings that route nothing file at: whichever
+    of them the settings being driven end up writing, the name it carries is
+    one the board does not spell that way.
     """
     environment, ledger = stub_tracker(tmp_path)
     configured = in_a_case_the_board_does_not_use(THIS_TARGETS_STATUS_OPTION)
 
-    result = sync_to_the_board(script, tmp_path, environment,
+    result = sync_to_the_board(copy, tmp_path, environment,
                                key="k-option-in-another-case",
-                               breaking={
-                                   TEMPLATE_CONSTANTS[constant][0]: configured
-                                   for constant in COLUMN_CONSTANTS})
+                               overrides={name: configured
+                                          for name in COLUMN_SETTINGS})
 
     assert result.returncode == TRANSIENT_EXIT, result.stderr
     assert configured in result.stderr
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == ""
 
     spelled_as_the_board_does = sync_to_the_board(
-        script, tmp_path, environment, key="k-option-in-another-case")
+        copy, tmp_path, environment, key="k-option-in-another-case")
     assert spelled_as_the_board_does.returncode == 0, \
         spelled_as_the_board_does.stderr
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
-        the_column_a_filing_lands_in(script)
+        the_column_a_filing_lands_in(copy)
 
 
 #: The three lookups that match a configured field name against the board's,
-#: by the names the sync scripts give them: the read of this item's current
-#: value, the resolution of a field's id, and the resolution of an option's id.
-#: Written here rather than derived from the script, because the claim is about
-#: these three in particular — a list read off the script would grow with a
-#: fourth lookup and go on passing whatever that fourth one did.
+#: by the names the adapter gives them: the read of this item's current value,
+#: the resolution of a field's id, and the resolution of an option's id.
+#: Written here rather than derived from the adapter, because the claim is
+#: about these three in particular — a list read out of the adapter would grow
+#: with a fourth lookup and go on passing whatever that fourth one did.
 FIELD_NAME_LOOKUPS = ("board_value", "field_id_for", "option_id_for")
-
-#: How a jq program spells the comparison this story gave one home: a name
-#: matched with its spaces removed and its case ignored. Anywhere but inside
-#: the shared definition, one of these is a lookup carrying a rule of its own.
-NORMALIZING_IDIOM = re.compile(r'gsub\(" "; ""\)|ascii_downcase')
-
-#: The shared definition itself: a jq function of two names, up to the `;` that
-#: closes it. Matched by its shape rather than by its name, so what is asserted
-#: is that the script states the rule once and defers to it — not that it
-#: chose a particular name for it.
-SHARED_FIELD_NAME_RULE = re.compile(
-    r"""def (?P<name>[a-z_]+)\(\$[a-z]+; *\$[a-z]+\):(?P<rule>.*?);(?=['"]|[ \t]*$)""",
-    re.DOTALL | re.MULTILINE)
+# Each is a lookup the adapter's job carries, so one renamed there fails while
+# this module is collected rather than being a name nothing is ever recorded
+# under.
+assert all(callable(getattr(github_tracker._Job, name, None))
+           for name in FIELD_NAME_LOOKUPS), FIELD_NAME_LOOKUPS
 
 
-def sync_function_body(text: str, name: str) -> str:
-    """One shell function's body, as the sync scripts lay them out."""
-    found = re.search(
-        r"^[ \t]*%s\(\) \{\n(?P<body>.*?)^[ \t]*\}$" % re.escape(name),
-        text, re.MULTILINE | re.DOTALL)
-    assert found, f"the script declares no {name}"
-    return found.group("body")
+def test_every_field_name_lookup_takes_its_answer_from_the_one_rule(
+        monkeypatch, tmp_path):
+    """Why the three lookups cannot come to disagree.
 
-
-def rules_of_sameness_outside_the_shared_one(text: str) -> list[str]:
-    """Every line stating what makes two field names the same, other than the
-    one statement of it the script is supposed to hold.
-
-    The shared definition is cut out of the text and what is scanned is what is
-    left, so a lookup that spelled the normalization inline is a line reported
-    here whether or not it also calls the shared one.
+    What the filings above assert is that the lookups agree today. This
+    asserts why: the adapter's one rule of sameness is replaced by a recorder
+    that answers as the rule does and notes which lookup asked, and the same
+    entry is filed twice — the first filing resolving the fields it writes,
+    the second reading back what it wrote — and every one of the three is
+    among those that asked. Then the rule is replaced by one that matches
+    nothing, and a filing resolves no Status field and is answered
+    transiently, naming the field: the lookups take their answer from the
+    rule rather than consulting it beside a rule of their own.
     """
-    stated = SHARED_FIELD_NAME_RULE.search(text)
-    assert stated, "the script states no shared field-name comparison at all"
-    assert NORMALIZING_IDIOM.search(stated.group("rule")), stated.group("rule")
-    elsewhere = text[:stated.start()] + text[stated.end():]
-    return [line for line in elsewhere.splitlines()
-            if NORMALIZING_IDIOM.search(line)]
+    environment, ledger = stub_tracker(tmp_path)
+    rule = github_tracker.same_field_name
+    asked_by: list[str] = []
 
+    def recording(left: str, right: str) -> bool:
+        asked_by.append(inspect.currentframe().f_back.f_code.co_name)
+        return rule(left, right)
 
-def lookups_not_deferring_to_the_shared_rule(text: str) -> list[str]:
-    """Every field-name lookup whose body does not call the shared rule."""
-    stated = SHARED_FIELD_NAME_RULE.search(text)
-    assert stated, "the script states no shared field-name comparison at all"
-    return [name for name in FIELD_NAME_LOOKUPS
-            if stated.group("name") not in sync_function_body(text, name)]
+    monkeypatch.setattr(github_tracker, "same_field_name", recording)
+    for _ in range(2):
+        filed = sync_to_the_board(AT_ITS_DEFAULTS, tmp_path, environment,
+                                  key="k-one-rule", payload=a_filed_brief())
+        assert filed.returncode == 0, filed.stderr
+    assert set(FIELD_NAME_LOOKUPS) <= set(asked_by), sorted(set(asked_by))
 
-
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
-def test_every_field_name_lookup_defers_to_one_statement_of_sameness(script):
-    """Both are shipped artifacts and both are the subject here.
-
-    What the two filings above assert is that the three lookups agree today.
-    What this asserts is why they cannot come to disagree tomorrow: the script
-    says once what makes two field names the same, no line outside that
-    statement says it again, and each of the three lookups defers to it rather
-    than carrying a rule of its own. Three sites that happened to agree would
-    pass the filings and fail this.
-    """
-    text = script.read_text(encoding="utf-8")
-
-    assert rules_of_sameness_outside_the_shared_one(text) == []
-    assert lookups_not_deferring_to_the_shared_rule(text) == []
-
-
-def test_those_scans_report_a_lookup_that_went_its_own_way(tmp_path):
-    """The control for both absences above, over two renderings of the template
-    that this repository does not ship.
-
-    The first has the id lookup matching the configured name against the board
-    verbatim, which is the drift this story removed; the second has the read of
-    the item's value spelling the normalization inline, which is where the rule
-    used to live. Each is reported by the scan that exists to catch it, so
-    silence over the shipped copies is the copies and not a scan that stopped
-    seeing anything.
-    """
-    text = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    stated = SHARED_FIELD_NAME_RULE.search(text)
-    assert stated, "the template states no shared field-name comparison at all"
-    calling = f'{stated.group("name")}(.name; $name)'
-
-    drifted = text.replace(f"select({calling}) | .id",
-                           "select(.name == $name) | .id")
-    assert drifted != text, "the id lookup was not found to drift"
-    assert lookups_not_deferring_to_the_shared_rule(drifted) == ["field_id_for"]
-
-    inline = text.replace(
-        f'select({stated.group("name")}(.key; $name))',
-        'select((.key | gsub(" "; "") | ascii_downcase)'
-        ' == ($name | gsub(" "; "") | ascii_downcase))')
-    assert inline != text, "the read was not found to spell a rule inline"
-    reported = rules_of_sameness_outside_the_shared_one(inline)
-    assert reported, "the scan sees no rule stated outside the shared one"
-    assert all("ascii_downcase" in line for line in reported), reported
+    monkeypatch.setattr(github_tracker, "same_field_name",
+                        lambda left, right: False)
+    refused = sync_to_the_board(AT_ITS_DEFAULTS, tmp_path, environment,
+                                key="k-no-rule", payload=a_filed_brief())
+    assert refused.returncode == TRANSIENT_EXIT, (refused.returncode,
+                                                  refused.stderr)
+    assert THIS_TARGETS_STATUS_FIELD in refused.stderr, refused.stderr
 
 
 #: The subcommand that listed a whole project to find one item in it. Written
-#: here rather than derived, because what is asserted is that no script and no
-#: filing names it any more — a name derived from the scripts would be the
-#: empty string and the assertion would hold of everything.
+#: here rather than derived, because what is asserted is that no filing names
+#: it any more — a name derived from the adapter would be the empty string and
+#: the assertion would hold of everything.
 THE_RETIRED_LISTING = "item-list"
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
-def test_a_filing_that_writes_every_field_lists_no_project(script, tmp_path):
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_filing_that_writes_every_field_lists_no_project(copy, tmp_path):
     """The board is never listed, however many fields are written.
 
     A filing that sets the Status and all five classification fields is driven,
     and the ledger must hold no listing at all. The absence is controlled twice
     over: the read that replaces the listing *is* in the same ledger, asserted
-    above; and the stub is then invoked with the listing directly, which the
-    ledger does record — so silence here is the script and not a ledger that
-    cannot see a listing.
+    above; and the fake is then invoked with the listing directly, through the
+    adapter's own way of starting gh, which the ledger does record — so
+    silence here is the adapter and not a ledger that cannot see a listing.
     """
     environment, ledger = stub_tracker(tmp_path)
-    result = sync_to_the_board(script, tmp_path, environment, key="k-no-list",
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-no-list",
                                payload=a_filed_brief())
     assert result.returncode == 0, result.stderr
 
@@ -3802,26 +3225,24 @@ def test_a_filing_that_writes_every_field_lists_no_project(script, tmp_path):
     assert project_calls(ledger, GRAPHQL_CALL), \
         "the ledger holds no board read at all, so it saw nothing either way"
 
-    subprocess.run(
-        [sys.executable, str(tmp_path / "stub-bin" / "gh"), "project",
-         THE_RETIRED_LISTING, THIS_TARGETS_PROJECT,
+    github_tracker.run_gh(
+        ["project", THE_RETIRED_LISTING, THIS_TARGETS_PROJECT,
          "--owner", THIS_TARGETS_PROJECT_OWNER, "--format", "json"],
-        capture_output=True, text=True, timeout=60, env=environment)
+        timeout=60, env=environment)
     assert project_calls(ledger, THE_RETIRED_LISTING), \
         "the ledger does not record a listing that was in fact made"
 
 
 #: A board with more items on it than the listing the scripts used to make was
-#: ever bounded at. Not derived from either copy: the bound this story retired
-#: is gone from both of them, so this is the size of the board the test builds
-#: rather than a number read off anything.
+#: ever bounded at. Not derived from anything shipped: the bound that listing
+#: carried is gone with the scripts, so this is the size of the board the test
+#: builds rather than a number read off anything.
 A_BOARD_LARGER_THAN_THE_RETIRED_BOUND = 5001
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_board_larger_than_the_retired_bound_files_the_item_added_last(
-        script, tmp_path):
+        copy, tmp_path):
     """The board a bounded listing could never have reported this item on.
 
     The item a filing adds sits at the end of the board's order, so on a board
@@ -3838,7 +3259,7 @@ def test_a_board_larger_than_the_retired_bound_files_the_item_added_last(
             for number in range(A_BOARD_LARGER_THAN_THE_RETIRED_BOUND)]
     rewrite_the_board(ledger, crowd)
 
-    result = sync_to_the_board(script, tmp_path, environment, key="k-crowded",
+    result = sync_to_the_board(copy, tmp_path, environment, key="k-crowded",
                                payload=a_filed_brief())
     assert result.returncode == 0, result.stderr
 
@@ -3847,27 +3268,26 @@ def test_a_board_larger_than_the_retired_bound_files_the_item_added_last(
     filed = items[-1]
     assert filed["url"] == result.stdout.strip().splitlines()[-1]
     assert filed[gh_column_key(THIS_TARGETS_STATUS_FIELD)] == \
-        the_column_a_filing_lands_in(script)
+        the_column_a_filing_lands_in(copy)
     for axis in CLASSIFICATION:
         assert filed.get(gh_column_key(axis.field_name)) == \
             str(a_filed_brief()[axis.payload_field]), axis.field_name
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
-def test_a_field_the_board_already_reports_is_left_alone(script, tmp_path):
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_field_the_board_already_reports_is_left_alone(copy, tmp_path):
     """Nothing overwrites a value a person edited.
 
     One filing writes all five; a person then changes one of them and another
     is cleared; the same entry is filed again. The changed one keeps what the
     person put there and the cleared one is written — so the absence of an edit
-    is controlled by the edit that is made in the same invocation.
+    is controlled by the edit that is made in the same filing.
     """
     environment, ledger = stub_tracker(tmp_path)
     edited, cleared = CLASSIFICATION[0], CLASSIFICATION[3]
     brief = a_filed_brief()
 
-    first = sync_to_the_board(script, tmp_path, environment, key="k-settled-field",
+    first = sync_to_the_board(copy, tmp_path, environment, key="k-settled-field",
                               payload=brief)
     assert first.returncode == 0, first.stderr
 
@@ -3883,24 +3303,23 @@ def test_a_field_the_board_already_reports_is_left_alone(script, tmp_path):
     state["calls"] = []
     ledger.write_text(json.dumps(state), encoding="utf-8")
 
-    again = sync_to_the_board(script, tmp_path, environment,
+    again = sync_to_the_board(copy, tmp_path, environment,
                               key="k-settled-field", payload=brief)
     assert again.returncode == 0, again.stderr
 
     assert board_field_value(ledger, edited.field_name) == a_person_chose
     assert board_field_value(ledger, cleared.field_name) == \
         str(brief[cleared.payload_field])
-    assert len(project_calls(ledger, "item-edit")) == 1
+    assert len(project_calls(ledger, ITEM_EDIT_CALL)) == 1
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
-def test_a_retry_reaches_the_label_work_and_the_field_work(script, tmp_path):
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_retry_reaches_the_label_work_and_the_field_work(copy, tmp_path):
     """A filing whose board work failed is finished by the next sweep.
 
-    The first invocation is failed at the item-add, below the issue's creation
+    The first filing is failed at the item-add, below the issue's creation
     and below the label add, so the entry is left with an issue, a label and no
-    board item. The second invocation finds that issue and must go on to do
+    board item. The second filing finds that issue and must go on to do
     both — the label work is idempotent over what is already there, and the
     field work is what the first one never reached — without creating a second
     issue.
@@ -3908,66 +3327,64 @@ def test_a_retry_reaches_the_label_work_and_the_field_work(script, tmp_path):
     environment, ledger = stub_tracker(tmp_path)
     brief = a_filed_brief()
 
-    failed = sync_to_the_board(script, tmp_path, environment, key="k-finished",
+    failed = sync_to_the_board(copy, tmp_path, environment, key="k-finished",
                                payload=brief,
-                               breaking={FAIL_VARIABLE: "item-add"})
+                               breaking={FAIL_VARIABLE: ITEM_ADD_CALL})
     assert failed.returncode == TRANSIENT_EXIT, failed.stderr
     assert board_items(ledger) == []
     created = ledger_state(ledger)["issues"][0]["url"]
 
-    retried = sync_to_the_board(script, tmp_path, environment, key="k-finished",
+    retried = sync_to_the_board(copy, tmp_path, environment, key="k-finished",
                                 payload=brief)
     assert retried.returncode == 0, retried.stderr
     assert retried.stdout.strip().splitlines()[-1] == created
     assert len(ledger_state(ledger)["issues"]) == 1, "a second issue was created"
 
-    _, prefix = label_constants(script)
+    _, prefix = labels_of(copy)
     assert f"{prefix}{brief['category']}" in issue_labels(ledger)
     for axis in CLASSIFICATION:
         assert board_field_value(ledger, axis.field_name) == \
             str(brief[axis.payload_field]), axis.field_name
 
 
-@needs_jq
-def test_the_template_with_nothing_configured_writes_no_field(tmp_path):
+def test_the_defaults_with_nothing_configured_write_no_field(tmp_path):
     """A target that has configured no field files as it does today.
 
-    The template is run with a project and a column and no field name at all,
-    which is what a target that edited neither gets: the brief is filed, the
+    The defaults are handed a project and a column and no field name at all,
+    which is what a target that set neither gets: the brief is filed, the
     item lands in its column, and the only edit made is the Status one. The
-    control is the drive above through the same template *with* the five names
-    set, where all five are written.
+    control is the drive after it through the same defaults *with* the five
+    names set, where all five are written.
     """
     environment, ledger = stub_tracker(tmp_path)
     result = run_the_sync(
-        TEMPLATE_SCRIPT, tmp_path, environment, key="k-no-fields",
+        AT_ITS_DEFAULTS, tmp_path, environment, key="k-no-fields",
         payload=a_filed_brief(),
-        extra={TEMPLATE_CONSTANTS[PROJECT_CONSTANT][0]: THIS_TARGETS_PROJECT,
-               TEMPLATE_CONSTANTS[STATUS_OPTION_CONSTANT][0]:
-                   THIS_TARGETS_STATUS_OPTION})
+        overrides={PROJECT_SETTING: THIS_TARGETS_PROJECT,
+                   STATUS_OPTION_SETTING: THIS_TARGETS_STATUS_OPTION})
 
     assert result.returncode == 0, result.stderr
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
         THIS_TARGETS_STATUS_OPTION
-    assert len(project_calls(ledger, "item-edit")) == 1
+    assert len(project_calls(ledger, ITEM_EDIT_CALL)) == 1
     for axis in CLASSIFICATION:
         assert board_field_value(ledger, axis.field_name) == "", axis.field_name
 
-    configured = sync_to_the_board(TEMPLATE_SCRIPT, tmp_path, environment,
+    configured = sync_to_the_board(AT_ITS_DEFAULTS, tmp_path, environment,
                                    key="k-with-fields", payload=a_filed_brief())
     assert configured.returncode == 0, configured.stderr
-    assert len(project_calls(ledger, "item-edit")) == \
+    assert len(project_calls(ledger, ITEM_EDIT_CALL)) == \
         1 + 1 + len(CLASSIFICATION)
 
 
 # --------------------------------------------------------------------------
 # Where a filed brief lands: the column its classification already decides
 #
-# Every drive here is against the installed copy, run with nothing set in its
-# environment, so the column an item reaches can only have come from the four
-# constants that copy declares. None of those four is written down: the two
-# columns are read out of the file, and the category and the path each case
-# carries are chosen out of the two lists the file declares.
+# Every drive here is of this repository's tracker block with nothing handed
+# beside it, so the column an item reaches can only have come from the four
+# settings that block declares. None of those four is written down: the two
+# columns are read out of the configuration, and the category and the path
+# each case carries are chosen out of the two lists it declares.
 # --------------------------------------------------------------------------
 
 #: The axis a routed brief's category is written into, picked out of the table
@@ -3979,7 +3396,8 @@ CATEGORY_AXIS = next(one for one in CLASSIFICATION
 #: with a path the rule overrides on, the same category with a path that merely
 #: begins with the same letters as a declared prefix, a deferring category
 #: with no paths at all, a category no list names, and an entry that is not a
-#: brief. Every value comes out of the installed copy or the brief schema.
+#: brief. Every value comes out of this repository's tracker block or the
+#: brief schema.
 ROUTED = [
     pytest.param(A_DEFERRED_CATEGORY, ASKED, THIS_TARGETS_DEFERRED_COLUMN,
                  id="a-deferring-category"),
@@ -3999,14 +3417,16 @@ ROUTED = [
                  id="an-entry-that-is-not-a-brief"),
 ]
 
-# Each case is built out of the two lists and the two columns the installed
-# copy declares, so a case that resolved to nothing — a deferring list naming
-# no category the schema allows, a prefix list that is empty, two columns that
-# are one column — would be a sweep driving something other than the rule
-# while going on passing. Refused here, before anything is collected.
+# Each case is built out of the two lists and the two columns this
+# repository's tracker block declares, so a case that resolved to nothing — a
+# deferring list naming no category the schema allows, a prefix list that is
+# empty, two columns that are one column — would be a sweep driving something
+# other than the rule while going on passing. Refused here, before anything
+# is collected.
 assert A_DEFERRED_CATEGORY and A_REVIEWED_CATEGORY, DEFERRING_CATEGORIES
 assert A_DEFERRED_CATEGORY != A_REVIEWED_CATEGORY
-assert OVERRIDING_PREFIXES, "the installed copy declares no overriding prefix"
+assert OVERRIDING_PREFIXES, \
+    "this repository's tracker block declares no overriding prefix"
 assert any(A_PATH_UNDER_AN_OVERRIDING_PREFIX.startswith(prefix)
            for prefix in OVERRIDING_PREFIXES)
 # The near miss and the paths every other filing here carries begin with no
@@ -4016,8 +3436,8 @@ assert not [path for path in (A_PATH_MERELY_BEGINNING_LIKE_ONE,) + ASKED
             if any(path.startswith(prefix) for prefix in OVERRIDING_PREFIXES)]
 assert THIS_TARGETS_REVIEW_COLUMN != THIS_TARGETS_DEFERRED_COLUMN
 assert THIS_TARGETS_DEFERRED_COLUMN != THIS_TARGETS_STATUS_OPTION, (
-    "the column a deferred brief lands in is the one a copy that routes "
-    "nothing files at, so nothing below could tell the two apart")
+    "the column a deferred brief lands in is the one settings that route "
+    "nothing file at, so nothing below could tell the two apart")
 assert {THIS_TARGETS_REVIEW_COLUMN, THIS_TARGETS_DEFERRED_COLUMN} <= {
     one["name"] for one in status_options()}
 # The table expects both columns, so a rule that answered one of them for
@@ -4025,26 +3445,26 @@ assert {THIS_TARGETS_REVIEW_COLUMN, THIS_TARGETS_DEFERRED_COLUMN} <= {
 assert len({case.values[2] for case in ROUTED}) == 2
 
 #: A column the seeded board offers that none of this target's routing columns
-#: names: what a copy is given as its review column where the review column has
-#: to be told apart from the status option, which this target may declare as
-#: one column.
+#: names: what settings are given as their review column where the review
+#: column has to be told apart from the new-item column, which this target may
+#: declare as one column.
 A_REVIEW_COLUMN_APART = next(
     (one["name"] for one in status_options()
-     if one["name"] not in [this_targets(constant)
-                            for constant in COLUMN_CONSTANTS]), None)
-
-#: The installed copy with the switch off — its deferred column emptied — and
-#: a review column of its own apart from its status option, so a copy that
-#: went on routing to review would land somewhere other than where one that
-#: routes nothing lands.
-ROUTING_NOTHING = a_copy_declaring({DEFERRED_COLUMN_CONSTANT: "",
-                                    REVIEW_COLUMN_CONSTANT: A_REVIEW_COLUMN_APART})
-ROUTING_NOTHING_CONSTANTS = sync_constants(ROUTING_NOTHING)
+     if one["name"] not in [this_targets(name)
+                            for name in COLUMN_SETTINGS]), None)
 assert A_REVIEW_COLUMN_APART, status_options()
-assert ROUTING_NOTHING_CONSTANTS[DEFERRED_COLUMN_CONSTANT][1] == ""
-assert this_targets(REVIEW_COLUMN_CONSTANT, ROUTING_NOTHING_CONSTANTS) != \
-    this_targets(STATUS_OPTION_CONSTANT, ROUTING_NOTHING_CONSTANTS), (
-    "the copy that routes nothing reviews in the column it files at, so a "
+
+#: This repository's block with the switch off — its deferred column emptied —
+#: and a review column of its own apart from its new-item column, so settings
+#: that went on routing to review would land somewhere other than where
+#: settings that route nothing land.
+ROUTING_NOTHING = {DEFERRED_COLUMN_SETTING: "",
+                   REVIEW_COLUMN_SETTING: A_REVIEW_COLUMN_APART}
+ROUTING_NOTHING_SETTINGS = settings_of(THIS_REPOSITORY, **ROUTING_NOTHING)
+assert ROUTING_NOTHING_SETTINGS[DEFERRED_COLUMN_SETTING] == ""
+assert this_targets(REVIEW_COLUMN_SETTING, ROUTING_NOTHING_SETTINGS) != \
+    this_targets(STATUS_OPTION_SETTING, ROUTING_NOTHING_SETTINGS), (
+    "the settings that route nothing review in the column they file at, so a "
     "filing routed to review would pass for one that was not")
 
 
@@ -4065,23 +3485,22 @@ def a_brief_routed_by(category: str | None,
     return payload
 
 
-@needs_jq
 @pytest.mark.parametrize("category,paths,column", ROUTED)
 def test_a_filed_brief_lands_in_the_column_its_classification_decides(
         category, paths, column, tmp_path):
     """The rule, driven rather than read.
 
-    The installed copy is run with nothing in its environment, so the column
-    the item reaches is the one that copy's own constants decide. The label and
-    the category field are asserted beside it, because this story moves where a
-    brief lands and nothing else about how it is filed.
+    This repository's tracker block is handed to the sync job with nothing
+    beside it, so the column the item reaches is the one that block's own
+    settings decide. The label and the category field are asserted beside it,
+    because routing moves where a brief lands and nothing else about how it
+    is filed.
     """
     environment, ledger = stub_tracker(tmp_path)
 
-    result = run_the_sync(INSTALLED_SCRIPT, tmp_path, environment,
+    result = run_the_sync(THIS_REPOSITORY, tmp_path, environment,
                           key="k-routed", payload=a_brief_routed_by(category,
-                                                                    paths),
-                          extra={})
+                                                                    paths))
 
     assert result.returncode == 0, result.stderr
     items = board_items(ledger)
@@ -4089,44 +3508,41 @@ def test_a_filed_brief_lands_in_the_column_its_classification_decides(
     assert items[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == column
     if category is not None:
         assert board_field_value(ledger, CATEGORY_AXIS.field_name) == category
-        _, prefix = label_constants(INSTALLED_SCRIPT)
+        _, prefix = labels_of(THIS_REPOSITORY)
         assert f"{prefix}{category}" in issue_labels(ledger)
 
 
-@needs_jq
 @pytest.mark.parametrize("category,paths,column", ROUTED)
 def test_a_copy_declaring_no_deferred_column_files_where_it_always_did(
         category, paths, column, tmp_path):
     """The switch: a target that has configured none of this inherits none of
     it.
 
-    A copy of the installed script with the deferred column emptied is driven
-    over the same cases the test above drives, and every one of them files at
-    that copy's `STATUS_OPTION`, whatever its category and whatever its paths.
-    That is what a template shipping its routing constants empty gives every
-    other deployment. The copy declares a review column apart from that status
-    option, on a board offering both, so a copy that went on routing with the
-    switch off would land a reviewed brief in the review column and fail here.
+    This repository's tracker block with its deferred column emptied is
+    driven over the same cases the test above drives, and every one of them
+    files at that block's new-item column, whatever its category and whatever
+    its paths. That is what the adapter's defaults, which declare every
+    routing setting empty, give every other deployment. The block declares a
+    review column apart from that new-item column, on a board offering both,
+    so settings that went on routing with the switch off would land a
+    reviewed brief in the review column and fail here.
 
     The contrast is the test above rather than a claim made here: the same
-    table through the copy that does declare a deferred column reaches two
+    table through the block that does declare a deferred column reaches two
     different columns, and one of them is not this one.
     """
     environment, ledger = stub_tracker(tmp_path)
-    routing_nothing = fixture_file(
-        tmp_path / "no-deferred-column", INSTALLED_SCRIPT.name,
-        ROUTING_NOTHING)
 
-    result = run_the_sync(routing_nothing, tmp_path, environment,
+    result = run_the_sync(THIS_REPOSITORY, tmp_path, environment,
                           key="k-routes-nothing",
-                          payload=a_brief_routed_by(category, paths), extra={})
+                          payload=a_brief_routed_by(category, paths),
+                          overrides=ROUTING_NOTHING)
 
     assert result.returncode == 0, result.stderr
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
-        this_targets(STATUS_OPTION_CONSTANT, ROUTING_NOTHING_CONSTANTS)
+        this_targets(STATUS_OPTION_SETTING, ROUTING_NOTHING_SETTINGS)
 
 
-@needs_jq
 def test_a_routed_item_the_board_already_reports_is_left_where_it_is(tmp_path):
     """Routing decides where a brief starts and never moves it afterwards.
 
@@ -4138,112 +3554,121 @@ def test_a_routed_item_the_board_already_reports_is_left_where_it_is(tmp_path):
     environment, ledger = stub_tracker(tmp_path)
     deferred = a_brief_routed_by(A_DEFERRED_CATEGORY, ASKED)
 
-    first = run_the_sync(INSTALLED_SCRIPT, tmp_path, environment,
-                         key="k-routed-settled", payload=deferred, extra={})
+    first = run_the_sync(THIS_REPOSITORY, tmp_path, environment,
+                         key="k-routed-settled", payload=deferred)
     assert first.returncode == 0, first.stderr
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
         THIS_TARGETS_DEFERRED_COLUMN
-    assert len(project_calls(ledger, "item-edit")) == 1 + len(CLASSIFICATION)
+    assert len(project_calls(ledger, ITEM_EDIT_CALL)) == 1 + len(CLASSIFICATION)
 
-    state = ledger_state(ledger)
-    stub_project(state)["items"][0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] = \
-        A_COLUMN_A_HUMAN_MOVED_IT_TO
-    state["calls"] = []
-    ledger.write_text(json.dumps(state), encoding="utf-8")
+    def moved_by_a_person(state):
+        stub_project(state)["items"][0][
+            gh_column_key(THIS_TARGETS_STATUS_FIELD)] = A_COLUMN_A_HUMAN_MOVED_IT_TO
+        state["calls"] = []
+    conftest.rewrite_tracker_ledger(ledger, moved_by_a_person)
 
-    again = run_the_sync(INSTALLED_SCRIPT, tmp_path, environment,
-                         key="k-routed-settled", payload=deferred, extra={})
+    again = run_the_sync(THIS_REPOSITORY, tmp_path, environment,
+                         key="k-routed-settled", payload=deferred)
     assert again.returncode == 0, again.stderr
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
         A_COLUMN_A_HUMAN_MOVED_IT_TO
-    assert project_calls(ledger, "item-edit") == []
+    assert project_calls(ledger, ITEM_EDIT_CALL) == []
 
 
 # --------------------------------------------------------------------------
-# The template carries no value particular to this deployment
+# The adapter's defaults carry no value particular to this deployment
 # --------------------------------------------------------------------------
 
 
-def test_the_template_names_no_project_no_status_option_and_no_field():
-    """A shipped artifact and the subject: what the template carries.
+def settings_naming(settings: dict, name: str) -> list[str]:
+    """Which settings in one reading of the adapter's settings carry `name`:
+    a text setting whose value contains it, or a list setting one of whose
+    members does."""
+    found = []
+    for setting_name, value in settings.items():
+        members = value if isinstance(value, (list, tuple)) else (value,)
+        if any(name in str(member) for member in members):
+            found.append(setting_name)
+    return found
 
-    A template carrying a project number would file another repository's briefs
-    onto this board, and one carrying a field name would name a column another
-    board has no reason to have. The owner is allowed the generic default it
-    ships with, and that is asserted as the claim this sentence makes — that
-    the default is non-empty and generic — rather than as an equality with what
-    this target's owner happens to be, which would redden a test about the
-    template the day this target changed owner. The project, the column and the
-    five field names must all default to empty, and the column this target
-    files into must not appear anywhere in the file.
+
+def test_the_defaults_name_no_project_no_status_option_and_no_field():
+    """A shipped declaration and the subject: what a target naming only the
+    adapter is given.
+
+    Defaults carrying a project number would file another repository's briefs
+    onto this board, and defaults carrying a field name would name a column
+    another board has no reason to have. The owner is allowed the generic
+    default it ships with, and that is asserted as the claim this sentence
+    makes — that the default is non-empty and generic — rather than as an
+    equality with what this target's owner happens to be, which would redden a
+    test about the defaults the day this target changed owner. The project,
+    the new-item column and the five field names must all default to empty,
+    and the column this target files into must be named by no default.
 
     The prefix a category's label carries is deliberately not in that list: it
     is a mechanic every target that files briefs wants rather than a property
-    of a board, so the template is required to carry a non-empty one.
+    of a board, so the defaults are required to carry a non-empty one.
 
-    The control is the same extraction and the same search over the installed
-    copy, which does name all of them — so the emptiness here is the
-    template's rather than a parse that stopped matching anything. The
-    installed side is asserted as non-emptiness rather than as an equality with
-    a value read out of that same copy, which would be that value compared
-    against itself.
+    The control is the same reading and the same search over this
+    repository's settings, which do name all of them — so the emptiness here
+    is the defaults' rather than a search that stopped matching anything. This
+    repository's side is asserted as non-emptiness rather than as an equality
+    with a value read out of the same block, which would be that value
+    compared against itself.
     """
-    template = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    installed = sync_constants(INSTALLED_SCRIPT.read_text(encoding="utf-8"))
+    installed = settings_of(THIS_REPOSITORY)
 
-    assert TEMPLATE_CONSTANTS[PROJECT_CONSTANT][1] == ""
-    assert TEMPLATE_CONSTANTS[STATUS_OPTION_CONSTANT][1] == ""
-    assert TEMPLATE_CONSTANTS[PROJECT_OWNER_CONSTANT][1] != ""
-    assert THIS_TARGETS_STATUS_OPTION not in template
-    assert TEMPLATE_CONSTANTS["CATEGORY_LABEL_PREFIX"][1] != ""
+    assert DEFAULTS[PROJECT_SETTING] == ""
+    assert DEFAULTS[STATUS_OPTION_SETTING] == ""
+    assert DEFAULTS[PROJECT_OWNER_SETTING] != ""
+    assert settings_naming(DEFAULTS, THIS_TARGETS_STATUS_OPTION) == []
+    assert DEFAULTS[CATEGORY_LABEL_PREFIX_SETTING] != ""
 
-    assert installed[PROJECT_CONSTANT][1] != ""
-    assert installed[STATUS_OPTION_CONSTANT][1] != ""
-    for constant in BOARD_CONSTANTS:
-        assert installed[constant][1] != "", constant
+    assert installed[PROJECT_SETTING] != ""
+    assert installed[STATUS_OPTION_SETTING] != ""
+    assert STATUS_OPTION_SETTING in \
+        settings_naming(installed, THIS_TARGETS_STATUS_OPTION)
+    for name in BOARD_SETTINGS:
+        assert installed[name], name
 
     for one in CLASSIFICATION:
-        assert TEMPLATE_CONSTANTS[one.constant][1] == "", one.constant
-        assert installed[one.constant][1] != "", one.constant
+        assert DEFAULTS[one.setting] == "", one.setting
+        assert installed[one.setting] != "", one.setting
 
 
-def test_the_template_names_neither_column_and_defers_no_category():
-    """A shipped artifact and the subject: what the template routes.
+def test_the_defaults_name_neither_column_and_defer_no_category():
+    """A shipped declaration and the subject: what the defaults route.
 
-    A template carrying this deployment's columns would file another
-    repository's briefs into columns its board has no reason to have, and one
-    carrying this deployment's deferring list would hand every other target the
-    judgement about which findings can wait. All four default to empty, each is
-    written in the constant-assignment form the constants beside them use, and
-    each is spelled with the prefix the drives strip out of the environment —
-    without which a copy driven "with nothing set" would inherit whatever the
-    suite was run under.
+    Defaults carrying this deployment's columns would file another
+    repository's briefs into columns its board has no reason to have, and
+    defaults carrying this deployment's deferring list would hand every other
+    target the judgement about which findings can wait. All four are settings
+    the adapter declares, and all four default to empty.
 
-    The absences are controlled beside themselves: the same extraction over
-    the installed copy reports all four declared, so silence here is the
-    template rather than a parse that stopped matching; and the same search
-    over a copy of the template with both column names planted in it reports
-    each of them, so a name missing from the template is the template's.
+    The absences are controlled beside themselves: the same reading of this
+    repository's block reports all four set, so the emptiness here is the
+    defaults' rather than a reading that found nothing; and the same search
+    over the defaults with both column names set reports each of them, so a
+    name the defaults do not carry is the defaults'.
     """
-    template = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    routing = COLUMN_CONSTANTS[1:] + LIST_CONSTANTS
+    routing = COLUMN_SETTINGS[1:] + LIST_SETTINGS
 
-    for constant in routing:
-        assert constant in TEMPLATE_CONSTANTS, constant
-        assert TEMPLATE_CONSTANTS[constant][1] == "", constant
-        assert TEMPLATE_CONSTANTS[constant][0].startswith(
-            SYNC_VARIABLE_PREFIX), constant
-        assert INSTALLED_CONSTANTS[constant][1] != "", constant
+    for name in routing:
+        assert name in DECLARED_SETTINGS, name
+        assert not DEFAULTS[name], name
+        assert THIS_REPOSITORYS_SETTINGS[name], name
 
-    assert THIS_TARGETS_REVIEW_COLUMN not in template
-    assert THIS_TARGETS_DEFERRED_COLUMN not in template
+    assert settings_naming(DEFAULTS, THIS_TARGETS_REVIEW_COLUMN) == []
+    assert settings_naming(DEFAULTS, THIS_TARGETS_DEFERRED_COLUMN) == []
 
-    planted = a_copy_declaring(
-        {REVIEW_COLUMN_CONSTANT: THIS_TARGETS_REVIEW_COLUMN,
-         DEFERRED_COLUMN_CONSTANT: THIS_TARGETS_DEFERRED_COLUMN}, template)
-    assert planted != template
-    assert THIS_TARGETS_REVIEW_COLUMN in planted
-    assert THIS_TARGETS_DEFERRED_COLUMN in planted
+    planted = settings_of(AT_ITS_DEFAULTS, **{
+        REVIEW_COLUMN_SETTING: THIS_TARGETS_REVIEW_COLUMN,
+        DEFERRED_COLUMN_SETTING: THIS_TARGETS_DEFERRED_COLUMN})
+    assert REVIEW_COLUMN_SETTING in \
+        settings_naming(planted, THIS_TARGETS_REVIEW_COLUMN)
+    assert DEFERRED_COLUMN_SETTING in \
+        settings_naming(planted, THIS_TARGETS_DEFERRED_COLUMN)
 
 
 def lines_that_differ(left: str, right: str) -> list[str]:
@@ -4253,178 +3678,45 @@ def lines_that_differ(left: str, right: str) -> list[str]:
         if line[:1] in "+-" and not line.startswith(("---", "+++"))]
 
 
-def differences_that_are_not_constant_values(left: str, right: str) -> list[str]:
-    return [line for line in lines_that_differ(left, right)
-            if not CONSTANT_ASSIGNMENT.match(line)]
-
-
-def test_the_installed_copy_differs_from_its_template_only_in_constant_values():
-    """Both are shipped artifacts and both are the subject.
-
-    The split the story rests on is that the mechanics live in one file and the
-    values in the other, and this is what holds it: every line the two do not
-    share is one of the editable constant assignments at the top. Textual
-    identity is deliberately not asserted — the installed copy is *expected* to
-    differ in its values — so what is asserted is the shape of the difference.
-    """
-    template = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    installed = INSTALLED_SCRIPT.read_text(encoding="utf-8")
-
-    assert installed != template, \
-        "the installed copy sets no value of its own, so it files nowhere"
-    assert differences_that_are_not_constant_values(template, installed) == []
-
-
-def test_that_comparison_reports_a_difference_that_is_not_a_constant(tmp_path):
-    """The control: the same predicate over a copy of the template whose
-    difference is a line of mechanics rather than a value.
-
-    Rendered here rather than written to the tree, so the control is about the
-    comparison and not about this repository.
-    """
-    template = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    tampered = template.replace("fail_transient()", "fail_transient_renamed()")
-    assert tampered != template
-
-    reported = differences_that_are_not_constant_values(template, tampered)
-    assert reported, "the comparison sees no difference it should report"
-    assert any("fail_transient_renamed" in line for line in reported), reported
-
-
 # --------------------------------------------------------------------------
-# Neither copy lists a project, and neither carries a bound on doing so
+# This repository's own configuration, driven end to end
 # --------------------------------------------------------------------------
 
 
-#: The constant that bounded the listing, and the invocation it bounded. Both
-#: are written here rather than derived: the whole claim is that neither
-#: appears, and a name derived from the files being scanned would be the empty
-#: string, which appears in every file there is.
-THE_RETIRED_BOUND = "ITEM_LIST_LIMIT"
-THE_RETIRED_INVOCATION = f"gh project {THE_RETIRED_LISTING}"
-
-
-def listing_mentions(text: str) -> list[str]:
-    """Every line naming the retired bound or the listing it bounded."""
-    return [line for line in text.splitlines()
-            if THE_RETIRED_BOUND in line or THE_RETIRED_INVOCATION in line]
-
-
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
-def test_no_sync_script_lists_a_project_or_bounds_a_listing(script):
-    """A shipped artifact and the subject.
-
-    Neither copy may name the bound or make the invocation, and the two are
-    scanned for together because deleting one without the other leaves a
-    constant nothing reads or a listing nothing bounds. The control is below:
-    the same scan over a rendering of the same script with the listing put back
-    reports both lines, so silence here is the file rather than a scan that
-    matches nothing.
-    """
-    assert listing_mentions(script.read_text(encoding="utf-8")) == []
-
-
-def test_that_scan_reports_a_listing_put_back_into_a_sync_script():
-    """The control, on a rendering rather than on the tree."""
-    restored = TEMPLATE_SCRIPT.read_text(encoding="utf-8").replace(
-        'echo "$url"',
-        f'{THE_RETIRED_BOUND}=5000\n'
-        f'{THE_RETIRED_INVOCATION} "$PROJECT" --limit "${THE_RETIRED_BOUND}"\n'
-        'echo "$url"')
-    reported = listing_mentions(restored)
-
-    assert any(THE_RETIRED_BOUND in line for line in reported), reported
-    assert any(THE_RETIRED_INVOCATION in line for line in reported), reported
-
-
-# --------------------------------------------------------------------------
-# A sync command must not commit
-# --------------------------------------------------------------------------
-
-
-#: A `git` invoked as a command: at the start of a line or after a shell
-#: operator, rather than the word appearing inside a longer one or in the
-#: header paragraph that tells a script author not to add one.
-GIT_INVOCATION = re.compile(r'(?:^|[;&|(]|\$\()\s*git\s', re.MULTILINE)
-
-
-def git_invocations(text: str) -> list[str]:
-    return [line for line in text.splitlines()
-            if GIT_INVOCATION.search(line) and not line.lstrip().startswith("#")]
-
-
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
-def test_no_sync_script_invokes_git(script):
-    """The header says a sync command must not commit and nothing enforces it.
-
-    A shipped artifact and the subject. The control is below: the same scan
-    over a rendering of the same script with a commit added reports it, so
-    silence here is the file rather than a scan that matches nothing.
-    """
-    assert git_invocations(script.read_text(encoding="utf-8")) == []
-
-
-def test_that_scan_reports_a_commit_added_to_a_sync_script():
-    """The control, on a rendering rather than on the tree."""
-    committing = TEMPLATE_SCRIPT.read_text(encoding="utf-8").replace(
-        'echo "$url"', 'git commit -m "filed"\necho "$url"')
-    reported = git_invocations(committing)
-    assert reported, "the scan sees no git invocation in a script that has one"
-    assert any("git commit" in line for line in reported), reported
-
-
-# --------------------------------------------------------------------------
-# What the byte-identity assertion used to guarantee, asserted behaviourally
-# --------------------------------------------------------------------------
-
-
-@needs_jq
-def test_this_repositorys_own_pair_files_and_answers_through_its_configured_query(
+def test_this_repositorys_own_block_files_and_its_query_and_fetch_answer_for_it(
         tmp_path):
-    """The file this repository runs is the file its suite exercises.
+    """The configuration this repository runs is the one its suite exercises.
 
-    This is what stands in place of the byte comparison the story falsified:
-    the installed sync script files a brief and the command this repository has
-    configured as its `filed_query_command` — read out of `.harness/config.yaml`
-    rather than named here — answers for it. Both halves are the installed
-    copies, so a deployment whose installed pair had drifted from what its
-    suite drives would fail here.
+    The sync job files a brief on this repository's own tracker block, and the
+    harness's own query and fetch — handed the configuration
+    `harness_config.load_config` reads out of `.harness/config.yaml`, rather
+    than any reading of it made here — answer for it and fetch it back whole.
+    A deployment whose block named a board, a column or a marker its suite
+    did not drive would fail here.
 
-    Nothing reaches a network: the stub `gh` this module wrote is first on PATH
-    for both halves, and the board it writes to is a file under `tmp_path`.
+    Nothing reaches a network: the fake `gh` is what the adapter starts, for
+    the filing and for the harness's own jobs alike, and the board it writes
+    to is a file under `tmp_path`.
     """
     config = harness_config.load_config(REPO_ROOT)
-    assert COMMAND_KEY in config, \
-        f"this repository configures no {COMMAND_KEY}, so dedupe never runs"
-    # This repository configures its commands for the macOS its developer
-    # works on, where the script is started by its first line. A target on
-    # Windows names the bash that runs a bash script in a line of its own for
-    # that system, so there the same command is put to the query as that line
-    # would put it: through the bash every other drive in this module uses.
-    if conftest.ON_WINDOWS:
-        config = {**config, COMMAND_KEY: command_words.join(
-            [INTERPRETER, *command_words.split(config[COMMAND_KEY], system=POSIX)])}
+    assert tracker.adapter_named(config) == github_tracker.NAME, \
+        tracker.problems(config)
 
     brief = a_filed_brief()
     environment, ledger = stub_tracker(tmp_path)
-    url = file_through_the_reference_sync(
+    url = file_through_the_adapter(
         tmp_path, environment, key="k-this-repositorys-own", payload=brief,
-        script=INSTALLED_SCRIPT)
+        copy=THIS_REPOSITORY)
     assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
         THIS_TARGETS_REVIEW_COLUMN
 
-    previous = dict(os.environ)
-    os.environ.update({name: environment[name] for name in STUB_ENVIRONMENT})
-    try:
+    with conftest.tracker_environment(environment):
         answer = filed_query.query(ASKED, config, target_root=REPO_ROOT)
         unrelated = filed_query.query(
             ("src/nothing-is-filed-against-this.py",), config,
             target_root=REPO_ROOT)
         fetched = brief_fetch.fetch(url, config, target_root=REPO_ROOT,
                                     harness_root=REPO_ROOT)
-    finally:
-        os.environ.clear()
-        os.environ.update(previous)
 
     # A second inspection over the same paths recognises the first one's brief
     # rather than refiling it, which is the whole point of turning the query
@@ -4445,30 +3737,6 @@ def test_this_repositorys_own_pair_files_and_answers_through_its_configured_quer
     # is the field it is fetched with.
     assert fetched.brief is not None, fetched.reason
     assert fetched.brief == brief
-
-
-def test_this_repository_configures_its_query_command_at_its_installed_script():
-    """A shipped artifact and the subject: the one line of configuration.
-
-    The command the deployment configures is a file it can run. The key needed
-    no schema change — it was already declared — which is asserted here rather
-    than argued. That the configured command answers for what the installed
-    sync filed is driven end to end above, through whatever command is
-    configured.
-    """
-    config = harness_config.load_config(REPO_ROOT)
-    # The harness splits a configured command into words before running it, so
-    # the first word is the path and the rest are the command's own arguments.
-    configured = command_words.split(config[COMMAND_KEY])
-
-    command = (REPO_ROOT / configured[0]).resolve()
-    assert command.is_file()
-    assert os.access(command, os.X_OK)
-
-    # Asked of the harness's own declaration reader rather than by opening the
-    # schema here, so this module resolves no live artifact of its own and the
-    # question is answered by the same route the pre-flight check asks it by.
-    assert COMMAND_KEY in harness_config.declared_config_keys()
 
 
 # --------------------------------------------------------------------------
@@ -4508,114 +3776,125 @@ def test_that_scan_reports_a_provider_named_in_the_module(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# One file, every job: the dispatcher, and the failure vocabularies
+# One adapter, every job: what it refuses, and the failure vocabularies
 # --------------------------------------------------------------------------
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
-@pytest.mark.parametrize(
-    "arguments, id_",
-    [pytest.param([], "no-argument", id="no-argument"),
-     pytest.param(["sinc"], "sinc", id="mistyped"),
-     pytest.param(["SYNC"], "SYNC", id="wrong-case")])
-def test_the_dispatcher_refuses_an_argument_it_does_not_answer_to(
-        script, arguments, id_, tmp_path):
-    """It refuses rather than guesses, so a mistyped configuration is reported.
+#: A question the sync job can file, asked of a job name in the tests below.
+A_SYNC_QUESTION = {"key": "k-refused", "identity": {}, "state": "pending",
+                   "payload": dict(AN_ENTRY)}
 
-    Answering a mistyped first argument as some other job would file an entry
-    the target asked to have queried, or publish onto an item it asked to have
-    filed, and a target would have no way to see that it had happened. So both
-    cases exit non-zero saying what they were given, and neither performs any
-    part of any job: nothing is filed, nothing is read and nothing is printed
-    on stdout.
+
+@pytest.mark.parametrize("job", [
+    pytest.param("", id="no-job"),
+    pytest.param("sinc", id="mistyped"),
+    pytest.param(SYNC_JOB.upper(), id="wrong-case")])
+def test_the_adapter_refuses_a_job_it_does_not_answer_to(job, tmp_path):
+    """It refuses rather than guesses, so a mistyped job is reported.
+
+    Answering a mistyped job as some other job would file an entry the
+    harness asked to have queried, or publish onto an item it asked to have
+    filed, and a target would have no way to see that it had happened. So
+    every such job fails saying what it was given and naming every job the
+    tracker seam asks, and none performs any part of any job: nothing is
+    filed, nothing is read and nothing is printed on stdout. That the
+    `l5-tracker` entry point's own usage refuses a job it does not know is
+    asserted beside that entry point.
+
+    The absences are controlled beside themselves: the same question asked of
+    the sync job, against the same fake and the same settings, prints the
+    reference it filed and changes what the fake holds — so the silence and
+    the untouched ledger are the refusal rather than a drive that reaches
+    nothing.
     """
+    assert job not in tracker.JOBS, job
     environment, ledger = stub_tracker(tmp_path)
+    settings = settings_of(AT_ITS_DEFAULTS, **board_settings_for(AT_ITS_DEFAULTS))
     before = ledger.read_text(encoding="utf-8")
 
-    result = subprocess.run(
-        [INTERPRETER, launching.posix_path(script), *arguments],
-        input=json.dumps({"key": "k-refused", "identity": {}, "state": "pending",
-                          "payload": dict(AN_ENTRY)}),
-        capture_output=True, text=True, timeout=60, cwd=tmp_path,
-        env={**environment, **board_environment_for(script),
-             command_transport.KEY_ENVIRONMENT_VARIABLE: "k-refused"})
+    result = conftest.run_tracker_job(job, A_SYNC_QUESTION, settings,
+                                      environment, cwd=tmp_path)
 
-    assert result.returncode != 0
+    assert result.returncode not in (0, None), result.returncode
     assert result.stdout == ""
     # It says what it was given, where there was something to say, and what it
     # does answer to either way — so the repair is in the message.
-    if arguments:
-        assert arguments[0] in result.stderr
-    for job in (SYNC_JOB, QUERY_JOB, ITEM_JOB):
-        assert job in result.stderr, job
+    if job:
+        assert job in result.stderr, result.stderr
+    for answered in tracker.JOBS:
+        assert answered in result.stderr, answered
 
     # No part of any job ran: nothing reached the tracker at all.
     assert ledger.read_text(encoding="utf-8") == before
     assert ledger_state(ledger)["issues"] == []
 
+    filed = conftest.run_tracker_job(SYNC_JOB, A_SYNC_QUESTION, settings,
+                                     environment, cwd=tmp_path)
+    assert filed.returncode == 0, filed.stderr
+    assert filed.stdout != ""
+    assert ledger.read_text(encoding="utf-8") != before
+    assert len(ledger_state(ledger)["issues"]) == 1
 
-def test_only_the_sync_branch_carries_a_transient_exit():
-    """A shipped artifact and the subject: the failure vocabularies stay apart.
+
+#: A failure of each job other than the sync: the job, what it is asked, and
+#: the call of the fake's that is refused — each one the job cannot answer
+#: without. The repository a status is posted in or read from is owned by the
+#: fake's own account, so a lookup that read its statuses would trust them.
+A_TREE, A_COMMIT = "0123abcd", "4567cdef"
+A_REPOSITORY = f"{STUB_ACCOUNT}/a-repository"
+FAILURES_OF_EVERY_OTHER_JOB = [
+    pytest.param(QUERY_JOB, {"paths": list(ASKED)}, ISSUE_LIST_CALL,
+                 id="query-by-paths"),
+    pytest.param(QUERY_JOB, {"key": "1"}, ISSUE_VIEW_CALL, id="query-by-key"),
+    pytest.param(ITEM_JOB, {"key": "1", "story_id": "story-1",
+                            "document": "the plan"}, ISSUE_VIEW_CALL,
+                 id="item"),
+    pytest.param(tracker.PASS, {"commit": A_COMMIT, "tree": A_TREE,
+                                "repo": A_REPOSITORY}, STATUS_CREATE_CALL,
+                 id="pass"),
+    pytest.param(tracker.LOOKUP, {"tree": A_TREE, "commits": [A_COMMIT],
+                                  "repo": A_REPOSITORY}, STATUS_READ_CALL,
+                 id="lookup"),
+]
+# Every job the seam asks but the sync is a case, so a job added to the seam
+# is a failure here until it is driven.
+assert {one.values[0] for one in FAILURES_OF_EVERY_OTHER_JOB} == \
+    set(tracker.JOBS) - {SYNC_JOB}
+
+
+def answered_transiently(run: conftest.TrackerRun) -> bool:
+    """Whether a job answered with the code the transport reads as "the entry
+    stays pending and a later sweep tries again"."""
+    return run.returncode == TRANSIENT_EXIT
+
+
+@pytest.mark.parametrize("job,question,refused", FAILURES_OF_EVERY_OTHER_JOB)
+def test_only_the_sync_job_answers_a_failure_with_the_transient_code(
+        job, question, refused, tmp_path):
+    """The failure vocabularies stay apart.
 
     The transport's transient code means "the entry stays pending and a later
-    sweep tries again", and nothing retries behind the query or the item
-    branch — that code there would name a mechanism that does not exist, and the merge is exactly where the three
-    vocabularies could have been blended by accident. So the transient helper
-    is declared once, the sync branch is the only branch that reaches it, and
-    the transient code appears nowhere in the other two.
+    sweep tries again", and nothing retries behind the query, the item, the
+    pass or the lookup — that code there would name a mechanism that does not
+    exist. So each of them, failed at a call it cannot do without, answers
+    with a failure that is not the transient code.
+
+    The control is in the same test: the sync job failed below the issue's
+    creation, against the same fake, is answered transiently under the same
+    check — so a check that could never report the code is not what passes
+    here.
     """
-    shipped = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    assert f"exit {TRANSIENT_EXIT}" in shipped
+    environment, ledger = stub_tracker(tmp_path)
 
-    sync = branch_source(shipped, "do_sync")
-    assert "fail_transient" in sync
+    failed = conftest.run_tracker_job(
+        job, question, settings_of(THIS_REPOSITORY),
+        {**environment, FAIL_VARIABLE: refused}, cwd=tmp_path)
 
-    for name in ("do_query", "do_item"):
-        branch = branch_source(shipped, name)
-        assert "fail_transient" not in branch, name
-        assert str(TRANSIENT_EXIT) not in branch, name
+    assert failed.returncode not in (0, None), (failed.returncode, failed.stderr)
+    assert attempts(ledger, refused), f"the {job} job never made the {refused} call"
+    assert not answered_transiently(failed), failed.stderr
 
-
-def test_the_shared_declarations_are_stated_once_and_no_job_keeps_a_copy():
-    """A shipped artifact and the subject: what the merge was for.
-
-    The project, its owner and the Status field's name are assigned once under
-    the shared names, and none of the six per-job names the three scripts used
-    to carry survives — which is what makes one project constant serve every
-    branch that works against the board, and a status move stop reporting a
-    failure on a deployment
-    whose filings land.
-    """
-    shipped = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-
-    for name in SHARED_CONSTANTS:
-        assert name in TEMPLATE_CONSTANTS, name
-        assert TEMPLATE_CONSTANTS[name][0] == name, name
-        assert len([line for line in shipped.splitlines()
-                    if line.startswith(f"{name}=")]) == 1, name
-
-    for retired in RETIRED_PER_JOB_CONSTANTS:
-        assert retired not in shipped, retired
-
-
-def test_the_field_matching_rule_is_stated_once_and_every_lookup_defers_to_it():
-    """The rule story-129 wrote for the sync script, now serving both writers.
-
-    It is stated once above every branch, and the three lookups that match a
-    field name — the read of an item's current value, the resolution of a
-    field's id and the field-name half of the resolution of an option's id —
-    each refer to that statement rather than carrying a rule of their own. That
-    is what makes a field name resolve the same way whichever command asks.
-    """
-    shipped = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-
-    assert shipped.count("SAME_FIELD_NAME='def same_field_name") == 1
-    for lookup in ("board_value()", "field_id_for()", "option_id_for()"):
-        assert lookup in shipped, lookup
-    assert shipped.count('"$SAME_FIELD_NAME"') == 3
-
-    # Declared above every branch rather than inside one, so both writers reach
-    # the same statement.
-    for name in ("do_sync", "do_query", "do_item"):
-        assert "SAME_FIELD_NAME='def" not in branch_source(shipped, name), name
+    sync = sync_to_the_board(THIS_REPOSITORY, tmp_path, environment,
+                             key="k-transient",
+                             breaking={FAIL_VARIABLE: ITEM_ADD_CALL})
+    assert answered_transiently(sync), (sync.returncode, sync.stderr)

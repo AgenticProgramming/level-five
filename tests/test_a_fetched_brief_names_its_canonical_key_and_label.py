@@ -17,13 +17,12 @@ acceptance criteria rather than from the implementation:
     say that `l5-run` and `l5-status` ask, and that a command answering neither
     leaves keys as typed.
 
-  * **both shipped reference scripts.** The template and this repository's
-    installed copy are each run as the configured command against the stub
-    tracker `tests/test_filed_query.py` writes, for an issue the reference sync
-    filed with its brief and for the same issue with the brief taken out of
-    its body. Each must answer the issue's number as the key and `#` and that
-    number as the label, either way — read back through the harness's own
-    resolution, so nothing here names the answer's fields.
+  * **the GitHub adapter.** The adapter is run through the harness's own
+    seam against the fake tracker `tests/conftest.py` writes, for an issue its
+    sync job filed with its brief and for the same issue with the brief taken
+    out of its body. It must answer the issue's number as the key and `#` and
+    that number as the label, either way — read back through the harness's
+    own resolution, so nothing here names the answer's fields.
 
   * **what planning records.** A brief-driven `l5-plan` session against a
     command answering a canonical key unlike the typed one, and a label:
@@ -58,20 +57,15 @@ import story_coordinator
 
 import conftest
 from test_brief_fetch import (  # noqa: F401 - shared fixtures and helpers
+    PAYLOAD_MARKER,
     a_brief as a_fetched_brief,
-    declared_payload_marker,
     harness,
-    script_text,
-    with_the_reference_command,
+    the_adapter,
+    with_the_adapter,
 )
-from test_filed_query import (  # noqa: F401 - the stub tracker and both copies
-    INSTALLED_SCRIPT,
-    INTERPRETER,
-    QUERY_JOB,
-    TEMPLATE_SCRIPT,
-    file_through_the_reference_sync,
+from test_filed_query import (  # noqa: F401 - the fake tracker the adapter runs against
+    file_through_the_adapter,
     ledger_state,
-    needs_jq,
     stub_tracker,
 )
 from test_an_unapproved_plan_is_approved_when_its_story_is_run import (
@@ -196,59 +190,45 @@ def test_the_bound_s_account_says_it_bounds_the_runtime_ask_too():
 
 
 # ==========================================================================
-# 2. Both shipped copies of the reference script
+# 2. The GitHub adapter
 # ==========================================================================
-
-
-COPIES = [pytest.param(INSTALLED_SCRIPT, id="installed"),
-          pytest.param(TEMPLATE_SCRIPT, id="template")]
-
-
-def the_query_of(script: Path) -> str:
-    """The copy answering the query job, as a configured command line.
-
-    Joined by the running system's rules, which the harness splits a
-    configured command back by, and with the script written as the bash it is
-    handed to reads it on every system.
-    """
-    return command_words.join([INTERPRETER, launching.posix_path(script), QUERY_JOB])
 
 
 def one_filed_issue(tmp_path: Path, environment: dict, ledger: Path, brief: dict,
                     *, recording_its_brief: bool) -> tuple[str, int]:
-    """An issue the reference sync filed with `brief`, and its number; with
+    """An issue the adapter's sync job filed with `brief`, and its number; with
     the brief taken out of its body where `recording_its_brief` is false, as
     an item filed before the payload marker existed would be."""
-    url = file_through_the_reference_sync(tmp_path, environment, key="brief-1",
-                                          payload=brief)
-    filed = ledger_state(ledger)
-    issue = filed["issues"][0]
+    url = file_through_the_adapter(tmp_path, environment, key="brief-1",
+                                   payload=brief)
+    issue = ledger_state(ledger)["issues"][0]
     if not recording_its_brief:
-        marker = declared_payload_marker(script_text())
-        assert marker in issue["body"]
-        issue["body"] = "\n".join(line for line in issue["body"].splitlines()
-                                  if marker not in line)
-        ledger.write_text(json.dumps(filed), encoding="utf-8")
+        assert PAYLOAD_MARKER in issue["body"]
+
+        def without_the_brief(state: dict) -> None:
+            held = state["issues"][0]
+            held["body"] = "\n".join(line for line in held["body"].splitlines()
+                                     if PAYLOAD_MARKER not in line)
+
+        conftest.rewrite_tracker_ledger(ledger, without_the_brief)
     return url, issue["number"]
 
 
-@needs_jq
 @pytest.mark.parametrize("recording_its_brief", [True, False],
                          ids=["an issue recording a brief", "an issue recording none"])
-@pytest.mark.parametrize("script", COPIES)
-def test_each_copy_answers_the_issue_number_as_the_key_and_hash_number_as_the_label(
-        script, recording_its_brief, tmp_path, harness):
+def test_the_adapter_answers_the_issue_number_as_the_key_and_hash_number_as_the_label(
+        recording_its_brief, tmp_path, harness):
     environment, ledger = stub_tracker(tmp_path)
     brief = a_fetched_brief()
     url, number = one_filed_issue(tmp_path, environment, ledger, brief,
                                   recording_its_brief=recording_its_brief)
-    config = {COMMAND_KEY: the_query_of(script)}
+    config = the_adapter()
 
     def ask():
         return (brief_fetch.resolve(url, config, tmp_path, harness),
                 brief_fetch.fetch(url, config, tmp_path, harness))
 
-    resolved, fetched = with_the_reference_command(environment, ask)
+    resolved, fetched = with_the_adapter(environment, ask)
 
     assert resolved.reason == "", resolved.reason
     assert resolved.key == str(number)

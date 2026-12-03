@@ -1,6 +1,7 @@
 """Fetching one brief by key, so a planning session can be handed a brief.
 
-This is the second question the configured filed-query command answers, and it
+This is the second question the tracker's query job answers (the adapter the
+`tracker` block names, or a configured filed-query command), and it
 is the link that makes the chain a loop: without it briefs are filed where
 nothing in the harness can read them back, and the only way to plan one is for
 a human to copy its body into a shell argument or for an agent to relay it in
@@ -122,10 +123,11 @@ class _Answer:
 
 def _ask(key: str, config: dict, target_root: Path | None,
          harness_root: Path | None) -> _Answer:
-    """Ask the configured command the fetch question about `key`, once.
+    """Ask the tracker the fetch question about `key`, once.
 
-    The one place the question is asked: the settings resolved, the command
-    run under its bound, its stdout read as one JSON document and held to the
+    The one place the question is asked: the settings resolved through the
+    tracker seam, the adapter's query job or the configured command run under
+    its bound, its stdout read as one JSON document and held to the
     fetched-brief envelope. Raises on nothing.
     """
     settings, problem = filed_query.resolve_settings(config)
@@ -136,8 +138,9 @@ def _ask(key: str, config: dict, target_root: Path | None,
     if settings is None:
         return _Answer(
             reason=(
-                f"no {filed_query.COMMAND_KEY} is configured, so there is no "
-                "command to ask what is filed under that key"
+                f"no tracker adapter and no {filed_query.COMMAND_KEY} is "
+                "configured, so there is nothing to ask what is filed under "
+                "that key"
             ),
             configured=False,
         )

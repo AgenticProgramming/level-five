@@ -1759,9 +1759,14 @@ def the_local_index_derivation() -> str:
     module where both directories are defined, and it does its reading in one
     private helper shared with the single-key answer. A scan over the exposed
     function alone would report neither read and pass for the wrong reason.
+
+    Since story-290 that helper groups by state the entries a second private
+    helper reads, which `held_entries` shares to resolve a blocker named by
+    slug, so the reading itself is in `_entries_in` and the scan reads all three.
     """
     return (introspection.getsource(inspection.local_index)
-            + introspection.getsource(outbox._keys_in))
+            + introspection.getsource(outbox._keys_in)
+            + introspection.getsource(outbox._entries_in))
 
 
 def test_the_local_index_is_read_through_the_queues_two_reads_and_nothing_else():

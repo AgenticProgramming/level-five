@@ -58,12 +58,11 @@ from pathlib import Path
 import pytest
 
 import agent_runner
-import command_transport
-import filed_query
 import git_process
-import item_update
+import github_tracker
 import process_tree
 import suite_pass
+import tracker
 from test_each_os_difference_is_decided_in_the_platform_layer import (
     HARNESS_ROOT,
     _imported_module,
@@ -85,9 +84,11 @@ AGENTS_OWN = frozenset({AGENT_START, AGENT_STOP})
 #: The one module exempt from the rule, by the file it was imported from.
 EXEMPT = Path(process_tree.__file__).resolve()
 
-#: The modules whose time-limited command moved onto the bounded run.
-MOVED_CALLERS = (git_process, suite_pass, filed_query, item_update,
-                 command_transport)
+#: The modules whose time-limited command moved onto the bounded run. Since
+#: story-290 the filing, query and item commands are started by one helper in
+#: the tracker seam, `tracker.run_command`, rather than by their three modules
+#: each, and every gh call the GitHub adapter makes goes through its `run_gh`.
+MOVED_CALLERS = (git_process, suite_pass, tracker, github_tracker)
 
 
 def _seeds(tree: ast.Module, members: set[str], module: str) -> list[ast.stmt]:

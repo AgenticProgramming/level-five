@@ -378,7 +378,12 @@ def test_the_filing_path_hashes_nothing_and_reaches_the_queue_one_way():
     over a terminal failure — evidence that decides nothing. Since story-251
     it also names the one wording of the already-filed-by-this-harness
     outcome, which the outbox declares for both routes that state it — a
-    string, not a queue operation. The controls are below.
+    string, not a queue operation. Since story-290 the brief contract reads
+    what the harness holds, through `held_entries`, to resolve a `blocked_by`
+    slug to the one brief it names, and reads the field a held entry records
+    what it waits on under, `WAITS_ON`, to refuse a brief that already waits
+    on the one being filed; it derives no digest and enqueues nothing. The
+    controls are below.
     """
     filing_source = Path(brief_filing.__file__).read_text(encoding="utf-8")
     identity_source = Path(story_brief.__file__).read_text(encoding="utf-8")
@@ -388,7 +393,8 @@ def test_the_filing_path_hashes_nothing_and_reaches_the_queue_one_way():
         "LANDED", "PENDING", "UNJUDGED", "entry_shape_problem", "FAILED",
         "ALREADY_FILED_LOCALLY_WORDING",
     }
-    assert producer.outbox_attributes(identity_source) == set()
+    assert producer.outbox_attributes(identity_source) == {
+        "held_entries", "WAITS_ON"}
     for source in (filing_source, identity_source):
         assert "hashlib" not in source
         assert "sha256" not in source

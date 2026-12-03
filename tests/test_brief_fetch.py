@@ -60,12 +60,13 @@ implementation. The subjects are kept apart deliberately:
     is held to is `schemas/story-brief.schema.json` and nothing else, so a
     malformed brief is required to be named by the field that failed.
 
-  * **the reference commands.** `templates/scripts/github.sh` is a live
-    harness artifact — one file whose sync branch records the payload and
-    whose query branch reads it back — and is read as
-    they ship, then run against the stub tracker `tests/test_filed_query.py`
-    already writes -- so "a filed brief comes back whole" is a fact about what
-    the pair does rather than about what its headers say.
+  * **the GitHub adapter.** The adapter's sync job records the payload and its
+    query job reads it back, in process, against the fake `gh`
+    `tests/conftest.py` writes -- so "a filed brief comes back whole" is a
+    fact about what the pair does rather than about what its names say. The
+    fetch answers an issue's number as the key and `#` and that number as the
+    label, and a failure to read the issue is a failure to answer rather than
+    a brief that is not there.
 
 The workflows driven here are **built, not shipped**. Which names a brief may
 name is the set of definitions a harness root holds, and that set is the
@@ -90,11 +91,10 @@ Every absence asserted here carries a demonstration that it can fail:
   * "no run, resume or sweep path reaches the fetch" sits beside a throwaway
     root whose run path reaches it through a module between, which the same
     graph scan reports;
-  * "the two scripts record and read one payload marker" sits beside a
-    rendering of one of them with the marker changed, which the same
-    extraction reports;
   * "an item carrying no payload answers with no brief" sits beside the same
     item with its payload marker intact, which answers with the brief;
+  * "a failure to read the issue is a refusal that says so" sits beside the
+    same fetch against a tracker that reads it, which answers with the brief;
   * "the backgrounded child is gone, and wrote nothing" sits beside the same
     child spawned by a command that answers normally, which is seen still in
     the process table once its leader has answered -- the predicate the kill
@@ -104,8 +104,8 @@ Every absence asserted here carries a demonstration that it can fail:
 Every command driven as a `filed_query_command` here is a file this module or
 `tests/test_filed_query.py` wrote, and `fixture_command_problems` is what makes
 that a checked property rather than a habit. Nothing here invokes a model or
-reaches a network: the two reference scripts are run against a stub `gh` first
-on `PATH`.
+reaches a network: the adapter is run against the fake `gh` named in the
+environment.
 """
 from __future__ import annotations
 
@@ -131,24 +131,22 @@ from conftest import (  # the shared kill bounds and helpers, from their one hom
 )
 from test_filed_query import (  # noqa: F401 - shared fixtures and idioms
     ASKED,
+    FAIL_VARIABLE,
+    ISSUE_VIEW_CALL,
+    PATH_MARKER,
     QUERY_JOB,
     REPO_ROOT,
     STUB_ENVIRONMENT,
     SYNC_JOB,
-    TEMPLATE_SCRIPT,
     bodies,
-    branch_source,
     declared_enum,
-    declared_marker,
     exits,
-    file_through_the_reference_sync,
+    file_through_the_adapter,
     fixture_command,
     fixture_file,
     ledger_state,
-    needs_jq,
     planted_root,
     prints_prose_beside_the_document,
-    reference_script,
     sleeps_forever,
     sources_importing,
     spawns_a_child,
@@ -161,6 +159,7 @@ from test_the_assist_agent_files_a_brief import imported_modules
 
 import brief_fetch
 import filed_query
+import github_tracker
 import launching
 import harness_config
 import outbox_sweep
@@ -1074,161 +1073,172 @@ def test_the_fetch_reads_no_configuration_key_of_its_own(tmp_path):
 
 
 # ==========================================================================
-# 9. The reference pair, and the payload it records
+# 9. The GitHub adapter, and the payload it records
 #
-# The two shipped scripts are the subject here, so they are read and run as
-# they ship. What they talk to is not: `gh` is the stub `tests/
-# test_filed_query.py` writes, first on PATH, so nothing reaches a network.
+# The adapter is the subject here, run in this process as it ships. What it
+# talks to is not: `gh` is the fake `tests/conftest.py` writes, named in the
+# environment, so nothing reaches a network.
 # ==========================================================================
 
-#: How the payload marker is stated in the reference script. One assignment on
-#: one line, which is what makes it readable without the script being parsed as
-#: a shell program -- the shape the path-marker assertion is already held in.
-PAYLOAD_ASSIGNMENT = re.compile(r'^PAYLOAD_MARKER_PREFIX="(?P<marker>.*)"$',
-                                re.MULTILINE)
-
-
-def declared_payload_marker(text: str) -> str | None:
-    found = PAYLOAD_ASSIGNMENT.search(text)
-    return None if found is None else found.group("marker")
-
-
-def script_text() -> str:
-    return TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-
+#: The adapter's own name for the payload marker: what it records a brief's
+#: payload under and reads it back by.
+PAYLOAD_MARKER = github_tracker.PAYLOAD_MARKER_PREFIX
 
 #: The string a filed brief's payload has been recorded under since story-096,
 #: written here rather than read out of the subject: the claim is that the
-#: merge left it alone, so a brief already filed can still be fetched.
-PAYLOAD_MARKER = "l5-payload: "
+#: move into the harness left it alone, so a brief already filed can still be
+#: fetched.
+THE_PAYLOAD_MARKER_SINCE_STORY_096 = "l5-payload: "
 
 
-def test_the_pair_records_and_reads_the_same_payload_marker():
-    """Declared once in the one shipped script, so there is nothing to drift.
+def test_the_adapter_records_a_payload_under_the_marker_filed_briefs_carry(
+        tmp_path):
+    """One statement of the marker, the one the adapter writes and reads by, and
+    the one every brief filed before the adapter existed carries.
 
-    The harness requires the agreement between what records a payload and what
-    reads it back, and cannot enforce it; that the two branches are one file
-    with one declaration is what makes the agreement hold rather than a
-    comparison of two files.
+    Observed in what a filing leaves in the issue: exactly one line records the
+    payload, under that marker, and the brief it records is the brief filed.
     """
-    shipped = script_text()
-    records = declared_payload_marker(shipped)
+    environment, ledger = stub_tracker(tmp_path)
+    brief = a_brief()
 
-    assert records, "the script declares no payload marker"
-    assert len(PAYLOAD_ASSIGNMENT.findall(shipped)) == 1, \
-        "the payload marker is stated more than once"
-    assert records == PAYLOAD_MARKER
+    file_through_the_adapter(tmp_path, environment, key="brief-0",
+                             payload=brief)
 
-    # Both branches refer to that one statement rather than restating it.
-    writes = branch_source(shipped, "do_sync")
-    reads = branch_source(shipped, "do_query")
-    assert "PAYLOAD_MARKER_PREFIX" in writes
-    assert "PAYLOAD_MARKER_PREFIX" in reads
-    for branch in (writes, reads):
-        assert PAYLOAD_ASSIGNMENT.search(branch) is None
-
-
-def test_the_payload_marker_comparison_reports_a_pair_that_drifted():
-    """The control: the same extraction over a rendering of one script with its
-    marker changed, which must come back different."""
-    shipped = script_text()
-    drifted = PAYLOAD_ASSIGNMENT.sub(
-        'PAYLOAD_MARKER_PREFIX="l5-other-payload: "', shipped, count=1)
-
-    assert drifted != shipped
-    assert declared_payload_marker(drifted) != declared_payload_marker(shipped)
-    assert declared_payload_marker(drifted) == "l5-other-payload: "
+    assert PAYLOAD_MARKER == THE_PAYLOAD_MARKER_SINCE_STORY_096
+    body = bodies(ledger)[0]
+    recording = [line for line in body.splitlines() if PAYLOAD_MARKER in line]
+    assert len(recording) == 1, recording
+    assert github_tracker.recorded_payload(body, PAYLOAD_MARKER) == brief
 
 
 def test_the_payload_marker_is_not_the_path_marker():
     """Two markers doing two jobs: one searchable per path, one carrying the
     whole payload. A pair that collapsed them would answer a path search with
     a payload."""
-    assert declared_payload_marker(script_text()) != \
-        declared_marker(script_text())
+    assert github_tracker.PAYLOAD_MARKER_PREFIX != \
+        github_tracker.PATH_MARKER_PREFIX
+    assert github_tracker.PATH_MARKER_PREFIX == PATH_MARKER
 
 
-def with_the_reference_command(environment: dict, call):
-    """Run `call` with the stub tracker's environment in place.
+def with_the_adapter(environment: dict, call, **also):
+    """Run `call` with the fake tracker's environment in place, and `also` set
+    beside it.
 
-    The scripts are launched by `filed_query` as subprocesses inheriting this
-    process's environment, so the stub's PATH and ledger have to be in it for
+    The adapter is run by the harness's own seam in this process, which hands
+    it this process's environment, so the fake's names have to be in it for
     the duration -- and out of it afterwards, whatever the call did.
     """
-    previous = dict(os.environ)
-    os.environ.update({key: environment[key] for key in STUB_ENVIRONMENT})
+    previous = {name: os.environ.get(name) for name in also}
+    os.environ.update({name: str(value) for name, value in also.items()})
     try:
-        return call()
+        with conftest.tracker_environment(environment):
+            return call()
     finally:
-        os.environ.clear()
-        os.environ.update(previous)
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
-@needs_jq
-def test_a_brief_filed_through_the_reference_pair_comes_back_whole(tmp_path,
-                                                                   harness):
+def the_adapter() -> dict:
+    """The configuration the fetch is asked under: one naming the adapter."""
+    return conftest.tracker_block()
+
+
+def test_a_brief_filed_through_the_adapter_comes_back_whole(tmp_path, harness):
     """The round trip the story exists to close, driven end to end.
 
-    The brief is filed by the shipped sync script and fetched back through the
-    harness's own fetch with the shipped query script configured, so what is
-    asserted is a brief the reference implementation recorded and answered --
-    every field, including the ones a title and a body alone would have thrown
-    away, and a body longer than the dedupe answer's per-field bound.
+    The brief is filed by the adapter's sync job and fetched back through the
+    harness's own fetch with the adapter configured, so what is asserted is a
+    brief the adapter recorded and answered -- every field, including the
+    ones a title and a body alone would have thrown away, and a body longer
+    than the dedupe answer's per-field bound.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_brief(body="the evidence, at length. " * 400)
     assert len(brief["body"]) > MAX_TEXT_LENGTH
-    url = file_through_the_reference_sync(tmp_path, environment,
-                                          key="brief-1", payload=brief)
+    url = file_through_the_adapter(tmp_path, environment,
+                                   key="brief-1", payload=brief)
 
-    answer = with_the_reference_command(
+    answer = with_the_adapter(
         environment,
-        lambda: brief_fetch.fetch(
-            url, {COMMAND_KEY: reference_script(QUERY_JOB)}, tmp_path, harness))
+        lambda: brief_fetch.fetch(url, the_adapter(), tmp_path, harness))
 
     assert answer.fetched is True, answer.reason
     assert answer.brief == brief
 
 
-@needs_jq
 def test_an_item_carrying_no_payload_answers_that_the_key_did_not_resolve(
         tmp_path, harness):
     """An item filed before the payload marker existed, or by something else:
-    the command ran and looked, and there is nothing under that key.
+    the adapter ran and looked, and there is nothing under that key.
 
-    Its control is the fetch above, and the second half here: the same item
+    Its control is the fetch above, and the first half here: the same item
     with its payload marker intact answers with the brief, so the refusal is
-    the missing payload rather than a script that answers nothing.
+    the missing payload rather than an adapter that answers nothing.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_brief()
-    url = file_through_the_reference_sync(tmp_path, environment,
-                                          key="brief-2", payload=brief)
-    marker = declared_payload_marker(script_text())
-    assert any(marker in body for body in bodies(ledger))
+    url = file_through_the_adapter(tmp_path, environment,
+                                   key="brief-2", payload=brief)
+    assert any(PAYLOAD_MARKER in body for body in bodies(ledger))
+
+    whole = with_the_adapter(
+        environment,
+        lambda: brief_fetch.fetch(url, the_adapter(), tmp_path, harness))
+    assert whole.fetched is True, whole.reason
 
     # Read and written back through the shared shape rather than as a bare
-    # list, because the stub's ledger now holds a board beside the issues.
-    filed = ledger_state(ledger)
-    issue = filed["issues"][0]
-    stripped = [line for line in issue["body"].splitlines()
-                if marker not in line]
-    issue["body"] = "\n".join(stripped)
-    ledger.write_text(json.dumps(filed), encoding="utf-8")
+    # list, because the fake's ledger holds a board beside the issues.
+    def without_the_payload(state: dict) -> None:
+        issue = state["issues"][0]
+        issue["body"] = "\n".join(line for line in issue["body"].splitlines()
+                                  if PAYLOAD_MARKER not in line)
 
-    answer = with_the_reference_command(
+    conftest.rewrite_tracker_ledger(ledger, without_the_payload)
+
+    answer = with_the_adapter(
         environment,
-        lambda: brief_fetch.fetch(
-            url, {COMMAND_KEY: reference_script(QUERY_JOB)}, tmp_path, harness))
+        lambda: brief_fetch.fetch(url, the_adapter(), tmp_path, harness))
 
     assert refused(answer)
     assert "did not resolve" in answer.reason
 
 
-@needs_jq
-def test_the_query_script_answers_both_questions_and_neither_changed_the_other(
+def test_a_failure_to_read_the_issue_is_a_failure_to_answer(tmp_path, harness):
+    """A tracker that could not be reached is not an issue with no brief.
+
+    The fake refuses the read of the issue. The fetch is refused, and its
+    reason does not say the key did not resolve — which is what an issue that
+    was read and carries no payload is told, so the two are not confused. The
+    control is the same fetch against a fake that reads the issue, which
+    answers with the brief.
+    """
+    environment, _ledger = stub_tracker(tmp_path)
+    brief = a_brief()
+    url = file_through_the_adapter(tmp_path, environment,
+                                   key="brief-4", payload=brief)
+
+    answered = with_the_adapter(
+        environment,
+        lambda: brief_fetch.fetch(url, the_adapter(), tmp_path, harness))
+    assert answered.fetched is True, answered.reason
+
+    broken = with_the_adapter(
+        environment,
+        lambda: brief_fetch.fetch(url, the_adapter(), tmp_path, harness),
+        **{FAIL_VARIABLE: ISSUE_VIEW_CALL})
+
+    assert refused(broken)
+    assert "did not resolve" not in broken.reason
+    assert broken.reason != answered.reason
+
+
+def test_the_adapter_answers_both_questions_and_neither_changed_the_other(
         tmp_path, harness):
-    """One command, two questions, driven at the shipped script.
+    """One adapter, two questions.
 
     The dedupe question still answers with the item filed against the paths,
     and the payload marker does not leak into the summary it composes -- the
@@ -1237,25 +1247,22 @@ def test_the_query_script_answers_both_questions_and_neither_changed_the_other(
     """
     environment, _ = stub_tracker(tmp_path)
     brief = a_brief()
-    url = file_through_the_reference_sync(tmp_path, environment,
-                                          key="brief-3", payload=brief)
+    url = file_through_the_adapter(tmp_path, environment,
+                                   key="brief-3", payload=brief)
 
     def both():
-        dedupe = filed_query.query(
-            brief["paths"], {COMMAND_KEY: reference_script(QUERY_JOB)},
-            target_root=tmp_path)
-        fetch = brief_fetch.fetch(
-            url, {COMMAND_KEY: reference_script(QUERY_JOB)}, tmp_path, harness)
+        dedupe = filed_query.query(brief["paths"], the_adapter(),
+                                   target_root=tmp_path)
+        fetch = brief_fetch.fetch(url, the_adapter(), tmp_path, harness)
         return dedupe, fetch
 
-    dedupe, fetch = with_the_reference_command(environment, both)
+    dedupe, fetch = with_the_adapter(environment, both)
 
     assert dedupe.answered is True, dedupe.reason
     assert [item.key for item in dedupe.items] == [url]
     assert dedupe.items[0].title == brief["title"]
     assert set(dedupe.items[0].paths) == set(brief["paths"])
-    marker = declared_payload_marker(script_text())
-    assert marker not in dedupe.items[0].summary
+    assert PAYLOAD_MARKER not in dedupe.items[0].summary
 
     assert fetch.fetched is True, fetch.reason
     assert fetch.brief == brief
