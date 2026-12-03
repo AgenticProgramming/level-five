@@ -1,0 +1,375 @@
+story:
+  id: story-291
+  title: Every run start and resume, and every planning session's start, records who asked for it and whether the identity was supplied or read from git
+  description: |
+    The harness records nothing about who asked for a run, either when it
+    starts or when it is resumed, and nothing about who started a planning
+    session. A phone app, built in a separate repository to watch the harness,
+    needs to show each person their own runs. Later it will start runs and
+    planning sessions for people through a backend, on whichever machine runs
+    the harness. On that machine git's configured identity belongs to the
+    machine's owner, so reading git alone would credit a phone-started run to
+    the wrong person. A resume needs its own record, because whoever resumes a
+    stopped or paused run need not be whoever started it.
+
+    This story records who asked, every time a run starts or is resumed and
+    every time a planning session starts. Whoever starts l5-run or l5-plan can
+    name the person they act for with a new option. Without it, the harness
+    reads the repository's git identity, in the same "Name <email>" form a plan
+    approval already records. If neither gives one, it records that none was
+    given and carries on, so nobody has to set anything up to run a story.
+    Every record also says where the identity came from: given with the
+    option, read from git, or none. That lets a reader tell an identity
+    someone stated from one read off the machine. A run keeps who started it
+    and who last resumed it in its state. The committed history gets a line
+    for each start and each resume, so the record outlives the run directory.
+    A planning session keeps who started it beside its worktree. When its plan
+    is approved, that identity goes into the committed record of the approval.
+    Approve and run passes a given identity on to the run it starts. The
+    l5-status view of one story shows who started the run and who last
+    resumed it. Records and state files written before this change still load,
+    and read as "not recorded" rather than as "none given".
+
+    It leaves alone how a plan approval names its approver. The approval still
+    records git's identity, and it still refuses to stamp a plan when git
+    names nobody, because a mandate attached to nobody is rightly refused. The
+    commit the fresh-clone check makes in its throwaway copy keeps its fixed
+    tool name, which names the harness rather than a person. Going back to a
+    kept planning session does not change who it records as having started
+    it. The identity is self-declared attribution and not authentication: it
+    decides nothing and grants nothing. Carrying a request from the app to a
+    harness machine is separate work that this story only prepares for.
+
+    The story was planned from the brief filed under 623. The developer took
+    the options the brief offered: l5-status shows the identity, and a
+    planning session records who started it. While drafting, the approval's
+    committed record was given the planning session's starter, because the
+    planning record is deleted with its worktree and nothing durable would
+    otherwise say who planned an approved story.
+
+    The identity. git_identity and _configured move unchanged out of
+    orchestration/plan_mandate.py into a new module, orchestration/requester.py
+    (the implementer may choose a better name), which plan_mandate and the
+    coordinator both import. plan_mandate imports story_coordinator, so the
+    coordinator could not import plan_mandate without a cycle. Beside them go
+    the resolution of who asked (the given identity where there is one, else
+    git's, else none, returned with its source, one of supplied, git and
+    none), the rule a given identity is held to, which l5-run and l5-plan
+    share, and the option's one spelling, --requested-by. A given identity
+    loses its surrounding whitespace and is otherwise recorded exactly as
+    given, in the Name <email> form where it has that shape. One that is then
+    blank, or holds a line break, another control character or text that
+    cannot be written as UTF-8, is refused before anything is fetched,
+    reserved, created or run, naming the option. A blank value is refused
+    rather than treated as absent because falling back to git would credit
+    the machine's owner. confer keeps its refusal of an identity git cannot
+    give; the shared reader refuses nothing.
+
+    The run. scripts/l5-run accepts --requested-by wherever its other options
+    go and hands it to run_story. run_story resolves who asked once per
+    process, and every record that process writes takes it from that one
+    resolution. RunState gains the fields below, each defaulted so
+    RunState(**json) still loads an older state file, and empty means not
+    recorded. started_by and started_by_source are set when a fresh run
+    creates its state and never afterwards. last_resumed_by and
+    last_resumed_by_source are set by each resume. A source of none says no
+    identity was given; an empty source says the field predates the run or
+    the resume. The fresh run's workflow-started entry carries requested_by
+    and requested_by_source. _resumed writes the one resumed entry for every
+    resume: the re-entry of an escalated or crashed run, a paused run
+    continued by a later process or in place after waiting out a usage limit
+    (each through resume_from_capacity), and the re-run of a check that could
+    not run. It sets the latest resumer on the state, saves it, and writes the
+    same fields on its entry. The identity is handed to _resumed and
+    resume_from_capacity rather than read back off the state. append_event
+    takes those fields as keywords, and schemas/execution-history.schema.json
+    declares them as optional properties, which the suite already holds in
+    agreement with append_event. The event messages are unchanged.
+
+    The committed execution log. In schemas/cross-run-history.schema.json,
+    execution-log.jsonl's event enum names workflow-started, so a fresh start
+    reaches the log. Its status enum names workflow-started too, because the
+    projection derives the status from the kind. The log declares
+    requested_by and requested_by_source as optional properties. Both are
+    present on a start record and a resume record, except that requested_by is
+    absent where no identity was given; both are absent on every other record
+    and on records written before them. Its description stops saying that a
+    paused, resumed and completed run leaves three lines.
+    run_status.state_changing_kinds reads that enum, so a run's age in its
+    state is measured from its start where nothing later changed it, which is
+    what it measures today from the run's first entry.
+
+    The planning session. scripts/l5-plan accepts --requested-by wherever its
+    other options go, with --resume included, and refuses a bad value by the
+    same rule before anything is fetched, reserved, created or invoked. At
+    session start it resolves who asked by the same rule. It writes the
+    identity and its source into the planning record beside the worktree as
+    started_by and started_by_source, declared in
+    schemas/planning-record.schema.json. read_planning_record reads them back
+    into PlanningRecord, telling an older record apart from one saying none.
+    hold_carried_id, which rewrites the record whole when the plan carries
+    another id, keeps them as it keeps the session id and the base, and
+    --resume does not rewrite them. Approve and run passes an identity given to
+    that l5-plan process on to the l5-run it launches, through
+    plan_run_offer.launch_run. Where none was given it passes nothing, so the
+    run reads git itself and records git as the source. The commands printed
+    for a person to type carry no identity. Wherever a plan is approved, at the
+    end of planning or when l5-run approves a plan planning left unapproved,
+    the conferring record plan_mandate.record writes into mandate-log.jsonl
+    carries planning_started_by and planning_started_by_source as the
+    session's planning record names them. They are declared there as
+    optional, and a planning record naming none leaves them out. conferred_by
+    and the stamp are unchanged.
+
+    The status. run_status.format_detail prints who started the run and from
+    which source, saying plainly when no identity was given and when the run
+    predates the record. It prints who last resumed it, and from which source,
+    where a resume is recorded. The listing keeps its columns.
+
+    Test adaptations the change forces. The start line turns red the tests
+    that count the execution log's records, in tests/test_cross_run_history.py,
+    tests/test_a_run_commits_the_history_it_writes.py and
+    tests/test_a_run_whose_agent_cannot_log_in_pauses.py. The planning
+    record's new fields turn red its whole-record comparisons in
+    tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py. Each is
+    adapted to count or compare what is now written, keeping what it asserts.
+
+    What the change would break, asked before the tasks were written. A second
+    implementation: none is added. The reader of git's identity moves out of
+    plan_mandate into a module the coordinator and the approval both import,
+    and the rule a given identity is held to is written once there for both
+    commands. The planning record's rewrite on a claimed id already reads back
+    the session id and the base to keep them, and the identity joins that
+    read-back rather than getting a second mechanism. The places searched were
+    the source directories, where only plan_mandate reads git's user.name and
+    user.email and the coordinator's clone build sets a fixed identity of its
+    own and reads none, and the validation machinery, where
+    tests/conftest.py's repository fixtures set an identity and
+    tests/test_every_planning_outcome_that_leaves_a_plan_names_the_run_that_offers_it.py
+    makes git name nobody inline, in more than one test; the new tests need
+    that too, so it becomes one helper in tests/conftest.py that both modules
+    take. Another path doing the same job: a run is started by l5-run itself,
+    by l5-plan's approve and run, which launches l5-run and now passes on a
+    given identity, and by l5-run's approval of a plan planning left
+    unapproved, which runs in the same process; each of them reaches
+    run_story, which resolves the identity once. Every way a run resumes, the
+    wait in place after a usage limit included, goes through the one function
+    that records a resume. Each place a plan is approved goes through the same
+    approval acts, which write the planning starter into the conferring
+    record. The planning record is written at session start and rewritten on a
+    claimed id; going back to a session, in the same process or with --resume,
+    does not rewrite it. The places looked in were the source directories,
+    both architecture documents, tests/, README.md, .github/workflows/, where
+    CI reads no run state or history field, .harness/scripts/github.sh and its
+    template, which read no identity, and plugin/, which holds only the
+    brief-filing skill. The second time through: a later resume records its
+    own resumer and leaves the starter as it is; a resume of a run started
+    before this change records the resumer and leaves the starter as not
+    recorded rather than crediting the resumer with the start; a refused
+    resume records nothing; each wait in place records a resume by the person
+    behind the process; the planning record keeps its starter through the
+    claim's rewrite and through --resume. Validation that can fail: the tests
+    give l5-run and l5-plan identities distinct from the fixture's git
+    identity, and give a resume a different identity from the start, so a
+    missing record, a swapped source or a starter overwritten by a resume each
+    fail; the case where git names nobody isolates git from the global and
+    system configuration of the machine running the suite, so a developer's
+    own identity cannot answer for it, and a run in that case still commits
+    because the test gives git its author and committer through git's own
+    environment variables, which commits read and git config does not; each
+    new test fails on the code as it was before this story. A value absent or
+    unusable: no given identity falls back to git; git naming nobody is
+    recorded as none and the run or the session carries on; a git that cannot
+    be started fails as it does at the run's next git question, unchanged; a
+    given value that is blank or unprintable is refused before anything
+    happens, naming the option; a planning record that could not be written
+    leaves the session as it is today, and that session's approval still
+    carries the starter its own l5-plan resolved; a planning record that cannot
+    be read refuses the run-time approval, as today; the records and l5-status
+    are where an absent identity is said. Written statements made untrue: the
+    execution log's description, which says a paused, resumed and completed
+    run leaves three lines, and its status description; plan_mandate's account
+    of git_identity and the architecture document's bullet on it; the planning
+    record's schema description and plan_approval's account of what the
+    record names; launch_run's docstring; RunState's comments and the run
+    directory anatomy's list of state fields; the architecture document's
+    accounts of the execution log, resumes, the planning record, approve and
+    run, the mandate's conferring record and the status's one-story view; the
+    usage text of l5-run, l5-plan and l5-status; and README.md's rows for
+    l5-run and l5-plan and its paragraphs on pausing and resuming and on
+    observability. The places looked in were the source directories, both
+    architecture documents, README.md, .harness/standards/, tests/, plugin/
+    and prompts/, where prompts/assist.md describes state.json in general
+    terms that stay true.
+  workflow: story-workflow
+
+tasks:
+  - Implementer. Move git_identity and _configured out of orchestration/plan_mandate.py into a new module the coordinator and plan_mandate both import. Beside them, add the resolution of who asked (given, else git, else none) with its source, the rule a given identity is held to, and the option's one spelling. The approval's confer keeps its refusal of an identity git cannot give.
+  - Implementer. In scripts/l5-run, accept --requested-by wherever the other options go, refuse a bad value before anything runs, hand it to run_story, and document it in the usage text.
+  - Implementer. In the coordinator, resolve who asked once per process. Record the starter on a fresh run's state and on its workflow-started entry. Record each resume's requester on the state as the latest resumer and on its resumed entry, through _resumed, with the identity handed down to it and to resume_from_capacity. Add the entry fields to append_event and schemas/execution-history.schema.json.
+  - Implementer. In schemas/cross-run-history.schema.json, route workflow-started into the execution log, add its status, declare the identity fields on the execution log and the planning starter on the mandate log, and correct the descriptions.
+  - Implementer. In scripts/l5-plan, accept --requested-by wherever the other options go, --resume included, refuse a bad value by the same rule, and document it. Record the session's starter and its source in the planning record at session start - schema, writer, reader, and the claimed-id rewrite keeping them. Pass a given identity on to the run approve and run launches. Have both approval places write the planning starter into the conferring record.
+  - Implementer. In run_status.format_detail, print who started the run and who last resumed it, each with its source, leaving every existing line as it prints today.
+  - Implementer. Correct the docstrings, the usage text of l5-run, l5-plan and l5-status, and README.md, so they say what is now recorded and how an identity is given.
+  - Implementer. Adapt the existing tests the start line and the planning record's new fields turn red, in the modules the description names and any other the change turns red, so each counts or compares what is now written and keeps what it asserts.
+  - Tester. Write tests/test_a_run_records_who_started_and_resumed_it.py. It shows the starter and its source on a run's state and in its committed start record, for a given identity, for git's and for none, and for each way a run resumes, the wait in place included. It also shows that the starter survives every resume; that an older state file and an older log record read as not recorded; that a blank or unprintable value is refused before anything runs; and that leaving the option off is never refused.
+  - Tester. Write tests/test_a_planning_session_records_who_started_it.py. It shows the starter in the planning record by the same rule; the record keeping it through the claimed-id rewrite and through --resume; approve and run passing a given identity on, and passing none where none was given; and the conferring record carrying the planning starter at both approval places, leaving it out for an older planning record.
+  - Tester. In tests/test_run_status.py, show the one-story view naming who started the run and who last resumed it with their sources, saying so plainly for none given and for not recorded.
+  - Tester. Put the setup that makes git name nobody into one helper in tests/conftest.py, and have tests/test_every_planning_outcome_that_leaves_a_plan_names_the_run_that_offers_it.py take it from there in place of its inline copies.
+  - Documenter. In .harness/docs/ARCHITECTURE.md, describe what is recorded, where and from which source, and correct the module list (the new module, plan_mandate, plan_approval, plan_run_offer, run_status), the scripts paragraph, the resume, cross-run history, mandate, planning-record, approve-and-run and status sections, and the run directory anatomy's state fields.
+
+acceptance_criteria:
+  - A run started with an identity given to l5-run records that identity as given, with a source saying it was given, in the run's state and in the committed execution log's record of the start.
+  - A run started without one records the target repository's configured git identity, in the Name <email> form the plan approval records, with a source saying it came from git. Where git names nobody, the run records that no identity was given and proceeds exactly as it would have otherwise.
+  - Every resume records the identity of whoever asked for it and its source, in the state as the latest resumer and as a record of its own in the committed execution log. This holds for the re-entry of an escalated or crashed run, a paused run continued by a later process, a run continued in place after waiting out a usage limit, and the re-run of a check that could not run. No resume changes who the run records as having started it.
+  - The committed execution log holds a record of each fresh start of a run, beside the records it already holds, and a run that paused, resumed and completed is still told apart in it from one that ran straight through.
+  - A state file, a run's history entries, an execution-log record, a planning record or a conferring record written before these fields existed still loads. Its missing identity reads as not recorded, which is told apart from a record saying no identity was given.
+  - l5-run and l5-plan both refuse an identity given blank, or holding a line break, another control character or text that cannot be written as UTF-8. The refusal comes before anything is fetched, reserved, created or run, and names the option. Leaving the option off is never refused.
+  - A planning session records who started it, and the source, by the same rule, beside its worktree. The record keeps it when rewritten to name a claimed id, and going back to the session later leaves it unchanged.
+  - An approved plan's committed conferring record says who started its planning session, and the source, wherever the planning record names them. That holds for an approval at the end of planning and for one when l5-run approves a plan planning left unapproved. The mandate itself still names git's identity, and is still refused when git names nobody.
+  - When an identity was given to the l5-plan process that approves and runs, the run it starts records that identity as given. When none was given to that process, the run records git's identity with git as the source.
+  - The l5-status view of one story says who started the run and from which source, says plainly when no identity was given and when the run predates the record, and says who last resumed it, and from which source, where a resume is recorded.
+  - The architecture document, README.md, the usage text of l5-run, l5-plan and l5-status, and the schema descriptions say what is now recorded, where, and how an identity is given.
+
+technical_plan:
+  implementation_steps:
+    - Implementer, first. Write the shared module and move plan_mandate onto it, then the coordinator's state, entries and resumes, then the two history schemas, then l5-run, then the planning half - l5-plan, the planning record, the launch of approve and run, and the conferring record at both approval places - then the l5-status view, then the docstrings, usage text and README. Adapt each existing test the change turns red as it does so, and run the touched modules' tests as each change lands.
+    - Proposed names, which the implementer may better while keeping the code and the schemas in agreement - the module orchestration/requester.py, the option --requested-by, the sources supplied, git and none, the state's started_by, started_by_source, last_resumed_by and last_resumed_by_source, the history entry's and the execution-log record's requested_by and requested_by_source, the planning record's started_by and started_by_source, and the conferring record's planning_started_by and planning_started_by_source.
+    - Tester, next. Build every case from the repository fixtures tests/conftest.py already provides, with identities the test supplies. For the case where git names nobody, take the conftest helper this story adds, which unsets the repository's identity and points git's global configuration at an empty file with its system configuration off. A run in that case still commits, so give git its author and committer through GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL, which commits read and git config does not. Nothing here needs skipping on any system.
+    - Documenter, last. Update the sections the documenter's task names.
+  likely_file_changes:
+    - file: orchestration/requester.py
+      stage: implementer
+      reason: New. The git identity reader moved from plan_mandate, the resolution of who asked with its source, the rule a given identity is held to, and the option's one spelling.
+    - file: orchestration/plan_mandate.py
+      stage: implementer
+      reason: Imports the reader from the new module, the conferring record carries the planning starter, and its docstrings follow.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The RunState fields, run_story's one resolution, the start entry's fields, _resumed and resume_from_capacity recording each resume, and append_event's keywords.
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: The planning record's writer, reader, PlanningRecord and claimed-id rewrite carry the starter, and both approval places hand it to the conferring record.
+    - file: orchestration/plan_run_offer.py
+      stage: implementer
+      reason: launch_run passes a given identity to the run it starts, and the printed commands stay as they are.
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: The one-story view's lines for who started and who last resumed the run.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: The option, its refusal and its usage text.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: The option, its refusal, the planning record's starter, passing a given identity on, and its usage text.
+    - file: scripts/l5-status
+      stage: implementer
+      reason: Its usage text says the one-story view names who started and who last resumed the run.
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: The history entry's identity fields.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: The start routed into the execution log with its status and identity fields, the mandate log's planning starter, and the corrected descriptions.
+    - file: schemas/planning-record.schema.json
+      stage: implementer
+      reason: The planning starter's fields and the description of what the record names.
+    - file: README.md
+      stage: implementer
+      reason: The rows for l5-run and l5-plan and the paragraphs on pausing and resuming and on observability.
+    - file: tests/test_cross_run_history.py
+      stage: implementer
+      reason: Its counts of the execution log's records meet the new start record and are adapted to count what is now written.
+      reverting_breaks_the_suite: Once a fresh run writes a start record to the execution log, the assertions that a completed or escalated run leaves exactly one record there count a record the code now writes, so reverting the adaptation turns them red.
+    - file: tests/test_a_run_commits_the_history_it_writes.py
+      stage: implementer
+      reason: Its counts and positions of the execution log's records meet the new start record and are adapted to it.
+      reverting_breaks_the_suite: With a start record ahead of the pause, the resume and the completion, the assertions on how many records a pause or a resume leaves and on which position holds the resume no longer hold as written, so reverting the adaptation turns them red.
+    - file: tests/test_a_run_whose_agent_cannot_log_in_pauses.py
+      stage: implementer
+      reason: Its reading of the login pause's single committed record meets the new start record and is adapted to it.
+      reverting_breaks_the_suite: The pause commit now carries the start record beside the pause record, so the unpacking of exactly one committed record fails, and reverting the adaptation turns it red.
+    - file: tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+      stage: implementer
+      reason: Its whole-record comparisons of the planning record meet the starter fields l5-plan now writes and are adapted to them.
+      reverting_breaks_the_suite: l5-plan now writes the session's starter and its source into the planning record, so the comparisons of the whole record against a dictionary without them fail, and reverting the adaptation turns them red.
+    - file: tests/test_a_run_records_who_started_and_resumed_it.py
+      stage: tester
+      reason: New. The run half - the starter and each resumer with their sources in the state and the committed log, older files read as not recorded, and the option's refusal.
+    - file: tests/test_a_planning_session_records_who_started_it.py
+      stage: tester
+      reason: New. The planning half - the planning record's starter and its keeping, approve and run passing a given identity on, and the conferring record at both approval places.
+    - file: tests/test_run_status.py
+      stage: tester
+      reason: The one-story view's lines for who started and who last resumed the run.
+    - file: tests/conftest.py
+      stage: tester
+      reason: One helper that makes git name nobody, shared by the modules that need it.
+    - file: tests/test_every_planning_outcome_that_leaves_a_plan_names_the_run_that_offers_it.py
+      stage: tester
+      reason: Takes the shared helper in place of its inline copies.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: What is recorded, where and from which source, and the sections the documenter's task names.
+
+scope:
+  modify:
+    - orchestration/requester.py
+    - orchestration/plan_mandate.py
+    - orchestration/story_coordinator.py
+    - orchestration/plan_approval.py
+    - orchestration/plan_run_offer.py
+    - orchestration/run_status.py
+    - scripts/l5-run
+    - scripts/l5-plan
+    - scripts/l5-status
+    - schemas/execution-history.schema.json
+    - schemas/cross-run-history.schema.json
+    - schemas/planning-record.schema.json
+    - README.md
+    - tests/test_cross_run_history.py
+    - tests/test_a_run_commits_the_history_it_writes.py
+    - tests/test_a_run_whose_agent_cannot_log_in_pauses.py
+    - tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+    - tests/test_a_run_records_who_started_and_resumed_it.py
+    - tests/test_a_planning_session_records_who_started_it.py
+    - tests/test_run_status.py
+    - tests/conftest.py
+    - tests/test_every_planning_outcome_that_leaves_a_plan_names_the_run_that_offers_it.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - What plan_mandate.confer stamps as conferred_by, and its refusal when git names nobody (the approval keeps naming git's identity and keeps refusing a stamp with nobody attached, as the brief decided; the reader moves out of the module and the conferring record gains the planning starter, and neither may change who a mandate names or when one is refused)
+    - The author of the commit the fresh-clone check makes in its throwaway copy, the fixed l5 harness identity in _build_clone (it names the tool rather than a person, and must not take the identity of whoever asked)
+    - The commands the harness prints for a person to type - the resume hints, the run command approve and exit prints, the offer sentence and the command that goes back to a kept planning session (whoever types a printed command is the one asking, so none may carry the identity of the process that printed it)
+    - The words of a run's start announcement and resume line in events.log and on the console (they stay as they are; the identity travels in the structured history entry, the committed record and the state, so nothing that reads those lines moves)
+    - The columns of the l5-status listing (the rows keep their columns; only the one-story view gains the identity lines)
+    - tests/history-fixtures/ (frozen copies of earlier implementations that differential tests compare against; they record what the code was and must not be edited to match the new code)
+    - .harness/docs/model-accounts.md (a planned design for model accounts; this story builds nothing it describes, so its planned sections stay as written)
+
+verification_requirements:
+  - Confirm from the code that every way a run resumes, including the wait in place after a usage limit, reaches the one place a resume is recorded, and that what it records is the identity the l5-run process resolved when it began.
+  - Confirm that a test of a run or planning session whose git names nobody cannot pass by reading the identity of the machine it runs on, and that each new test fails on the code as it was before this story.
+  - Confirm that no routing decision, check, refusal or permission reads the identity, and that the approval's conferred_by and its refusal are unchanged.
+  - Confirm that each existing test adapted for the start line or the planning record's fields still asserts what it asserted, counting or comparing the new data rather than loosening what it checks.
+  - Confirm that the architecture document, README.md, the usage text and the schema descriptions are true of what was built, and that the execution log's description no longer says a paused, resumed and completed run leaves three lines.
+  - Confirm that the whole suite passes.
+
+constraints:
+  - Neither a run nor a planning session is refused, stopped or paused for lacking an identity.
+  - Nothing decides anything from the identity. No routing decision, check, refusal or permission reads it, and a given identity is never checked against anything beyond the rule that it be printable text.
+  - Who started a run is written once, when the run starts, and nothing afterwards overwrites it. Who started a planning session is likewise written when the session starts and kept from then on.
+  - A state file, history entry, history record or planning record written before these fields existed loads unchanged, and an absent field reads as not recorded, never as none given.
+  - Git's identity is read only through orchestration/git_process.py, as the architecture standard requires, and the shared reader returns git's answer without refusing anything.
+  - A given identity reaches a launched run as one argument and never through a shell, so it arrives exactly as given on macOS, Linux and Windows.
+  - The l5-status one-story view prints every line it printed before unchanged, its alignment included.
+  - Each event kind stays spelled in one function only.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-02 21:29:22
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 623
+brief_label: #623
