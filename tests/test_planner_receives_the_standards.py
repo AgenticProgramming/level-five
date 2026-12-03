@@ -1402,9 +1402,8 @@ BRIEF_SCHEMA_REL = "schemas/story-brief.schema.json"
 #: launcher this whole section reads the prompt from, which is the single
 #: likeliest path for a later author to write into the step, and which carries
 #: no extension, as none of the launchers under this repository's script
-#: directory does. Not every script this repository ships is written that way:
-#: the tracker scripts under .harness/scripts/ and templates/scripts/ end in
-#: .sh.
+#: directory does. Not every script this repository holds is written that way:
+#: the one under .harness/scripts/ ends in .sh.
 LAUNCHER_REL = (SCRIPTS / "l5-plan").relative_to(REPO_ROOT).as_posix()
 
 #: The question story-216 widened, named here as well as keyed below so the

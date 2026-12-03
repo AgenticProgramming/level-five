@@ -30,8 +30,8 @@ from operating_system import POSIX, WINDOWS
 WINDOWS_SPLITS = [
     (r"C:\tools\python.exe -m pytest tests\ -q",
      [r"C:\tools\python.exe", "-m", "pytest", "tests\\", "-q"]),
-    (r'"C:\Program Files\Git\bin\bash.exe" .harness\scripts\github.sh sync',
-     [r"C:\Program Files\Git\bin\bash.exe", r".harness\scripts\github.sh", "sync"]),
+    (r'"C:\Program Files\Git\bin\bash.exe" tools\file-one-entry.sh sync',
+     [r"C:\Program Files\Git\bin\bash.exe", r"tools\file-one-entry.sh", "sync"]),
     (r'run "a b" c', ["run", "a b", "c"]),
     (r'run a\\\"b', ["run", 'a\\"b']),
     (r'run "a\\" b', ["run", "a\\", "b"]),
@@ -58,7 +58,7 @@ def test_a_windows_path_keeps_its_backslashes_only_under_the_windows_rules():
 
 POSIX_COMMANDS = [
     ".venv/bin/python -m pytest tests/ -q -n auto",
-    "bash .harness/scripts/github.sh 'sync' \"two words\"",
+    "bash tools/file-one-entry.sh 'sync' \"two words\"",
     r"printf a\ b",
     "",
 ]

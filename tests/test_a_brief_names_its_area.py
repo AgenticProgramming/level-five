@@ -40,11 +40,11 @@ subjects are kept apart deliberately:
     `plugin/skills/file-a-brief/SKILL.md` are read and searched, never
     eyeballed.
 
-  * **the board.** Both copies of the sync script are run end to end against
-    the stub `gh` that `tests/test_filed_query.py` wrote, on a board this
-    module gives an Area column to — so "writes through the existing mechanism
-    and adds no new failure path" is watched happening rather than read off the
-    source.
+  * **the board.** The GitHub adapter's sync job is run end to end, in
+    process, against the fake `gh` that `tests/conftest.py` wrote, on a board
+    this module gives an Area column to — so "writes through the existing
+    mechanism and adds no new failure path" is watched happening rather than
+    read off the source.
 
 Every absence asserted here carries a demonstration that it can fail:
 
@@ -149,14 +149,14 @@ from test_a_failed_dedupe_is_visible import (  # noqa: F401 - the same run's
 from test_filed_query import (  # noqa: F401 - the stub tracker and the pair
     BOTH_SYNC_COPIES,
     CLASSIFICATION,
-    INSTALLED_SCRIPT,
-    TEMPLATE_CONSTANTS,
+    THIS_REPOSITORY,
     a_brief_carrying,
     a_filed_brief,
     board_field_value,
     board_items,
-    needs_jq,
+    project_calls,
     rewrite_the_board,
+    setting,
     stub_tracker,
     sync_to_the_board,
     this_targets,
@@ -1522,24 +1522,28 @@ def test_the_filing_skill_shows_the_area_among_what_is_filed():
 # ==========================================================================
 
 
-#: What the sync scripts name the board field with, read off the installed copy
-#: rather than written here, for the reason every other board value in this
-#: suite is read off it: a target that renamed the column would otherwise have
-#: to edit this module to keep the suite green.
-AREA_CONSTANT = "AREA_FIELD"
-THE_BOARDS_AREA_FIELD = this_targets(AREA_CONSTANT)
+#: The setting the adapter names the board field with, resolved against its
+#: declaration, and the field this repository's tracker block names with it,
+#: read out of that block rather than written here, for the reason every other
+#: board value in this suite is read out of it: a target that renamed the
+#: column would otherwise have to edit this module to keep the suite green.
+AREA_FIELD_SETTING = setting("area_field")
+THE_BOARDS_AREA_FIELD = this_targets(AREA_FIELD_SETTING)
+
+#: The id the board this module adds the column to gives it.
+THE_AREA_FIELDS_ID = "PVTSSF_area"
 
 
-def area_environment_for(script: Path) -> dict:
-    """What a copy needs in its environment to write the area.
+def area_settings_for(copy: str) -> dict:
+    """What a configuration needs set to write the area.
 
-    The installed copy needs nothing, which is the point of it. The template
-    carries no field name by design, so it is handed exactly the value the
-    installed copy sets in its own text.
+    This repository's block needs nothing, which is the point of it. The
+    adapter's declared defaults name no field by design, so they are handed
+    exactly the value this repository's block sets.
     """
-    if script == INSTALLED_SCRIPT:
+    if copy == THIS_REPOSITORY:
         return {}
-    return {TEMPLATE_CONSTANTS[AREA_CONSTANT][0]: THE_BOARDS_AREA_FIELD}
+    return {AREA_FIELD_SETTING: THE_BOARDS_AREA_FIELD}
 
 
 def board_offering_the_area(ledger: Path, *options: str) -> None:
@@ -1551,7 +1555,7 @@ def board_offering_the_area(ledger: Path, *options: str) -> None:
     """
     def add(project):
         project["fields"].append({
-            "id": "PVTSSF_area",
+            "id": THE_AREA_FIELDS_ID,
             "name": THE_BOARDS_AREA_FIELD,
             "type": "SINGLE_SELECT",
             "options": [{"id": f"opt-area-{index}", "name": name}
@@ -1572,9 +1576,8 @@ def classification_written(ledger: Path, brief: dict) -> None:
             str(brief[axis.payload_field]), axis.field_name
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
-def test_a_filed_brief_carries_its_area_on_the_board(script, tmp_path):
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_filed_brief_carries_its_area_on_the_board(copy, tmp_path):
     """The value the payload carries, written through the same call the five
     beside it are written through.
 
@@ -1585,19 +1588,18 @@ def test_a_filed_brief_carries_its_area_on_the_board(script, tmp_path):
     board_offering_the_area(ledger, AN_AREA, ANOTHER_AREA)
     brief = a_brief_carrying(**{AREA: AN_AREA})
 
-    result = sync_to_the_board(script, tmp_path, environment,
+    result = sync_to_the_board(copy, tmp_path, environment,
                                key="k-with-an-area", payload=brief,
-                               breaking=area_environment_for(script))
+                               overrides=area_settings_for(copy))
 
     assert result.returncode == 0, result.stderr
     assert board_field_value(ledger, THE_BOARDS_AREA_FIELD) == AN_AREA
     classification_written(ledger, brief)
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_brief_that_named_no_area_writes_nothing_there_and_still_lands(
-        script, tmp_path):
+        copy, tmp_path):
     """Naming none stays a valid brief all the way to the board.
 
     The column is there and the payload has nothing for it, so nothing is
@@ -1610,9 +1612,9 @@ def test_a_brief_that_named_no_area_writes_nothing_there_and_still_lands(
     brief = a_filed_brief()
     assert AREA not in brief, brief
 
-    result = sync_to_the_board(script, tmp_path, environment,
+    result = sync_to_the_board(copy, tmp_path, environment,
                                key="k-with-no-area", payload=brief,
-                               breaking=area_environment_for(script))
+                               overrides=area_settings_for(copy))
 
     assert result.returncode == 0, result.stderr
     assert board_field_value(ledger, THE_BOARDS_AREA_FIELD) == ""
@@ -1620,10 +1622,9 @@ def test_a_brief_that_named_no_area_writes_nothing_there_and_still_lands(
     classification_written(ledger, brief)
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_board_with_no_area_field_costs_that_field_and_nothing_else(
-        script, tmp_path):
+        copy, tmp_path):
     """No new failure path: a board this harness cannot configure is said on
     stderr and skipped.
 
@@ -1635,9 +1636,9 @@ def test_a_board_with_no_area_field_costs_that_field_and_nothing_else(
     environment, ledger = stub_tracker(tmp_path)
     brief = a_brief_carrying(**{AREA: AN_AREA})
 
-    result = sync_to_the_board(script, tmp_path, environment,
+    result = sync_to_the_board(copy, tmp_path, environment,
                                key="k-no-area-field", payload=brief,
-                               breaking=area_environment_for(script))
+                               overrides=area_settings_for(copy))
 
     assert result.returncode == 0, result.stderr
     assert THE_BOARDS_AREA_FIELD in result.stderr
@@ -1646,10 +1647,9 @@ def test_a_board_with_no_area_field_costs_that_field_and_nothing_else(
     classification_written(ledger, brief)
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_an_area_field_that_lacks_the_option_costs_that_field_and_nothing_else(
-        script, tmp_path):
+        copy, tmp_path):
     """The same answer for a column that does not offer the name.
 
     This is the ordinary case for a free-text vocabulary: the target's document
@@ -1661,9 +1661,9 @@ def test_an_area_field_that_lacks_the_option_costs_that_field_and_nothing_else(
     board_offering_the_area(ledger, ANOTHER_AREA)
     brief = a_brief_carrying(**{AREA: AN_AREA})
 
-    result = sync_to_the_board(script, tmp_path, environment,
+    result = sync_to_the_board(copy, tmp_path, environment,
                                key="k-no-area-option", payload=brief,
-                               breaking=area_environment_for(script))
+                               overrides=area_settings_for(copy))
 
     assert result.returncode == 0, result.stderr
     assert THE_BOARDS_AREA_FIELD in result.stderr
@@ -1672,28 +1672,51 @@ def test_an_area_field_that_lacks_the_option_costs_that_field_and_nothing_else(
     classification_written(ledger, brief)
 
 
-#: How the sync script writes one classification field, and how it reads one
-#: value off the payload. Both are read out of the script rather than listed,
-#: so the writes found are the script's own.
-A_BOARD_WRITE = re.compile(r'^\s*set_board_field "\$([A-Z_]+)"', re.M)
-A_PAYLOAD_READ = re.compile(r'^\s*(\w+)="\$\(payload_value (\w+)\)"', re.M)
+def field_ids_written(ledger: Path) -> list[str]:
+    """The id of the field each board edit the fake was asked for set, in order."""
+    return [call["argv"][call["argv"].index("--field-id") + 1]
+            for call in project_calls(ledger, "item-edit")]
 
 
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
-def test_the_area_is_read_off_the_payload_and_written_like_its_five_siblings(
-        script):
-    """A shipped script and the subject: what this harness ships to a target.
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_the_area_is_read_off_the_payload_and_written_like_its_siblings(
+        copy, tmp_path):
+    """What the adapter does with a payload carrying the area beside every
+    other classification.
 
-    The area has to be read the way the five beside it are read and written
-    through the same call, because that is what makes it a sixth user of a
-    mechanism rather than a sixth failure path. Each write is required to name
-    a distinct constant, so no field is written through two calls.
+    The area has to be read the way the classification beside it is read and
+    written through the same call, because that is what makes it one more user
+    of a mechanism rather than one more failure path. Every field is written
+    through one edit: the area's own id appears among the edits, so the area
+    was read off the payload; and no field's id appears twice, so no field is
+    written through two calls.
+
+    The control is the same drive on a brief that names no area, where the
+    area's id is not among the edits while every sibling's still is — so the
+    area's id appearing above is the payload's value and not an edit made to
+    every board that offers the column.
     """
-    text = script.read_text(encoding="utf-8")
+    siblings = [f"PVTSSF_{axis.payload_field}" for axis in CLASSIFICATION]
 
-    written = A_BOARD_WRITE.findall(text)
+    environment, ledger = stub_tracker(tmp_path / "named")
+    board_offering_the_area(ledger, AN_AREA)
+    brief = a_brief_carrying(**{AREA: AN_AREA})
+    result = sync_to_the_board(copy, tmp_path / "named", environment,
+                               key="k-an-area-beside-the-rest", payload=brief,
+                               overrides=area_settings_for(copy))
+    assert result.returncode == 0, result.stderr
+    written = field_ids_written(ledger)
+    assert THE_AREA_FIELDS_ID in written, written
+    assert all(one in written for one in siblings), written
     assert len(set(written)) == len(written), written
-    assert AREA_CONSTANT in written, written
 
-    read = {name: field for name, field in A_PAYLOAD_READ.findall(text)}
-    assert read.get(AREA) == AREA, read
+    environment, ledger = stub_tracker(tmp_path / "unnamed")
+    board_offering_the_area(ledger, AN_AREA)
+    result = sync_to_the_board(copy, tmp_path / "unnamed", environment,
+                               key="k-no-area-beside-the-rest",
+                               payload=a_filed_brief(),
+                               overrides=area_settings_for(copy))
+    assert result.returncode == 0, result.stderr
+    written = field_ids_written(ledger)
+    assert THE_AREA_FIELDS_ID not in written, written
+    assert all(one in written for one in siblings), written

@@ -42,16 +42,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import harness_config
 import outbox
+import tracker
 
-#: The command an entry is filed by running. It is named here only so the
-#: drift check below can ask about it by name; `build_transport` keeps its own
-#: literal read of the same key, which is what the declared-keys scan reads and
-#: what the proof that the key governs is pinned to.
+#: The command an entry is filed by running, for a tracker no adapter covers.
+#: Named here for the reasons and reports that name it; whether the sync job
+#: is carried out at all, and by what, is the tracker seam's answer
+#: (`tracker.carrier`), which holds the literal read of the key the
+#: declared-keys scan reads.
 COMMAND_KEY = "sync_command"
 
-#: How long a sync command may run before it is killed.
+#: How long filing one entry may take, by adapter or command, before it is stopped.
 TIMEOUT_KEY = "sync_timeout_seconds"
 
 #: How many pending entries one sweep may attempt to file.
@@ -83,12 +84,15 @@ def _transport_module():
 def build_transport(config: dict, target_root: Path):
     """The transport this configuration describes, or the reason it is refused.
 
-    Returns `(transport, problem)`. No configured command is not a problem: a
+    Returns `(transport, problem)`. What files an entry is the tracker seam's
+    answer: the adapter the `tracker` block names, run in this process, or
+    the configured `sync_command`. Neither configured is not a problem: a
     target that files nothing is the ordinary case, and it gets no transport
     and no complaint. A sync_timeout_seconds that is not a positive number is a
-    problem, and it is refused here rather than obeyed — a timeout of zero or
-    of a word is no timeout at all, which is the failure the bound exists to
-    prevent.
+    problem, judged before whether anything is configured, and it is refused
+    here rather than obeyed — a timeout of zero or of a word is no timeout at
+    all, which is the failure the bound exists to prevent. A tracker block the
+    seam refuses is a problem too, in the seam's words.
 
     This is the **refusable** half of the module, and the only caller that may
     reach it is a terminal invocation a developer asked for. `sweep` below
@@ -96,7 +100,6 @@ def build_transport(config: dict, target_root: Path):
     refuse would be the blocker the queue exists to prevent.
     """
     command_transport = _transport_module()
-    command = config.get("sync_command")
     declared = config.get(TIMEOUT_KEY)
     if declared is None:
         timeout = command_transport.DEFAULT_TIMEOUT_SECONDS
@@ -110,10 +113,14 @@ def build_transport(config: dict, target_root: Path):
                 f"{TIMEOUT_KEY}: {declared!r} is not a positive number of "
                 "seconds, and a sync command must be bounded in time"
             )
-    if not command:
+    carrier, problem = tracker.carrier(config, tracker.SYNC)
+    if problem:
+        return None, problem
+    if carrier is None:
         return None, ""
     return command_transport.CommandTransport(
-        command=command, timeout=timeout, cwd=target_root
+        command=carrier.describe(), timeout=timeout, cwd=target_root,
+        carrier=carrier,
     ), ""
 
 
@@ -234,7 +241,7 @@ def render(summary: outbox.Summary) -> str:
 # undrainable queue the thing that blocks the run that was going to drain it.
 def sweep(target_root: Path, config: dict, harness_root: Path | None = None,
           *, run_dir: Path | None = None,
-          key: str | None = None) -> outbox.Summary:
+          key: str | None = None, notes_to=None) -> outbox.Summary:
     """Drain the queue opportunistically, and tell no caller to stop.
 
     Every way this can go wrong comes back as a note on the returned summary:
@@ -257,6 +264,13 @@ def sweep(target_root: Path, config: dict, harness_root: Path | None = None,
     other entry unread and unattempted; it is how filing a story's own brief
     sends that brief at once. A one-key sweep announces nothing, because the
     announcement counts what a whole sweep would attempt.
+
+    `notes_to`, a stream, is where a sweep that reports into no run
+    directory says its notes, one line each: the completion sweep's go to
+    the terminal beside the ready-to-merge line, so a configuration that
+    moved under the run, or an entry left waiting and why, is read by the
+    developer finishing the story. Saying them is guarded like everything
+    else here, and nothing about them reaches the caller as a decision.
     """
     try:
         queue = outbox.queue_dir(target_root)
@@ -286,20 +300,22 @@ def sweep(target_root: Path, config: dict, harness_root: Path | None = None,
             key=key,
         )
         # A run holds the configuration it loaded before anything happened, so
-        # a story whose own work moves the sync command spends the rest of its
-        # run filing under the path it just removed. Nothing here routes on
-        # that: an unlaunchable command is deferred by the transport rather
-        # than failed, so the entries stay pending and a later run files them
-        # under the new path. What the note adds is why they are still pending.
-        moved = harness_config.moved_command(config, target_root, COMMAND_KEY)
-        drift = (
-            f"{moved.describe()}, so an entry was offered to a command this "
-            f"tree no longer names and a later run will file it under the new "
-            f"one"
-        ) if moved is not None else ""
+        # a story whose own work moves the sync command or the tracker block
+        # spends the rest of its run filing the way the tree no longer says.
+        # Nothing here routes on that: an unlaunchable command is deferred by
+        # the transport rather than failed, so the entries stay pending and a
+        # later run files them the new way. What the note adds is why they are
+        # still pending. It asks the seam about `config`, the configuration
+        # this sweep's transport was built from, so the key it compares is the
+        # one the seam reads rather than a second spelling of it.
+        drift = tuple(
+            f"{moved.describe()}, so an entry was offered the way this tree "
+            "no longer says to file it and a later run will file it the new way"
+            for moved in tracker.moved(config, target_root, tracker.SYNC)
+        )
         notes = tuple(
-            note for note in (problem, limit_problem, drift) if note
-        ) + summary.notes
+            note for note in (problem, limit_problem) if note
+        ) + drift + summary.notes
         summary = replace_notes(summary, notes)
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
         # Nothing above this is expected to raise — the queue module is total
@@ -312,6 +328,12 @@ def sweep(target_root: Path, config: dict, harness_root: Path | None = None,
         )
     if run_dir is not None:
         _report(run_dir, summary)
+    if notes_to is not None:
+        try:
+            for note in summary.notes:
+                print(f"outbox: {note}", file=notes_to)
+        except Exception:  # noqa: BLE001 - saying may not become the failure
+            pass
     return summary
 
 
@@ -395,7 +417,8 @@ def _announce(run_dir: Path, queue: Path, transport, limit: int | None,
     """Say the sweep has started, where there is anything to file.
 
     The sweep sits at the top of a run above the first stage line and runs the
-    configured sync command once per entry it attempts to file under a
+    tracker's sync job (adapter or configured command) once per entry it
+    attempts to file under a
     per-entry timeout, so a run with a full queue opened in silence at exactly
     the moment a developer is watching for it to start. Announced through the
     coordinator's own announcer, so the convention has one home and this
@@ -404,7 +427,7 @@ def _announce(run_dir: Path, queue: Path, transport, limit: int | None,
     Called once the transport and the limit are resolved, with the count
     `attempts_to_file` gives — what the drain then attempts, not what the
     queue holds — so the line promises no filing the sweep will not make.
-    Where there is no transport the drain runs no sync command and attempts
+    Where there is no transport the drain runs no sync job and attempts
     nothing, so nothing is announced and no command is promised.
 
     Both the count and the announcement are guarded, and neither is read by

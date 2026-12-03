@@ -7,7 +7,8 @@ number the run is named by, so `l5-run 464` and `l5-status 464` reach the story
 planned from brief 464 exactly as `--story` would have.
 
 **One bounded ask, then a comparison.** The typed key is put to the target's
-filed-query command once, through `brief_fetch.resolve`, which answers the
+tracker's query job once (adapter or filed-query command), through
+`brief_fetch.resolve`, which answers the
 canonical key the tracker records for it (the key as typed where no command is
 configured or the command could not answer, with the reason in the latter
 case). The canonical key and the key as typed are then compared for equality,

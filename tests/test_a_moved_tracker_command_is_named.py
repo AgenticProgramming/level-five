@@ -65,6 +65,7 @@ wrote inside a target it built.
 """
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
@@ -80,6 +81,7 @@ import outbox
 import outbox_sweep
 import story_coordinator
 import story_inspection
+import tracker
 from agent_runner import AgentResult
 
 from test_an_inspection_records_what_it_cost import (  # noqa: F401 - shared
@@ -769,3 +771,137 @@ def test_the_helper_answers_nothing_moved_for_a_file_it_cannot_read(tmp_path):
 
     readable = a_configured_target(tmp_path, "readable", **{A_KEY: QUERY_NOW})
     assert harness_config.moved_command(held, readable, A_KEY) is not None
+
+
+# ==========================================================================
+# The tracker block moving under a run
+#
+# Since story-290 a target may reach its tracker through a `tracker` block
+# naming a built-in adapter rather than through the command keys, so a story's
+# own work can move the block as it could move a command. Each note is expected
+# to carry what the helper says about the block — derived by asking the helper
+# about the same two configurations, so no wording is spelled here — and each
+# moved case sits beside an unmoved one whose notes never name the block.
+# ==========================================================================
+
+
+HELD_LABEL = "zzz-the-label-the-run-holds"
+NOW_LABEL = "zzz-the-label-the-tree-now-names"
+
+
+def tracker_target(tmp_path: Path, name: str, **block) -> Path:
+    """A directory whose configuration is a tracker block naming the adapter."""
+    root = tmp_path / name
+    (root / ".harness").mkdir(parents=True, exist_ok=True)
+    (root / CONFIG_REL).write_text(conftest.tracker_block_text(**block),
+                                   encoding="utf-8")
+    return root
+
+
+def block_moved(root: Path) -> tuple[dict, str]:
+    """The configuration `root` held, the block then moved in its file, and
+    what the helper says about that move."""
+    held = harness_config.load_config(root)
+    (root / CONFIG_REL).write_text(conftest.tracker_block_text(label=NOW_LABEL),
+                                   encoding="utf-8")
+    moved = harness_config.moved_command(held, root, tracker.TRACKER_KEY)
+    assert moved is not None
+    return held, moved.describe()
+
+
+def test_a_sweep_whose_tracker_block_moved_names_it_against_the_block_it_filed_by(
+        tmp_path, harness):
+    """The sweep's transport is built from the block it holds, which the fake
+    shows by the label the issue was filed under, and its note compares that
+    block with the one the file now carries, naming both labels. The note is
+    said on the stream it is handed. The unmoved sweep beside it names no
+    label in any note."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    moved = tracker_target(tmp_path, "block-moved", label=HELD_LABEL)
+    still = tracker_target(tmp_path, "block-still", label=HELD_LABEL)
+    key = outbox.enqueue(outbox.queue_dir(moved), PAYLOAD, IDENTITY)
+    outbox.enqueue(outbox.queue_dir(still), PAYLOAD,
+                   {**IDENTITY, "subject": f"{STORY_ID}-unmoved"})
+    held, expected = block_moved(moved)
+    said = io.StringIO()
+
+    with conftest.tracker_environment(environment):
+        summary = outbox_sweep.sweep(moved, held, harness, notes_to=said)
+        still_summary = outbox_sweep.sweep(
+            still, harness_config.load_config(still), harness)
+
+    named = [note for note in summary.notes if expected in note]
+    assert len(named) == 1, summary.notes
+    assert HELD_LABEL in named[0] and NOW_LABEL in named[0], named[0]
+    assert named[0] in said.getvalue()
+    filed = [issue["labels"] for issue in conftest.tracker_ledger(ledger)["issues"]
+             if key in issue["body"]]
+    assert filed == [[HELD_LABEL]], filed
+    assert [note for note in still_summary.notes if HELD_LABEL in note] == []
+
+
+def test_the_coordinators_item_status_note_names_a_moved_tracker_block(tmp_path):
+    """The coordinator's end-of-run note on the item job, written into the run
+    directory it is handed; the unmoved target's run directory gets none."""
+    moved = tracker_target(tmp_path, "item-block-moved", label=HELD_LABEL)
+    still = tracker_target(tmp_path, "item-block-still", label=HELD_LABEL)
+    held, expected = block_moved(moved)
+    logs = {}
+    for root, config in ((moved, held), (still, harness_config.load_config(still))):
+        run_dir = root / "zzz-run"
+        run_dir.mkdir()
+        story_coordinator._report_moved_item_command(run_dir, config, root)
+        log = run_dir / "events.log"
+        logs[root] = log.read_text(encoding="utf-8") if log.is_file() else ""
+
+    assert expected in logs[moved], logs[moved]
+    assert HELD_LABEL not in logs[still]
+
+
+def add_a_tracker_block(root: Path) -> None:
+    """What a story moving its target onto the adapter leaves the file naming."""
+    path = Path(root) / CONFIG_REL
+    path.write_text(path.read_text(encoding="utf-8")
+                    + conftest.tracker_block_text(label=NOW_LABEL),
+                    encoding="utf-8")
+
+
+def test_a_run_whose_tracker_block_moved_names_it_at_each_site_and_on_the_terminal(
+        tmp_path, harness, monkeypatch, capsys):
+    """A run holding the command keys whose own work adds a tracker block.
+
+    The coordinator's item-status note and the inspection's query note each
+    name the block in the run's events.log, and the completion sweep's note —
+    the one the same sweep makes when asked again about the same two
+    configurations — reaches the terminal beside the ready-to-merge line. The
+    run whose block did not move names it nowhere, while still printing its
+    ready-to-merge line.
+    """
+    moved = moving_target(tmp_path, "whose-tracker-block-moved",
+                          tmp_path / "moved-launched.txt")
+    still = moving_target(tmp_path, "whose-tracker-block-stayed",
+                          tmp_path / "still-launched.txt")
+    held = harness_config.load_config(moved)
+
+    code, _inspector, _stages = a_run(moved, harness, monkeypatch, moves={},
+                                      act=add_a_tracker_block)
+    moved_err = capsys.readouterr().err
+    still_code, _inspector, _stages = a_run(still, harness, monkeypatch, moves={})
+    still_err = capsys.readouterr().err
+
+    assert code == still_code == 0
+    expected = harness_config.moved_command(
+        held, moved, tracker.TRACKER_KEY).describe()
+    assert expected in messages(moved), messages(moved)
+    assert [line for line in messages(moved)
+            if expected in line and "may already be filed" in line], messages(moved)
+
+    swept = [note for note in outbox_sweep.sweep(moved, held, harness).notes
+             if expected in note]
+    assert len(swept) == 1, swept
+    assert swept[0] in moved_err, moved_err
+    assert item_update.READY_TO_MERGE in moved_err
+
+    assert [line for line in messages(still) if NOW_LABEL in line] == []
+    assert NOW_LABEL not in still_err
+    assert item_update.READY_TO_MERGE in still_err

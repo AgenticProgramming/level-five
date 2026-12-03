@@ -3,8 +3,9 @@
 Before a story's branch can be merged the harness has already run the whole
 suite on it, in a fresh clone with the story committed. This module is what
 lets that one run count: it says which files the run tested, decides whether
-the commit the run's push landed is those files, and composes what a target's
-configured command is handed to record the pass where that target's CI can
+the commit the run's push landed is those files, and composes what the
+tracker's pass job — the adapter the `tracker` block names, or a target's
+configured command — is handed to record the pass where that target's CI can
 find it.
 
 **The fingerprint.** `fingerprint` is git's tree hash of a tree with the
@@ -37,10 +38,11 @@ output going to files, and its whole process group is killed at a short bound,
 because a runner that ignores its arguments may start the suite again. What it
 printed is recorded verbatim and interpreted nowhere.
 
-**What this module does not do.** It does not run the configured publishing
-command, writes no file and decides no status: the coordinator invokes that
-command through the item-update seam's one invocation and reports the outcome
-on stderr alone, because after the push the tree must stay as the push left it.
+**What this module does not do.** It does not run the pass job, writes no
+file and decides no status: the coordinator hands the question to the tracker
+seam's carrier through the item-update seam's one invocation and reports the
+outcome on stderr alone, because after the push the tree must stay as the push
+left it.
 """
 from __future__ import annotations
 
@@ -56,7 +58,8 @@ import git_words
 import harness_config
 import process_tree
 
-#: The command a passing suite run is published by running.
+#: The command a passing suite run is published by running, for a tracker no
+#: adapter covers; the tracker seam reads it.
 COMMAND_KEY = "suite_pass_command"
 
 #: How long that command may run before it is killed.
@@ -260,16 +263,17 @@ def runner_version(directory: Path, runner: str,
     return None
 
 
-def settings(config: dict) -> tuple[str | None, object]:
-    """The configured command and its declared bound, read and not judged.
+def declared_bound(config: dict) -> object:
+    """The pass job's declared bound, read and not judged.
 
     The bound is judged by the item-update seam's one reading of a bound, so a
     suite-pass bound and an item-update bound are refused for the same reasons
-    in the same words.
+    in the same words. What carries the pass out — the adapter the `tracker`
+    block names or a configured `suite_pass_command` — is the tracker seam's
+    answer, asked by the caller after the bound is judged.
     """
-    command = config.get(COMMAND_KEY)
     declared = config.get(TIMEOUT_KEY)
-    return command, declared
+    return declared
 
 
 @dataclass(frozen=True)

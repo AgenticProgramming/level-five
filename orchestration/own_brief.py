@@ -43,8 +43,9 @@ decides anything from its form.
 filing can fail — no reference, a reference that cannot be resolved, a key that
 cannot be recorded — is one printed line naming the story and the reason, and
 the plan goes on to be checked, committed, pushed and offered exactly as it
-would have. A target configuring no sync command files nothing and is told
-nothing, as a target that files nothing always has been.
+would have. A target whose tracker block names no adapter and which
+configures no sync command files nothing and is told nothing, as a target
+that files nothing always has been.
 
 `plan_approval` imports this module, and this module reaches `plan_approval`
 only inside the two functions that need its wrappers, so the two can import
@@ -65,6 +66,7 @@ import outbox
 import outbox_sweep
 import story_brief
 import story_coordinator
+import tracker
 
 #: The block a plan carries its own brief's classification in, spelled once in
 #: the module that spells the key it leads to.
@@ -75,8 +77,9 @@ BLOCK = brief_key.OWN_BRIEF_FIELD
 FIELDS = ("slug", "category", "severity", "confidence", "effort")
 AREA = "area"
 
-#: The sync command a filing is sent through. A target configuring none files
-#: nothing for a story and is told nothing.
+#: The sync command a filing is sent through where no adapter is named. A
+#: target configuring neither files nothing for a story and is told nothing;
+#: whether either is configured is the tracker seam's answer.
 SYNC_COMMAND_KEY = "sync_command"
 
 #: What the wait the filing announces is worth, said beside the line that
@@ -110,8 +113,13 @@ def block_of(story: dict | None) -> dict | None:
 
 
 def files_anything(config: dict) -> bool:
-    """Whether the target configures a sync command a brief could be sent by."""
-    return bool(config.get(SYNC_COMMAND_KEY))
+    """Whether a brief could be sent anywhere: the tracker seam's answer.
+
+    True where the `tracker` block names an adapter or a `sync_command` is
+    configured; false where neither is, and where the seam refuses the
+    configuration, since then nothing would be filed.
+    """
+    return tracker.configured(config, tracker.SYNC)
 
 
 #: How many of a description's paragraphs are its plain-English opening.

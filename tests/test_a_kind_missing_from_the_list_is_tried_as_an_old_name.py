@@ -11,19 +11,20 @@ inward:
   * **the answer carries the kind.** The filed query carries each item's
     reported kind, bounded like every other text field and empty where none
     was reported; the answer's shape declares it as optional; and the
-    reference script's query reports the kind each item recorded and leaves
+    GitHub adapter's query reports the kind each item recorded and leaves
     the field out for an item recording no payload.
   * **recognition on every filing path.** The broad inspection's tracker,
     landed and queued tiers, hand filing's tracker and local checks, the
     post-story inspection, and end-of-run filing — whose queue entries carry
-    the key the reported kind gives, which the reference script searches
+    the key the reported kind gives, which the adapter's sync searches
     before it creates. Each recognition is paired with the same item
     reporting no kind, where the brief is filed, and with a brief whose slug
     differs, which is filed although the kind is tried.
   * **end-of-run filing's ask.** Once, about the paths of what it files; not
-    at all when it has nothing to file or no query command is configured,
-    whatever query bounds the target declares, where what it reports is what
-    a filing that asked and heard no unaccounted kind reports.
+    at all when it has nothing to file; and where no query is configured it
+    reports nothing about a query bound it can use, which is what a filing
+    that asked and heard no unaccounted kind reports. A bound it cannot use
+    is reported whether or not a query is configured, naming the key.
   * **the reports.** l5-inspect's output, hand filing's status, and the
     events the post-story inspection and end-of-run filing write each name
     the kind, the items filed under it and how to record it, naming the
@@ -36,7 +37,7 @@ The list the broad inspection and hand filing read is the fixture's, built by
 nothing. The post-story and end-of-run fixtures read their roots' linked
 schemas. Every key is derived through `outbox.identity_key` over
 `story_brief.identity`; the item keys a tracker reports are the opaque names a
-tracker gives, which is what the reference script reports.
+tracker gives, which is what the adapter reports.
 
 Every absence asserted here sits beside the reading that reports the thing it
 looks for: no kind named in a report beside the same filing with the kind
@@ -48,7 +49,6 @@ recording no payload beside the item recording one, which carries it.
 from __future__ import annotations
 
 import json
-import subprocess
 
 import pytest
 
@@ -81,25 +81,19 @@ from test_an_inspection_records_what_it_cost import (  # noqa: F401 - shared
     finding as a_post_story_finding,
     harness,
 )
-from test_brief_fetch import (
-    declared_payload_marker,
-    script_text,
-    with_the_reference_command,
-)
+from test_brief_fetch import PAYLOAD_MARKER
 from test_filed_query import (
+    AT_ITS_DEFAULTS,
     ASKED,
-    INTERPRETER,
     MAX_TEXT_LENGTH,
     QUERY_JOB,
     STUB_ENVIRONMENT,
-    TEMPLATE_SCRIPT,
     a_filed_brief,
     answering,
     asked,
-    file_through_the_reference_sync,
+    asked_the_adapter,
+    file_through_the_adapter,
     ledger_state,
-    needs_jq,
-    reference_script,
     run_the_sync,
     stub_tracker,
 )
@@ -240,41 +234,39 @@ def test_a_reported_kind_past_the_per_field_bound_is_shortened_and_says_so(
     assert whole.excluded == ()
 
 
-@needs_jq
-def test_the_reference_query_reports_the_kind_each_item_recorded(tmp_path):
+def test_the_adapters_query_reports_the_kind_each_item_recorded(tmp_path):
     """Read from the payload the item records, through the decoding the
     fetch answer uses. An item recording no payload is reported without the
-    field at all — read off the script's own stdout, where an absent field
+    field at all — read off the job's own stdout, where an absent field
     and an empty one differ — beside the item recording one, which carries
     the kind it was filed under. The harness's own query then carries what
-    the script reported."""
+    the adapter reported."""
     environment, ledger = stub_tracker(tmp_path)
-    recorded = file_through_the_reference_sync(
+    recorded = file_through_the_adapter(
         tmp_path, environment, key="zzz-records-its-payload",
         payload={**a_filed_brief(), "paths": [ASKED[0]]})
-    stripped = file_through_the_reference_sync(
+    stripped = file_through_the_adapter(
         tmp_path, environment, key="zzz-will-record-no-payload",
         payload={**a_filed_brief(), "paths": [ASKED[1]]})
 
-    marker = declared_payload_marker(script_text())
-    state = ledger_state(ledger)
-    for issue in state["issues"]:
-        if issue["url"] == stripped:
-            issue["body"] = "\n".join(line for line in issue["body"].splitlines()
-                                      if marker not in line)
-    ledger.write_text(json.dumps(state), encoding="utf-8")
+    def without_the_payload(state: dict) -> None:
+        for issue in state["issues"]:
+            if issue["url"] == stripped:
+                issue["body"] = "\n".join(
+                    line for line in issue["body"].splitlines()
+                    if PAYLOAD_MARKER not in line)
 
-    answered = subprocess.run(
-        [INTERPRETER, str(TEMPLATE_SCRIPT), QUERY_JOB],
-        input=json.dumps({"paths": list(ASKED)}), capture_output=True,
-        text=True, timeout=60, cwd=tmp_path, env=environment)
+    conftest.rewrite_tracker_ledger(ledger, without_the_payload)
+
+    answered = conftest.run_tracker_job(
+        QUERY_JOB, {"paths": list(ASKED)}, conftest.tracker_settings(),
+        environment, cwd=tmp_path)
     assert answered.returncode == 0, answered.stderr
     items = {item["key"]: item for item in json.loads(answered.stdout)["items"]}
     assert items[recorded][FIELD] == a_filed_brief()[FIELD]
     assert FIELD not in items[stripped], items[stripped]
 
-    answer = with_the_reference_command(
-        environment, lambda: asked(reference_script(QUERY_JOB), tmp_path))
+    answer = asked_the_adapter(tmp_path, environment)
     assert answer.answered is True, answer.reason
     carried = {item.key: getattr(item, FIELD) for item in answer.items}
     assert carried == {recorded: a_filed_brief()[FIELD], stripped: ""}
@@ -505,33 +497,32 @@ def test_hand_filing_that_could_not_ask_tries_only_the_recorded_names(
     assert "dedupe did not run" in status_text(filed).lower()
 
 
-@needs_jq
 def test_a_brief_found_again_lands_on_the_issue_filed_under_the_unrecorded_kind(
         tmp_path, listing_root, monkeypatch):
-    """End to end through the reference pair, as another machine would meet
-    it: the issue was filed under a kind this list never named, the shipped
-    query reports that kind for it under the tracker's own name for the item,
-    hand filing enqueues the brief carrying the key that kind gives it and
-    names the kind in its status, and the shipped sync lands the entry on the
+    """End to end through the adapter, as another machine would meet it: the
+    issue was filed under a kind this list never named, the adapter's query
+    reports that kind for it under the tracker's own name for the item, hand
+    filing enqueues the brief carrying the key that kind gives it and names
+    the kind in its status, and the adapter's sync lands the entry on the
     issue it already has rather than creating a second."""
     environment, ledger = stub_tracker(tmp_path)
     brief = a_brief_on_the_list()
-    url = file_through_the_reference_sync(
+    url = file_through_the_adapter(
         tmp_path, environment, key=key_under(brief),
         payload=story_brief.payload(under(brief)))
     for name in STUB_ENVIRONMENT:
         monkeypatch.setenv(name, environment[name])
 
     target = target_repository(tmp_path, name="finds-it-again")
-    outcome = filing(brief, target, listing_root,
-                     command=reference_script(QUERY_JOB))
+    outcome = brief_filing.file_brief(brief, conftest.tracker_block(), target,
+                                      listing_root)
     assert outcome.dedupe_ran, outcome.dedupe_reason
     assert outcome.outcome == FILED, outcome
     assert GONE in status_text(outcome)
     (entry,) = entries(target)
     assert entry[ALIASES] == [key_under(brief)]
 
-    landed = run_the_sync(TEMPLATE_SCRIPT, tmp_path, environment,
+    landed = run_the_sync(AT_ITS_DEFAULTS, tmp_path, environment,
                           key=entry["key"], payload=entry["payload"],
                           fields={ALIASES: entry[ALIASES]})
     assert landed.returncode == 0, landed.stderr
@@ -705,19 +696,37 @@ def test_end_of_run_filing_with_no_query_command_asks_nothing_and_says_no_more(
 REFUSED_BOUND = {filed_query.TIMEOUT_KEY: "not-a-number-of-seconds"}
 
 
-def test_end_of_run_filing_with_no_query_command_says_no_more_whatever_bound_it_declares(
+#: A query bound the harness can use, declared with no query configured.
+A_USABLE_BOUND = {filed_query.TIMEOUT_KEY: "60"}
+
+
+def test_end_of_run_filing_with_no_query_command_reports_a_bound_it_cannot_use_and_nothing_else(
         tmp_path, pre_stage_harness, monkeypatch):
-    """A target that configures no query command but declares a bound the
-    harness refuses is asked nothing and told nothing: its events and its
-    entry are the plain no-command filing's. The same refused bound with a
-    command configured is the control: the same recording sees the one call,
-    and the events carry exactly one line more than the plain filing's, naming
-    the refused key — so both the recording and the equality can see what
-    they are here to catch."""
+    """A target that configures no query command is told nothing about the
+    query where the bound it declares is one the harness can use: its events
+    and its entry are the plain no-command filing's, and nothing is asked. A
+    bound the harness refuses is judged before anything is asked whether a
+    query answers, so it is reported whether or not a query is configured:
+    the events carry exactly one line more than the plain filing's, naming
+    the refused key, and the entry is the plain one's. The same refused bound
+    beside a command configured is the control: it says the same thing, so
+    the line is the bound's rather than something a missing command says."""
     calls = recording_the_query(monkeypatch)
     plain_target, plain_dir = filing_driven(tmp_path, pre_stage_harness,
                                             "configures-nothing")
     plain_events = normalised_events(plain_dir, plain_target)
+
+    usable_target, usable_dir = filing_driven(
+        tmp_path, pre_stage_harness, "declares-a-usable-bound", **A_USABLE_BOUND)
+    usable_config = harness_config.load_config(usable_target)
+    assert filed_query.resolve_settings(usable_config) == (None, "")
+    assert not usable_config.get(COMMAND_KEY), usable_config
+
+    assert calls == []
+    assert inspection.ask_what_is_filed(["anything"], usable_config,
+                                        usable_target) is None
+    assert normalised_events(usable_dir, usable_target) == plain_events
+    assert entries_untimed(usable_target) == entries_untimed(plain_target)
 
     bound_target, bound_dir = filing_driven(
         tmp_path, pre_stage_harness, "declares-a-refused-bound", **REFUSED_BOUND)
@@ -726,17 +735,25 @@ def test_end_of_run_filing_with_no_query_command_says_no_more_whatever_bound_it_
     assert settings is None and problem, (settings, problem)
     assert not bound_config.get(COMMAND_KEY), bound_config
 
-    assert calls == []
-    assert inspection.ask_what_is_filed(["anything"], bound_config,
-                                        bound_target) is None
-    assert normalised_events(bound_dir, bound_target) == plain_events
+    reported = inspection.ask_what_is_filed(["anything"], bound_config,
+                                            bound_target)
+    assert reported is not None
+    assert reported.answered is False
+    assert filed_query.TIMEOUT_KEY in reported.reason, reported.reason
+    assert len(calls) == 2
+
+    said_alone = normalised_events(bound_dir, bound_target)
+    extra_alone = [line for line in said_alone if line not in plain_events]
+    assert len(said_alone) == len(plain_events) + 1, (said_alone, plain_events)
+    assert len(extra_alone) == 1, extra_alone
+    assert filed_query.TIMEOUT_KEY in extra_alone[0], extra_alone
     assert entries_untimed(bound_target) == entries_untimed(plain_target)
 
     commanded_target, commanded_dir = filing_driven(
         tmp_path, pre_stage_harness, "declares-it-beside-a-command", **{
             **REFUSED_BOUND,
             COMMAND_KEY: answering_query(tmp_path, name="never-runs.sh")})
-    assert len(calls) == 1
+    assert len(calls) == 3
 
     said = normalised_events(commanded_dir, commanded_target)
     extra = [line for line in said if line not in plain_events]
@@ -775,10 +792,9 @@ def test_end_of_run_filing_carries_and_reports_a_reported_kind(
     assert not any(GONE in line for line in events_log_lines(control_dir))
 
 
-@needs_jq
 def test_end_of_run_filings_entry_lands_on_the_issue_filed_under_the_kind(
         tmp_path, pre_stage_harness):
-    """What its entry is for: the reference sync, handed it as a sweep hands
+    """What its entry is for: the adapter's sync, handed it as a sweep hands
     it, lands it on the issue the same brief was filed as under the kind the
     list never named, and creates nothing."""
     item = reported_item(SIBLING_FINDING, key=A_TRACKERS_KEY)
@@ -787,11 +803,11 @@ def test_end_of_run_filings_entry_lands_on_the_issue_filed_under_the_kind(
     (entry,) = entries(target)
 
     environment, ledger = stub_tracker(tmp_path)
-    url = file_through_the_reference_sync(
+    url = file_through_the_adapter(
         tmp_path, environment, key=key_under(SIBLING_FINDING),
         payload=story_brief.payload(under(SIBLING_FINDING)))
 
-    landed = run_the_sync(TEMPLATE_SCRIPT, tmp_path, environment,
+    landed = run_the_sync(AT_ITS_DEFAULTS, tmp_path, environment,
                           key=entry["key"], payload=entry["payload"],
                           fields={ALIASES: entry[ALIASES]})
     assert landed.returncode == 0, landed.stderr

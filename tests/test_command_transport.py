@@ -50,17 +50,17 @@ implementation. The subjects are kept apart deliberately:
 Every command driven here but one is a file the test wrote, and
 `fixture_command_problems` is what makes that a checked property rather than
 a habit: it refuses a path that already exists and a path inside this
-repository. The one is this repository's own configured sync command, run to
-show that the job its arguments ask for is the one that files; it runs
-against the stub `gh` `tests/test_filed_query.py` writes, first on PATH.
-Nothing here reaches a network, invokes a real `gh`, or depends on a tracker
-existing.
+repository. The one is not a command at all: it is this repository's own
+tracker block, run through the transport to show that the adapter it names is
+what files an entry. It runs in process against the fake `gh`
+`tests/conftest.py` writes, started in `gh`'s place. Nothing here reaches a
+network, invokes a real `gh`, or depends on a tracker existing.
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
-import stat
 import subprocess
 import sys
 import time
@@ -69,13 +69,14 @@ from pathlib import Path
 import pytest
 
 import command_transport
-import command_words
 import conftest
+import github_tracker
 import harness_config
 import launching
 import machine_load
 import outbox
 import outbox_sweep
+import tracker
 from conftest import (  # the shared kill bounds and helpers, from their one home
     KILL_BOUND_SECONDS,
     LONGER_THAN_ANY_BOUND,
@@ -87,13 +88,9 @@ from conftest import (  # the shared kill bounds and helpers, from their one hom
     the_kill_landed_before_the_child_could_write,
     wait_until,
 )
-from operating_system import POSIX
 from test_filed_query import (
     AN_ENTRY,
-    INTERPRETER,
-    STUB_ENVIRONMENT,
     ledger_state,
-    needs_jq,
     spawns_a_child,
     stub_tracker,
 )
@@ -102,14 +99,11 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "scripts"
 TEMPLATES = REPO_ROOT / "templates"
 
-#: Where a target's sync commands are installed, and the reference command
-#: itself, derived from what the harness ships rather than written here: the
-#: template directory is what l5-init copies the tracker commands from.
-#: Where a target's tracker commands are installed. Since story-130 one file
-#: answers each of them, dispatching on its first argument, so the sync
-#: command is that file plus the word that names its job.
+#: The directory inside a target's `.harness/` the fixture commands this
+#: module writes are put in. The harness installs nothing there: since the
+#: GitHub adapter runs inside the harness, `l5-init` makes no such directory,
+#: and a command found there is one a test wrote.
 SYNC_DIR = "scripts"
-REFERENCE_SCRIPTS = sorted(path.name for path in (TEMPLATES / SYNC_DIR).glob("*.sh"))
 
 #: What the transport says it will do, read off the module so this file names
 #: no exit code, bound or variable of its own.
@@ -917,7 +911,7 @@ def test_an_unset_timeout_is_the_default_duration_rather_than_zero(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# scripts/l5-init installs the reference command
+# scripts/l5-init installs no command: the adapter runs inside the harness
 # --------------------------------------------------------------------------
 
 
@@ -934,28 +928,23 @@ def initialized(tmp_path: Path) -> Path:
     return root
 
 
-def test_l5_init_installs_the_reference_command_executable(initialized):
-    installed = initialized / ".harness" / SYNC_DIR
-    assert installed.is_dir()
-    assert sorted(path.name for path in installed.iterdir()) == REFERENCE_SCRIPTS
-    assert REFERENCE_SCRIPTS, "the harness ships no reference tracker command"
-    for name in REFERENCE_SCRIPTS:
-        copy = installed / name
-        assert copy.read_bytes() == (TEMPLATES / SYNC_DIR / name).read_bytes()
-        # Windows keeps no executable bit, and a target there names the bash
-        # that runs the script; where the system keeps one, the copy has it.
-        if not conftest.ON_WINDOWS:
-            assert copy.stat().st_mode & stat.S_IXUSR
-        assert os.access(copy, os.X_OK)
-
-
 def test_a_freshly_initialized_target_sets_neither_new_key(initialized):
-    """It opts in to filing rather than discovering that it files.
+    """It opts in to filing rather than discovering that it files, and it has
+    no script to file through.
 
-    The control is this repository's own configuration in the test below,
-    where the same reader over the same keys finds both set — so "unset" is a
-    fact about the template rather than about a reader that finds nothing.
+    Two absences, each with its control beside it. No command key is set, and
+    the keys are in the file commented out, so "unset" is a fact about the
+    template rather than about a reader that finds nothing. No directory for
+    an installed script is made, and the target's `.harness/` and its
+    configuration are there, so the absence is of that directory rather than
+    of everything `l5-init` writes. (That `l5-init` installs no tracker script
+    is also held, from the tracker side, by
+    `test_filed_query.py::test_a_freshly_initialized_target_installs_no_tracker_script`.)
     """
+    harness = initialized / ".harness"
+    assert (harness / "config.yaml").is_file()
+    assert not (harness / SYNC_DIR).exists()
+
     config = harness_config.load_config(initialized)
     assert "sync_command" not in config
     assert "sync_timeout_seconds" not in config
@@ -990,9 +979,8 @@ def test_the_template_carries_both_keys_commented_out(tmp_path):
 def test_a_target_that_opts_in_files_through_the_command_it_named(initialized):
     """What the two absences above are worth: opting in is one line.
 
-    The installed reference script is replaced by a fixture command this test
-    wrote — the shipped one reaches a tracker, and nothing here reaches a
-    network — so what is under test is that the configured path is the one the
+    The command is a fixture this test wrote, put where a target would keep
+    its own, so what is under test is that the configured path is the one the
     harness runs.
     """
     installed = initialized / ".harness" / SYNC_DIR / "opted-in.sh"
@@ -1015,86 +1003,42 @@ def test_a_target_that_opts_in_files_through_the_command_it_named(initialized):
 
 
 # --------------------------------------------------------------------------
-# This repository is wired to the script it ships
+# This repository is wired to the adapter it ships
+#
+# That this repository's configuration names the adapter and none of the four
+# command keys is held by
+# `test_filed_query.py::test_this_repository_reaches_its_tracker_through_the_adapter_alone`.
+# What is held here is the transport's side: the entry that configuration
+# files is filed by the adapter, through the transport, and lands.
 # --------------------------------------------------------------------------
 
 
-def test_this_repository_carries_the_installed_script_and_both_live_keys():
-    """A shipped artifact, so this repository's own `.harness/` is the subject.
+def test_this_repositorys_tracker_block_files_an_entry_through_the_transport(
+        tmp_path):
+    """The adapter the tracker block names is the one that files.
 
-    The reference implementation is exercised by the repository that ships it,
-    which is what stops the template being a file nobody ever runs.
+    The transport is built from `.harness/config.yaml` by the harness's own
+    builder — which asks the tracker seam, so no command is split or started —
+    and drains one seeded entry, and the entry lands with the reference of the
+    issue the adapter created. A configuration reaching no adapter would build
+    no transport, which is the control beside it: the same builder over a
+    configuration with the block taken out answers that there is nothing to
+    file through, so the landed entry is the block deciding.
 
-    The installed sync script was held to its template's bytes here until this
-    deployment gave the script a project to file against. A project number is
-    exactly what a template must not carry — it would file another
-    repository's briefs onto this board — so the installed copy now differs
-    from its template in the values of the constants at the top of it, and the
-    byte comparison is false of a tree the story intends. What is asserted of
-    it here instead is that it is present and runnable. What the comparison
-    guaranteed, that the file this repository runs is the file its suite
-    exercises, is not dropped: it is asserted behaviourally in
-    tests/test_filed_query.py, where the installed copy is driven end to end
-    through the same stub tracker the template is driven through.
+    Nothing reaches a network: the fake `gh` `tests/conftest.py` wrote is
+    started in `gh`'s place, and the board it writes to is a file under
+    `tmp_path`.
     """
     config = harness_config.load_config(REPO_ROOT)
-    assert config["sync_command"]
-    assert config["sync_timeout_seconds"]
-    assert float(config["sync_timeout_seconds"]) > 0
-
-    # A configured command is split into words before it is run, so the first
-    # word is the path and the rest are the command's own arguments — which
-    # since story-130 is the job this one file is being asked for. Which job
-    # that is, is held by what running the command does, in the test below.
-    configured = command_words.split(config["sync_command"])
-    command = REPO_ROOT / configured[0]
-    assert command.is_file()
-    assert os.access(command, os.X_OK)
-    for name in REFERENCE_SCRIPTS:
-        installed = REPO_ROOT / ".harness" / SYNC_DIR / name
-        assert installed.is_file()
-        assert os.access(installed, os.X_OK)
-
-
-@needs_jq
-def test_this_repositorys_configured_sync_command_files_an_entry(
-        tmp_path, monkeypatch):
-    """The job the configured command's arguments ask for is the one that files.
-
-    The command is run as this repository configures it — the transport built
-    from `.harness/config.yaml` by the harness's own builder, so split into
-    words as the harness splits it and run from this repository's root — on one
-    seeded entry, and the entry lands with the reference of the issue the
-    command created. A command whose arguments asked the script for any other
-    job would create no issue, so no entry would land carrying an issue's
-    reference.
-
-    Nothing reaches a network: the stub `gh` `tests/test_filed_query.py` wrote
-    is first on PATH, the board it writes to is a file under `tmp_path`, and
-    every variable the script could read a board value out of is taken out of
-    the environment the command inherits, exactly as that module drives the
-    installed copy.
-    """
-    config = harness_config.load_config(REPO_ROOT)
-    # This repository configures its commands for the macOS its developer
-    # works on, where the script is started by its first line. A target on
-    # Windows names the bash that runs a bash script in a line of its own for
-    # that system, so there the same command is run as that line would run it.
-    if conftest.ON_WINDOWS:
-        config = {**config, "sync_command": command_words.join(
-            [INTERPRETER,
-             *command_words.split(config["sync_command"], system=POSIX)])}
+    assert "sync_command" not in config
     environment, ledger = stub_tracker(tmp_path)
-    for name in set(os.environ) - set(environment):
-        monkeypatch.delenv(name)
-    for name in STUB_ENVIRONMENT:
-        monkeypatch.setenv(name, environment[name])
 
-    transport, problem = outbox_sweep.build_transport(config, REPO_ROOT)
-    assert transport is not None, problem
-    queue = outbox.queue_dir(tmp_path / "this-repository")
-    key = outbox.enqueue(queue, AN_ENTRY, IDENTITY)
-    drained(queue, transport)
+    with conftest.tracker_environment(environment):
+        transport, problem = outbox_sweep.build_transport(config, REPO_ROOT)
+        assert transport is not None, problem
+        queue = outbox.queue_dir(tmp_path / "this-repository")
+        key = outbox.enqueue(queue, AN_ENTRY, IDENTITY)
+        drained(queue, transport)
 
     entry = entry_of(queue, key)
     assert entry["state"] == outbox.LANDED, entry
@@ -1102,34 +1046,84 @@ def test_this_repositorys_configured_sync_command_files_an_entry(
     assert len(created) == 1, created
     assert entry["reference"] == created[0]["url"]
 
+    without_the_block = {name: value for name, value in config.items()
+                         if name != tracker.TRACKER_KEY}
+    nothing, problem = outbox_sweep.build_transport(without_the_block, REPO_ROOT)
+    assert nothing is None
+    assert problem == ""
 
-def committing_lines(script: str) -> list[str]:
-    """The lines of a shell script that would run git, comments excluded.
 
-    A predicate rather than a substring assertion, because the shipped script
-    *says* "do not add a git commit" in its header and a whole-text search
-    therefore reports the sentence promising the opposite of what it looks
-    for. What the contract is about is what the script executes.
+@pytest.mark.parametrize("answer,landed", [
+    pytest.param(None, True, id="the-adapter-answers-zero"),
+    pytest.param(conftest.ISSUE_CREATE_CALL, False, id="the-tracker-refuses"),
+])
+def test_the_transports_contract_holds_with_the_adapters_answers(
+        answer, landed, tmp_path, monkeypatch):
+    """The transport's own contract, driven with the adapter's answers.
+
+    An exit of zero lands the entry carrying the reference the adapter
+    printed; a transient exit — which the adapter answers where a write after
+    its search was refused — leaves it pending with the attempt counted and
+    the reason recorded. Each is the entry on disk, as everywhere above, and
+    the two are driven against one tracker block so what differs is the
+    tracker's answer alone.
     """
-    return [line for line in script.splitlines()
-            if line.strip() and not line.lstrip().startswith("#")
-            and "git " in line]
+    environment, ledger = stub_tracker(tmp_path)
+    if answer is not None:
+        monkeypatch.setenv(conftest.TRACKER_FAIL_VARIABLE, answer)
+    config = conftest.tracker_block()
+
+    with conftest.tracker_environment(environment):
+        transport, problem = outbox_sweep.build_transport(config, tmp_path)
+        assert transport is not None, problem
+        queue = outbox.queue_dir(tmp_path / "target")
+        key = outbox.enqueue(queue, AN_ENTRY, IDENTITY)
+        drained(queue, transport)
+
+    entry = entry_of(queue, key)
+    if landed:
+        assert entry["state"] == outbox.LANDED, entry
+        assert entry["reference"] == ledger_state(ledger)["issues"][0]["url"]
+    else:
+        assert entry["state"] == outbox.PENDING, entry
+        assert entry["attempts"] == 1, entry
+        assert entry["last_error"], entry
+        assert "reference" not in entry
 
 
-def test_the_reference_script_keeps_the_promise_that_it_does_not_commit(
-        tmp_path):
+#: What the adapter's source would hold if it ran git: a string that is the
+#: command word itself, or a command line beginning with it.
+GIT = "git"
+
+
+def committing_strings(source: str) -> list[int]:
+    """The lines of a Python source holding a string that names git as a
+    command to run, docstrings and comments excluded.
+
+    A predicate rather than a substring assertion, because the adapter's
+    header *says* it does not commit and a whole-text search would therefore
+    report the sentence promising the opposite of what it looks for. What the
+    contract is about is what the code starts, so only strings that are the
+    command word or begin with it count.
+    """
+    return [node.lineno for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and (node.value == GIT or node.value.startswith(f"{GIT} "))]
+
+
+def test_the_adapter_keeps_the_promise_that_it_does_not_commit():
     """It writes to a tracker; a human or a run commits.
 
     The harness does not enforce this — it says so rather than implying a
-    check that does not exist — so what is checked here is the script this
-    repository ships, and the control is the same script with a commit added,
+    check that does not exist — so what is checked here is the adapter this
+    repository ships, and the control is the same source with a commit added,
     which the same predicate must report.
     """
-    shipped = (TEMPLATES / SYNC_DIR / "github.sh").read_text(encoding="utf-8")
-    assert committing_lines(shipped) == []
+    shipped = Path(github_tracker.__file__).read_text(encoding="utf-8")
+    assert committing_strings(shipped) == []
 
-    violating = shipped + 'git commit -m "filed the entry"\n'
-    assert committing_lines(violating) == ['git commit -m "filed the entry"']
+    violating = shipped + f'\nCOMMIT = "{GIT} commit -m filed-the-entry"\n'
+    assert len(committing_strings(violating)) == 1
 
 
 # --------------------------------------------------------------------------

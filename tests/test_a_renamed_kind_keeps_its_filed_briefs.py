@@ -22,13 +22,14 @@ every place that asks whether a brief is already filed asking under it:
   * **every already-filed check under a recorded name.** The inspection's
     tracker, landed and queued tiers, and hand filing's tracker and local
     checks, each recognising the same brief filed under the old name.
-  * **the reference script's search.** An entry carrying its other keys lands
+  * **the GitHub adapter's search.** An entry carrying its other keys lands
     on the item filed under one of them, creates nothing and leaves that item
-    exactly as filed, in both copies of the script; a match on the entry's
-    own key is still followed by the label and board work it always was, and
-    no other key is searched; and the entries both filing paths enqueue reach
-    the item they already have, end to end. The key marker both searches look
-    for is declared once, and the sync branch spells it nowhere itself.
+    exactly as filed, on this repository's settings and on the adapter's
+    defaults; a match on the entry's own key is still followed by the label
+    and board work it always was, and no other key is searched; and the
+    entries both filing paths enqueue reach the item they already have, end
+    to end. The key marker both searches look for is declared once, and the
+    sync job spells it nowhere itself.
   * **planning and filing by hand.** A brief fetched under a replaced name is
     read as the kind that replaced it, and under a list that does not account
     for that name is refused naming the field, the name, the record to make
@@ -48,25 +49,28 @@ that records nothing and an answer reporting no kind, is filed. Every absence
 carries the demonstration beside it that the same reading reports what it is
 looking for — no label or board call made beside a filing of the same entry
 without its other keys, which makes both; no other key searched beside an
-entry whose own key found nothing, which searches it; no hashing tool in a
-script beside a rendering of one with a hash planted in it, which the same
-scan reports; no literal key marker in the sync branch beside a rendering
+entry whose own key found nothing, which searches it; no hashing import in the
+adapter beside a rendering of its source with one planted in it, which the
+same scan reports; no literal key marker in the sync job beside a rendering
 with one planted in it, which the same reading reports; no replaced name
-offered beside the current kinds the same rendering does offer. Nothing here invokes a model or reaches a network: the
-inspection goes through the fake runner `tests/test_inspection.py` provides,
-and the reference script runs against the stub tracker
-`tests/test_filed_query.py` wrote.
+offered beside the current kinds the same rendering does offer. Nothing here
+invokes a model or reaches a network: the inspection goes through the fake
+runner `tests/test_inspection.py` provides, and the adapter runs in process
+against the fake tracker `tests/conftest.py` wrote.
 """
 from __future__ import annotations
 
+import ast
 import json
-import re
+from pathlib import Path
 
 import pytest
 
 import brief_filing
+import conftest
 import context_assembler
 import filed_query
+import github_tracker
 import inspection
 import outbox
 import schema_validator
@@ -80,21 +84,17 @@ from test_brief_fetch import (
 )
 from test_filed_query import (
     AN_ENTRY,
+    AT_ITS_DEFAULTS,
     A_REVIEWED_CATEGORY,
     BOTH_SYNC_COPIES,
-    FAIL_VARIABLE,
-    INSTALLED_SCRIPT,
     ISSUE_LIST_CALL,
-    TEMPLATE_SCRIPT,
     TRANSIENT_EXIT,
     a_filed_brief,
-    board_environment_for,
     board_items,
-    branch_source,
+    board_settings_for,
     declared_values,
-    file_through_the_reference_sync,
+    file_through_the_adapter,
     ledger_state,
-    needs_jq,
     run_the_sync,
     stub_tracker,
     sync_to_the_board,
@@ -590,7 +590,7 @@ def test_a_name_recorded_between_two_filings_is_used_by_the_second(tmp_path):
 
 
 # ==========================================================================
-# The reference script searches the other keys after its own finds nothing
+# The adapter searches the other keys after its own finds nothing
 # ==========================================================================
 
 #: Keys the harness would have handed over. None is a prefix of another, so
@@ -617,10 +617,9 @@ def classified_otherwise() -> dict:
     return {**a_filed_brief(), FIELD: other}
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_an_entry_whose_other_key_names_a_filed_item_lands_on_it_unchanged(
-        script, tmp_path):
+        copy, tmp_path):
     """The item found under an other key is the item: its reference is the
     answer, nothing is created, and no label, board item or board field is
     touched — only searches are made, the entry's own key first and then each
@@ -628,15 +627,15 @@ def test_an_entry_whose_other_key_names_a_filed_item_lands_on_it_unchanged(
     other keys is the control beside it: it creates an issue and makes the
     label and board calls the alias path made none of."""
     environment, ledger = stub_tracker(tmp_path)
-    filed = sync_to_the_board(script, tmp_path, environment, key=OTHER_KEY,
+    filed = sync_to_the_board(copy, tmp_path, environment, key=OTHER_KEY,
                               payload=a_filed_brief())
     assert filed.returncode == 0, filed.stderr
     url = filed.stdout.strip().splitlines()[-1]
     before = ledger_state(ledger)
 
     landed = run_the_sync(
-        script, tmp_path, environment, key=OWN_KEY,
-        payload=classified_otherwise(), extra=board_environment_for(script),
+        copy, tmp_path, environment, key=OWN_KEY,
+        payload=classified_otherwise(), overrides=board_settings_for(copy),
         fields={ALIASES: [NOWHERE_KEY, OTHER_KEY]})
 
     assert landed.returncode == 0, landed.stderr
@@ -652,8 +651,8 @@ def test_an_entry_whose_other_key_names_a_filed_item_lands_on_it_unchanged(
     searches = len(after["searches"])
     on_the_board = len(board_items(ledger))
     created = run_the_sync(
-        script, tmp_path, environment, key=OWN_KEY,
-        payload=classified_otherwise(), extra=board_environment_for(script))
+        copy, tmp_path, environment, key=OWN_KEY,
+        payload=classified_otherwise(), overrides=board_settings_for(copy))
 
     assert created.returncode == 0, created.stderr
     assert created.stdout.strip().splitlines()[-1] != url
@@ -665,31 +664,31 @@ def test_an_entry_whose_other_key_names_a_filed_item_lands_on_it_unchanged(
     assert keys_searched(ledger, searches) == [OWN_KEY]
 
 
-@needs_jq
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_match_on_the_entrys_own_key_is_followed_as_it_always_was(
-        script, tmp_path):
+        copy, tmp_path):
     """The own key is searched first and a match there is a filing whose
     response was lost: the label and board work follows, as it always did,
     and no other key is searched. A second entry carrying the same other key,
-    whose own key finds nothing, is the control: the same script searches the
+    whose own key finds nothing, is the control: the same adapter searches the
     other key for it and lands it on the item filed there."""
     environment, ledger = stub_tracker(tmp_path)
-    other = sync_to_the_board(script, tmp_path, environment, key=OTHER_KEY,
+    other = sync_to_the_board(copy, tmp_path, environment, key=OTHER_KEY,
                               payload=classified_otherwise())
     assert other.returncode == 0, other.stderr
     other_url = other.stdout.strip().splitlines()[-1]
 
-    failed = sync_to_the_board(script, tmp_path, environment, key=OWN_KEY,
-                               breaking={FAIL_VARIABLE: "item-add"})
+    failed = sync_to_the_board(
+        copy, tmp_path, environment, key=OWN_KEY,
+        breaking={conftest.TRACKER_FAIL_VARIABLE: "item-add"})
     assert failed.returncode == TRANSIENT_EXIT, failed.stderr
     (own_url,) = [issue["url"] for issue in ledger_state(ledger)["issues"]
                   if OWN_KEY in issue["body"]]
     assert own_url not in [item["url"] for item in board_items(ledger)]
     searches = len(ledger_state(ledger)["searches"])
 
-    retried = run_the_sync(script, tmp_path, environment, key=OWN_KEY,
-                           payload=AN_ENTRY, extra=board_environment_for(script),
+    retried = run_the_sync(copy, tmp_path, environment, key=OWN_KEY,
+                           payload=AN_ENTRY, overrides=board_settings_for(copy),
                            fields={ALIASES: [OTHER_KEY]})
 
     assert retried.returncode == 0, retried.stderr
@@ -699,34 +698,33 @@ def test_a_match_on_the_entrys_own_key_is_followed_as_it_always_was(
     assert keys_searched(ledger, searches) == [OWN_KEY]
 
     searches = len(ledger_state(ledger)["searches"])
-    second = run_the_sync(script, tmp_path, environment, key=SECOND_ENTRY_KEY,
-                          payload=AN_ENTRY, extra=board_environment_for(script),
+    second = run_the_sync(copy, tmp_path, environment, key=SECOND_ENTRY_KEY,
+                          payload=AN_ENTRY, overrides=board_settings_for(copy),
                           fields={ALIASES: [OTHER_KEY]})
     assert second.returncode == 0, second.stderr
     assert second.stdout.strip().splitlines()[-1] == other_url
     assert keys_searched(ledger, searches) == [SECOND_ENTRY_KEY, OTHER_KEY]
 
 
-@needs_jq
 @pytest.mark.parametrize("enqueued_by", ENQUEUERS)
 def test_the_entry_either_path_enqueued_reaches_the_item_filed_under_the_old_name(
         enqueued_by, tmp_path, renamed_root):
-    """End to end: the entry the filing path wrote, handed to the reference
-    script as the sweep hands it, lands on the issue the same brief was filed
-    as under its old name, and the repository gains no label for the new
-    name. Handed over without its other keys, the same entry creates a second
-    issue, which is the label the alias path did not add."""
+    """End to end: the entry the filing path wrote, handed to the adapter as
+    the sweep hands it, lands on the issue the same brief was filed as under
+    its old name, and the repository gains no label for the new name. Handed
+    over without its other keys, the same entry creates a second issue, which
+    is the label the alias path did not add."""
     renamed = a_renamed_finding()
     (entry,) = enqueued_by(tmp_path, renamed_root, renamed)
     assert entry[ALIASES] == [old_key(renamed)]
 
     environment, ledger = stub_tracker(tmp_path)
-    url = file_through_the_reference_sync(
+    url = file_through_the_adapter(
         tmp_path, environment, key=old_key(renamed),
         payload=story_brief.payload(filed_before_the_rename(renamed)))
     before = ledger_state(ledger)
 
-    landed = run_the_sync(TEMPLATE_SCRIPT, tmp_path, environment,
+    landed = run_the_sync(AT_ITS_DEFAULTS, tmp_path, environment,
                           key=entry["key"], payload=entry["payload"],
                           fields={ALIASES: entry[ALIASES]})
     assert landed.returncode == 0, landed.stderr
@@ -734,78 +732,90 @@ def test_the_entry_either_path_enqueued_reaches_the_item_filed_under_the_old_nam
     assert ledger_state(ledger)["issues"] == before["issues"]
     assert ledger_state(ledger)["labels"] == before["labels"]
 
-    created = run_the_sync(TEMPLATE_SCRIPT, tmp_path, environment,
+    created = run_the_sync(AT_ITS_DEFAULTS, tmp_path, environment,
                            key=entry["key"], payload=entry["payload"])
     assert created.returncode == 0, created.stderr
     assert len(ledger_state(ledger)["issues"]) == len(before["issues"]) + 1
     assert ledger_state(ledger)["labels"] != before["labels"]
 
 
-#: Tools a shell script would compute a digest with. Named here because the
-#: claim is that no copy of the script names any of them.
-HASHING_TOOLS = ("sha256sum", "sha1sum", "sha512sum", "shasum", "md5sum",
-                 "md5", "b2sum", "openssl")
+#: Modules an adapter would compute a digest with. Named here because the
+#: claim is that the adapter imports none of them.
+HASHING_MODULES = ("hashlib", "hmac", "zlib", "binascii")
 
 
-def hashing_invocations(text: str) -> list[str]:
-    """Every hashing tool a script's code names, comments set aside."""
-    code = "\n".join(line.split("#", 1)[0] for line in text.splitlines())
-    return [tool for tool in HASHING_TOOLS
-            if re.search(rf"(?<![\w-]){re.escape(tool)}(?![\w-])", code)]
+def hashing_imports(source: str) -> list[str]:
+    """Every hashing module the code of `source` imports, whichever way."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found += [one.name.split(".")[0] for one in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            found.append(node.module.split(".")[0])
+    return [one for one in found if one in HASHING_MODULES]
 
 
-@pytest.mark.parametrize("script", [TEMPLATE_SCRIPT, INSTALLED_SCRIPT],
-                         ids=["template", "installed"])
-def test_neither_copy_of_the_script_derives_a_key(script):
-    """The keys the script searches are the ones it is handed, which the
+def the_adapters_source() -> str:
+    return Path(github_tracker.__file__).read_text(encoding="utf-8")
+
+
+def test_the_adapter_derives_no_key():
+    """The keys the adapter searches are the ones it is handed, which the
     searches above show verbatim; this holds that it has no way to make one.
-    The control is the same scan over a rendering with a digest planted in
-    the sync branch, which it reports."""
-    text = script.read_text(encoding="utf-8")
-    assert hashing_invocations(text) == []
+    The control is the same scan over a rendering with a digest module
+    imported at the top of the source, which it reports."""
+    source = the_adapters_source()
+    assert hashing_imports(source) == []
 
-    planted_text = text.replace(
-        "do_sync() {\n",
-        'do_sync() {\n  printf \'%s\' "$1" | sha256sum\n', 1)
-    assert planted_text != text
-    assert hashing_invocations(planted_text) == ["sha256sum"]
+    planted_source = "import hashlib\n" + source
+    assert hashing_imports(planted_source) == ["hashlib"]
 
 
-#: How the key marker is stated in the reference script: one assignment on one
-#: line, read the way `test_filed_query` reads the path marker's.
+#: How the key marker is stated in the adapter: one module constant, and the
+#: one function that files an entry.
 KEY_MARKER_NAME = "KEY_MARKER_PREFIX"
-KEY_MARKER_ASSIGNMENT = re.compile(
-    rf'^{KEY_MARKER_NAME}="(?P<marker>.*)"$', re.MULTILINE)
+THE_SYNC_JOB = "_sync"
 
 
-def sync_lines_spelling_the_key_marker(text: str) -> list[str]:
-    """Every line of the sync branch spelling the declared key marker itself
-    rather than naming the constant that declares it."""
-    marker = KEY_MARKER_ASSIGNMENT.search(text).group("marker")
-    assert marker, "the script declares an empty key marker"
-    return [line for line in branch_source(text, "do_sync").splitlines()
-            if marker in line]
+def spellings_of_the_key_marker(source: str) -> list[int]:
+    """The lines of the adapter's sync job holding the declared key marker
+    itself, as text, rather than naming the constant that declares it."""
+    marker = getattr(github_tracker, KEY_MARKER_NAME)
+    assert marker, "the adapter declares an empty key marker"
+    (job,) = [node for node in ast.parse(source).body
+              if isinstance(node, ast.FunctionDef) and node.name == THE_SYNC_JOB]
+    return [one.lineno for one in ast.walk(job)
+            if isinstance(one, ast.Constant) and one.value == marker]
 
 
-@pytest.mark.parametrize("script", [TEMPLATE_SCRIPT, INSTALLED_SCRIPT],
-                         ids=["template", "installed"])
-def test_the_sync_writes_and_searches_every_key_under_the_one_key_marker(script):
+def names_of_the_key_marker(source: str) -> int:
+    """How many times the adapter's sync job names the constant that declares
+    the key marker."""
+    (job,) = [node for node in ast.parse(source).body
+              if isinstance(node, ast.FunctionDef) and node.name == THE_SYNC_JOB]
+    return sum(1 for one in ast.walk(job)
+               if isinstance(one, ast.Name) and one.id == KEY_MARKER_NAME)
+
+
+def test_the_sync_writes_and_searches_every_key_under_the_one_key_marker():
     """Declared once, beside the other markers, so the search for the entry's
-    own key and the search for each of its other keys look for what the
-    branch writes, and a target that changes the marker changes all three.
-    The control is the same reading over a rendering with the declared value
-    planted back into the other keys' search as a literal, which it reports."""
-    text = script.read_text(encoding="utf-8")
-    assert len(KEY_MARKER_ASSIGNMENT.findall(text)) == 1, \
-        "the key marker is not stated exactly once"
-    assert KEY_MARKER_NAME in branch_source(text, "do_sync")
-    assert sync_lines_spelling_the_key_marker(text) == []
+    own key and the search for each of its other keys look for what the job
+    writes, and a target that changes the marker changes all three.
 
-    marker = KEY_MARKER_ASSIGNMENT.search(text).group("marker")
-    named = f"${{{KEY_MARKER_NAME}}}${{alias}}"
-    planted_text = text.replace(named, f"{marker}${{alias}}", 1)
-    assert planted_text != text, "the other keys' search names no key marker"
-    assert len(sync_lines_spelling_the_key_marker(planted_text)) == 1
+    The job names the constant at least where it writes the own key and
+    where it searches the other keys, and spells the marker itself nowhere.
+    The control is the same reading over a rendering with the declared value
+    planted back into the other keys' search as a literal, which it reports.
+    """
+    source = the_adapters_source()
+    assert names_of_the_key_marker(source) >= 2
+    assert spellings_of_the_key_marker(source) == []
+
+    marker = getattr(github_tracker, KEY_MARKER_NAME)
+    named = f'f"{{{KEY_MARKER_NAME}}}{{alias}}"'
+    planted_source = source.replace(named, f'"{marker}" + alias', 1)
+    assert planted_source != source, "the other keys' search names no key marker"
+    assert len(spellings_of_the_key_marker(planted_source)) == 1
 
 
 # ==========================================================================

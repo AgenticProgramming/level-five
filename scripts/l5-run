@@ -149,9 +149,10 @@ push landed rather than assuming it did. A push that did not land leaves the
 run completed with exit status 0, but the run says so on the terminal, in its
 events.log and in its completion report, naming the commits the remote does
 not hold and the command that sends them, and it does not tell the tracker
-the story is ready to merge. Where the push landed and suite_pass_command is
-configured, the run then hands that command the pushed commit to record the
-passing whole-suite run its clean-clone check made — only where that check ran
+the story is ready to merge. Where the push landed and the configuration's
+tracker records passes (the adapter its tracker block names, or a
+suite_pass_command), the run then hands the pass job the pushed commit to
+record the passing whole-suite run its clean-clone check made — only where that check ran
 the configured test command unnarrowed, passed, and tested exactly the files
 the pushed commit holds outside the history, run and log directories — and
 says on stderr whether it was published; it refuses nothing and writes no

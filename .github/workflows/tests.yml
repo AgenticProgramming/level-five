@@ -81,12 +81,12 @@ jobs:
             heads="$(gh api "repos/${REPOSITORY}/commits/${PUSHED_SHA}/pulls" --jq '.[].head.sha' 2>/dev/null)" || heads=""
             commits="$commits $heads"
           fi
-          if [ -n "$tree" ] && [ -n "$prefix" ]; then
-            question="$(jq -n --arg repo "$REPOSITORY" --arg tree "$tree" \
-              --arg prefix "$prefix" --arg commits "$commits" \
-              '{repo: $repo, tree: $tree, version_prefix: $prefix,
-                commits: ($commits | split(" ") | map(select(. != "")))}')" || question=""
-            if [ -n "$question" ] && trusted="$(printf '%s' "$question" | bash .harness/scripts/github.sh lookup)"; then
+          # Asked through l5-tracker, which runs the tracker adapter this
+          # repository's configuration names; this checkout is the harness.
+          set --
+          for commit in $commits; do set -- "$@" --commit "$commit"; done
+          if [ -n "$tree" ] && [ -n "$prefix" ] && [ "$#" -gt 0 ]; then
+            if trusted="$(python scripts/l5-tracker lookup --repo "$REPOSITORY" --tree "$tree" --version-prefix "$prefix" "$@")"; then
               found=true
               echo "::notice title=Suite pass trusted::Tree ${tree} already passed the whole suite on ${prefix%.}; trusted record: ${trusted}"
             fi
@@ -136,7 +136,8 @@ jobs:
           echo "::warning title=Suite retried::The first attempt failed; re-running only the failed tests once. If this job is green, it needed two attempts — check the list below before trusting it."
           python -m pytest tests/ -q -n auto --last-failed
       # A first-attempt pass is recorded, through the same publishing job the
-      # harness uses, on the pull request's head commit or the pushed commit,
+      # harness uses (l5-tracker's pass, run from this checkout of the
+      # harness), on the pull request's head commit or the pushed commit,
       # naming the tree this job tested and this interpreter's version line. A
       # record that cannot be posted is a warning and changes nothing.
       - name: record this pass
@@ -147,10 +148,7 @@ jobs:
           set -uo pipefail
           if [ "$EVENT_NAME" = pull_request ]; then commit="$PR_HEAD_SHA"; else commit="$PUSHED_SHA"; fi
           version="$(python --version 2>&1 | head -n 1)" || version=""
-          question="$(jq -n --arg commit "$commit" --arg tree "$TREE" \
-            --arg runner "$version" --arg repo "$REPOSITORY" \
-            '{commit: $commit, tree: $tree, runner_version: $runner, repo: $repo}')" || question=""
-          if [ -z "$TREE" ] || [ -z "$question" ] || ! printf '%s' "$question" | bash .harness/scripts/github.sh pass; then
+          if [ -z "$TREE" ] || ! python scripts/l5-tracker pass --commit "$commit" --tree "$TREE" --runner-version "$version" --repo "$REPOSITORY"; then
             echo "::warning title=Pass not recorded::This first-attempt pass of tree ${TREE} could not be recorded on ${commit}, so a later run of the same tree will run the suite again."
           fi
 

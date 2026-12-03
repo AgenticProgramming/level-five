@@ -1,11 +1,14 @@
-"""Asking one configured command what is already filed against a path set.
+"""Asking the tracker what is already filed against a path set.
 
 This is the read side of the harness's external filing, and it is the filing
-side's shape run backwards. A command the target configured is asked one scoped question, the
-question goes to it on stdin as JSON, the answer comes back on stdout as JSON,
-and the exit code says whether it answered. The harness knows nothing else
-about the tracker, so GitLab, Jira and files-in-source-control are scripts a
-target writes exactly as `sync_command` already made them.
+side's shape run backwards. The tracker is asked one scoped question, the
+question goes to it as JSON, the answer comes back as JSON, and the exit code
+says whether it answered. Who answers is the tracker seam's choice: the
+adapter the `tracker` block names, run in this process (GitHub's is built
+in), or the `filed_query_command` a target configured for a tracker no
+adapter covers (GitLab, Jira, files in source control), exactly as
+`sync_command` files for one. Either answers in a command's terms, and the
+reading below is the same for both.
 
 **The question is scoped rather than a listing, and that is what makes it
 scale.** A command asked to enumerate everything open transfers a tracker's
@@ -48,15 +51,15 @@ answer reported as a complete one, which is exactly the false agreement the flag
 above exists against — and raising the bound only moves the size at which the
 same failure returns. So a command whose work is proportional to the scope is
 killed partway through and answers nothing, which the harness reports as dedupe
-not having run; the repair belongs in the command, and the query branch of
-`templates/scripts/github.sh` is where one is written that batches. What that
+not having run; the repair belongs in the command, and the GitHub adapter's
+query job (`github_tracker`) is one written that batches. What that
 batched query's cost is bounded by is its page size rather than the scope:
 measured on 2026-09-17 against a 198-issue tracker, one batched search of 20
 path markers answered 106 items in 2.9 seconds at a page limit of 200, and the
 same batch at a page limit of 50 filled its page and was re-asked one path at a
 time at 0.6 to 0.9 seconds a path — which is where a 30-second bound goes on a
 60-file scope. So the page limit is what decides whether a scope answers, and
-it is the command's constant and not this module's. Nothing about the timeout,
+it is the answerer's setting and not this module's. Nothing about the timeout,
 the scope or what an answer means changes here.
 
 **What is filed against one path set is not small on a tracker that has held
@@ -73,8 +76,8 @@ shown to the inspector.
 **Whether a closed item suppresses a refiling is the answering command's
 policy.** The harness must not encode it, must not infer it, and must not add a
 field that would let it start; see `schemas/filed-items.schema.json`, where a
-reader meets the rule, and the query branch of `templates/scripts/github.sh`,
-where a script author does.
+reader meets the rule, and the GitHub adapter's query job, which reports open
+items and items closed as not planned.
 """
 from __future__ import annotations
 
@@ -83,9 +86,9 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-import command_words
 import process_tree
 import schema_validator
+import tracker
 
 #: The command that answers what is already filed against a path set.
 COMMAND_KEY = "filed_query_command"
@@ -182,6 +185,14 @@ class Settings:
     command: str
     timeout: float
     max_items: int
+    #: What answers the question, as the tracker seam chose it: the adapter
+    #: the tracker block names or the configured command. Unset, `command`
+    #: is run.
+    carrier: object = None
+
+    def answerer(self):
+        """The carrier that answers, the configured command where none was chosen."""
+        return self.carrier if self.carrier is not None else tracker.Command(self.command)
 
 
 def _tail(text: str) -> str:
@@ -241,10 +252,13 @@ def resolve_settings(config: dict):
     if problems:
         return None, "; ".join(problems)
 
-    command = config.get(COMMAND_KEY)
-    if not command:
+    carrier, problem = tracker.carrier(config, tracker.QUERY)
+    if problem:
+        return None, problem
+    if carrier is None:
         return None, ""
-    return Settings(command=command, timeout=timeout, max_items=max_items), ""
+    return Settings(command=carrier.describe(), timeout=timeout,
+                    max_items=max_items, carrier=carrier), ""
 
 
 def _nothing_known(reason: str) -> Answer:
@@ -267,13 +281,13 @@ def run_bounded(settings: Settings, question: str,
     consuming the reason and a caller that refuses may print it.
 
     Called by the dedupe question below and by the brief fetch in
-    `brief_fetch`, so both are bounded the same way. The spawn itself is
-    `process_tree.run_bounded`, the bounded run shared by the commands the
-    harness runs for a target and sends to a remote: a session of its own (a job on Windows) so the timeout's
-    kill reaches everything the command started, output kept in anonymous
-    temporary files rather than pipes, the question written to its stdin
-    first, and the command waited on as a process rather than its output
-    closing. What this holds is the reading of it: one byte past
+    `brief_fetch`, so both are bounded the same way. The question goes to
+    whatever the tracker seam chose: the named adapter's query job, in this
+    process, or the configured command through `tracker.run_command`, the one
+    place a tracker command is split, launched and bounded (a session of its
+    own, a job on Windows, so the timeout's kill reaches everything it
+    started). Either answers in a command's terms. What this holds is the
+    reading of it: one byte past
     `MAX_STDOUT_BYTES` so an answer that reaches the bound can be told from one
     that exceeds it without the whole of it being read, and a tail of stderr
     carried back in the reason a non-zero exit gives.
@@ -282,32 +296,15 @@ def run_bounded(settings: Settings, question: str,
     to a shape and deciding what an empty one says are the caller's, because
     the two questions answer in two shapes.
     """
-    try:
-        argv = command_words.split(settings.command)
-    except ValueError as error:
-        return None, (
-            f"the command could not be launched: {settings.command!r} cannot be "
-            f"read as an argument list: {error}"
-        )
-    if not argv:
-        return None, (
-            f"the command could not be launched: {settings.command!r} is an "
-            "empty argument list"
-        )
-
-    try:
-        run = process_tree.run_bounded(  # noqa: S603 - the command is the target's
-            argv,
-            settings.timeout,
-            input=question.encode("utf-8"),
-            stdout_limit=MAX_STDOUT_BYTES + 1,
-            stderr_limit=ERROR_TAIL_LENGTH * 2,
-            cwd=str(target_root) if target_root is not None else None,
-        )
-    except OSError as error:
-        return None, (
-            f"the command could not be launched: {settings.command}: {error}"
-        )
+    run = settings.answerer().run(
+        question.encode("utf-8"),
+        settings.timeout,
+        stdout_limit=MAX_STDOUT_BYTES + 1,
+        stderr_limit=ERROR_TAIL_LENGTH * 2,
+        cwd=str(target_root) if target_root is not None else None,
+    )
+    if run.launch_problem:
+        return None, run.launch_problem
     if run.timed_out:
         return None, (
             f"the command ran past its timeout of {settings.timeout} seconds "
@@ -408,7 +405,8 @@ def query(paths, config: dict, target_root: Path | None = None,
         )
     if settings is None:
         return _nothing_known(
-            f"no {COMMAND_KEY} is configured, so nothing was asked and nothing "
+            f"no tracker adapter and no {COMMAND_KEY} is configured, so nothing "
+            "was asked and nothing "
             "is known about what is already filed"
         )
 

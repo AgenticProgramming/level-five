@@ -1708,6 +1708,16 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
         if drop is not None:
             result.dropped.append(drop)
             continue
+        # What the finding waits on is held to the one check brief filing
+        # holds a brief to, and a finding that fails it is dropped with the
+        # reason named, as any malformed finding is.
+        _, waits_problem = story_brief.resolve_blockers(
+            finding, outbox.identity_key(identity(finding)), target_root,
+            harness_root)
+        if waits_problem:
+            result.dropped.append(
+                Drop(MALFORMED, f"{named}: {waits_problem}", _severity(finding)))
+            continue
         # A key the local queue holds *failed* reaches here deliberately and is
         # filed: see `local_index` for why a terminal entry must not suppress.
         result.found.append(
@@ -1719,14 +1729,18 @@ def ask_what_is_filed(paths, config: dict, target_root: Path,
                       harness_root: Path | None = None):
     """The filed query's answer about `paths`, or None where nothing is asked.
 
-    For a filing that holds no answer of its own. None where no query command
-    is configured, so a caller says nothing beyond what it says today; an
-    answer otherwise, which may be one that could not be had and says why.
-    Total, as the query it asks is. Whether a command is configured is read
-    off the command key itself, before any bound is judged, so a target that
-    configures no command is asked nothing whatever bounds it declares.
+    For a filing that holds no answer of its own. None where the tracker seam
+    says nothing answers the query — no adapter named and no query command
+    configured — so a caller says nothing beyond what it says today; an
+    answer otherwise, which may be one that could not be had and says why
+    (a bound that cannot be used, or a tracker block the seam refuses, among
+    them). Total, as the query it asks is.
     """
-    if not config.get(filed_query.COMMAND_KEY):
+    # The settings are resolved as the query resolves them, its bounds judged
+    # before the seam is asked whether anything answers, so an unusable bound
+    # is reported whether or not anything is configured.
+    settings, problem = filed_query.resolve_settings(config)
+    if settings is None and not problem:
         return None
     return filed_query.query(paths, config, target_root, harness_root)
 
@@ -1897,11 +1911,22 @@ def file_findings(target_root: Path, found: list, max_findings: int, *,
     for one in kept:
         key = ""
         if not dry_run:
+            # What it waits on, resolved again at the moment of filing, so the
+            # entry records the held entries its slugs name now.
+            waits_on, waits_problem = story_brief.resolve_blockers(
+                one.finding, outbox.identity_key(identity(one.finding)),
+                target_root, harness_root)
+            if waits_problem:
+                dropped.append(Drop(
+                    MALFORMED, f"{one.finding['slug']}: {waits_problem}",
+                    one.finding["severity"]))
+                continue
             key = outbox.enqueue(
                 queue, payload(one.finding, one.scope), identity(one.finding),
                 aliases=alias_keys(one.finding, kinds,
                                    tuple(getattr(one, "reported", ()))
                                    + tuple(reported)),
+                waits_on=waits_on,
             )
             if not key:
                 # story-090's contract: the empty string is the item having

@@ -5,9 +5,11 @@ typed request text — the one the harness filed for the story itself when its
 plan was approved. When a brief is planned, the story artifact is written,
 committed and pushed, and the tracker item the developer has been watching
 still shows the brief and nothing about the plan approved from it. This is the seam that puts the plan
-where the decision is read: one configured command, a JSON document on stdin,
-an exit code as the answer, and no harness knowledge of whether the target
-appended to a body, added a comment or wrote a file.
+where the decision is read: the tracker's item job — the adapter the
+`tracker` block names, run in this process, or a configured
+`item_update_command` for a tracker no adapter covers — a JSON document as
+the question, an exit code as the answer, and no harness knowledge of whether
+the item's body was appended to, a comment added or a file written.
 
 **What goes onto the item is a projection and not a move.** The story artifact
 stays the source of truth and stays what a run reads, because the artifact
@@ -74,8 +76,8 @@ A failure says that not all of the question was answered rather than that none
 of it was, and a caller that reads it as nothing-happened will be wrong about
 the item's body.
 
-This module **raises on nothing**. An unset command, a command line that cannot
-be split, one that cannot be launched, one that exits non-zero and one that
+This module **raises on nothing**. Nothing configured, a tracker block the
+seam refuses, a command line that cannot be split, one that cannot be launched, one that exits non-zero and one that
 runs past its bound each come back as a result carrying the reason, so the
 caller decides what a failure is worth and this decides only what happened.
 Nothing here prints: the wording a developer reads lives in the script.
@@ -83,12 +85,10 @@ Nothing here prints: the wording a developer reads lives in the script.
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
-import command_words
-import process_tree
+import tracker
 
 #: The command a document is published onto an item by running.
 COMMAND_KEY = "item_update_command"
@@ -278,17 +278,23 @@ def publish(key: str, story_id: str, document: str | None, config: dict,
             "was nothing to say about that item and no command was invoked"
         )
 
-    command = config.get(COMMAND_KEY)
-    if not command:
-        return _not_published(
-            f"no {COMMAND_KEY} is configured, so there is no command to "
-            "publish the story onto that item with"
-        )
-
+    # The bound is judged before whether anything is configured, so an
+    # unusable bound is reported whether or not a command or adapter is.
     timeout, problem = _bound(config)
     if problem:
         return _not_published(
             f"the configuration a publish runs under was refused: {problem}"
+        )
+
+    carrier, problem = tracker.carrier(config, tracker.ITEM)
+    if problem:
+        return _not_published(
+            f"the configuration a publish runs under was refused: {problem}"
+        )
+    if carrier is None:
+        return _not_published(
+            f"no tracker adapter and no {COMMAND_KEY} is configured, so there "
+            "is nothing to publish the story onto that item with"
         )
 
     # Each half is carried only where a caller supplied one, and at least one
@@ -301,69 +307,55 @@ def publish(key: str, story_id: str, document: str | None, config: dict,
     if status is not None:
         question["status"] = status
 
-    return invoke(command, timeout, question, target_root,
+    # A configured command is handed over as the command line it is, so a
+    # command-configured target publishes exactly as before.
+    if isinstance(carrier, tracker.Command):
+        carrier = carrier.command
+    return invoke(carrier, timeout, question, target_root,
                   environment={KEY_ENVIRONMENT_VARIABLE: key})
 
 
-def invoke(command: str, timeout: float, question: dict,
+def invoke(command, timeout: float, question: dict,
            target_root: Path | None = None, *,
            environment: dict[str, str] | None = None) -> Published:
-    """Run one configured command with `question` on stdin, under `timeout`.
+    """Hand `question` to one tracker job that reads nothing back, under `timeout`.
 
-    The invocation both configured commands that say something to a tracker
-    and read nothing back go through — the item-update command and the
-    suite-pass command — so the split of the command line, the bounded tail of
-    stderr and the reading of the exit code are written once. The run itself
-    is `process_tree.run_bounded`, the bounded run shared by the commands the
-    harness runs for a target and sends to a remote: the question is written to its stdin first, its
-    output is kept in anonymous temporary files, it is waited on as a process
-    under the bound, and on expiry everything it started is stopped and it is
-    reaped under that bound. Its stdout is kept and never read. Each caller reads
-    its own key and bound and composes its own question; what an answer means
-    is the same for both: zero was done, anything else was not, and no code is
-    a retry. `environment` is added to the command's environment, from values
-    the caller already holds.
+    The invocation both jobs that say something to a tracker and read nothing
+    back go through — the item move and the suite pass — so the bounded tail
+    of stderr and the reading of the exit code are written once. `command` is
+    what the tracker seam chose: a carrier (the named adapter's job, run in
+    this process, or a configured command), or a configured command line as
+    text. A command is run by `tracker.run_command`, the one place a tracker
+    command is split, launched and bounded: the question is written to its
+    stdin first, its output is kept in anonymous temporary files, it is
+    waited on as a process under the bound, and on expiry everything it
+    started is stopped and it is reaped under that bound. Its stdout is kept
+    and never read. Each caller reads its own key and bound and composes its
+    own question; what an answer means is the same for both: zero was done,
+    anything else was not, and no code is a retry. `environment` is added to
+    the child's environment, from values the caller already holds.
 
     Raises on nothing, as `publish` does not.
     """
-    try:
-        argv = command_words.split(command)
-    except ValueError as error:
-        return _not_published(
-            f"the command could not be launched: {command!r} cannot be read as "
-            f"an argument list: {error}"
-        )
-    if not argv:
-        return _not_published(
-            f"the command could not be launched: {command!r} is an empty "
-            "argument list"
-        )
-
-    child_environment = dict(os.environ)
-    child_environment.update(environment or {})
-
+    carrier = tracker.Command(command) if isinstance(command, str) else command
     payload = json.dumps(question, sort_keys=True).encode("utf-8")
-    try:
-        run = process_tree.run_bounded(  # noqa: S603 - the command is the target's
-            argv,
-            timeout,
-            input=payload,
-            # Not read: no reference is recorded and nothing is parsed, so a
-            # command that printed a page publishes exactly as one that
-            # printed nothing.
-            stdout_limit=0,
-            stderr_limit=ERROR_TAIL_LENGTH * 2,
-            cwd=str(target_root) if target_root is not None else None,
-            env=child_environment,
-        )
-    except OSError as error:
-        return _not_published(
-            f"the command could not be launched: {command}: {error}"
-        )
+    run = carrier.run(
+        payload,
+        timeout,
+        # Not read: no reference is recorded and nothing is parsed, so a
+        # command that printed a page publishes exactly as one that printed
+        # nothing.
+        stdout_limit=0,
+        stderr_limit=ERROR_TAIL_LENGTH * 2,
+        cwd=str(target_root) if target_root is not None else None,
+        env=tracker.environment(environment),
+    )
+    if run.launch_problem:
+        return _not_published(run.launch_problem)
     if run.timed_out:
         return _not_published(
             f"the command ran past its bound of {timeout} seconds and was "
-            f"killed: {command}"
+            f"killed: {carrier.describe()}"
         )
     stderr = run.stderr.decode("utf-8", "replace")
 

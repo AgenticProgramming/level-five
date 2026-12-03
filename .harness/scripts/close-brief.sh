@@ -7,8 +7,9 @@
 # THIS IS TARGET-SIDE GLUE AND IT IS INSTALLED INTO NO TARGET. It assumes
 # GitHub, a pull-request model, issues, and a deployment that wants its briefs
 # closed when a story merges — assumptions the harness is built not to
-# make, which is why this lives beside .harness/config.yaml and github.sh
-# rather than under templates/. l5-init ships none of it, and a target on
+# make, which is why this lives beside this repository's .harness/config.yaml
+# rather than under templates/, and why the harness's GitHub tracker adapter
+# never calls it. l5-init ships none of it, and a target on
 # another tracker, or one that simply does not want this, is unaffected
 # because nothing about it is installed anywhere.
 #

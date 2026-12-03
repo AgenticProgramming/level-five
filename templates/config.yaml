@@ -71,10 +71,8 @@ brief_categories_file: .harness/brief-categories.vocabulary.json
 # takes the place of test_command on Windows, and one keyed test_command@posix
 # does on macOS and Linux, list keys included. The plain key is what a system
 # reads where no line names it, and a suffix naming neither system is refused
-# on every system. A tracker command that is a bash script, such as
-# .harness/scripts/github.sh, runs on Windows by naming Git Bash's bash in a
-# line of its own, for example:
-# sync_command@windows: "C:/Program Files/Git/bin/bash.exe" .harness/scripts/github.sh sync
+# on every system. A block may be written for one system the same way: a
+# tracker@windows block takes the place of the tracker block whole.
 test_command: {test_command}
 # The executable the clean-clone and revert checks run the test command under:
 # it replaces the command's first word, and every other word is the command's
@@ -97,31 +95,107 @@ test_command: {test_command}
 # reads no name. Delete the key and no census is taken: the check is recorded as
 # one that did not run, never as a pass.
 # census_command: ./count-the-tests
-# How the harness files an outbox entry: one command, invoked once per entry,
-# through which it knows nothing else about the tracker. The entry goes to it
-# on stdin as JSON and its key is in the environment as L5_SYNC_KEY; the last
+#
+# ---------------------------------------------------------------------------
+# The tracker: where briefs are filed, what is already filed is asked, planned
+# stories are published and moved across a board, and passing suite runs are
+# recorded for CI. Nothing is filed, asked, published or recorded until you
+# opt in, so a freshly initialized repository discovers nothing about itself
+# by filing. There are two ways in, and a configuration uses one of them.
+#
+# A TRACKER BLOCK NAMES AN ADAPTER THE HARNESS SHIPS, run inside the harness
+# with no script to install: GitHub's is built in, and it needs the GitHub CLI
+# (gh), logged in, and nothing else — no bash and no jq. Each line below is a
+# setting the adapter declares, shown at its default; a setting you leave out
+# takes that default, so "adapter: github" alone works. A setting the adapter
+# does not declare, or a value of the wrong kind, is refused before any work
+# starts, naming it. The columns and fields name your board's own: a field is
+# matched by name with spaces and letter case ignored, and a column exactly as
+# the board spells it.
+# tracker:
+#   adapter: github
+#   # The project board new briefs are put on — its number or URL — and who
+#   # owns it. Empty means issues only, no board.
+#   project: ""
+#   project_owner: "@me"
+#   # The board's status field, by name.
+#   status_field: Status
+#   # The label every filed issue carries, and the prefix a brief's category
+#   # label is applied under (each created where the repository lacks it).
+#   label: l5
+#   category_label_prefix: l5-
+#   # The column a new brief lands in, the column a brief routed for review
+#   # lands in, and the column a deferred brief lands in; empty leaves the
+#   # board's status as it is, and an empty deferred column turns routing off.
+#   new_item_column: ""
+#   review_column: ""
+#   deferred_column: ""
+#   # Briefs of these kinds are deferred, unless a path they carry begins with
+#   # one of the overriding prefixes, which sends them to review instead.
+#   deferring_categories:
+#   overriding_path_prefixes:
+#   # The board fields a brief's classification is written into; empty writes
+#   # none. A field or option the board lacks is skipped and said so.
+#   category_field: ""
+#   severity_field: ""
+#   confidence_field: ""
+#   effort_field: ""
+#   workflow_field: ""
+#   area_field: ""
+#   # The columns a story's item is moved to as it is being planned, is
+#   # planned, is run and is complete.
+#   planning_column: Planning
+#   planned_column: Planned
+#   in_progress_column: In progress
+#   ready_to_merge_column: Ready to merge
+#   # Accounts whose recorded suite pass CI trusts, beside the repository's
+#   # owner and GitHub's Actions bot.
+#   trusted_accounts:
+#   # How many issues one search for what is filed may return, and how many
+#   # path markers one search carries. A batch whose page fills is asked again
+#   # one path at a time; a single path whose page fills is reported as
+#   # nothing known rather than as a partial answer. The limit is refused
+#   # above 1000, the most results one GitHub search answers.
+#   search_limit: 500
+#   search_batch: 20
+#   # How many times a read GitHub refused is asked, and how many seconds
+#   # apart. A write is made exactly once.
+#   read_attempts: 3
+#   read_retry_seconds: 1
+#
+# A TRACKER BLOCK NAMING AN ADAPTER IS REFUSED BESIDE ANY OF sync_command,
+# filed_query_command, item_update_command OR suite_pass_command, naming each
+# one present: every job must agree about the markers an item carries, and an
+# adapter filing while a command answers dedupe would quietly break dedupe.
+#
+# THE FOUR COMMAND KEYS are the way to reach a tracker no adapter covers —
+# GitLab, Jira, files in this repository. Each names a command the harness
+# runs with one JSON document on stdin; it is split into words by the running
+# system's rules and started directly, so on Windows name a program, not a
+# bash script. Their contracts follow, and the GitHub adapter keeps each one,
+# so its behaviour is a reading of them.
+#
+# sync_command files one outbox entry per invocation. The entry goes to it on
+# stdin as JSON and its key is in the environment as L5_SYNC_KEY; the last
 # non-empty line of stdout is the reference, recorded and never parsed; exit 0
 # lands the entry, exit 75 leaves it pending for a later sync, and any other
-# non-zero code fails it terminally. The command must be idempotent given the
-# key — it searches by that key before it creates — which is what makes a lost
+# non-zero code fails it terminally. It must be idempotent given the key — it
+# searches by that key before it creates — which is what makes a lost
 # response safe to retry, and it must not commit. An entry may also carry, as
 # "aliases", the keys of the other identities its item may already be filed
-# under — the same brief under a kind's old name, every key derived by the
-# harness. A command that searches them where its own key finds nothing lands a
-# renamed kind's brief on the item it already has rather than filing it again;
-# one that ignores them works exactly as before. l5-init installs a reference
-# implementation at .harness/scripts/github.sh — one file answering every one
-# of this target's tracker commands, dispatching on its first argument; read
-# its header for the whole contract before writing your own. Both keys are
-# commented out so a freshly initialized repository opts in to filing rather
-# than discovering that it files: uncomment sync_command and nothing else
-# changes until you do.
-# sync_command: .harness/scripts/github.sh sync
-# How long that command may run before it is killed, in seconds. The kill
-# reaches every process it started — its process group on macOS and Linux,
-# its job object on Windows — so a command that spawned children leaves none
-# behind. Delete the key and the bound is 60 seconds — a real one, because a
-# timeout of zero would be no timeout at all.
+# under; a command that searches them where its own key finds nothing lands a
+# renamed kind's brief on the item it already has, leaving that item as
+# filed. An entry whose brief names what it waits on is handed over only once
+# those briefs have landed, with their tracker references under "blockers";
+# a command may ignore them, and one that records a dependency only weakly
+# says so on stderr in a line beginning "l5-weak-dependency:", which the
+# sweep's report names.
+# sync_command: ./file-one-entry
+# How long filing one entry may take before it is stopped, in seconds, for
+# the adapter and the command alike. The stop reaches every process the
+# command started — its process group on macOS and Linux, its job object on
+# Windows. Delete the key and the bound is 60 seconds — a real one, because a
+# bound of zero would be no bound at all.
 # sync_timeout_seconds: 60
 # How many pending entries one sweep of the outbox attempts to file. It counts
 # filing attempts, not entries read, so a queue of landed, failed or poisoned
@@ -132,87 +206,71 @@ test_command: {test_command}
 # so raise one only having considered the other. Delete the key and the bound
 # is 20.
 # sweep_max_entries: 20
-# The other half of the pair: how the harness asks what is already filed. ONE
-# COMMAND ANSWERING TWO QUESTIONS, invoked once per question, told which by what
-# the question document on stdin carries. Carrying "paths" it is the dedupe
-# question, so that a producer of findings does not file the same one on every
-# run, and it is answered in the shape of schemas/filed-items.schema.json.
-# Carrying "key" it is the fetch question — one brief, by the key this command
-# itself reported for it — so that l5-plan --brief can plan a brief that was
-# filed rather than have it retyped, and it is answered in the shape of
-# schemas/fetched-brief.schema.json, whole and unbounded, because a truncated
-# brief is a brief that plans wrong. An answer to that one carrying no brief
-# says the key resolved to nothing, which is a different answer from failing to
-# answer. Either way stdout is a single JSON document and nothing else, so every
-# diagnostic belongs on stderr; exit 0 means it answered and any other code
-# means it could not. A failed dedupe question cannot fail a run — it costs
-# dedupe and nothing else — while a failed fetch refuses that l5-plan invocation
-# before anything is written, and the request can be given as text instead.
-# l5-init installs a reference implementation at .harness/scripts/github.sh,
-# the same file the sync command is, reached by its own argument. THE TWO ARE A
-# PAIR the harness requires and cannot enforce — they must agree about where a
-# path and a payload are recorded in a tracker item, and a target that sets one
-# without the other simply gets no dedupe. Being one file is what keeps them
-# agreeing: each marker is declared there once.
-# filed_query_command: .harness/scripts/github.sh query
-# How long that command may run before it is killed, in seconds. The kill
-# reaches every process it started — its process group on macOS and Linux,
-# its job object on Windows — so a command that spawned children leaves none
-# behind. Delete the key and the bound is 30 seconds — a real one, because a
-# timeout of zero would be no timeout at all.
+# filed_query_command answers what is already filed. ONE COMMAND ANSWERING TWO
+# QUESTIONS, invoked once per question, told which by what the question on
+# stdin carries. Carrying "paths" it is the dedupe question, answered in the
+# shape of schemas/filed-items.schema.json; carrying "key" it is the fetch
+# question — one brief, by the key this command itself reported for it —
+# answered in the shape of schemas/fetched-brief.schema.json, whole and
+# unbounded. An answer to that one carrying no brief says the key resolved to
+# nothing, which is a different answer from failing to answer. Either way
+# stdout is a single JSON document and nothing else, so every diagnostic
+# belongs on stderr; exit 0 means it answered and any other code means it
+# could not. ONE DEDUPE QUESTION CARRIES THE WHOLE SCOPE UNDER ONE TIMEOUT,
+# however large the scope: how the answer scales with the scope is the
+# command's business (the GitHub adapter batches path markers per search and
+# re-asks one path at a time a batch whose page fills), never a bound the
+# harness raises, because a scope trimmed to fit would be a partial answer
+# reported as whole. A failed dedupe question costs dedupe and nothing else,
+# while a failed fetch refuses that l5-plan invocation before anything is
+# written. IT IS THE PAIR OF sync_command, and the pair is a contract the
+# harness requires and cannot enforce: the two must agree about where a path
+# and a payload are recorded in a tracker item, or dedupe finds nothing.
+# filed_query_command: ./ask-what-is-filed
+# How long one question may take before it is stopped, in seconds. Delete
+# the key and the bound is 30 seconds.
 # filed_query_timeout_seconds: 30
 # How many items the harness reads out of one answer. Excess items are dropped
-# keeping the command's own order, and what was dropped is named in the answer
+# keeping the answer's own order, and what was dropped is named in the answer
 # rather than truncated silently. Delete the key and the bound is 50.
 # filed_query_max_items: 50
-# Another member of that family: how a planned story is published onto the
-# tracker item it was planned from, and how that item is moved as the story is
-# being planned, planned, run and finished. WHAT GOES ONTO THE ITEM IS A PROJECTION AND NOT A
-# MOVE — the artifact in the stories directory stays what a run reads, because
-# it governs the run rather than describing it, and an edit made on the item
-# reaches nothing. The question goes to it on stdin as one JSON document
-# carrying the item's key and the story id, a document only where the caller
-# had one and a status only where the caller had one; the status tokens are
+# item_update_command publishes a planned story onto the tracker item it was
+# planned from, and moves that item as the story is being planned, planned,
+# run and finished. WHAT GOES ONTO THE ITEM IS A PROJECTION AND NOT A MOVE —
+# the artifact in the stories directory stays what a run reads, and an edit
+# made on the item reaches nothing. The question carries the item's key
+# (also in L5_ITEM_KEY) and the story id, a document only where the caller had
+# one and a status only where the caller had one; the status tokens are
 # planning, planned, in_progress and ready_to_merge, and what one means in a
-# tracker is this command's decision and never the harness's. Its stdout is not
-# read, exit 0 means published and any other code means it did not — none of
-# them is read as a retry, because nothing retries. A failure refuses nothing at
-# any moment. l5-init installs a reference implementation at
-# .harness/scripts/github.sh, the same file the two commands above are, reached
-# by its own argument; it must not disturb the markers those two depend on,
-# which is another thing being one file keeps true.
-# item_update_command: .harness/scripts/github.sh item
-# How long that command may run before it is killed, in seconds. The kill
-# reaches every process it started — its process group on macOS and Linux,
-# its job object on Windows — so a command that spawned children leaves none
-# behind. A value that is not a positive number is named as the reason the
-# publish did not happen, and refuses nothing. Delete the key and the bound is
-# 60 seconds — a real one, because a timeout of zero would be no timeout at all.
+# tracker is the command's decision. A question carrying both is answered
+# document first, so a status that cannot be honoured leaves the projection
+# in place and exits non-zero. Where no board is configured a status moves
+# nothing and fails nothing. Its stdout is not read; exit 0 means done and any
+# other code means not, none of them a retry, and a failure refuses nothing.
+# It must replace a story's earlier projection rather than add a second, and
+# must not disturb the markers the sync and query commands depend on.
+# item_update_command: ./publish-onto-the-item
+# How long one publish or move may take before it is stopped, in seconds. A
+# value that is not a positive number is named as the reason nothing was
+# published, and refuses nothing. Delete the key and the bound is 60 seconds.
 # item_update_timeout_seconds: 60
-# How a completed run publishes the passing whole-suite run it already made, so
-# the target's CI can trust that pass instead of running the suite again on the
-# same files. It is invoked once, after the run's push of its story branch, and
-# only where the push landed and the clean-clone check ran the configured
-# test_command unnarrowed, exited zero, and tested exactly the files the pushed
-# commit holds outside the harness's record directories (the history, run and
-# log directories, which the harness writes after its suite has run). The
-# question on stdin carries the pushed commit, its tree, the tested tree, the
-# runner's version where one was recorded, the story id and the remote the push
-# landed on. Its stdout is not read; exit 0 means published and any other code
-# means not. Nothing retries it, it refuses nothing and it changes no exit
-# status — what became of it is one line on stderr. A pass vouches only for the
-# files outside those record directories, so this repository's suite must not
-# read them. l5-init installs a reference implementation at
-# .harness/scripts/github.sh, reached by its own argument: its pass job records
-# a commit status in the repository the push landed on, and its lookup job is
-# what a CI workflow asks before it runs the suite. Commented out, so nothing
-# is published until you opt in.
-# suite_pass_command: .harness/scripts/github.sh pass
-# How long that command may run before it is killed, in seconds. The kill
-# reaches every process it started. A value that is not a positive number is
-# named as the reason nothing was published, and refuses nothing. Delete the key and the
-# bound is 60 seconds — a real one, because a timeout of zero would be no
-# timeout at all.
+# suite_pass_command records the passing whole-suite run a completed run
+# already made, so the target's CI can trust it instead of running the suite
+# again on the same files. It is invoked once, after the run's push, and only
+# where the push landed and the clean-clone check ran test_command
+# unnarrowed, exited zero, and tested exactly the files the pushed commit
+# holds outside the harness's record directories. The question carries the
+# pushed commit, its tree, the runner's version where one was recorded, the
+# story id and the remote the push landed on. Its stdout is not read; exit 0
+# means recorded and any other code means not, and nothing retries it. A pass
+# vouches only for the files outside the record directories, so this
+# repository's suite must not read them. With the GitHub adapter, CI looks a
+# pass up and records its own through scripts/l5-tracker, run from a checkout
+# of the harness; the README's section on CI shows the steps.
+# suite_pass_command: ./record-the-pass
+# How long recording one pass may take before it is stopped, in seconds. A
+# value that is not a positive number is named as the reason nothing was
+# published, and refuses nothing. Delete the key and the bound is 60 seconds.
 # suite_pass_timeout_seconds: 60
 # The parts of this repository's own source l5-inspect covers when you name no
 # scope on the command line. One agent invocation is made per entry, so

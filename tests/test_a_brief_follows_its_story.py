@@ -98,12 +98,10 @@ import schema_validator
 import story_coordinator
 
 from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
-    FAIL_VARIABLE,
-    INTERPRETER,
-    PROJECT_CONSTANT,
-    PROJECT_OWNER_CONSTANT,
+    AT_ITS_DEFAULTS,
+    ITEM_JOB,
     REPO_ROOT,
-    STATUS_FIELD_CONSTANT,
+    THIS_REPOSITORY,
     THIS_TARGETS_PROJECT,
     THIS_TARGETS_PROJECT_OWNER,
     THIS_TARGETS_STATUS_FIELD,
@@ -113,9 +111,9 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     gh_column_key,
     harness_sources,
     ledger_state,
-    needs_jq,
     planted_root,
     project_calls,
+    settings_of,
     stub_tracker,
 )
 from test_plan_commit import (  # noqa: F401 - shared idioms
@@ -126,9 +124,10 @@ from test_plan_from_a_brief import KEY  # noqa: F401 - the key --brief is given
 from conftest import KILL_BOUND_SECONDS  # the shared kill bound, from its one home
 from test_a_planned_story_is_published_onto_its_item import (  # noqa: F401
     COMMAND_KEY,
-    ITEM_JOB_ARGUMENTS,
-    TEMPLATE_ITEM,
+    STATUS_COLUMN_SETTING,
     an_item_already_filed,
+    move_through_the_adapter,
+    publish_through_the_adapter,
     sync_markers,
     ITEM_KEY,
     KEY_VARIABLE,
@@ -169,6 +168,12 @@ TOKENS = item_update.STATUSES
 #: Where each module lives, as the scans below report a source.
 BRIEF_KEY_MODULE = str(Path("orchestration") / "brief_key.py")
 ITEM_UPDATE_MODULE = str(Path("orchestration") / "item_update.py")
+GITHUB_TRACKER_MODULE = str(Path("orchestration") / "github_tracker.py")
+
+#: The sources, besides the contract's own, that may spell a token: the tracker
+#: adapters, each of which is the invoked command for its tracker and so where
+#: a token is given its meaning.
+THE_ADAPTER_DECIDING_MEANING = {GITHUB_TRACKER_MODULE}
 
 
 # ==========================================================================
@@ -391,9 +396,12 @@ def test_one_harness_source_spells_a_status_token(token):
     A source that spelled one for itself would be a source that could branch on
     it, which is what the harness must not do: it knows a key and which moment
     was reached, and what a token means in a tracker is decided in the invoked
-    command and nowhere else.
+    command and nowhere else. For GitHub the invoked command is the adapter, so
+    it is the one source besides the contract allowed to write a token: it is
+    where a token becomes a column. Any other source is still reported.
     """
-    assert sources_spelling(token, REPO_ROOT) == {ITEM_UPDATE_MODULE}
+    assert sources_spelling(token, REPO_ROOT) - THE_ADAPTER_DECIDING_MEANING \
+        == {ITEM_UPDATE_MODULE}
 
 
 @pytest.mark.parametrize("token", TOKENS)
@@ -1229,64 +1237,13 @@ def test_a_status_that_could_not_be_sent_fails_no_run(tmp_path, harness_root,
 
 
 # ==========================================================================
-# 6. The reference implementation, against the stub tracker
+# 6. The GitHub adapter's item job, against the fake tracker
 #
-# The shipped script is the subject here, so it is run as it ships. What it
-# talks to is not: `gh` is the stub `tests/test_filed_query.py` wrote, first on
-# PATH, over a board that stub seeded, so nothing reaches a network. `jq` is
-# the script's own stated dependency and is not something a test can stand in
-# for, so these are skipped where it is absent.
+# The shipped adapter is the subject here, so it is run as it ships, in this
+# process. What it talks to is not: `gh` is the fake `tests/conftest.py` holds,
+# over a board `tests/test_filed_query.py` seeded, so nothing reaches a
+# network.
 # ==========================================================================
-
-
-#: How the script declares a value it takes from the environment, and how it
-#: says which option a token names. Read off the script rather than written
-#: here for the reason its markers are: the script is what decides which board
-#: value is a configuration and what each token means, and a test that wrote
-#: those names down would stop testing that.
-ENVIRONMENT_ASSIGNMENT = re.compile(
-    r'^(?P<constant>[A-Z_0-9]+)="\$\{(?P<variable>[A-Z_0-9]+):-(?P<default>[^}]*)\}"',
-    re.MULTILINE)
-TOKEN_CASE = re.compile(
-    r'^[ \t]*(?P<token>[a-z_]+)\)[ \t]*option="\$(?P<constant>[A-Z_0-9]+)"',
-    re.MULTILINE)
-
-
-def script_configuration() -> tuple[dict[str, str], dict[str, str]]:
-    """What the script reads from the environment, and which variable each
-    token's option comes out of.
-
-    Returns the constants by name, each mapped to the variable it is read
-    from, and the tokens mapped to those variables — so a board that
-    spells its columns differently is a configuration here exactly as the
-    script's header says it is.
-    """
-    text = TEMPLATE_ITEM.read_text(encoding="utf-8")
-    constants = {match.group("constant"): match.group("variable")
-                 for match in ENVIRONMENT_ASSIGNMENT.finditer(text)}
-    tokens = {match.group("token"): constants[match.group("constant")]
-              for match in TOKEN_CASE.finditer(text)}
-    return constants, tokens
-
-
-def test_the_script_knows_an_option_for_each_token():
-    """And for no others: what the script knows about a token is which column
-    it names, so the vocabulary the harness sends and the vocabulary the
-    reference honours are the same vocabulary."""
-    _, tokens = script_configuration()
-
-    assert set(tokens) == set(TOKENS)
-
-
-def test_the_configuration_readers_report_what_the_script_declares():
-    """The control for the two derivations above: read out of text declaring
-    none, they must come back empty rather than silently right."""
-    constants, tokens = script_configuration()
-    assert constants and tokens
-
-    assert ENVIRONMENT_ASSIGNMENT.search('OTHER="a literal"\n') is None
-    assert TOKEN_CASE.search('  planned) something_else="$PLANNED_OPTION"\n') \
-        is None
 
 
 def board_status_options(ledger: Path) -> list[str]:
@@ -1298,67 +1255,63 @@ def board_status_options(ledger: Path) -> list[str]:
     return [option["name"] for option in field["options"]]
 
 
-def board_environment(ledger: Path) -> tuple[dict, dict]:
-    """What to tell the script about the stub's board, and which option each
-    token then names on it.
+def board_settings(ledger: Path) -> tuple[dict, dict]:
+    """What to tell the adapter about the board's columns, and which option
+    each token then names on it.
 
-    Each token is pointed at one of the board's own options, in the order the
-    board offers them, so this module names no column of its own and a script
-    that had confused two tokens would be moving an item to the wrong one
-    rather than to the only one there is. The board has to offer an option for
-    every token, which is asserted rather than left to a short zip.
+    Each token's column setting is pointed at one of the board's own options,
+    in the order the board offers them, so this module names no column of its
+    own and an adapter that had confused two tokens would be moving an item to
+    the wrong one rather than to the only one there is. The board has to offer
+    an option for every token, which is asserted rather than left to a short
+    zip. The project, its owner and the Status field are this repository's own,
+    left as its tracker block sets them.
     """
-    constants, tokens = script_configuration()
     offered = board_status_options(ledger)
     assert len(offered) >= len(TOKENS), (offered, TOKENS)
     options = dict(zip(TOKENS, offered))
-    environment = {
-        constants[PROJECT_CONSTANT]: THIS_TARGETS_PROJECT,
-        constants[PROJECT_OWNER_CONSTANT]: THIS_TARGETS_PROJECT_OWNER,
-        constants[STATUS_FIELD_CONSTANT]: THIS_TARGETS_STATUS_FIELD,
-    }
-    for token, variable in tokens.items():
-        environment[variable] = options[token]
-    return environment, options
+    return ({STATUS_COLUMN_SETTING[token]: options[token] for token in TOKENS},
+            options)
 
 
-def ask_the_reference_script(tmp_path: Path, environment: dict, *, key: str,
-                             document: str | None = None,
-                             status: str | None = None,
-                             story_id: str = STORY,
-                             extra: dict | None = None
-                             ) -> subprocess.CompletedProcess:
-    """One invocation of the shipped item command, whatever it exits.
+def ask_the_adapter(tmp_path: Path, environment: dict, *, key: str,
+                    document: str | None = None,
+                    status: str | None = None,
+                    story_id: str = STORY,
+                    copy: str = THIS_REPOSITORY,
+                    extra: dict | None = None,
+                    overrides: dict | None = None) -> conftest.TrackerRun:
+    """One run of the adapter's item job, whatever it answers.
 
     The question carries each half only where this call was given one, exactly
-    as the seam composes it, so what the script is put through here is the
-    question the harness actually sends.
+    as the seam composes it, so what the adapter is put through here is the
+    question the harness actually sends. `copy` says which settings it runs
+    under, as `settings_of` reads it: this repository's own tracker block,
+    which names a board, unless the call names the declared defaults, which
+    name none.
     """
     question: dict = {"key": key, "story_id": story_id}
     if document is not None:
         question["document"] = document
     if status is not None:
         question["status"] = status
-    return subprocess.run(
-        [INTERPRETER, str(TEMPLATE_ITEM), *ITEM_JOB_ARGUMENTS],
-        input=json.dumps(question), capture_output=True, text=True, timeout=60,
-        cwd=tmp_path,
-        env={**environment, **(extra or {}), KEY_VARIABLE: key})
+    return conftest.run_tracker_job(
+        ITEM_JOB, question, settings_of(copy, **(overrides or {})),
+        {**environment, **(extra or {}), KEY_VARIABLE: key}, cwd=tmp_path)
 
 
-@needs_jq
 @pytest.mark.parametrize("token", TOKENS)
-def test_the_script_moves_the_status_to_the_option_the_token_names(token,
-                                                                   tmp_path):
+def test_the_adapter_moves_the_status_to_the_option_the_token_names(token,
+                                                                    tmp_path):
     """Written over whatever the field already said, because the movement is
     the point: an item already in a column is exactly the item a later moment
     has to move out of it."""
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
-    board, options = board_environment(ledger)
+    columns, options = board_settings(ledger)
 
-    result = ask_the_reference_script(tmp_path, {**environment, **board},
-                                      key=item, status=token)
+    result = ask_the_adapter(tmp_path, environment, key=item, status=token,
+                             overrides=columns)
 
     assert result.returncode == 0, result.stderr
     moved = board_items(ledger)
@@ -1366,32 +1319,30 @@ def test_the_script_moves_the_status_to_the_option_the_token_names(token,
     assert moved[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == options[token]
 
 
-@needs_jq
 def test_a_status_arriving_alone_leaves_the_body_exactly_as_it_found_it(
         tmp_path):
     """Filing, dedupe and brief fetch keep finding what they wrote.
 
     The markers are asserted onto the body *before* the invocation, so their
-    presence afterwards is the script leaving the body alone rather than a
+    presence afterwards is the adapter leaving the body alone rather than a
     search that would have found them anywhere; and the whole body is compared
     rather than the markers alone, so a line added anywhere in it is reported.
     """
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
-    board, _ = board_environment(ledger)
+    columns, _ = board_settings(ledger)
 
     before = bodies(ledger)[0]
     present = [marker for marker in sync_markers() if marker in before]
     assert present, sync_markers()
 
-    result = ask_the_reference_script(tmp_path, {**environment, **board},
-                                      key=item, status=item_update.IN_PROGRESS)
+    result = ask_the_adapter(tmp_path, environment, key=item,
+                             status=item_update.IN_PROGRESS, overrides=columns)
 
     assert result.returncode == 0, result.stderr
     assert bodies(ledger)[0] == before
 
 
-@needs_jq
 def test_a_question_carrying_both_publishes_and_moves(tmp_path):
     """What the planning moment sends: one item edit, doing both.
 
@@ -1400,12 +1351,12 @@ def test_a_question_carrying_both_publishes_and_moves(tmp_path):
     """
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
-    board, options = board_environment(ledger)
+    columns, options = board_settings(ledger)
     projected = item_update.projection(STORY, ARTIFACT)
 
-    result = ask_the_reference_script(tmp_path, {**environment, **board},
-                                      key=item, document=projected,
-                                      status=item_update.PLANNED)
+    result = ask_the_adapter(tmp_path, environment, key=item,
+                             document=projected, status=item_update.PLANNED,
+                             overrides=columns)
 
     assert result.returncode == 0, result.stderr
     assert projected in bodies(ledger)[0]
@@ -1413,52 +1364,51 @@ def test_a_question_carrying_both_publishes_and_moves(tmp_path):
         options[item_update.PLANNED]
 
 
-@needs_jq
 def test_a_document_arriving_alone_reaches_no_board(tmp_path):
     """The control for the movement above: a publish with nothing to say about
-    status makes no call against the board at all."""
+    status makes no call against the board at all, though the settings it runs
+    under name one."""
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
-    board, _ = board_environment(ledger)
     before = project_calls(ledger)
 
-    result = ask_the_reference_script(
-        tmp_path, {**environment, **board}, key=item,
+    result = ask_the_adapter(
+        tmp_path, environment, key=item,
         document=item_update.projection(STORY, ARTIFACT))
 
     assert result.returncode == 0, result.stderr
     assert project_calls(ledger) == before
 
 
-@needs_jq
 def test_a_board_that_could_not_be_reached_is_said_and_exits_non_zero(
         tmp_path):
     """An item that was not moved must not be reported as one that was.
 
-    Two ways of not reaching a board that is there — a token this copy knows no
-    option for, and a board call the tracker refuses — each said on stderr with
-    a non-zero exit. Their controls are the ordinary move above, which exits
-    zero and says nothing, and the boardless question below, which also exits
-    zero: a target that declares no board has nothing that failed, so it is not
-    one of the ways, and asserting it here would be asserting that the check
-    cannot tell a refusal from a target with no board to refuse on.
+    Two ways of not reaching a board that is there — a token the adapter knows
+    no column for, and a board call the tracker refuses — each said on stderr
+    with a non-zero exit. Their controls are the ordinary move above, which
+    exits zero and says nothing, and the boardless question below, which also
+    exits zero: a target that declares no board has nothing that failed, so it
+    is not one of the ways, and asserting it here would be asserting that the
+    check cannot tell a refusal from a target with no board to refuse on.
     """
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
-    board, _ = board_environment(ledger)
+    columns, _ = board_settings(ledger)
 
-    no_board = ask_the_reference_script(
-        tmp_path, environment, key=item, status=item_update.IN_PROGRESS)
+    no_board = ask_the_adapter(
+        tmp_path, environment, key=item, status=item_update.IN_PROGRESS,
+        copy=AT_ITS_DEFAULTS)
     assert no_board.returncode == 0, no_board.stderr
 
     ways = {
-        "a token it knows no option for": ask_the_reference_script(
-            tmp_path, {**environment, **board}, key=item,
-            status="something-nobody-declared"),
-        "a board call the tracker refuses": ask_the_reference_script(
-            tmp_path, {**environment, **board}, key=item,
-            status=item_update.IN_PROGRESS,
-            extra={FAIL_VARIABLE: "item-edit"}),
+        "a token it knows no option for": ask_the_adapter(
+            tmp_path, environment, key=item,
+            status="something-nobody-declared", overrides=columns),
+        "a board call the tracker refuses": ask_the_adapter(
+            tmp_path, environment, key=item, status=item_update.IN_PROGRESS,
+            overrides=columns,
+            extra={conftest.TRACKER_FAIL_VARIABLE: "item-edit"}),
     }
 
     for way, result in ways.items():
@@ -1473,8 +1423,8 @@ def test_a_board_that_could_not_be_reached_is_said_and_exits_non_zero(
 # 6a. story-132: a target that configures no board, and a status that cannot
 #     be honoured on one that is there
 #
-# The same shipped script, run the same way, over the two questions the item
-# branch used to answer by refusing: one asked of a target that declares no
+# The same shipped adapter, run the same way, over the two questions the item
+# job used to answer by refusing: one asked of a target that declares no
 # board, and one whose status half cannot be honoured although its document
 # half can. Both are about what the item's body carries afterwards, so what is
 # read is the body rather than the exit code alone.
@@ -1501,11 +1451,11 @@ def published_block(body: str, story_id: str) -> str:
 UNHONOURABLE = {
     "a token it knows no option for": ("something-nobody-declared", {}),
     "a board call the tracker refuses": (item_update.IN_PROGRESS,
-                                         {FAIL_VARIABLE: "item-edit"}),
+                                         {conftest.TRACKER_FAIL_VARIABLE:
+                                          "item-edit"}),
 }
 
 
-@needs_jq
 def test_a_boardless_target_gets_the_projection_and_exits_zero(tmp_path):
     """The planning moment's question, asked of a target that declares no
     board: both halves carried, and the half that has somewhere to go arrives.
@@ -1519,15 +1469,14 @@ def test_a_boardless_target_gets_the_projection_and_exits_zero(tmp_path):
     item = an_item_already_filed(tmp_path, environment)
     projected = item_update.projection(STORY, ARTIFACT)
 
-    result = ask_the_reference_script(tmp_path, environment, key=item,
-                                      document=projected,
-                                      status=item_update.PLANNED)
+    result = ask_the_adapter(tmp_path, environment, key=item,
+                             document=projected, status=item_update.PLANNED,
+                             copy=AT_ITS_DEFAULTS)
 
     assert result.returncode == 0, result.stderr
     assert projected in published_block(bodies(ledger)[0], STORY)
 
 
-@needs_jq
 def test_a_boardless_status_arriving_alone_leaves_the_body_as_it_found_it(
         tmp_path):
     """The run-time moments' question on the same target: nothing to publish
@@ -1535,7 +1484,7 @@ def test_a_boardless_status_arriving_alone_leaves_the_body_as_it_found_it(
     answered rather than refused.
 
     The markers are asserted onto the body before the invocation, so their
-    presence afterwards is the script leaving the body alone rather than a
+    presence afterwards is the adapter leaving the body alone rather than a
     search that would have found them anywhere, and the whole body is compared
     rather than the markers alone.
     """
@@ -1546,14 +1495,14 @@ def test_a_boardless_status_arriving_alone_leaves_the_body_as_it_found_it(
     present = [marker for marker in sync_markers() if marker in before]
     assert present, sync_markers()
 
-    result = ask_the_reference_script(tmp_path, environment, key=item,
-                                      status=item_update.IN_PROGRESS)
+    result = ask_the_adapter(tmp_path, environment, key=item,
+                             status=item_update.IN_PROGRESS,
+                             copy=AT_ITS_DEFAULTS)
 
     assert result.returncode == 0, result.stderr
     assert bodies(ledger)[0] == before
 
 
-@needs_jq
 def test_a_boardless_status_reaches_no_board_at_all(tmp_path):
     """Skipped rather than attempted and forgiven: where no project is
     configured the board is not called.
@@ -1566,21 +1515,21 @@ def test_a_boardless_status_reaches_no_board_at_all(tmp_path):
     item = an_item_already_filed(tmp_path, environment)
     before = project_calls(ledger)
 
-    result = ask_the_reference_script(tmp_path, environment, key=item,
-                                      status=item_update.IN_PROGRESS)
+    result = ask_the_adapter(tmp_path, environment, key=item,
+                             status=item_update.IN_PROGRESS,
+                             copy=AT_ITS_DEFAULTS)
 
     assert result.returncode == 0, result.stderr
     assert project_calls(ledger) == before
 
-    board, _ = board_environment(ledger)
-    configured = ask_the_reference_script(tmp_path, {**environment, **board},
-                                          key=item,
-                                          status=item_update.IN_PROGRESS)
+    columns, _ = board_settings(ledger)
+    configured = ask_the_adapter(tmp_path, environment, key=item,
+                                 status=item_update.IN_PROGRESS,
+                                 overrides=columns)
     assert configured.returncode == 0, configured.stderr
     assert project_calls(ledger) != before
 
 
-@needs_jq
 @pytest.mark.parametrize("way", list(UNHONOURABLE))
 def test_a_status_that_cannot_be_honoured_leaves_the_projection_behind(
         way, tmp_path):
@@ -1596,12 +1545,12 @@ def test_a_status_that_cannot_be_honoured_leaves_the_projection_behind(
     status, extra = UNHONOURABLE[way]
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
-    board, _ = board_environment(ledger)
+    columns, _ = board_settings(ledger)
     projected = item_update.projection(STORY, ARTIFACT)
 
-    result = ask_the_reference_script(tmp_path, {**environment, **board},
-                                      key=item, document=projected,
-                                      status=status, extra=extra)
+    result = ask_the_adapter(tmp_path, environment, key=item,
+                             document=projected, status=status, extra=extra,
+                             overrides=columns)
 
     assert result.returncode != 0, way
     assert result.stderr.strip(), way

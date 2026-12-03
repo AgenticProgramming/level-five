@@ -96,6 +96,7 @@ import story_inspection
 import schema_validator
 import story_parser
 import suite_pass
+import tracker
 import usage_limit_question
 import worktrees
 
@@ -15327,6 +15328,19 @@ def _refuse_undeclared_config_keys(target_root: Path, problems: list[str]) -> in
     )
 
 
+def refuse_tracker_problems(target_root: Path, problems: list[str]) -> int:
+    """Refuse work whose configuration reaches its tracker in an unusable way.
+
+    Thin, like every other caller of `refuse`, and public because a run's
+    pre-flight and l5-plan refuse the same defect in the same words: an
+    adapter named together with a command key, an adapter named wrongly or
+    not at all, a setting it does not declare, or a value of the wrong kind,
+    each in the tracker seam's words.
+    """
+    return refuse(tracker.refusal_header(target_root), problems,
+                  tracker.REFUSAL_GUIDANCE)
+
+
 def refuse_unloadable_brief_categories(
     target_root: Path, problems: list[str]
 ) -> int:
@@ -16788,9 +16802,10 @@ def announce_item_status(
     Nothing here raises, nothing here refuses, and nothing here prints. The
     caller decides where a result is reported, which differs between the two
     call sites: a run's start reports into its own events.log, and a run's
-    completion reports on stderr and appends nothing at all, because a line
-    written after the completion commit leaves the tree dirty for the next
-    run's clean-tree pre-flight to refuse on.
+    completion reports on stderr and appends nothing at all, because after the
+    push the tree stays as the push left it: a line written then would be an
+    uncommitted change in a tracked run directory that no commit of the run
+    takes up.
 
     `status` is a token composed into the question and read by nothing here:
     no branch anywhere in the harness decides anything from which token was
@@ -16832,7 +16847,7 @@ def item_status_would_be_sent(story: dict | None, config: dict) -> bool:
     """Whether `announce_item_status` would invoke anything for this story.
 
     The one statement of the two things that make it invoke nothing -- a story
-    carrying no brief key, or a target configuring no item-update command -- so
+    carrying no brief key, or a target configuring no item job -- so
     a completion that withholds ready_to_merge says it withheld a status only
     where a status would otherwise have been sent, and never reports a status
     withheld from a tracker that was never going to be told.
@@ -16842,9 +16857,10 @@ def item_status_would_be_sent(story: dict | None, config: dict) -> bool:
 
 def status_would_be_sent(key: str | None, config: dict) -> bool:
     """Whether a status move for `key` would invoke anything: there is a key,
-    and the target configures an item-update command.
+    and the tracker seam says the item job is carried out — by the adapter
+    the `tracker` block names or by a configured item-update command.
     """
-    return bool(key) and bool(config.get(item_update.COMMAND_KEY))
+    return bool(key) and tracker.configured(config, tracker.ITEM)
 
 
 def state_story_id(story: dict | None) -> str:
@@ -17800,22 +17816,22 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # all, appends its account and commits it, again only where the run
     # directory is tracked. The suite-pass publish just above writes to no
     # file either, and says what it did on stderr. A line the sweep appended
-    # would leave events.log and execution-history.json modified, and in a
-    # target that tracks its run directory the *next* run's clean-tree
-    # pre-flight then refuses — the sweep having become the thing that blocks a
-    # run, which is the one outcome this whole design exists to prevent. So the
-    # sweep runs and reports nowhere. What it did is observable where it can be
-    # observed without writing: at the transport, which is called after the
-    # commit.
-    outbox_sweep.sweep(target_root, config or {}, harness_root)
+    # would leave events.log and execution-history.json changed after the
+    # push, so in a target that tracks its run directory the developer's tree
+    # would no longer be the tip the remote holds, carrying an uncommitted
+    # change nobody asked for and no later commit of this run would take up.
+    # So the sweep writes to no file, and what it noted — a configuration
+    # that moved under the run, an entry left waiting and why — is said on the
+    # terminal, beside the ready-to-merge line, where the developer finishing
+    # the story reads it.
+    outbox_sweep.sweep(target_root, config or {}, harness_root,
+                       notes_to=sys.stderr)
     # The run's completion moment, beside that sweep and reported the way it
     # is reported: on stderr, appending nothing to events.log, to
-    # execution-history.json or to any other file. A line appended after the
-    # completion commit leaves the tree dirty for the next run's clean-tree
-    # pre-flight to refuse on, which is the rule the sweep above already obeys
-    # and the one thing this report may not break — a run that finished is
-    # finished whether or not its tracker heard, so a status update must not be
-    # able to fail the thing it reported on.
+    # execution-history.json or to any other file, for the sweep's reason —
+    # after the push the tree stays as the push left it — and because a run
+    # that finished is finished whether or not its tracker heard, so a status
+    # update must not be able to fail the thing it reported on.
     #
     # It is asked for only where the push landed or no remote resolved. A push
     # that did not land is either one established to have left the remote's
@@ -17831,7 +17847,7 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # merge from, and it is sent as before.
     #
     # Nothing branches on the result: the return below is 0 whatever it found,
-    # and a story carrying no brief key or a target configuring no command
+    # and a story carrying no brief key or a target configuring no item job
     # invokes nothing and says nothing.
     named = brief_key.story_name_of(state.story_id, story)
     if push is None or not push.may_announce:
@@ -17869,27 +17885,31 @@ def _publish_suite_pass(
     state: RunState, target_root: Path, config: dict, stages: list[dict],
     push: BranchPush | None, remote: str, run_dir: Path,
 ) -> None:
-    """Hand the configured suite-pass command the pushed commit, or say why not.
+    """Hand the tracker's pass job the pushed commit, or say why not.
 
-    Invoked once, after `_report_push`. Nothing is invoked and nothing is said
-    where no command is configured. Otherwise `suite_pass.decide` says whether
-    the push landed and whether the clean-clone record is an unnarrowed pass of
-    exactly the files the pushed tip holds outside the record directories, and
-    either the command is run through `item_update.invoke` — the one invocation
-    the item-update command runs through too — or one line says why nothing
-    was published. Every outcome is one line on stderr: nothing here writes to
+    Invoked once, after `_report_push`. The bound is judged first, so an
+    unusable bound is said whether or not anything is configured. Nothing is
+    invoked and nothing more is said where the tracker seam says no pass job
+    is configured; a tracker block it refuses is the line's reason. Otherwise
+    `suite_pass.decide` says whether the push landed and whether the
+    clean-clone record is an unnarrowed pass of exactly the files the pushed
+    tip holds outside the record directories, and either the job — the
+    adapter's, in this process, or the configured command — is run through
+    `item_update.invoke`, the one invocation the item job runs through too, or
+    one line says why nothing was published. Every outcome is one line on stderr: nothing here writes to
     a file, retries, refuses or changes the run's exit status, and a failure
     anywhere in it is that one line rather than a raise.
     """
     named = story_named(run_dir, state.story_id)
     try:
-        command, declared = suite_pass.settings(config)
-        if not command:
-            return
         timeout, problem = item_update.bound_from(
-            declared, suite_pass.TIMEOUT_KEY, suite_pass.DEFAULT_TIMEOUT_SECONDS,
-            "a suite-pass command",
+            suite_pass.declared_bound(config), suite_pass.TIMEOUT_KEY,
+            suite_pass.DEFAULT_TIMEOUT_SECONDS, "a suite-pass command",
         )
+        if not problem:
+            command, problem = tracker.carrier(config, tracker.PASS)
+            if command is None and not problem:
+                return
         if problem:
             print(f"no suite pass was published for {named}: the "
                   f"configuration it runs under was refused: {problem}",
@@ -17907,6 +17927,10 @@ def _publish_suite_pass(
             print(f"no suite pass was published for {named}: "
                   f"{decision.reason}", file=sys.stderr)
             return
+        # A configured command is handed over as the command line it is, so
+        # a command-configured target's pass runs exactly as before.
+        if isinstance(command, tracker.Command):
+            command = command.command
         answer = item_update.invoke(command, timeout, decision.question,
                                     target_root)
         question = decision.question
@@ -18268,11 +18292,11 @@ def _commit_push_record(
 def _report_moved_item_command(
     run_dir: Path, config: dict, target_root: Path
 ) -> None:
-    """Say in the run's events.log where the item command moved under the run.
+    """Say in the run's events.log where the item job's configuration moved.
 
     A run holds the configuration it loaded before the run directory existed,
-    so a story whose own work moves the item-update command sends its
-    ready-to-merge status through the path it has just removed. The line is
+    so a story whose own work moves the item-update command or the tracker
+    block sends its ready-to-merge status the way the tree no longer says. The line is
     appended with the other end-of-run notes, before the completion commit, so
     a target that tracks its run directory commits it with everything else; a
     reader meeting "was not sent" on the terminal learns from it whether the
@@ -18283,12 +18307,8 @@ def _report_moved_item_command(
     about itself — so every path here is guarded and every path returns.
     """
     try:
-        moved = harness_config.moved_command(
-            config, target_root, item_update.COMMAND_KEY
-        )
-        if moved is None:
-            return
-        append_event(run_dir, moved.describe())
+        for moved in tracker.moved(config, target_root, tracker.ITEM):
+            append_event(run_dir, moved.describe())
     except Exception:  # noqa: BLE001 - noticing may not become a failure
         pass
 
@@ -18659,6 +18679,15 @@ def run_story(
     undeclared = harness_config.undeclared_config_problems(config, harness_root)
     if undeclared:
         return _refuse_undeclared_config_keys(target_root, undeclared)
+
+    # Beside it, the tracker the configuration reaches, decidable the same
+    # moment: an adapter named together with a command key, an unknown or
+    # missing adapter, a setting it does not declare or a value of the wrong
+    # kind would leave every tracker step of the run doing nothing for a
+    # reason nobody was shown, so it refuses here and leaves nothing behind.
+    tracker_problems = tracker.problems(config)
+    if tracker_problems:
+        return refuse_tracker_problems(target_root, tracker_problems)
 
     # And the same pre-flight for the one configured value the harness has to
     # compare a duration against. A pause wait that is not a non-negative

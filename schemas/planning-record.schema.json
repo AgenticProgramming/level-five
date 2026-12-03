@@ -11,7 +11,7 @@
     },
     "brief_key": {
       "type": "string",
-      "description": "Optional. The canonical key of the brief the session was planned from, whichever form named it -- a one-word request given as the brief's key, or --brief: the key the target's filed-query command answered the typed key with when the brief was fetched, or the key as typed where it answered none. Held exactly as recorded and never normalized or interpreted. A record written by an l5-plan older than the canonical key holds the key as it was typed. Absent when the session was planned from request text. A plan approved later records this key on its artifact as planning would have, and an artifact already carrying a key keeps the one it carries."
+      "description": "Optional. The canonical key of the brief the session was planned from, whichever form named it -- a one-word request given as the brief's key, or --brief: the key the target's tracker query (its adapter or its filed-query command) answered the typed key with when the brief was fetched, or the key as typed where it answered none. Held exactly as recorded and never normalized or interpreted. A record written by an l5-plan older than the canonical key holds the key as it was typed. Absent when the session was planned from request text. A plan approved later records this key on its artifact as planning would have, and an artifact already carrying a key keeps the one it carries."
     },
     "brief_label": {
       "type": "string",

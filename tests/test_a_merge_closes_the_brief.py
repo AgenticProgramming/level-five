@@ -68,9 +68,18 @@ import pytest
 import conftest
 import launching
 import story_coordinator
-from test_filed_query import INTERPRETER, fixture_file
+from test_filed_query import fixture_file
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+#: The bash the shipped script is run under. Named rather than looked up on
+#: macOS and Linux. On Windows it is the bash Git for Windows installs beside
+#: the sh the suite's shell-script fakes start through: a bare `bash` there can
+#: be found in the system directory before PATH, where it is the launcher for a
+#: Linux subsystem rather than the shell the script is written for. This module
+#: is the one that still runs a bash script, so the name lives here.
+INTERPRETER = (str(Path(conftest.posix_shell()).with_name("bash.exe"))
+               if conftest.ON_WINDOWS else "bash")
 
 #: The two files this story ships. Both are this deployment's own glue and are
 #: installed into no target, so both are read as they ship: the definition's

@@ -79,6 +79,7 @@ import inspection  # noqa: E402
 import keep_awake  # noqa: E402
 import launching  # noqa: E402
 import story_coordinator  # noqa: E402
+import tracker  # noqa: E402
 
 
 def parse(argv):
@@ -314,6 +315,15 @@ def main() -> int:
     )
     if kinds_problems:
         print("\n".join(kinds_problems), file=sys.stderr)
+        return 1
+
+    # And a tracker the configuration reaches in a way the harness cannot use:
+    # the dedupe question and every filing would do nothing for a reason
+    # nobody was shown, so it is refused before anything is invoked.
+    tracker_problems = tracker.problems(config)
+    if tracker_problems:
+        print(tracker.refusal_text(target_root, tracker_problems),
+              file=sys.stderr)
         return 1
 
     # And a Claude Code this system's lookup refuses, before anything is

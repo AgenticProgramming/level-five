@@ -76,6 +76,7 @@ import command_transport
 import conftest
 import context_assembler
 import filed_query
+import github_tracker
 import harness_config
 import inspection
 import item_update
@@ -88,6 +89,7 @@ import run_status
 import schema_validator
 import story_coordinator
 import suite_pass
+import tracker
 import worktrees
 from agent_runner import AgentResult, CapacityStop
 from test_workflow_proposal import (  # noqa: F401 - planning_harness is a
@@ -504,6 +506,10 @@ VARYING: dict[str, object] = {
     "test_command": "xyzzy-runner --all",
     "test_selection_command": "xyzzy-selector --only {test}",
     "tests_dir": "xyzzy-checks/",
+    # `tracker` is the one declared key not varied here. A block naming an
+    # adapter is refused beside the four command keys every fixture above
+    # configures, so the block is varied only in its own proof, which drops
+    # those four: see `filed_through_a_tracker_block`.
     "verification_runner": "/xyzzy/bin/interpreter",
     "workflow": "xyzzy-workflow",
     # Relative, so the resolution against the target root is exercised as
@@ -656,6 +662,9 @@ KEY_PROOFS: dict[str, Proof] = {
     "tests_dir": Proof(
         "test_tests_dir_is_the_location_the_workflow_and_the_prompt_are_governed_at",
         BEHAVIOURAL),
+    "tracker": Proof(
+        "test_the_tracker_block_names_the_adapter_an_entry_is_filed_through",
+        BEHAVIOURAL),
     "verification_runner": Proof(
         "test_verification_runner_is_the_executable_the_check_resolves",
         BEHAVIOURAL),
@@ -729,10 +738,13 @@ MUTATIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
     ),
     # The three query keys are read in the seam, which is the only module in
     # the repository that invokes the configured filed-query command.
+    # story-290 moved the four tracker command reads into the tracker seam,
+    # which decides whether each job is carried out by an adapter, its
+    # command or nothing; the mutations follow the reads, the proofs unmoved.
     "filed_query_command": (
-        ("orchestration/filed_query.py",
-         "command = config.get(COMMAND_KEY)",
-         "command = None"),
+        ("orchestration/tracker.py",
+         'QUERY: config.get("filed_query_command"),',
+         "QUERY: None,"),
     ),
     "filed_query_max_items": (
         ("orchestration/filed_query.py",
@@ -797,9 +809,9 @@ MUTATIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
     # The two publish keys are read in the seam, which is the only module in
     # the repository that invokes the configured item-update command.
     "item_update_command": (
-        ("orchestration/item_update.py",
-         "command = config.get(COMMAND_KEY)",
-         "command = None"),
+        ("orchestration/tracker.py",
+         'ITEM: config.get("item_update_command"),',
+         "ITEM: None,"),
     ),
     "item_update_timeout_seconds": (
         ("orchestration/item_update.py",
@@ -861,9 +873,9 @@ MUTATIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
     # The two pass keys are read in the module that holds the publish decision,
     # which the coordinator asks for both; nothing else reads either.
     "suite_pass_command": (
-        ("orchestration/suite_pass.py",
-         "command = config.get(COMMAND_KEY)",
-         "command = None"),
+        ("orchestration/tracker.py",
+         'PASS: config.get("suite_pass_command"),',
+         "PASS: None,"),
     ),
     "suite_pass_timeout_seconds": (
         ("orchestration/suite_pass.py",
@@ -881,9 +893,9 @@ MUTATIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
          "declared = None"),
     ),
     "sync_command": (
-        ("orchestration/outbox_sweep.py",
-         'command = config.get("sync_command")',
-         "command = None"),
+        ("orchestration/tracker.py",
+         'SYNC: config.get("sync_command"),',
+         "SYNC: None,"),
     ),
     "sync_timeout_seconds": (
         ("orchestration/outbox_sweep.py",
@@ -914,6 +926,15 @@ MUTATIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("orchestration/context_assembler.py",
          'config.get("tests_dir")',
          "None"),
+    ),
+    # Read once, in the tracker seam, which every job asks what carries it
+    # out. With the read gone the seam answers as for a configuration with no
+    # block, so the fixture filing through the block has no transport and its
+    # entry stays pending.
+    "tracker": (
+        ("orchestration/tracker.py",
+         'block = config.get("tracker")',
+         "block = None"),
     ),
     "verification_runner": (
         ("orchestration/story_coordinator.py",
@@ -1828,6 +1849,64 @@ def test_sweep_max_entries_is_the_bound_on_what_one_sweep_attempts(tmp_path):
     stated = " ".join(summary.notes)
     assert str(SWEEP_MAX_ENTRIES) in stated, stated
     assert str(left) in stated, stated
+
+
+def filed_through_a_tracker_block(directory: Path, *, block: bool
+                                  ) -> tuple[dict, Path, str]:
+    """Build a fixture target, give it the `tracker` block or not, and drain its queue.
+
+    The target configures every varying value except the four command keys,
+    which a block naming an adapter is refused beside. With `block`, its
+    configuration file also carries a block naming the GitHub adapter. The
+    fake `gh` the suite writes stands in for GitHub, named in this process's
+    environment because the adapter runs in this process, so nothing reaches
+    a network. Returns the entry, the fake's ledger and the entry's key.
+    """
+    values = {key: value for key, value in
+              fixture_config(**not_about_the_sync_bound()).items()
+              if key not in tracker.COMMAND_KEYS.values()}
+    target = build_target(directory, values)
+    if block:
+        configuration = target / ".harness" / "config.yaml"
+        configuration.write_text(
+            configuration.read_text(encoding="utf-8")
+            + conftest.tracker_block_text(), encoding="utf-8")
+    environment, ledger = conftest.fake_tracker(directory)
+    queue = outbox.queue_dir(target)
+    key = outbox.enqueue(queue, SYNC_PAYLOAD, SYNC_IDENTITY)
+    with conftest.tracker_environment(environment):
+        transport, problem = outbox_sweep.build_transport(
+            harness_config.load_config(target), target)
+        assert problem == "", problem
+        if transport is not None:
+            outbox.sync(queue, transport)
+    return entry_of(target, key), ledger, key
+
+
+def test_the_tracker_block_names_the_adapter_an_entry_is_filed_through(tmp_path):
+    """The block is what reaches the tracker, observed at the fake `gh`.
+
+    With the block naming the GitHub adapter, the entry lands on the one issue
+    the fake filed, whose body carries the entry's key. A harness that had
+    stopped reading the block would build no transport, the fake would file
+    nothing and the entry would still be pending.
+    """
+    entry, ledger, key = filed_through_a_tracker_block(
+        tmp_path / "with-the-block", block=True)
+    filed = conftest.tracker_ledger(ledger)["issues"]
+    assert len(filed) == 1, filed
+    assert f"{github_tracker.KEY_MARKER_PREFIX}{key}" in filed[0]["body"]
+    assert entry["state"] == outbox.LANDED
+    assert entry["reference"] == filed[0]["url"]
+
+    # Without the block the same fixture asks the fake nothing and its entry
+    # stays pending. The half above is this absence's control: the same fake
+    # under the same fixture records what it is asked, so its silence here is
+    # the missing block's doing rather than a fake that cannot be reached.
+    left, untouched, _ = filed_through_a_tracker_block(
+        tmp_path / "without-the-block", block=False)
+    assert left["state"] == outbox.PENDING
+    assert conftest.tracker_attempts(untouched) == []
 
 
 def asked_what_is_filed(tmp_path: Path, *, sleeps: int = 0, items: int = 1,

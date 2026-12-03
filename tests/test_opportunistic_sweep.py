@@ -984,9 +984,11 @@ def test_the_sweep_takes_no_parameter_a_caller_could_refuse_through():
     set to make a sweep refuse is reported rather than absorbed."""
     parameters = inspect.signature(outbox_sweep.sweep).parameters
     # `key` narrows the sweep to one entry and is not a way to refuse: the
-    # sweep returns a Summary on every path whatever it is given.
+    # sweep returns a Summary on every path whatever it is given. `notes_to`
+    # (story-290) is a stream the completion sweep says its notes on, and is
+    # not a way to refuse either.
     assert list(parameters) == [
-        "target_root", "config", "harness_root", "run_dir", "key"]
+        "target_root", "config", "harness_root", "run_dir", "key", "notes_to"]
 
 
 def sweep_calls_in(source: str) -> list[ast.AST]:

@@ -3331,3 +3331,802 @@ def text_outside_sections_marked(text: str, mark: str,
         if governing != mark:
             kept.extend(section.lines)
     return "\n".join(kept)
+
+
+# ---------------------------------------------------------------------------
+# The fake tracker: a `gh` the suite writes, standing in for GitHub
+#
+# One home for it. The GitHub adapter reaches GitHub only by starting gh, and
+# `launching.gh_command` starts whatever `launching.GH_COMMAND_VARIABLE` names
+# in its place on every system, so the fake is named there — through the
+# interpreter running the suite, which Windows starts as readily as macOS and
+# Linux. The same environment serves a job the test runs in its own process
+# (handed to the adapter as its `env`, or set into this process's environment
+# with `tracker_environment`) and an entry point the test runs as a separate
+# process, which inherits it.
+# ---------------------------------------------------------------------------
+
+#: Where the fake keeps what it holds and what it was asked: one JSON file.
+TRACKER_LEDGER_VARIABLE = "L5_STUB_LEDGER"
+
+#: How a test tells the fake to refuse a call: a comma-separated list of call
+#: names, each refused every time, or refused a count of times and answered
+#: afterwards where `REFUSAL_SEPARATOR` and a count follow it. The count spent
+#: is held in the ledger, because every call is a fresh process.
+TRACKER_FAIL_VARIABLE = "L5_STUB_FAILS_AT"
+TRACKER_REFUSAL_SEPARATOR = ":"
+
+#: Call names a test names in `TRACKER_EMPTY_VARIABLE` are answered with
+#: nothing and a zero exit: a tracker that was reached and had nothing to say.
+TRACKER_EMPTY_VARIABLE = "L5_STUB_ANSWERS_NOTHING_AT"
+
+#: Set, it makes the read of an item's board field values answer with no such
+#: node while the item is in fact on the board.
+TRACKER_OMIT_VARIABLE = "L5_STUB_ITEM_READ_REPORTS_NOTHING"
+
+#: Who a status the fake is asked to post is created by; where it is unset the
+#: creator is `TRACKER_STUB_ACCOUNT`, an account no repository a test names is
+#: owned by.
+TRACKER_POSTS_AS_VARIABLE = "L5_STUB_POSTS_AS"
+TRACKER_STUB_ACCOUNT = "the-stubs-own-account"
+
+#: How many nodes one page of a GraphQL connection carries — an item's field
+#: values and an issue's blockers alike. Unset, a page holds them all; set
+#: small, an answer arrives over several pages, which is what makes "read
+#: whole, by paging" something the fake can show.
+TRACKER_PAGE_SIZE_VARIABLE = "L5_STUB_PAGE_SIZE"
+
+#: How a test makes the fake take its time: a comma-separated list of a call
+#: name, `TRACKER_REFUSAL_SEPARATOR` and a number of seconds the fake sleeps
+#: before answering that call — a tracker that has stopped answering, for a
+#: job's bound to be reached on.
+TRACKER_SLEEP_VARIABLE = "L5_STUB_SLEEPS_AT"
+
+#: The names the ledger records each call under, and a test names to fail one.
+#: A project subcommand answers to its own name (`item-add`, `item-edit`,
+#: `view`, `field-list`); every other call carries one of these.
+LABEL_CREATE_CALL = "label-create"
+#: The read of the labels the repository holds.
+LABEL_LIST_CALL = "label-list"
+LABEL_ADD_CALL = "issue-edit"
+ISSUE_CREATE_CALL = "issue-create"
+ISSUE_VIEW_CALL = "issue-view"
+ISSUE_LIST_CALL = "issue-list"
+#: Fails only a search carrying more than one quoted term: the batched form.
+BATCHED_SEARCH_CALL = "batched-search"
+#: The read of one item's own board field values.
+GRAPHQL_CALL = "api-graphql"
+STATUS_READ_CALL = "status-read"
+STATUS_CREATE_CALL = "status-create"
+#: The read of what an issue is blocked by, and the write adding a blocker.
+DEPENDENCY_READ_CALL = "dependency-read"
+DEPENDENCY_ADD_CALL = "dependency-add"
+
+FAKE_GH = '''
+"""A fake `gh`, standing in for GitHub and its project board. It reaches no
+network.
+
+It answers exactly the invocations the GitHub adapter makes and refuses
+anything else, which is what keeps it a fake tracker rather than a second
+implementation:
+
+  issue create        files an issue whose body is --body, or the file
+                      --body-file names, or stdin where that is "-"; prints
+                      its URL. A --label the repository does not hold is
+                      refused before anything is filed, as gh does.
+  issue list --search matches quoted terms joined by OR against each issue's
+                      body; an issue matches when it carries any of them.
+                      --limit is honoured, so a filled page is something the
+                      fake can produce. --jq answers the first URL or nothing.
+  issue view          one issue by URL or number: with --jq, the one field
+                      asked for, bare; without, a JSON object of the fields
+                      asked for (id, number, url, body, title, state).
+  issue edit          --body-file replaces the body (stdin where "-");
+                      --add-label adds a label the repository holds, and
+                      refuses one it does not, as gh does.
+  label create        gives the repository a label with the --color and
+                      --description given; a create over one that exists is
+                      refused unless --force is passed, and with it replaces
+                      the colour and description given, as gh does.
+  label list --json   the labels the repository holds, oldest first, each
+                      with the fields asked for (name, color, description);
+                      --search keeps those whose name or description carries
+                      the text, case ignored, and --limit is honoured, at
+                      gh's default of 30 where none is given.
+  project view / field-list / item-add / item-edit
+                      the project's id, its fields, an item added (or the one
+                      already there) and one single-select value set by ids.
+  api graphql         an item's field values by its node id, an issue's
+                      blockers by its node id, both paged with an `after`
+                      cursor, and addBlockedBy; any other query is refused.
+  api (statuses)      a commit's statuses read newest first, and one status
+                      posted, created by POSTS_AS or the stub's account.
+
+A label is held as GitHub holds one: its name is unique without regard to
+letter case, so a label named in any case is the one the repository holds,
+spelled as the repository spells it.
+
+Every invocation is recorded before it is answered, under `attempts` (its
+name) and `invocations` (its name and its whole argv), so a call asked twice
+is told from one asked once, and what travelled on a command line is
+readable.
+"""
+import json
+import os
+import re
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+if sys.stdin is not None:
+    sys.stdin.reconfigure(encoding="utf-8")
+
+
+def flag(argv, name, default=None):
+    return argv[argv.index(name) + 1] if name in argv else default
+
+
+argv = sys.argv[1:]
+ledger = os.environ["@LEDGER@"]
+with open(ledger, encoding="utf-8") as handle:
+    state = json.load(handle)
+issues = state["issues"]
+projects = state["projects"]
+
+
+def save():
+    with open(ledger, "w", encoding="utf-8") as handle:
+        json.dump(state, handle)
+
+
+def refuse(message):
+    sys.stderr.write(message + "\\n")
+    sys.exit(1)
+
+
+def told_to_fail(call):
+    for entry in (os.environ.get("@FAIL@", "") or "").split(","):
+        name, _, limit = entry.partition("@SEPARATOR@")
+        if name != call:
+            continue
+        if not limit:
+            return True
+        spent = state["refusals"].get(call, 0)
+        if spent >= int(limit):
+            return False
+        state["refusals"][call] = spent + 1
+        save()
+        return True
+    return False
+
+
+def told_to_answer_nothing(call):
+    return call in (os.environ.get("@EMPTY@", "") or "").split(",")
+
+
+def variables(argv):
+    return dict(pair.split("=", 1) for index, pair in enumerate(argv)
+                if index and argv[index - 1] in ("-f", "-F") and "=" in pair)
+
+
+STATUS_ENDPOINT = re.compile(
+    r"^repos/(?P<repository>[^/]+/[^/]+)/"
+    r"(?:commits/(?P<read>[^/?]+)/statuses|statuses/(?P<create>[^/?]+))"
+    r"(?:[?].*)?$")
+
+
+def status_call(argv):
+    if argv[:1] != ["api"] or argv[1:2] == ["graphql"]:
+        return None
+    posting = (flag(argv, "--method", "GET") or "GET").upper() == "POST"
+    for word in argv[1:]:
+        found = STATUS_ENDPOINT.match(word)
+        if found is None:
+            continue
+        if found.group("read") and not posting:
+            return ("@STATUS_READ@", found.group("repository"), found.group("read"))
+        if found.group("create") and posting:
+            return ("@STATUS_CREATE@", found.group("repository"),
+                    found.group("create"))
+        return None
+    return None
+
+
+def graphql_call(argv):
+    asked = variables(argv)
+    if "blocking" in asked and "addBlockedBy" in asked.get("query", ""):
+        return "@DEPENDENCY_ADD@"
+    if "issue" in asked and "blockedBy" in asked.get("query", ""):
+        return "@DEPENDENCY_READ@"
+    if "item" in asked and "fieldValues" in asked.get("query", ""):
+        return "@GRAPHQL@"
+    return "a graphql query the stub does not answer"
+
+
+def call_name(argv):
+    status = status_call(argv)
+    if status is not None:
+        return status[0]
+    if argv[:2] == ["api", "graphql"]:
+        return graphql_call(argv)
+    named = {
+        ("issue", "create"): "@ISSUE_CREATE@",
+        ("issue", "view"): "@ISSUE_VIEW@",
+        ("issue", "edit"): "@LABEL_ADD@",
+        ("issue", "list"): "@ISSUE_LIST@",
+        ("label", "create"): "@LABEL_CREATE@",
+        ("label", "list"): "@LABEL_LIST@",
+    }
+    if argv[:1] == ["project"] and len(argv) > 1:
+        return argv[1]
+    return named.get(tuple(argv[:2]), "something the stub does not do")
+
+
+def board_key(name):
+    return name.replace(" ", "").lower()
+
+
+def search_terms(argv):
+    text = flag(argv, "--search", "") or ""
+    quoted = re.findall(r'"([^"]*)"', text)
+    if quoted:
+        return [term for term in quoted if term]
+    return [text] if text else []
+
+
+def record_issue_call(command):
+    state["issue_calls"].append({"command": command, "argv": argv})
+    save()
+
+
+def the_body(argv):
+    given = flag(argv, "--body-file")
+    if given == "-":
+        return sys.stdin.read()
+    if given is not None:
+        with open(given, encoding="utf-8") as handle:
+            return handle.read()
+    return flag(argv, "--body", "")
+
+
+def issue_by(reference):
+    found = [issue for issue in issues
+             if reference in (issue["url"], str(issue["number"]),
+                              "#%d" % issue["number"], "I_%d" % issue["number"])]
+    return found[0] if found else None
+
+
+def node_of(issue):
+    return "I_%d" % issue["number"]
+
+
+def held_label(name):
+    """The label the repository holds under `name`, spelled as it holds it,
+    or None: GitHub holds label names unique without regard to letter case."""
+    found = [one for one in state["labels"] if one.casefold() == name.casefold()]
+    return found[0] if found else None
+
+
+def label_record(name):
+    details = state["label_details"].get(name, {})
+    return {"name": name, "color": details.get("color", ""),
+            "description": details.get("description", "")}
+
+
+def page(nodes, asked):
+    size = int(os.environ.get("@PAGE_SIZE@") or 0) or max(len(nodes), 1)
+    start = int(asked.get("after") or 0)
+    shown = nodes[start:start + size]
+    following = start + size < len(nodes)
+    return {"pageInfo": {"hasNextPage": following,
+                         "endCursor": str(start + size) if following else None},
+            "nodes": shown}
+
+
+name = call_name(argv)
+state["attempts"].append(name)
+state["invocations"].append({"call": name, "argv": argv})
+save()
+
+for entry in (os.environ.get("@SLEEP@", "") or "").split(","):
+    sleeping, _, seconds = entry.partition("@SEPARATOR@")
+    if sleeping == name and seconds:
+        import time
+        time.sleep(float(seconds))
+
+if told_to_answer_nothing(name):
+    sys.exit(0)
+
+if argv[:2] == ["issue", "create"]:
+    if told_to_fail("@ISSUE_CREATE@"):
+        refuse("the stub was told to fail at issue create")
+    # gh reads an empty --label as no label, and refuses to create an issue
+    # naming one the repository does not hold, before anything is filed.
+    named = [one for one in [flag(argv, "--label", "")] if one]
+    for label in named:
+        if held_label(label) is None:
+            refuse("could not add label: '%s' not found" % label)
+    number = len(issues) + 1
+    issue = {
+        "number": number,
+        "title": flag(argv, "--title", ""),
+        "body": the_body(argv),
+        "labels": [held_label(label) for label in named],
+        "url": "https://tracker.invalid/issues/%d" % number,
+        "state": "OPEN",
+        "stateReason": None,
+    }
+    issues.append(issue)
+    save()
+    print(issue["url"])
+elif argv[:2] == ["issue", "view"]:
+    if told_to_fail("@ISSUE_VIEW@"):
+        refuse("the stub was told to fail at issue view")
+    found = issue_by(argv[2])
+    if found is None:
+        refuse("GraphQL: Could not resolve to an issue or pull request with "
+               "the number of %s." % argv[2])
+    shown = dict(found, id=node_of(found))
+    asked_for = [one for one in (flag(argv, "--json", "") or "").split(",") if one]
+    if "--jq" in argv:
+        print(shown.get(asked_for[0]) or "" if asked_for else shown["body"])
+    else:
+        print(json.dumps({one: shown.get(one) for one in asked_for}))
+elif argv[:2] == ["issue", "edit"]:
+    record_issue_call("@LABEL_ADD@")
+    if told_to_fail("@LABEL_ADD@"):
+        refuse("the stub was told to fail at issue edit")
+    found = issue_by(argv[2])
+    if found is None:
+        refuse("no issue is filed under %s" % argv[2])
+    if "--body-file" in argv:
+        found["body"] = the_body(argv)
+        save()
+        print(found["url"])
+        sys.exit(0)
+    added = flag(argv, "--add-label")
+    if added is None:
+        refuse("the stub was asked for something it does not do: %s"
+               % " ".join(argv))
+    if held_label(added) is None:
+        refuse("could not add label: '%s' not found" % added)
+    if held_label(added) not in found["labels"]:
+        found["labels"].append(held_label(added))
+    save()
+    print(found["url"])
+elif argv[:2] == ["label", "create"]:
+    record_issue_call("@LABEL_CREATE@")
+    if told_to_fail("@LABEL_CREATE@"):
+        refuse("the stub was told to fail at label create")
+    label = argv[2]
+    held = held_label(label)
+    if held is not None and "--force" not in argv:
+        refuse("label with name \\"%s\\" already exists; use `--force` to "
+               "update its color and description" % label)
+    given = {"color": flag(argv, "--color"),
+             "description": flag(argv, "--description")}
+    if held is None:
+        state["labels"].append(label)
+        state["label_details"][label] = {one: value or ""
+                                         for one, value in given.items()}
+    else:
+        # gh's forced create updates the label it collides with, setting each
+        # of the colour and description it was given.
+        details = state["label_details"].setdefault(held, {})
+        details.update({one: value for one, value in given.items() if value})
+    save()
+elif argv[:2] == ["label", "list"]:
+    record_issue_call("@LABEL_LIST@")
+    if told_to_fail("@LABEL_LIST@"):
+        refuse("the stub was told to fail at label list")
+    fields = [one for one in (flag(argv, "--json", "") or "").split(",") if one]
+    if not fields or "--jq" in argv or "--web" in argv:
+        refuse("the stub was asked for something it does not do: %s"
+               % " ".join(argv))
+    unknown = [one for one in fields if one not in ("name", "color", "description")]
+    if unknown:
+        refuse("Unknown JSON field: %s" % ", ".join(unknown))
+    limit = int(flag(argv, "--limit", "30"))
+    if limit < 1:
+        refuse("invalid limit: %d" % limit)
+    held = [label_record(name) for name in state["labels"]]
+    text = (flag(argv, "--search", "") or "").casefold()
+    if text:
+        held = [one for one in held
+                if text in one["name"].casefold()
+                or text in one["description"].casefold()]
+    print(json.dumps([{one: label[one] for one in fields} for label in held[:limit]]))
+elif argv[:2] == ["issue", "list"]:
+    state["searches"].append(flag(argv, "--search", "") or "")
+    save()
+    if told_to_fail("@ISSUE_LIST@"):
+        refuse("the stub was told to fail at issue list")
+    terms = search_terms(argv)
+    if len(terms) > 1 and told_to_fail("@BATCHED_SEARCH@"):
+        refuse("the stub was told to fail at a batched search")
+    fields = (flag(argv, "--json", "") or "").split(",")
+    matched = [issue for issue in issues
+               if any(term in issue["body"] for term in terms)]
+    limit = flag(argv, "--limit")
+    if limit is not None:
+        matched = matched[:int(limit)]
+    if "--jq" in argv:
+        print(matched[0]["url"] if matched else "")
+    else:
+        print(json.dumps([{one: issue.get(one) for one in fields}
+                          for issue in matched]))
+elif argv[:2] == ["api", "graphql"]:
+    asked = variables(argv)
+    if name == "@GRAPHQL@":
+        state["calls"].append({"command": name, "argv": argv})
+        save()
+        if told_to_fail(name):
+            refuse("the stub was told to fail at api graphql")
+        wanted = asked.get("item")
+        holding = [project for project in projects.values()
+                   for one in project["items"] if one["id"] == wanted]
+        if os.environ.get("@OMIT@") or not holding:
+            print(json.dumps({"data": {"node": None}}))
+        else:
+            project = holding[0]
+            item = [one for one in project["items"] if one["id"] == wanted][0]
+            # An empty node stands for a value of a type the query's fragment
+            # does not match, as the real answer carries one.
+            nodes = [{}]
+            for field in project["fields"]:
+                held = item.get(board_key(field["name"]))
+                if held:
+                    nodes.append({"name": held, "field": {"name": field["name"]}})
+            print(json.dumps({"data": {"node": {"fieldValues": page(nodes, asked)}}}))
+    elif name in ("@DEPENDENCY_READ@", "@DEPENDENCY_ADD@"):
+        state["dependency_calls"].append({"command": name, "argv": argv})
+        save()
+        if told_to_fail(name):
+            refuse("the stub was told to fail at %s" % name)
+        issue = issue_by(asked.get("issue", ""))
+        if issue is None:
+            refuse("GraphQL: Could not resolve to a node with the global id "
+                   "of '%s'" % asked.get("issue"))
+        held = state["dependencies"].setdefault(issue["url"], [])
+        if name == "@DEPENDENCY_READ@":
+            nodes = [{"id": node_of(issue_by(url))} for url in held]
+            print(json.dumps({"data": {"node": {"blockedBy": page(nodes, asked)}}}))
+        else:
+            blocking = issue_by(asked.get("blocking", ""))
+            if blocking is None:
+                refuse("GraphQL: Could not resolve to a node with the global "
+                       "id of '%s'" % asked.get("blocking"))
+            if blocking["url"] not in held:
+                held.append(blocking["url"])
+            save()
+            print(json.dumps({"data": {"addBlockedBy": {"clientMutationId": None}}}))
+    else:
+        refuse("the stub was asked for a graphql query it does not answer: %s"
+               % " ".join(argv))
+elif status_call(argv) is not None:
+    name, repository, commit = status_call(argv)
+    state["status_calls"].append({"command": name, "argv": argv,
+                                  "host": flag(argv, "--hostname", "") or ""})
+    save()
+    if told_to_fail(name):
+        refuse("the stub was told to fail at %s" % name)
+    held = state["statuses"].setdefault(repository, {}).setdefault(commit, [])
+    if name == "@STATUS_READ@":
+        print(json.dumps(list(reversed(held))))
+    else:
+        fields = variables(argv)
+        status = {
+            "url": "https://api.tracker.invalid/repos/%s/statuses/%s"
+                   % (repository, commit),
+            "state": fields.get("state"),
+            "context": fields.get("context"),
+            "description": fields.get("description"),
+            "creator": {"login": os.environ.get("@POSTS_AS@") or "@STUB_ACCOUNT@"},
+            "created_at": "2026-01-01T00:00:%02dZ" % len(held),
+        }
+        held.append(status)
+        save()
+        print(json.dumps(status))
+elif argv[:1] == ["project"]:
+    subcommand = argv[1]
+    state["calls"].append({"command": subcommand, "argv": argv})
+    save()
+    if told_to_fail(subcommand):
+        refuse("the stub was told to fail at project %s" % subcommand)
+    if subcommand == "item-edit":
+        project_id = flag(argv, "--project-id")
+        owned = [one for one in projects.values() if one["id"] == project_id]
+        if not owned:
+            refuse("no project is known by the id %s" % project_id)
+        project = owned[0]
+        fields = [one for one in project["fields"]
+                  if one["id"] == flag(argv, "--field-id")]
+        options = [one for one in (fields[0].get("options", []) if fields else [])
+                   if one["id"] == flag(argv, "--single-select-option-id")]
+        items = [one for one in project["items"] if one["id"] == flag(argv, "--id")]
+        if not (fields and options and items):
+            refuse("project %s has no such item, field or option: %s"
+                   % (project_id, " ".join(argv)))
+        items[0][board_key(fields[0]["name"])] = options[0]["name"]
+        save()
+        print(json.dumps(items[0]))
+    else:
+        owner = flag(argv, "--owner")
+        project = projects.get("%s/%s" % (owner, argv[2]))
+        if project is None:
+            refuse("no project %s is owned by %s" % (argv[2], owner))
+        if subcommand == "view":
+            print(json.dumps({"id": project["id"], "title": project["title"]}))
+        elif subcommand == "field-list":
+            print(json.dumps({"fields": project["fields"]}))
+        elif subcommand == "item-add":
+            url = flag(argv, "--url")
+            found = [one for one in project["items"] if one["url"] == url]
+            if found:
+                item = found[0]
+            else:
+                item = {"id": "PVTI_%d" % (len(project["items"]) + 1), "url": url}
+                project["items"].append(item)
+                save()
+            print(json.dumps({"id": item["id"], "type": "Issue",
+                              "url": item["url"]}))
+        else:
+            refuse("the stub was asked for something it does not do: %s"
+                   % " ".join(argv))
+else:
+    refuse("the stub was asked for something it does not do: %s"
+           % " ".join(argv))
+'''
+
+#: Each placeholder in `FAKE_GH` and the value written in its place.
+_FAKE_GH_NAMES = {
+    "@LEDGER@": TRACKER_LEDGER_VARIABLE,
+    "@FAIL@": TRACKER_FAIL_VARIABLE,
+    "@SEPARATOR@": TRACKER_REFUSAL_SEPARATOR,
+    "@EMPTY@": TRACKER_EMPTY_VARIABLE,
+    "@OMIT@": TRACKER_OMIT_VARIABLE,
+    "@POSTS_AS@": TRACKER_POSTS_AS_VARIABLE,
+    "@STUB_ACCOUNT@": TRACKER_STUB_ACCOUNT,
+    "@PAGE_SIZE@": TRACKER_PAGE_SIZE_VARIABLE,
+    "@SLEEP@": TRACKER_SLEEP_VARIABLE,
+    "@LABEL_CREATE@": LABEL_CREATE_CALL,
+    "@LABEL_LIST@": LABEL_LIST_CALL,
+    "@LABEL_ADD@": LABEL_ADD_CALL,
+    "@ISSUE_CREATE@": ISSUE_CREATE_CALL,
+    "@ISSUE_VIEW@": ISSUE_VIEW_CALL,
+    "@ISSUE_LIST@": ISSUE_LIST_CALL,
+    "@BATCHED_SEARCH@": BATCHED_SEARCH_CALL,
+    "@GRAPHQL@": GRAPHQL_CALL,
+    "@STATUS_READ@": STATUS_READ_CALL,
+    "@STATUS_CREATE@": STATUS_CREATE_CALL,
+    "@DEPENDENCY_READ@": DEPENDENCY_READ_CALL,
+    "@DEPENDENCY_ADD@": DEPENDENCY_ADD_CALL,
+}
+
+
+def fake_gh_text() -> str:
+    """The fake `gh`'s program, every placeholder written in."""
+    text = FAKE_GH
+    for placeholder, value in _FAKE_GH_NAMES.items():
+        text = text.replace(placeholder, value)
+    left = re.findall(r"@[A-Z_]+@", text)
+    assert not left, f"placeholders the fake gh was not given a value for: {left}"
+    return text
+
+
+def empty_tracker_state(projects: dict | None = None) -> dict:
+    """What the fake holds before anything is asked of it."""
+    return {
+        "issues": [], "projects": projects or {},
+        # The labels the repository holds, by name in the order they were
+        # made, and each one's colour and description by name.
+        "labels": [], "label_details": {},
+        # Every board call (project subcommands and the item read), every
+        # issue or label call, every status call and every dependency call,
+        # each kept whatever it answered.
+        "calls": [], "issue_calls": [], "status_calls": [],
+        "dependency_calls": [],
+        # Statuses by repository then commit; blockers by issue URL.
+        "statuses": {}, "dependencies": {},
+        # One entry per `issue list --search`, in order.
+        "searches": [],
+        # One entry per invocation of any kind, in order: its name, and its
+        # name with its whole argv.
+        "attempts": [], "invocations": [],
+        # How many times each named call has already been refused.
+        "refusals": {},
+    }
+
+
+def fake_tracker(tmp_path: Path, *, projects: dict | None = None,
+                 environ: dict | None = None) -> tuple[dict, Path]:
+    """The fake `gh` written under `tmp_path`, an environment naming it, and its ledger.
+
+    `projects` is the boards the fake starts with, keyed `<owner>/<number>`.
+    The environment is `environ` (this process's where None) with the fake
+    named in `launching.GH_COMMAND_VARIABLE` and the ledger in
+    `TRACKER_LEDGER_VARIABLE`.
+    """
+    directory = tmp_path / "fake-gh"
+    directory.mkdir(parents=True, exist_ok=True)
+    program = directory / "gh.py"
+    program.write_text(fake_gh_text(), encoding="utf-8")
+    ledger = tmp_path / "tracker-ledger.json"
+    ledger.write_text(json.dumps(empty_tracker_state(projects)), encoding="utf-8")
+    environment = dict(os.environ if environ is None else environ)
+    environment.update(fake_tracker_overrides(program, ledger))
+    return environment, ledger
+
+
+def fake_tracker_overrides(program: Path, ledger: Path) -> dict:
+    """What `fake_tracker` puts into the environment it hands back."""
+    return {launching.GH_COMMAND_VARIABLE: interpreter_command(program),
+            TRACKER_LEDGER_VARIABLE: str(ledger)}
+
+
+#: The names a process driving the fake needs in its environment, for a test
+#: that sets them into its own process rather than handing an environment over.
+FAKE_TRACKER_ENVIRONMENT = tuple(fake_tracker_overrides(Path("gh.py"), Path("ledger")))
+
+
+@contextlib.contextmanager
+def tracker_environment(environment: dict):
+    """This process's environment carrying the fake's names from `environment`.
+
+    For a job the harness itself runs in this process through the tracker
+    seam, which hands the adapter this process's environment.
+    """
+    previous = {name: os.environ.get(name) for name in FAKE_TRACKER_ENVIRONMENT}
+    os.environ.update({name: environment[name] for name in FAKE_TRACKER_ENVIRONMENT})
+    try:
+        yield
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def tracker_ledger(ledger: Path) -> dict:
+    """Everything the fake holds and was asked, as it holds it now."""
+    return json.loads(ledger.read_text(encoding="utf-8"))
+
+
+def rewrite_tracker_ledger(ledger: Path, change) -> None:
+    """Change what the fake holds between calls: `change` is handed the state
+    and edits it in place — an issue closed, a board field taken away."""
+    state = tracker_ledger(ledger)
+    change(state)
+    ledger.write_text(json.dumps(state), encoding="utf-8")
+
+
+def seed_label(ledger: Path, name: str, *, color: str, description: str) -> None:
+    """Give the fake's repository the label `name`, carrying `color` and
+    `description`, as though the repository had made it itself."""
+    def give(state: dict) -> None:
+        state["labels"].append(name)
+        state["label_details"][name] = {"color": color, "description": description}
+    rewrite_tracker_ledger(ledger, give)
+
+
+def tracker_label(ledger: Path, name: str) -> dict | None:
+    """The label the fake's repository holds under `name`, case ignored as
+    GitHub ignores it: its name as held, its colour and its description."""
+    state = tracker_ledger(ledger)
+    held = [one for one in state["labels"] if one.casefold() == name.casefold()]
+    if not held:
+        return None
+    details = state["label_details"].get(held[0], {})
+    return {"name": held[0], "color": details.get("color", ""),
+            "description": details.get("description", "")}
+
+
+def tracker_attempts(ledger: Path, call: str | None = None) -> list[str]:
+    """Every invocation the fake was made, by name and in order, optionally of one call."""
+    return [name for name in tracker_ledger(ledger)["attempts"]
+            if call is None or name == call]
+
+
+def tracker_invocations(ledger: Path, call: str | None = None) -> list[list[str]]:
+    """The argv of every invocation the fake was made, optionally of one call."""
+    return [one["argv"] for one in tracker_ledger(ledger)["invocations"]
+            if call is None or one["call"] == call]
+
+
+#: The GitHub adapter's setting for how long a refused read waits before it is
+#: asked again. Every drive against the fake sets it to zero unless the drive
+#: names its own: no drive against the fake is a dropped connection, and none
+#: measures the wait.
+RETRY_WAIT_SETTING = "read_retry_seconds"
+
+
+def _without_a_retry_wait(block: dict) -> dict:
+    import github_tracker
+
+    assert RETRY_WAIT_SETTING in github_tracker.ADAPTER.declared(), (
+        f"the GitHub adapter declares no {RETRY_WAIT_SETTING}; it declares "
+        f"{github_tracker.ADAPTER.declared()}")
+    # A list setting is held as the configuration reader holds one: a list.
+    return {RETRY_WAIT_SETTING: "0",
+            **{name: list(value) if isinstance(value, tuple) else value
+               for name, value in block.items()}}
+
+
+def tracker_settings(**block) -> dict:
+    """The GitHub adapter's settings as a tracker block carrying `block` reads them.
+
+    Read through the adapter convention against the adapter's own declaration,
+    so every setting `block` leaves out is at its declared default and a value
+    is read by its declared kind.
+    """
+    import adapters
+    import github_tracker
+
+    settings, problems = adapters.read_settings(
+        github_tracker.ADAPTER, _without_a_retry_wait(block))
+    assert not problems, problems
+    return settings
+
+
+def tracker_block(**block) -> dict:
+    """A configuration naming the GitHub adapter with `block` beside it, as
+    `harness_config.load_config` reads one: values as text or lists of text."""
+    import adapters
+    import github_tracker
+    import tracker
+
+    return {tracker.TRACKER_KEY: {adapters.ADAPTER_KEY: github_tracker.NAME,
+                                  **_without_a_retry_wait(block)}}
+
+
+def tracker_block_text(**block) -> str:
+    """The lines a configuration file carries for `tracker_block(**block)`.
+
+    Each value is written by `harness_config.written_value`, the harness's own
+    writer of a configured value, and a list as `- item` lines beneath its key.
+    """
+    lines = []
+    for key, settings in tracker_block(**block).items():
+        lines.append(f"{key}:")
+        for name, value in settings.items():
+            if isinstance(value, (list, tuple)) or value == "":
+                # An empty value is written as a key with nothing after it,
+                # which the reader holds as an empty list and a text setting
+                # reads as empty text.
+                lines.append(f"  {name}:")
+                lines.extend(f"    - {harness_config.written_value(one)}"
+                             for one in value)
+            else:
+                lines.append(f"  {name}: {harness_config.written_value(str(value))}")
+    return "\n".join(lines) + "\n"
+
+
+@dataclass(frozen=True)
+class TrackerRun:
+    """What one adapter job answered, as text."""
+
+    returncode: int | None
+    stdout: str
+    stderr: str
+    timed_out: bool
+
+
+def run_tracker_job(job: str, question, settings: dict, environment: dict, *,
+                    timeout: float = 60.0, cwd: Path | None = None) -> TrackerRun:
+    """One job of the GitHub adapter, run in this process against the fake.
+
+    `question` is a document (dumped as JSON) or bytes as a job is handed
+    them. `timeout` is the job's bound, handed to the adapter, which holds
+    every gh call to what is left of it.
+    """
+    import github_tracker
+
+    asked = question if isinstance(question, bytes) else \
+        json.dumps(question).encode("utf-8")
+    outcome = github_tracker.run_job(
+        job, asked, settings, timeout=timeout,
+        cwd=None if cwd is None else str(cwd), env=environment)
+    return TrackerRun(outcome.returncode,
+                      outcome.stdout.decode("utf-8", "replace"),
+                      outcome.stderr.decode("utf-8", "replace"),
+                      outcome.timed_out)
