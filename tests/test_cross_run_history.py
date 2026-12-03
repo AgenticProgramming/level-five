@@ -511,10 +511,15 @@ def records(target_root: Path, log: str, story_id: str = "story-001") -> list[di
     return [json.loads(line) for line in text.splitlines() if line]
 
 
-#: The status the record of a fresh run's start carries in the outcome log —
-#: the word the run writes for that point, named as the one each fresh run
-#: here produces.
-STARTED = "workflow-started"
+def start_kind(run_dir: Path) -> str:
+    """The kind a fresh run's start emits: its first history entry's.
+
+    Read off the run rather than written here, as every kind in this module
+    is, and asserted to be one the outcome log's declaration routes there.
+    """
+    kind = story_coordinator.load_history(run_dir)[0][EVENT]
+    assert kind in kinds_routed_to(OUTCOME_LOG), kind
+    return kind
 
 
 def outcome_records(target_root: Path) -> list[dict]:
@@ -525,7 +530,8 @@ def outcome_records(target_root: Path) -> list[dict]:
     and the records after it are what each count below is asked of.
     """
     written = records(target_root, OUTCOME_LOG)
-    assert [record["status"] for record in written[:1]] == [STARTED]
+    assert [record["status"] for record in written[:1]] == \
+        [start_kind(run_dir_of(target_root))]
     return written[1:]
 
 
