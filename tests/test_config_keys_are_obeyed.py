@@ -2703,7 +2703,13 @@ def test_standards_dir_is_where_the_injected_standards_are_read_from(tmp_path):
 
 def test_architecture_docs_names_the_documents_injected_into_a_stage(tmp_path):
     run = complete_run(tmp_path)
-    assert ARCHITECTURE_MARKER in run.prompt_for(run.first_stage)
+    # The first stage is told where the configured documents are and opens
+    # them itself: their text is not pasted into its prompt, because a
+    # document grown large enough pushes the prompt past the model's limit.
+    first = run.prompt_for(run.first_stage)
+    for document in run.config["architecture_docs"]:
+        assert document in first, document
+    assert ARCHITECTURE_MARKER not in first
     # The stage confined to a configured architecture document, found by the
     # restriction the coordinator resolves rather than by a name written here.
     documenting = {restriction.stage for restriction

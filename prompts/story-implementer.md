@@ -40,7 +40,12 @@ copy. Removing a test stays the work of the stage that owns validation, and
 only where the story calls for that removal: a test those standards would say
 is not needed is still not yours to remove.
 
-The architecture documents injected below may hold sections marked planned,
+The architecture documents are named below rather than pasted in: they are
+often too large to send whole with every turn. Before you change a module, open
+them and read the sections about the modules, stages and artifacts your
+change touches, and follow what they say as you would the standards; search
+them by the names of the things you are changing rather than reading them
+end to end. Those documents may hold sections marked planned,
 in the terms of the section-status layer above. A planned section states
 what the harness is designed to do, not what the code does: read it as
 intent rather than as a description of the code you are changing, and do not
@@ -116,8 +121,8 @@ Stage exceptions this story grants:
 Repository standards:
 {{repository_standards}}
 
-Architecture documents:
-{{architecture_docs}}
+Architecture documents (open the sections your change touches):
+{{architecture_doc_paths}}
 
 Most recent verifier finding:
 {{latest_verifier_finding}}
