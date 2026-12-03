@@ -1,0 +1,163 @@
+story:
+  id: story-292
+  title: The Windows suite runs weekly on main, on demand, and on pull requests that change Windows-sensitive files, rather than on every change
+  description: |
+    Every pull request and every push to main runs the whole test suite on Windows as well as on Linux. The Windows run is spread across many machines and takes about 270 machine-minutes, which GitHub bills at twice the Linux rate on a private repository, so roughly 540 billed minutes each time. That was worth paying while Windows support was being built and every run found something. The Windows runs now come back clean, and most of what differs on Windows is already exercised by every Linux run, because the code that differs takes the operating system as an argument and its Windows half can be run on any machine.
+
+    This story moves the Windows run into a workflow of its own that runs on three occasions: once a week against main; whenever someone starts it by hand, against any branch; and on a pull request that changes a file where Windows behaviour actually differs. Those files are not a hand-picked list. They are worked out from what the code already declares: the modules that make up the platform layer, the tests marked as running only on Windows, and the files the Windows run itself is made of. A test fails whenever the list in the workflow and those declarations disagree, in either direction. The Linux run stays on every pull request and push. The README stops suggesting that the Windows check be made required, because a check that only some pull requests run would stop every other pull request from merging.
+
+    It leaves alone how the Windows suite runs once it starts (its shares, the split that deals tests to them, the verdict named tests (windows) and the record of test times) and the Linux job, including how it finds and records a trusted pass. The narrower trigger changes when some breakage is found rather than whether it is found: a change outside those files that breaks only Windows, most often new test code, is found by the next weekly run, or sooner by starting the run by hand, rather than on its own pull request. This story is planned from the brief filed under 620.
+
+    The new workflow. .github/workflows/windows.yml, named windows, takes the test-windows-share matrix and the test-windows verdict out of .github/workflows/tests.yml as they stand at this story's base revision: their steps, the matrix, the job names (windows share N of M, and tests (windows) for the verdict), each job's permissions, needs and conditions (fail-fast: false, the verdict's if: always()), and the comments explaining them, reworded only where they speak of triggers, of tests.yml or of the job above. It is triggered by a weekly schedule (by default Mondays at 06:23 UTC, off the hour, because GitHub says scheduled runs can be delayed or dropped at the start of every hour), by workflow_dispatch, and by pull_request with a paths filter. tests.yml keeps its triggers, its workflow-level permissions and its test job; only its comments that named the Windows jobs change.
+
+    What the filter selects. The paths filter names, one literal path to a line: orchestration/NAME.py for every NAME orchestration/operating_system.py lists in LAYER, the modules the architecture standard makes the only ones that decide an operating-system difference, which tests/test_each_os_difference_is_decided_in_the_platform_layer.py already holds; every module under tests/ that marks a test with conftest.windows_only, whose tests no run but a Windows one executes (tests/conftest.py defines the marker and tests/test_a_windows_skip_names_the_test_that_checks_windows.py names it only in prose and planted sources, so neither marks a test); and the Windows run's own files, which are .github/workflows/windows.yml itself, the split the shares deal by (tests/whole_module_split.py), the judgement the verdict runs (tests/machine_load.py), the times file the shares are handed (.github/test-durations.json) and requirements-dev.txt, which each Windows job installs. Nothing else is listed. A path filter cannot read Python, so the list is a second statement of those declarations, and tests/test_the_whole_suite_runs_on_windows_in_ci.py holds the two in step in both directions: it fails on a declared path the filter does not select and on a selected path no declaration names.
+
+    When the list has to change. A later story that adds a module to LAYER, or writes a Windows-only test in a module the filter does not yet list, turns the CI test module red, naming the path and the workflow file to list it in; so does one that leaves a listed path no longer declared. A new test in a module already listed needs nothing. The line belongs in .github/workflows/windows.yml. For a new platform-layer module, the implementer adds it in the same change that adds the module to LAYER. For a new Windows-only test module, the stage that writes tests cannot add it, because it may only change files under tests/: a plan that foresees the module gives that line to the implementer, and the check is then red only until the tester writes the module; a plan that does not foresee it costs one round trip, the verifier routing the red check to the implementer. Every module that carries a Windows-only test today was written during the Windows-support work (story-279 and story-287), so this is expected to be rare. What no list can name is a test that is not marked Windows-only but fails there anyway, which is how most past Windows failures arose; the weekly run, or a run started by hand, finds those.
+
+    Where this differs from the brief. The brief names the tracker scripts among the Windows-sensitive files. Since story-290 (#629) there are none: the tracker is an adapter inside the harness that starts only gh, through process_tree and launching, which are platform-layer modules the filter lists. tests.yml is not listed either: once the Windows jobs leave it, nothing in it runs on Windows. tests/conftest.py is left out, and that is the one choice in this plan with a real cost either way. It holds the suite's own per-system branches (how a fake command is started, which shell runs a script, the per-system skip markers) and registers the split the shares run, so a change there can break only Windows; but it changes in about a third of all pull requests. Over the last 60 merges into main (#459 to #628), the filter as planned would have run Windows on 9 pull requests, 3 of the 47 outside the Windows-support work, and adding tests/conftest.py raises those to 24 and 16. Left out, a change to it that breaks only Windows is found by the weekly run or by a run started by hand.
+
+    GitHub's behaviour the plan relies on, as docs.github.com states it on the workflow syntax, events that trigger workflows, manually running a workflow and notifications for workflow runs pages, read during planning. A pull_request path filter compares the whole pull request with the commit its branch was last synced with on the base, so every later push to a pull request that once changed a listed path runs the workflow again. Where a diff holds more than 3,000 files and none of the matched files is among the first 3,000, the workflow does not run. A workflow skipped by its path filter leaves its checks Pending, and a pull request that requires them cannot be merged. Scheduled runs use the latest commit on the default branch, can be delayed at busy times, the start of every hour among them, and can be dropped when the load is high enough. workflow_dispatch triggers a run only once the workflow file is on the default branch; then the Actions tab's Run workflow button picks a branch, and gh workflow run windows.yml --ref BRANCH does the same from a terminal. A failed scheduled run is reported to the person who created the workflow, or to whoever last changed its cron line. In a public repository GitHub disables a schedule after 60 days with no activity, which touches the public mirror rather than this repository.
+
+    Who changes what. The implementer moves the jobs, writes the filter, corrects the comments and README sentences that describe them, and adapts the existing CI test module only as far as the move forces it (reading the new file, and taking the pass steps its controls copy from tests.yml), so every check it already holds passes over the new workflow. The tester writes the new checks and their controls, compares the shares' interpreter with the Linux job's again across the two files, extends tests/test_suite_parallelism.py, and brings the prose under tests/ that names tests.yml up to date. The documenter updates .harness/docs/ARCHITECTURE.md.
+
+    What the change could break, from the questions planning works through.
+
+    A second implementation: the filter is one, accepted because a path filter cannot read the declarations it is drawn from, and held to them in both directions by the CI test module. Nothing else is duplicated. The check reads LAYER from operating_system, finds the modules marking a Windows-only test with the reader tests/test_a_windows_skip_names_the_test_that_checks_windows.py already uses for that marker (moved to tests/conftest.py if two modules need it), and reads both workflows with the CI module's own reader, which reads tests.yml, close-brief-on-merge.yml and the planned trigger block as they are. Searched in the system: orchestration/, scripts/, hooks/, templates/ and .github/, where nothing else states which paths are Windows-sensitive. Searched in the validation machinery: tests/conftest.py's markers and fakes, the skip scan's marker reader, the CI module's workflow reader and glob matcher, tests/test_suite_parallelism.py's install reader and tests/test_l5_tracker_answers_as_the_adapters_lookup_and_pass.py's run-block reader.
+
+    Another path doing the same job: tests.yml's Linux job runs the suite on every change and stays as it is. tests/test_suite_parallelism.py holds CI's installs to requirements-dev.txt by reading tests.yml alone, so after the move it would no longer see the Windows jobs' installs; it reads every workflow under .github/workflows/. tests/test_l5_tracker_answers_as_the_adapters_lookup_and_pass.py reads tests.yml for the pass lookup and record, which stay there. The public mirror runs the same workflow files, so it gains the same three triggers, on a public repository's free minutes. Looked in the places the sweep covered (orchestration/, scripts/, prompts/, schemas/, workflows/, hooks/, templates/, tests/ and both architecture documents) and beyond them in .github/, README.md, requirements-dev.txt, .harness/config.yaml, .harness/standards/ and .harness/scripts/.
+
+    The second time through: on every push to an open pull request GitHub compares the whole pull request again, so a pull request that once changed a listed path runs Windows again on every later push. Re-running failed jobs of a scheduled or hand-started run works as it does now, because each share's record names its attempt and the verdict downloads by run. The workflow cannot be started by hand until its file is on main, so this story's own pull request is its first run, through the filter, which lists the new file itself.
+
+    Whether the validation can fail: each new property sits beside copies of the workflows with it taken away, which the check reports. Those are a push trigger added, the filter removed, the schedule removed, workflow_dispatch removed, a platform-layer module, a Windows-only test module or the workflow's own path left out of the filter, a path no declaration names added to it, and a Windows job put back in tests.yml. The checks the module already held keep their controls. What reading cannot show, that GitHub honours the filter and fires the schedule, is first shown on this story's pull request and on the first Monday after it merges.
+
+    A value absent, unwritable or unreadable: a module added to or removed from LAYER, or a Windows-only test module added or removed, without the filter following fails the CI test module naming the path; a workflow line its reader cannot place fails naming the line, as it does now. A failed weekly run is reported by GitHub to the person who created the workflow or last changed its schedule, and shows in the Actions tab and on a README badge for the workflow; nothing in the harness reads it. A scheduled run GitHub drops leaves a week without one, which scheduling off the hour makes less likely.
+
+    Written statements the change makes untrue: README.md's Making CI honour a pass (Windows on the same triggers every time) and Requiring the check before merging is your decision (whose advice to require tests (windows) would block every pull request the filter skips); in .harness/docs/ARCHITECTURE.md, the Windows sentences of On Linux, CI runs the suite only for a tree nothing trusted has passed, the paragraphs on the shares, on the verdict (the Windows check a branch rule requires) and on what holds them, the last of which also says brief #596's failures still turn the Windows check red, already untrue since #596 closed on 2026-12-02 and the runs came back green, The suite on Windows (the shares run the whole suite on every pull request and push to main, and a story that changes the Windows-only tests or the helpers' Windows branches is first checked there on its pull request), and The dependency is declared rather than known (tests.yml as the one workflow installing from requirements-dev.txt); requirements-dev.txt's header; tests.yml's comments; close-brief-on-merge.yml's comment listing what tests.yml asks for, since reading the run's artifacts moves with the verdict; tests/whole_module_split.py's docstring; the CI test module's docstring; tests/test_suite_parallelism.py's docstring and comments; and the reasons tests/test_baseline_honesty.py records for those two modules. Left as they are because they stay true: .harness/config.yaml's tracker comment, tests/conftest.py's comment on the split, the ARCHITECTURE.md paragraph holding shares to one ceiling, and .harness/standards/testing.md.
+  workflow: story-workflow
+
+tasks:
+  - Implementer - Create .github/workflows/windows.yml, named windows, holding the test-windows-share and test-windows jobs moved from .github/workflows/tests.yml with their steps, matrix, job names, permissions, needs and conditions unchanged and their comments reworded only where they speak of triggers, of tests.yml or of the job above; grant nothing at workflow level beyond what the jobs declare, and open it with a comment saying when it runs, how its path list is derived and which test holds the list.
+  - Implementer - Trigger it on a weekly schedule off the hour (Mondays at 06:23 UTC), on workflow_dispatch, and on pull_request with a paths filter naming, one literal path to a line, every platform-layer module operating_system.LAYER lists, every test module that marks a test with conftest.windows_only, the workflow file itself, tests/whole_module_split.py, tests/machine_load.py, .github/test-durations.json and requirements-dev.txt.
+  - Implementer - Remove the two Windows jobs and the comments above them from .github/workflows/tests.yml, and reword the workflow-level permissions comment and the test job's opening comment, which name them; leave its triggers, permissions and test job otherwise as they are.
+  - Implementer - Adapt tests/test_the_whole_suite_runs_on_windows_in_ci.py only as far as the move forces - read the shares and the verdict from the new workflow, and take the pass-script steps its controls copy from tests.yml - so every check it already holds passes over the new workflow.
+  - Implementer - In README.md, rewrite the Windows sentences of Making CI honour a pass to say where and when the Windows suite runs and how to start it by hand; rewrite the Windows sentence of Requiring the check before merging is your decision to say why tests (windows) must not be made required while its workflow is filtered by path, and that a repository wanting Windows to gate every merge runs that workflow on every pull request and then requires tests (windows) rather than a share; and add a status badge for the Windows workflow beside the tests badge.
+  - Implementer - Correct requirements-dev.txt's header and the permissions comment of .github/workflows/close-brief-on-merge.yml, which name tests.yml as the Windows suite's home or list what it asks for.
+  - Tester - In tests/test_the_whole_suite_runs_on_windows_in_ci.py, hold that the Windows workflow runs on a schedule, on workflow_dispatch and on pull requests through its paths filter and on nothing else; that the filter selects exactly the derived paths; and that no other workflow under .github/workflows/ runs a job on Windows; each beside planted controls in the module's table of properties taken away. A declared path missing from the filter, or a selected path no declaration names, is reported naming the path and the workflow file the filter is in.
+  - Tester - Rewrite test_every_share_runs_on_every_trigger_and_none_cancels_another to the Windows workflow's triggers, compare the shares' interpreter with the Linux test job's in tests.yml, and rewrite the module docstring to the claims the module now holds.
+  - Tester - Extend tests/test_suite_parallelism.py to hold every pip install in every workflow under .github/workflows/ to requirements-dev.txt, its docstring and comments saying so.
+  - Tester - Bring the reasons tests/test_baseline_honesty.py records for the CI test module and for tests/test_suite_parallelism.py, and the docstring of tests/whole_module_split.py, up to date with the files and claims as they now stand.
+  - Documenter - In .harness/docs/ARCHITECTURE.md, describe the Windows workflow, its three triggers, how its path list is derived and what holds it, and the GitHub behaviour the description lists; correct every paragraph the description names as made untrue, the stale sentence about brief #596 among them; say that tests/conftest.py is not listed and what finds a change there that breaks only Windows; and say how the list changes when a module joins or leaves the platform layer or gains or loses a Windows-only test, which stage can make that edit, and what a plan adding such a module assigns.
+
+acceptance_criteria:
+  - .github/workflows/windows.yml holds the Windows shares and their verdict, and no job in .github/workflows/tests.yml runs on Windows.
+  - The moved jobs' steps, matrix, job names, permissions, needs and conditions are those .github/workflows/tests.yml carried at the story's base revision; only comments differ.
+  - The triggers, workflow-level permissions and test job of .github/workflows/tests.yml are those at the story's base revision, apart from comments.
+  - The Windows workflow runs on a weekly schedule, on manual dispatch, and on a pull request whose changes include a path its filter selects, and on no other event.
+  - The paths the Windows workflow's pull_request filter selects are exactly each platform-layer module operating_system.LAYER lists, each test module that marks a test with conftest.windows_only, and the Windows workflow's own file, the split the shares deal by, the judgement the verdict runs, the times file the shares are handed and the requirements file the Windows jobs install.
+  - A check holds the two criteria above and that no workflow other than the Windows one runs a job on Windows, and it reports each of these copies of the workflows - a push trigger added; the filter removed; the schedule removed; workflow_dispatch removed; a platform-layer module left out of the filter; a Windows-only test module left out; the workflow's own path left out; a path no declaration names added; a Windows job put back in tests.yml.
+  - A declared path the filter does not select, and a selected path no declaration names, are each reported naming the path and the workflow file that holds the filter.
+  - Every property the CI test module held at the story's base revision is still held over the Windows workflow, each still beside its control; the shares' interpreter is compared with the Linux test job's, and a copy giving the shares another interpreter is reported.
+  - The filter's check reads the platform layer from operating_system.LAYER and finds the modules marking a Windows-only test with the reader the suite already uses for that marker; no test holds the layer's module names, the Windows-only test modules or the schedule's cron to a typed copy.
+  - tests/test_suite_parallelism.py holds every pip install step in every workflow under .github/workflows/ to installing requirements-dev.txt, the Windows workflow's among them, and a copy with a hand-listed install is still reported.
+  - README.md says where and when the Windows suite runs and how to start it by hand, no longer advises making tests (windows) a required check while its workflow is filtered by path and says why, and shows a status badge for the Windows workflow.
+  - .harness/docs/ARCHITECTURE.md describes the Windows workflow, its triggers, how its path list is derived and held, how the list changes when the declarations do, and the GitHub behaviour the plan relies on, and no paragraph of it says the Windows suite runs on every pull request or push or advises requiring tests (windows).
+  - Every statement the description lists as made untrue describes the files as they now stand.
+  - The whole suite passes.
+
+technical_plan:
+  implementation_steps:
+    - Copy the two Windows jobs, with the comments above them, from .github/workflows/tests.yml into .github/workflows/windows.yml, then remove them from tests.yml.
+    - Write the trigger block, deriving the paths list from operating_system.LAYER, from the modules under tests/ that apply conftest.windows_only, and from the files the moved jobs run and read.
+    - Reword the comments in both workflows and close-brief-on-merge.yml, and requirements-dev.txt's header, to the new arrangement.
+    - Re-point the CI test module at the new workflow and source its pass-step controls from tests.yml, then run that module and tests/test_suite_parallelism.py.
+    - Rewrite the README sentences and add the badge.
+    - Write the new checks and their controls, the interpreter comparison across files, and the install check over every workflow; update the prose under tests/ that names tests.yml.
+    - Update .harness/docs/ARCHITECTURE.md.
+  likely_file_changes:
+    - file: .github/workflows/windows.yml
+      stage: implementer
+      reason: New. The Windows shares and verdict moved from tests.yml, triggered weekly, by hand and by pull requests changing a listed path.
+    - file: .github/workflows/tests.yml
+      stage: implementer
+      reason: The Windows jobs leave it, and the comments naming them are reworded.
+    - file: tests/test_the_whole_suite_runs_on_windows_in_ci.py
+      stage: implementer
+      reason: Read the moved jobs from the new workflow and take the pass steps its controls copy from tests.yml, which the move forces.
+      reverting_breaks_the_suite: Reverted, the module reads tests.yml, which no longer holds a job that runs on Windows, so every check that finds the shares fails, and the control that copies the pass steps into the Windows workflow finds none to copy there.
+    - file: tests/test_the_whole_suite_runs_on_windows_in_ci.py
+      stage: tester
+      reason: The trigger, path-filter and no-other-Windows-workflow checks with their controls, the interpreter compared across the two workflows, the rewritten trigger test and the module docstring.
+    - file: tests/test_suite_parallelism.py
+      stage: tester
+      reason: Reads every workflow under .github/workflows/ for its install checks.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: The reasons recorded for the CI test module and tests/test_suite_parallelism.py name the files and claims as they now stand.
+    - file: tests/whole_module_split.py
+      stage: tester
+      reason: Its docstring names the workflow that says how many shares there are.
+    - file: tests/test_a_windows_skip_names_the_test_that_checks_windows.py
+      stage: tester
+      reason: Only if the reader of where a marker is applied moves to tests/conftest.py so the CI test module can share it.
+    - file: tests/conftest.py
+      stage: tester
+      reason: Only as the one home of that reader, if it moves.
+    - file: README.md
+      stage: implementer
+      reason: Where and when the Windows suite runs, how to start it by hand, why not to require tests (windows), and the Windows workflow's badge.
+    - file: requirements-dev.txt
+      stage: implementer
+      reason: Its header names the workflow the Windows suite runs in.
+    - file: .github/workflows/close-brief-on-merge.yml
+      stage: implementer
+      reason: Its permissions comment lists what tests.yml asks for, which no longer includes reading the run's artifacts.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The Windows workflow, its triggers, the derived path list and what holds it, and the paragraphs the move makes untrue.
+
+scope:
+  modify:
+    - .github/workflows/windows.yml
+    - .github/workflows/tests.yml
+    - .github/workflows/close-brief-on-merge.yml
+    - README.md
+    - requirements-dev.txt
+    - tests/test_the_whole_suite_runs_on_windows_in_ci.py
+    - tests/test_suite_parallelism.py
+    - tests/test_baseline_honesty.py
+    - tests/whole_module_split.py
+    - tests/test_a_windows_skip_names_the_test_that_checks_windows.py
+    - tests/conftest.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - tests/test_l5_tracker_answers_as_the_adapters_lookup_and_pass.py (its subject is the Linux job's lookup and record of a pass, which stay in tests.yml, so it must go on reading tests.yml for them)
+    - .harness/config.yaml (its tracker comment names tests.yml as the workflow whose passes the adapter looks up and records, which stays true, and the configured test command the shares run must stay what it is)
+    - orchestration/operating_system.py (LAYER is the declaration the filter is drawn from; the filter follows it as it stands, and the layer's membership must not bend to the filter)
+    - .github/test-durations.json (the times the shares deal by; moving the jobs changes no test's time, and an edit would change how the shares are balanced)
+    - .harness/standards/testing.md (its statements that the suite runs on Windows and that shares are held to one ceiling together stay true, and every judged stage is held to them)
+
+verification_requirements:
+  - Compare the jobs in .github/workflows/windows.yml with test-windows-share and test-windows in .github/workflows/tests.yml at the story's base revision, and confirm that only comments differ.
+  - Confirm from the diff of .github/workflows/tests.yml that only the Windows jobs and the comments naming them were removed or reworded.
+  - Confirm the filter at the story's tree names exactly the derived paths, reading operating_system.LAYER, the modules that apply conftest.windows_only, and the files the Windows jobs run and read.
+  - Confirm each new check reports each copy the criteria list, and that every control the CI test module held before is still reported.
+  - Confirm no test holds the schedule's cron, the platform layer's names or the Windows-only test modules to a typed copy.
+  - Confirm README.md, .harness/docs/ARCHITECTURE.md and every other statement the description lists describe what the files now do.
+  - Treat what a run cannot see - whether GitHub runs the workflow on this story's pull request and whether the schedule fires - as evidence to read on the pull request rather than as a failure.
+
+constraints:
+  - How the Windows suite runs once triggered is unchanged - its shares, matrix, split, verdict and its name, the record of test times, and every step of both jobs.
+  - The Linux test job's triggers, steps, permissions, and its lookup and record of a trusted pass are unchanged.
+  - No job of the Windows workflow runs with a permission it did not declare at the story's base revision.
+  - A test reads each declared value it depends on - the platform layer's modules, the Windows-only marker, the files the Windows workflow names - from its declaration rather than holding it to a typed copy, and no test holds the schedule's cadence or time.
+  - Where two modules need the reader of where a marker is applied, it has one home and both take it from there.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-03 08:38:14
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 620
+brief_label: #620

@@ -1,0 +1,344 @@
+# The whole suite on Windows, and the one check that reports its result.
+#
+# This runs once a week against main; whenever someone starts it by hand,
+# against any branch, from the Actions tab's Run workflow button or with
+# `gh workflow run windows.yml --ref BRANCH`; and on a pull request that
+# changes a path the filter below lists. It does not run on every change: the
+# Linux job in tests.yml does that. Most of what differs on Windows is already
+# exercised there, because the code that differs takes the operating system as
+# an argument and its Windows half can be run on any machine.
+#
+# The paths the filter lists are where Windows behaviour actually differs, and
+# they are drawn from what the code already declares rather than chosen by
+# hand: every module orchestration/operating_system.py lists in LAYER, the
+# platform layer, which alone decides an operating-system difference; every
+# module under tests/ that marks a test with conftest.windows_only, which no
+# run but this one executes; and the files this run is made of, which are this
+# file, the split the shares deal by, the judgement the verdict runs, the times
+# file the shares are handed and the requirements file each job installs. A
+# path filter cannot read Python, so the list is a second statement of those
+# declarations, and tests/test_the_whole_suite_runs_on_windows_in_ci.py holds
+# the two in step in both directions: it fails on a declared path the filter
+# does not select and on a selected path nothing declares, naming the path and
+# this file. So a module joining or leaving the platform layer, or a test
+# module starting or ceasing to mark a test Windows-only, changes this list in
+# the same change, and a new test in a module already listed needs nothing.
+#
+# What no list names is a change elsewhere that breaks only Windows: most often
+# new test code, or tests/conftest.py's own per-system branches, which are left
+# out because that file changes in about a third of all pull requests. The next
+# weekly run finds such a change, or a run started by hand finds it sooner.
+#
+# GitHub compares the whole pull request with its base, so once a pull request
+# changes a listed path every later push to it runs this again. A pull request
+# this filter skips leaves this workflow's checks pending, so a branch rule
+# must not require tests (windows) while the filter stands; README.md's
+# "Requiring the check before merging is your decision" says what to do
+# instead. The schedule is off the hour because GitHub delays scheduled runs,
+# and can drop them, at busy times, the start of every hour among them. A
+# failed scheduled run is reported to the person who created this workflow, or
+# to whoever last changed its cron line, and shows in the Actions tab and on
+# README.md's windows badge; nothing in the harness reads it.
+name: windows
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      # The platform layer, as orchestration/operating_system.py's LAYER
+      # names it.
+      - orchestration/operating_system.py
+      - orchestration/exclusive_lock.py
+      - orchestration/terminal_input.py
+      - orchestration/process_tree.py
+      - orchestration/keep_awake.py
+      - orchestration/launching.py
+      - orchestration/command_words.py
+      - orchestration/directory_link.py
+      - orchestration/atomic_write.py
+      - orchestration/per_system_config.py
+      # Every test module marking a test with conftest.windows_only.
+      - tests/test_a_file_held_open_is_replaced_after_a_bounded_retry.py
+      - tests/test_a_long_command_keeps_a_windows_machine_awake.py
+      - tests/test_a_printed_command_runs_as_printed_in_powershell.py
+      - tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py
+      - tests/test_build_state_falls_back_to_a_junction.py
+      - tests/test_harness_scripts_and_claude_code_start_on_each_system.py
+      - tests/test_terminal_keys_and_timed_answers_are_read_on_each_system.py
+      # The files this run is made of.
+      - .github/workflows/windows.yml
+      - tests/whole_module_split.py
+      - tests/machine_load.py
+      - .github/test-durations.json
+      - requirements-dev.txt
+
+# Each job below declares its own permissions, which replace these for that
+# job. These grant only what every job already asks for, reading the
+# repository to check it out, so nothing here widens what a job may do.
+permissions:
+  contents: read
+
+jobs:
+  # The Windows suite runs as a matrix of shares, each running one share of the
+  # tests on a two-core runner of its own, so the whole suite runs in roughly a
+  # share's time rather than the whole suite's. The shares run on this
+  # workflow's triggers and on the interpreter tests.yml's Linux job runs, the
+  # oldest the project supports, and every one of them runs: no share carries
+  # a condition, and fail-fast is off, so one share failing stops none of the
+  # others. The harness runs natively on Windows, and this is where the tests
+  # of what calls Windows itself first run. No share looks for a trusted pass
+  # or records one, because the harness's clean-clone check runs on the
+  # developer's machine and makes no Windows pass to trust. Git for Windows is
+  # on the runner, so the reference tracker command and every test that starts
+  # a POSIX shell find Git Bash's `bash`; the repository's .gitattributes
+  # checks every file out with Unix line endings.
+  #
+  # Each share's steps before its suite are the ones the Windows job ran
+  # before its suite was split, unchanged and in the same order: git is told
+  # to accept long paths before anything is checked out; the repository is
+  # checked out; Defender's real-time scanning is told to skip the workspace
+  # and the runner's temporary folder, where the suite builds every repository
+  # it tests, and the log says whether real-time protection was on -- a
+  # refusal there is a warning and never fails the job, since a scanned suite
+  # is slower and no less right; and the interpreter is set up and
+  # requirements-dev.txt installed.
+  #
+  # The suite step runs the configured command's tests, narrowed only by the
+  # suite's own split, tests/whole_module_split.py, which needs nothing
+  # installed. The split deals whole test modules, never single tests: it adds
+  # up each module's time from .github/test-durations.json and deals the
+  # modules out, largest first, each to the share with the least time dealt so
+  # far, so every test the configured command collects runs in exactly one
+  # share and all of a module's tests run in the same share. A module's shared
+  # setup, such as a session fixture that builds a copy of the harness, is then
+  # paid on one share's two workers rather than on every share, and a module's
+  # recorded time no longer depends on which share it landed in. A test the
+  # file records no time for counts as the average of the times it records
+  # for the collected tests it does name, so a new test needs no edit to the
+  # file. Within a share, xdist goes on dealing the share's tests
+  # to its two workers one at a time, so the largest module still spreads
+  # across both. The split count is the matrix's own size, strategy.job-total,
+  # so the number of shares is written once, in the matrix's list of shares;
+  # the group is the share's own number. The step still points TEMP and TMP at
+  # the runner's own temporary folder, on its faster drive, and lists its
+  # slowest tests, so a slow share says where its time went. TEMP and TMP are
+  # set on the suite step rather than on the job, because a job-level env
+  # cannot read the runner context.
+  #
+  # The number of shares, and the times the split deals by, come from a
+  # measurement rather than an estimate. CI run 46174170517 (2026-11-28) ran
+  # these shares at twelve, under a prototype of this split dealing by the
+  # times recorded under the one-test-at-a-time split it replaced, and the
+  # times that run recorded are what .github/test-durations.json holds. Each
+  # share paid about 3 minutes of fixed start-up and ran its tests in about
+  # half their recorded time on two workers, so a share's wait is about
+  # 3 + 218/N minutes at N shares, and each added share costs about 3
+  # machine-minutes. Sixteen shares wait about 17 minutes for about 268
+  # machine-minutes in all. The largest module that run recorded took 15.2
+  # minutes, so no single module bounds a share below about twenty-nine
+  # shares.
+  #
+  # The suite's limit on inconclusive results, MAX_INCONCLUSIVE in
+  # tests/machine_load.py, is counted once per pytest run, and each share is a
+  # run of its own, so the shares could each stay under it while together
+  # going far past it. So each share passes --inconclusive-record, and its run
+  # writes down what its own ceiling counted; the step after the suite hands
+  # that record to the verdict whatever the suite's outcome, under an artifact
+  # name carrying the share's number and the run attempt, which no other share
+  # or attempt uses. A share asks for no permission beyond reading the
+  # repository: the artifact upload uses the runner's own token, not the job's.
+  #
+  # Each share also writes down how long each of its tests took, setup, call
+  # and teardown together, through the split's --store-durations, and hands
+  # that file on the same way under a name of its own; the verdict merges
+  # every share's file into one and uploads it as test-durations, which is
+  # what to commit over .github/test-durations.json when the shares drift
+  # apart. The split reads and writes the one path it is given by
+  # --durations-path, so the share is given the committed file: the split
+  # reads it before any test runs, and the write at the end, made once on the
+  # share's controller, holds this share's own tests alone, so the merged file
+  # carries each test once, at the time it took in this run. The committed
+  # file is changed only on the runner, never in the repository.
+  test-windows-share:
+    name: windows share ${{ matrix.share }} of ${{ strategy.job-total }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    env:
+      INCONCLUSIVE_RECORD: inconclusive-record.json
+      DURATIONS_RECORD: .github/test-durations.json
+    steps:
+      # A worktree the tests cut, nested under the runner's working directory,
+      # can run past Windows' 260-character path limit, which git refuses
+      # unless it is told to accept long paths before it checks anything out.
+      - name: long paths
+        run: git config --system core.longpaths true
+      - uses: actions/checkout@v4
+        with:
+          # Full history, not the default shallow clone. The modules whose
+          # subject is what a past commit did — the entries
+          # tests/test_baseline_honesty.py declares in DECLARED_HISTORY_READERS
+          # — go red in a one-commit checkout, which has no revision older than
+          # the change under test.
+          fetch-depth: 0
+      - name: defender exclusions
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          try {
+            $status = Get-MpComputerStatus -ErrorAction Stop
+            Write-Output "Defender real-time protection on: $($status.RealTimeProtectionEnabled)"
+          } catch {
+            Write-Output "::warning title=Defender status not read::Whether Defender's real-time protection is on could not be read: $($_.Exception.Message)"
+          }
+          foreach ($path in @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP)) {
+            try {
+              Add-MpPreference -ExclusionPath $path -ErrorAction Stop
+              Write-Output "Excluded $path from Defender's real-time scanning."
+            } catch {
+              Write-Output "::warning title=Defender exclusion not made::$path could not be excluded from Defender's real-time scanning, so the suite runs with it scanned: $($_.Exception.Message)"
+            }
+          }
+          exit 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install -r requirements-dev.txt
+      - name: tests
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          SPLITS: ${{ strategy.job-total }}
+          GROUP: ${{ matrix.share }}
+        run: python -m pytest tests/ -q -n auto --durations=30 --splits $env:SPLITS --group $env:GROUP --inconclusive-record $env:INCONCLUSIVE_RECORD --store-durations --durations-path $env:DURATIONS_RECORD
+      # Whatever the suite's outcome, including a share that failed or stopped
+      # before its run wrote a record: the verdict names a share whose record
+      # is missing, so a missing file here is a warning rather than a second
+      # failure of the same share.
+      - name: hand this share's record to the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inconclusive-record-share-${{ matrix.share }}-attempt-${{ github.run_attempt }}
+          path: ${{ env.INCONCLUSIVE_RECORD }}
+          if-no-files-found: warn
+      # The share's test times, whatever its outcome; a share that stopped
+      # before writing them is a warning, and decides nothing.
+      - name: hand this share's test times to the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-durations-share-${{ matrix.share }}-attempt-${{ github.run_attempt }}
+          path: ${{ env.DURATIONS_RECORD }}
+          include-hidden-files: true
+          if-no-files-found: warn
+
+  # The verdict, named tests (windows), is the one check that reports the
+  # Windows result, rather than a share, whose name changes with the number of
+  # shares. While this workflow is filtered by path, no branch rule should
+  # require it: a pull request the filter skips leaves it pending, and a pull
+  # request whose required check is pending cannot be merged. It runs after the
+  # shares whatever their outcome, because GitHub reads a skipped check as a
+  # passing one, so a verdict skipped because a share failed would have passed.
+  # It runs on Linux, on the interpreter the shares set up, installs from
+  # requirements-dev.txt, downloads every share's record the run holds, and
+  # runs the judgement in tests/machine_load.py over them. The judgement
+  # decides the records by the rule a single run applies to itself: it keeps
+  # each share's newest record, requires one from every share, and fails past
+  # the ceiling in total, naming each result and its reason, or naming any
+  # share whose record is missing, unreadable or given twice. The verdict then
+  # fails unless the shares' combined result is success.
+  #
+  # Re-running failed jobs re-runs the failed shares and this verdict. A re-run
+  # share's record is named for its attempt, so it never collides with the
+  # earlier one, and the judgement keeps each share's newest record. The
+  # records are downloaded through the artifact API, given this job's token and
+  # this run's id, rather than through the current attempt's own listing, so
+  # the records earlier attempts uploaded can be found; where GitHub does not
+  # list them to a later attempt, the judgement fails naming the share rather
+  # than passing on a count that misses it. Reading the run's artifacts
+  # through the API is why this job asks for actions: read, beside
+  # contents: read for the checkout, and for nothing else. Like the shares, it
+  # looks for no trusted pass and records none.
+  test-windows:
+    name: tests (windows)
+    needs: test-windows-share
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install -r requirements-dev.txt
+      # Every share's record lands in a folder of its own, named for its
+      # artifact. A download that cannot be made does not stop the job before
+      # the judgement, which names each share it was given no record for.
+      - name: download every share's record
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: inconclusive-record-share-*
+          path: records
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+      # Every share's test times, merged into one file and uploaded as
+      # test-durations. These steps come before the judgement so a failing
+      # judgement does not skip them, and each may fail without failing the
+      # verdict: the times are kept for balancing the shares and decide nothing
+      # about the Windows result.
+      - name: download every share's test times
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: test-durations-share-*
+          path: durations
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+      - name: merge every share's test times
+        continue-on-error: true
+        run: |
+          python - <<'EOF'
+          import json, pathlib
+          merged = {}
+          for path in sorted(pathlib.Path("durations").glob("*/*.json")):
+              merged.update(json.loads(path.read_text()))
+          pathlib.Path(".test_durations").write_text(
+              json.dumps(merged, sort_keys=True, indent=4) + "\n")
+          print(f"Merged the times of {len(merged)} tests.")
+          EOF
+      - name: upload the merged test times
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-durations
+          path: .test_durations
+          include-hidden-files: true
+          if-no-files-found: warn
+      # With no record downloaded the glob expands to nothing, so the judgement
+      # is given no record and says so, rather than being handed the pattern.
+      - name: judge every share's record
+        run: |
+          shopt -s nullglob
+          python tests/machine_load.py records/*/*.json
+      - name: every share passed
+        if: ${{ !cancelled() }}
+        env:
+          SHARES: ${{ needs.test-windows-share.result }}
+        run: |
+          if [ "$SHARES" != success ]; then
+            echo "::error title=A Windows share did not pass::The shares' combined result is ${SHARES}; each share's own job says which failed and why."
+            exit 1
+          fi
+          echo "Every Windows share passed."
