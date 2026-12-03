@@ -2,6 +2,7 @@
 """Execute an approved story through the story workflow.
 
 Usage: l5-run [<brief-key>] [--story <number-or-id>] [--stage <stage>] [--base <branch>]
+              [--requested-by <identity>]
 
 A story is named by the brief it was planned from: `l5-run 464` runs the story
 planned from brief 464. The key is put once to the target's filed-query command,
@@ -142,6 +143,24 @@ repository's own default branch, and the coordinator refuses a run that
 would cut the branch from somewhere else. --stage and --base apply to
 whichever story runs, however it was named.
 
+Every run records who asked for it: a fresh run records who started it, and
+every resume — of an escalated, crashed or paused run, a re-run of a check
+that could not run, and each wait in place after a usage limit — records who
+resumed it, leaving who started it as it was. --requested-by names the person
+the run is asked for, such as "Ada Lovelace <ada@example.com>", and is
+recorded exactly as given, its surrounding whitespace gone. Without it the
+repository's git identity is recorded, in the "Name <email>" form a plan's
+approval records, and where git names nobody the run records that no identity
+was given and goes on exactly as it would have otherwise. Each record says
+which of the three it was. The starter and the latest resumer are kept in the
+run's state.json, and the start and each resume are lines of their own in the
+committed execution log, so they outlive the run directory; l5-status
+<story> shows both. A value given blank, or holding a line break, another
+control character or text that cannot be written as UTF-8, is refused before
+anything is looked up, fetched or run. The identity is attribution, not
+authentication: nothing is decided from it. --requested-by applies wherever
+the other options go, and to the run an approval here starts.
+
 A run that completes pushes its story branch once its last commit is made,
 to the remote the repository resolves for that branch, never forcing and
 setting no upstream, and then reads the remote's tip back so it knows the
@@ -204,8 +223,10 @@ unchanged. Nothing is attempted before a resume, at an escalation or at a pause.
 All of that lives in orchestration: this script parses its arguments, hands a
 brief key to story_lookup and a bare invocation to story_picker, and then makes
 one call into the run-time approval, passing --base through, before the run,
-which it hands the terminal question a usage limit asks, and one call into
-the completion attempt after a run that returned completed.
+which it hands the terminal question a usage limit asks and the identity
+--requested-by gave, and one call into the completion attempt after a run
+that returned completed. The rule a given identity is held to, and the
+option's spelling, are orchestration's, shared with l5-plan.
 """
 import sys
 from pathlib import Path
@@ -220,6 +241,7 @@ import launching  # noqa: E402
 import own_brief  # noqa: E402
 import plan_approval  # noqa: E402
 import plan_run_offer  # noqa: E402
+import requester  # noqa: E402
 import story_coordinator  # noqa: E402
 import story_ids  # noqa: E402
 import story_lookup  # noqa: E402
@@ -237,7 +259,9 @@ def usage() -> int:
 def main() -> int:
     argv = sys.argv[1:]
     story_option = brief_key.STORY_OPTION
-    options: dict[str, str | None] = {"--stage": None, "--base": None, story_option: None}
+    options: dict[str, str | None] = {
+        "--stage": None, "--base": None, story_option: None, requester.OPTION: None,
+    }
     positional = []
     index = 0
     while index < len(argv):
@@ -258,6 +282,15 @@ def main() -> int:
             f"Name the story one way: by its brief, or by its number with "
             f"{story_option}. Nothing was run.",
         )
+    # The person the run is asked for, where one was given, is held to the one
+    # rule a given identity is held to before anything is looked up, fetched,
+    # approved, created or run. Leaving the option off is never refused.
+    requested_by = options[requester.OPTION]
+    if requested_by is not None:
+        problem = requester.given_problem(requested_by)
+        if problem:
+            return story_coordinator.refuse(
+                *requester.refusal(PROCESS, problem, "Nothing was run."))
     # Claude Code must be one this system can start, refused before a story is
     # looked up, a plan approved, a worktree cut or anything recorded: a run
     # that could not start its first stage's agent would otherwise stop partway
@@ -321,6 +354,7 @@ def main() -> int:
             start_stage=options["--stage"],
             base=options["--base"],
             question=usage_limit_question.TerminalQuestion(sys.stdin, sys.stdout),
+            requested_by=requested_by,
         )
         # Outside run_story, after the run it drove has ended: where that run's
         # recorded status is completed and the story was planned from typed text

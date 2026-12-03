@@ -179,7 +179,7 @@ def test_l5_run_hands_its_question_to_the_run_and_on_windows_it_reads_the_consol
     asked = []
 
     def run_story(story_id, harness_root, target_root, runner=None,
-                  start_stage=None, base=None, question=None):
+                  start_stage=None, base=None, question=None, requested_by=None):
         asked.append(question)
         question.show(ASKED)
         asked.append(question.read(ANSWER_WINDOW))

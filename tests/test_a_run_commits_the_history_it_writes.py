@@ -416,6 +416,19 @@ def routed_kinds(run_dir: Path, log: str = OUTCOME_LOG) -> list[str]:
             if entry.get(EVENT) in kinds]
 
 
+def start_kind(run_dir: Path) -> str:
+    """The kind a fresh run's start emits: its first history entry's.
+
+    Since story-291 the outcome log records a fresh run's start as well, so
+    every run here leaves that record ahead of the ones each test is about.
+    Read off the run rather than written, as every kind here is, and asserted
+    to be one the outcome log's declaration routes there.
+    """
+    kind = story_coordinator.load_history(run_dir)[0][EVENT]
+    assert kind in kinds_routed_to(OUTCOME_LOG), kind
+    return kind
+
+
 # --------------------------------------------------------------------------
 # The four terminal paths, and the inversion planted in each
 #
@@ -736,11 +749,14 @@ def test_a_capacity_pause_records_one_line_saying_it_paused(paused):
     Before this story a pause reached no log at all, so a run that paused for
     hours and a run that never started were indistinguishable in the record.
     The status is compared against the kind the run emitted and against the
-    run's own state, so the record and the run have to agree.
+    run's own state, so the record and the run have to agree. Since story-291
+    the run's start is a record of its own ahead of it, so the pause is the one
+    line after that.
     """
     target, _ = paused
     run_dir = run_dir_of(target)
-    written = working_records(target)
+    start, *written = working_records(target)
+    assert start["status"] == declared_status(start_kind(run_dir))
     assert len(written) == 1
 
     kind = routed_kinds(run_dir)[-1]
@@ -751,20 +767,22 @@ def test_a_capacity_pause_records_one_line_saying_it_paused(paused):
     # And it is inside the pause's own commit, which the case above asserts of
     # every path; repeated here because "one record, and it is committed" is
     # the whole of what this criterion asks.
-    assert committed_records(target) == written
+    assert committed_records(target) == [start, *written]
     assert head_is_this_pause(target)
 
 
 def test_a_resume_records_one_line_saying_it_resumed(paused):
     """A fresh process picking up the paused run, which continues it.
 
-    The control is the log as the pause left it: one record, of another kind.
-    So the second record is the resume being recorded rather than the reader
-    counting something that was already there.
+    The control is the log as the pause left it: the run's start and the
+    pause's one record, each of another kind. So the record after them is the
+    resume being recorded rather than the reader counting something that was
+    already there.
     """
     target, harness = paused
     before = working_records(target)
-    assert len(before) == 1
+    assert before[0]["status"] == declared_status(start_kind(run_dir_of(target)))
+    assert len(before) == 2
 
     assert story_coordinator.run_story(
         STORY_ID, harness, target, Runner(target)) == 0
@@ -773,7 +791,7 @@ def test_a_resume_records_one_line_saying_it_resumed(paused):
     resumed = after[len(before)]
     kinds = routed_kinds(run_dir_of(target))
     assert resumed["status"] == declared_status(kinds[len(before)])
-    assert resumed["status"] != before[0]["status"]
+    assert resumed["status"] not in {record["status"] for record in before}
     assert resumed["story_id"] == run_dir_of(target).name
 
 
@@ -787,8 +805,10 @@ def test_a_paused_resumed_and_completed_run_leaves_three_records_in_order(
     demonstrably went through the pause rather than around it.
 
     The control is a run of the same shape that was never interrupted: it
-    leaves one record, so three records here is the interruption being visible
-    in the history rather than a count of what any completed run leaves.
+    leaves one record after its start, so three records after the start here
+    is the interruption being visible in the history rather than a count of
+    what any completed run leaves. Since story-291 both runs' first record is
+    their start.
     """
     target, harness = environment(name="paused-then-completed")
     runner = Runner(target, capacity={
@@ -799,17 +819,19 @@ def test_a_paused_resumed_and_completed_run_leaves_three_records_in_order(
         STORY_ID, harness, target, runner, sleep=slept.append) == 0
     assert slept, "the run did not wait in place, so it never resumed"
 
-    statuses = [record["status"] for record in working_records(target)]
-    assert statuses == [declared_status(kind)
-                        for kind in routed_kinds(run_dir_of(target))]
+    started, *statuses = [record["status"] for record in working_records(target)]
+    assert [started, *statuses] == [declared_status(kind)
+                                    for kind in routed_kinds(run_dir_of(target))]
+    assert started == declared_status(start_kind(run_dir_of(target)))
     assert len(statuses) == 3
     assert len(set(statuses)) == 3, "a resumed run must be told from its parts"
+    assert started not in statuses
     assert records_outside_the_commit(target) == {}
 
     control, control_harness = environment(name="never-interrupted")
     assert drive_completion(control, control_harness, story_coordinator) == 0
     uninterrupted = [record["status"] for record in working_records(control)]
-    assert uninterrupted == [statuses[-1]], \
+    assert uninterrupted == [started, statuses[-1]], \
         "an uninterrupted run must be distinguishable from a resumed one"
 
 
@@ -828,10 +850,13 @@ def test_the_schema_declares_both_new_kinds_in_both_of_the_logs_enums(
     entry, and it cannot pass by naming a kind the harness does not emit.
     """
     target, harness = paused
-    pause_kind = routed_kinds(run_dir_of(target))[-1]
+    paused_kinds = routed_kinds(run_dir_of(target))
+    pause_kind = paused_kinds[-1]
     assert story_coordinator.run_story(
         STORY_ID, harness, target, Runner(target)) == 0
-    resume_kind = routed_kinds(run_dir_of(target))[1]
+    # The resume's kind is the first routed after the pause's: since story-291
+    # the run's start is routed ahead of both.
+    resume_kind = routed_kinds(run_dir_of(target))[len(paused_kinds)]
     assert pause_kind != resume_kind
 
     for kind in (pause_kind, resume_kind):

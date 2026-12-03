@@ -22,6 +22,7 @@ from conftest import load_mutant
 
 import harness_config
 import outbox
+import requester
 import run_status
 import story_coordinator
 from story_coordinator import RunState
@@ -320,3 +321,149 @@ def test_the_lines_printed_before_this_story_are_printed_unchanged(
     assert kept == before.splitlines()
     for label in ENTRY_SCOPED_ROWS:
         assert row(text, label) == row(before, label), label
+
+
+# --------------------------------------------------------------------------
+# Who started the run and who last resumed it
+#
+# story-291 records, on a run's state, who asked for its start and for its
+# latest resume, each with where that identity came from: given with l5-run's
+# option, read from git, or neither. The one-story view says both. Each run
+# below records identities unlike each other and unlike any git identity a
+# fixture configures, so a line naming the wrong one fails; the sources are
+# the ones `requester` declares, and the view's words for "no identity given"
+# and "not recorded" are read off the module that declares them.
+# --------------------------------------------------------------------------
+
+
+#: The labels of the lines story-291 added to the detail view: text the view
+#: states, written here as the rows above are.
+STARTED_BY_ROW = "started by"
+RESUMED_BY_ROW = "last resumed by"
+IDENTITY_ROWS = (STARTED_BY_ROW, RESUMED_BY_ROW)
+
+STARTER = "Ada Lovelace <ada@example.com>"
+RESUMER = "Grace Hopper <grace@example.com>"
+
+#: Those lines as they stand in the module, so taking them out leaves the
+#: view as it printed before story-291. `load_mutant` fails if the anchor has
+#: moved, so this cannot quietly become a mutation that changes nothing.
+THE_IDENTITY_ROWS = """\
+    fields.append(
+        ("started by", requester_said(state.started_by, state.started_by_source))
+    )
+    if state.last_resumed_by_source:
+        fields.append((
+            "last resumed by",
+            requester_said(state.last_resumed_by, state.last_resumed_by_source),
+        ))
+"""
+
+
+def detail(root: Path, story_id: str, **recorded) -> str:
+    """The detail view of a run of `story_id` whose state records `recorded`."""
+    make_run(root, story_id, status="running", **recorded)
+    return run_status.format_detail(root, story_id, now=NOW)
+
+
+def test_the_detail_view_names_who_started_the_run_and_from_which_source(
+    status_root,
+):
+    """The same identity, once given with the option and once read from git:
+    each line names the identity, the given one names the option it was given
+    with and the one read from git names git, and neither names the other's
+    source — each absence controlled by the other line, where the same search
+    finds it."""
+    given = row(detail(status_root, "story-001", started_by=STARTER,
+                       started_by_source=requester.SUPPLIED), STARTED_BY_ROW)
+    read = row(detail(status_root, "story-002", started_by=STARTER,
+                      started_by_source=requester.GIT), STARTED_BY_ROW)
+
+    assert STARTER in given and STARTER in read
+    assert requester.OPTION in given
+    assert requester.OPTION not in read
+    assert requester.GIT in read.replace(STARTER, "")
+    assert requester.GIT not in given.replace(STARTER, "")
+
+
+def test_the_detail_view_says_plainly_when_no_identity_was_given_and_when_the_run_predates_the_record(
+    status_root,
+):
+    """A run recording that nobody was named, and a run whose state predates
+    the record — a state.json written before the fields existed, which loads
+    with them empty. Each says what it is in the module's own words, the two
+    say different things, and neither names an identity; the control for that
+    absence is a run that recorded one, whose line does."""
+    none_given = row(detail(status_root, "story-001", started_by="",
+                            started_by_source=requester.NONE), STARTED_BY_ROW)
+    predates = row(detail(status_root, "story-002"), STARTED_BY_ROW)
+    recorded = row(detail(status_root, "story-003", started_by=STARTER,
+                          started_by_source=requester.SUPPLIED), STARTED_BY_ROW)
+
+    assert run_status.NONE_GIVEN in none_given
+    assert run_status.NOT_RECORDED in predates
+    assert run_status.NOT_RECORDED not in none_given
+    assert run_status.NONE_GIVEN not in predates
+    for line in (none_given, predates):
+        assert STARTER not in line, line
+    assert STARTER in recorded
+
+
+def test_the_detail_view_names_who_last_resumed_the_run_only_where_a_resume_is_recorded(
+    status_root,
+):
+    """A run resumed by someone other than its starter names each on its own
+    line with its own source; a run whose resumer was nobody says so; a run
+    never resumed since the record existed prints no resume line at all, which
+    the resumed runs, read by the same reading, control."""
+    resumed = detail(status_root, "story-001", started_by=STARTER,
+                     started_by_source=requester.SUPPLIED,
+                     last_resumed_by=RESUMER,
+                     last_resumed_by_source=requester.GIT)
+    by_nobody = detail(status_root, "story-002", started_by=STARTER,
+                       started_by_source=requester.SUPPLIED,
+                       last_resumed_by="",
+                       last_resumed_by_source=requester.NONE)
+    never = detail(status_root, "story-003", started_by=STARTER,
+                   started_by_source=requester.SUPPLIED)
+
+    resumer = row(resumed, RESUMED_BY_ROW)
+    assert RESUMER in resumer and STARTER not in resumer
+    assert requester.GIT in resumer.replace(RESUMER, "")
+    starter = row(resumed, STARTED_BY_ROW)
+    assert STARTER in starter and RESUMER not in starter
+    assert requester.OPTION in starter
+    assert run_status.NONE_GIVEN in row(by_nobody, RESUMED_BY_ROW)
+    assert [line for line in never.splitlines()
+            if line.startswith(RESUMED_BY_ROW)] == []
+    assert STARTER in row(never, STARTED_BY_ROW)
+
+
+def test_the_lines_printed_before_the_identity_lines_are_printed_unchanged(
+    status_root, tmp_path,
+):
+    """Every line the detail view printed before story-291 prints byte for
+    byte as it did, its column alignment included, with the identity lines
+    beside them rather than in place of any.
+
+    The comparison is against today's module with those lines taken out, as
+    the test of the entry rows above compares. The control on the control: the
+    renderings do differ, and only by the identity lines."""
+    state_path = resumed_twice(status_root) / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state.update(started_by=STARTER, started_by_source=requester.SUPPLIED,
+                 last_resumed_by=RESUMER, last_resumed_by_source=requester.GIT)
+    state_path.write_text(json.dumps(state) + "\n", encoding="utf-8")
+    without = load_mutant(RUN_STATUS_PATH, [(THE_IDENTITY_ROWS, "")],
+                          name="run_status_without_the_identity_rows",
+                          tmp_path=tmp_path)
+
+    text = run_status.format_detail(status_root, "story-001", now=NOW)
+    before = without.format_detail(status_root, "story-001", now=NOW)
+
+    assert text != before
+    identity_lines = [line for line in text.splitlines()
+                      if line.startswith(IDENTITY_ROWS)]
+    assert len(identity_lines) == len(IDENTITY_ROWS), text
+    kept = [line for line in text.splitlines() if line not in identity_lines]
+    assert kept == before.splitlines()

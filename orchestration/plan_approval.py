@@ -30,12 +30,15 @@ composes planning's order, and `approve_waiting_plan` below composes the run's.
 
 **The planning record and the planning lock.** Right after creating its
 worktree, `l5-plan` writes a record of the workflow the session is rendered
-against and the brief key it was given, and takes an exclusive lock it holds
-until it exits. Both live in that worktree's own git directory, which is never
-part of a working tree and goes when the worktree is removed. The record is
-what lets a later approval check the plan on the terms it was planned under;
-the lock is what keeps a run from offering a plan whose session is still open,
-and two runs from approving one plan at the same moment.
+against, the brief key it was given and who started the session, and takes an
+exclusive lock it holds until it exits. Both live in that worktree's own git
+directory, which is never part of a working tree and goes when the worktree is
+removed. The record is what lets a later approval check the plan on the terms
+it was planned under; the lock is what keeps a run from offering a plan whose
+session is still open, and two runs from approving one plan at the same
+moment. Who started the session, and from which source, is written into the
+conferring record wherever a plan is approved, because the planning record
+goes with its worktree and the conferring record is committed.
 
 **Finding a plan waiting for approval** asks only local questions. One reading
 of what is waiting in a tree — the uncommitted story artifacts it holds, by the
@@ -119,6 +122,7 @@ import plan_commit
 import plan_mandate
 import plan_run_offer
 import plan_validation
+import requester
 import schema_validator
 import story_coordinator
 import story_ids
@@ -568,15 +572,26 @@ def record_conferrals(
     conferred: Sequence,
     *,
     names: dict[str, str] | None = None,
+    planning_starter: requester.Requester | None = None,
 ) -> bool:
     """Write the conferring record of each stamp into the declared history.
+
+    `planning_starter` is who started the planning session the plans came
+    from, as that session's planning record names them, or None where it names
+    nobody; each record carries it, so who planned an approved story outlives
+    the planning record, which goes with its worktree. Both places pass it:
+    `l5-plan` the starter it resolved, or read back from the record of a
+    session it went back to, and `approve_waiting_plan` the one the record
+    names.
 
     Returns whether every record was written. One that could not be is said,
     and nothing after it is committed.
     """
     for one in conferred:
         try:
-            directory = plan_mandate.record(target_root, config, one)
+            directory = plan_mandate.record(
+                target_root, config, one, planning_starter
+            )
         except OSError as error:
             print(
                 f"{process}: could not record the mandate conferred on "
@@ -879,6 +894,13 @@ SESSION_ID = "session_id"
 #: kept session is built from when a later process prints it.
 BASE = "base"
 
+#: The planning record's properties naming who started the session and where
+#: that answer came from, as `requester.resolve` answered it at session start:
+#: the identity is written where there is one, and the source wherever the
+#: session resolved one, so a record carrying neither predates them.
+STARTED_BY = "started_by"
+STARTED_BY_SOURCE = "started_by_source"
+
 
 def write_planning_record(
     worktree: Path,
@@ -888,6 +910,7 @@ def write_planning_record(
     brief_label: str = "",
     session_id: str = "",
     base: str | None = None,
+    started_by: requester.Requester | None = None,
 ) -> str:
     """Leave the record of what a planning session was started for.
 
@@ -899,10 +922,14 @@ def write_planning_record(
     no story can be gone back to. `base` is the --base the session was planned
     with, written only where one was given, so the record of a session planned
     without one is unchanged; the command that goes back to a kept session is
-    built from it wherever it is printed. `claimed_id` is written where the
-    session's plan carries an id other than the reserved one and planning
-    claimed it; the record is then rewritten whole, so it names the id the
-    worktree holds, and it keeps the session id and the base beside it.
+    built from it wherever it is printed. `started_by` is who started the
+    session and from which source, resolved once at session start; the
+    identity is written where there is one and the source wherever it is
+    given, and a session written without one leaves both out. `claimed_id` is
+    written where the session's plan carries an id other than the reserved one
+    and planning claimed it; the record is then rewritten whole, so it names
+    the id the worktree holds, and it keeps the session id, the base and the
+    starter beside it.
     """
     path, problem = _git_path(worktree, PLANNING_RECORD)
     if path is None:
@@ -918,6 +945,10 @@ def write_planning_record(
         record[SESSION_ID] = session_id
     if base is not None:
         record[BASE] = base
+    if started_by is not None and started_by.source:
+        if started_by.identity:
+            record[STARTED_BY] = started_by.identity
+        record[STARTED_BY_SOURCE] = started_by.source
     try:
         path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
     except OSError as error:
@@ -938,7 +969,10 @@ class PlanningRecord:
     where planning claimed the id the plan carries, that id, and the id of the
     Claude Code session the interview runs under, where one was recorded, and
     the --base the session was planned with, where one was given (the empty
-    string otherwise).
+    string otherwise), and who started the session and from which source,
+    where the record names them. An empty `started_by_source` is a record that
+    names no starter — one written before the field existed — and reads as
+    not recorded; a source of `requester.NONE` says no identity was given.
     """
 
     present: bool
@@ -949,6 +983,20 @@ class PlanningRecord:
     brief_label: str = ""
     session_id: str = ""
     base: str = ""
+    started_by: str = ""
+    started_by_source: str = ""
+
+    @property
+    def starter(self) -> requester.Requester | None:
+        """Who started the session, or None where the record names nobody.
+
+        None for a record that is absent, unusable, or written before the
+        starter was recorded, so a caller tells "not recorded" apart from a
+        record saying no identity was given.
+        """
+        if not self.present or self.problems or not self.started_by_source:
+            return None
+        return requester.Requester(self.started_by, self.started_by_source)
 
 
 def read_planning_record(worktree: Path) -> PlanningRecord:
@@ -978,6 +1026,8 @@ def read_planning_record(worktree: Path) -> PlanningRecord:
         brief_label=data.get(brief_key_field.LABEL_FIELD, ""),
         session_id=data.get(SESSION_ID, ""),
         base=data.get(BASE, ""),
+        started_by=data.get(STARTED_BY, ""),
+        started_by_source=data.get(STARTED_BY_SOURCE, ""),
     )
 
 
@@ -1092,24 +1142,27 @@ def hold_carried_id(
 
     The record is rewritten whole, and it keeps the session id and the base the
     record already names — `session_id` and `base` where the caller gives them,
-    and otherwise the ones read back from the record — so rewriting it never
-    loses the session the interview runs under or the base it was planned on.
+    and otherwise the ones read back from the record — and who started the
+    session and from which source, read back from the record alone, so
+    rewriting it never loses the session the interview runs under, the base it
+    was planned on or the person it was started for.
     """
     reserved_branch = story_coordinator.story_branch(config, reserved_id)
     carried_branch = story_coordinator.story_branch(config, carried_id)
-    if not session_id or base is None:
-        previous = read_planning_record(worktree)
-        if previous.present and not previous.problems:
-            if not session_id:
-                session_id = previous.session_id
-            if base is None and previous.base:
-                base = previous.base
+    previous = read_planning_record(worktree)
+    if previous.present and not previous.problems:
+        if not session_id:
+            session_id = previous.session_id
+        if base is None and previous.base:
+            base = previous.base
+    started_by = previous.starter
     reserved_name = brief_key_field.story_name(reserved_id, brief_key or "", brief_label)
     carried_name = _named(names, carried_id)
     if not remote:
         unrecorded = write_planning_record(
             worktree, workflow, brief_key, claimed_id=carried_id,
             brief_label=brief_label, session_id=session_id, base=base,
+            started_by=started_by,
         )
         if unrecorded:
             print(f"{process}: {unrecorded}.")
@@ -1154,6 +1207,7 @@ def hold_carried_id(
     unrecorded = write_planning_record(
         worktree, workflow, brief_key, claimed_id=carried_id,
         brief_label=brief_label, session_id=session_id, base=base,
+        started_by=started_by,
     )
     if unrecorded:
         print(f"{process}: {unrecorded}.")
@@ -1866,7 +1920,8 @@ def approve_waiting_plan(
     check against that tree, a plan carrying no key — one planned from typed
     text — files a brief for itself through `own_brief.link` and is held to
     the checks again where its key was recorded, the conferring record is
-    written, the records
+    written, carrying who started the planning session as the planning record
+    names them, the records
     and then the artifacts are committed, the branch is pushed and each plan is
     published onto the item its committed artifact names. The lock is
     released and the run goes on, finding the planning worktree on the story
@@ -2154,7 +2209,8 @@ def approve_waiting_plan(
                 return Outcome(False, 1)
             plans = renamed(plans, linked)
         if not record_conferrals(
-            process, waiting.worktree, config, conferred, names=names_of(plans)
+            process, waiting.worktree, config, conferred, names=names_of(plans),
+            planning_starter=record.starter,
         ):
             print(left)
             return Outcome(False, 1)

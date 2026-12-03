@@ -1937,6 +1937,50 @@ def init_repository(root: Path,
                    cwd=root, check=True)
 
 
+#: The settings git builds an identity from, which every repository this
+#: file builds sets and which `git_names_nobody` takes away.
+GIT_IDENTITY_KEYS = ("user.name", "user.email")
+
+
+def git_names_nobody(root: Path, scratch: Path) -> dict[str, str]:
+    """Make git name nobody in the repository at `root`, and say how.
+
+    The identity the repository's own configuration gives is unset, and the
+    variables returned point git's global configuration at an empty file
+    written under `scratch` and turn its system configuration off, so neither
+    the identity of whoever runs the suite nor one the machine's own git
+    configuration carries can answer in its place. Whatever asks git must be
+    handed those variables: a child's environment takes them as they are, and
+    git started in the test's own process takes them through
+    `monkeypatch.setenv`.
+
+    A commit needs an identity, so a caller whose code under test commits gives
+    git its author and committer through git's own `GIT_AUTHOR_*` and
+    `GIT_COMMITTER_*` variables, which a commit reads and `git config` does not.
+
+    It establishes what it claims rather than leaving that to its caller: each
+    setting must be there to unset, so the unset is shown to remove something,
+    and git is then asked for each under the variables returned and must give
+    neither, so a caller cannot pass because git was answering from somewhere
+    this did not reach.
+    """
+    for key in GIT_IDENTITY_KEYS:
+        unset = subprocess.run(["git", "-C", str(root), "config", "--unset", key],
+                               capture_output=True, text=True)
+        assert unset.returncode == 0, (key, unset.stderr)
+    nobody = scratch / "an-empty-git-config"
+    nobody.parent.mkdir(parents=True, exist_ok=True)
+    nobody.write_text("", encoding="utf-8")
+    environment = {"GIT_CONFIG_GLOBAL": str(nobody), "GIT_CONFIG_NOSYSTEM": "1"}
+    for key in GIT_IDENTITY_KEYS:
+        asked = subprocess.run(["git", "-C", str(root), "config", key],
+                               env={**os.environ, **environment},
+                               capture_output=True, text=True)
+        assert asked.returncode != 0 and not asked.stdout.strip(), \
+            (key, asked.stdout)
+    return environment
+
+
 #: The story every target this file builds carries, and so the story every
 #: helper below resolves a run root for unless a caller names another.
 SAMPLE_STORY_ID = "story-001"

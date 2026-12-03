@@ -232,6 +232,14 @@
       "finding_as_written": {
         "type": "object",
         "description": "The finding as the inspection or the checking stage wrote it, on a finding-judged entry wherever nothing else will hold it: a finding dropped either way, one of the checking stage's own left without a usable classification, and one whose words a restatement replaced. Absent where the filed brief carries the finding's own words, and where those words could not be read because the attempt's findings record is missing or cannot be read, or reads and left the finding's entry out, which the filing at completion says, naming the record and, for an entry left out, what failed."
+      },
+      "requested_by": {
+        "type": "string",
+        "description": "Who asked for the run's start, on the workflow-started entry, or for one of its resumes, on a resumed entry: the identity given with l5-run's --requested-by, its surrounding whitespace gone, or the target repository's git identity in the Name <email> form the mandate's approval records. The process resolves it once, so every entry it writes names the same person. Absent where no identity was given, and on every other entry. It changes no word of the entry's message, and nothing routes on it."
+      },
+      "requested_by_source": {
+        "type": "string",
+        "description": "Where requested_by came from, on the workflow-started entry and on each resumed entry: supplied, given with --requested-by; git, read from the target repository's git identity; or none, where nothing was given and git names nobody. Absent on every other entry and on an entry written before the field existed, which reads as not recorded rather than as none given."
       }
     }
   }

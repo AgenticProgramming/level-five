@@ -92,6 +92,7 @@ import held_answers
 import item_update
 import launching
 import outbox_sweep
+import requester
 import story_inspection
 import schema_validator
 import story_parser
@@ -371,6 +372,22 @@ class RunState:
     #: existed loads as giving no stage the record, and such a run continues
     #: as it did.
     resume_record_stage: str = ""
+    #: Who asked for this run when it started, and where that answer came
+    #: from — given with --requested-by (`requester.SUPPLIED`), read from the
+    #: target repository's git identity (`requester.GIT`), or neither
+    #: (`requester.NONE`, with the identity empty). Set when a fresh run
+    #: creates its state and never afterwards, so no resume changes who the
+    #: run records as having started it. An empty source is a run started
+    #: before these fields existed, which reads as not recorded rather than
+    #: as no identity given. Attribution only: nothing routes on either.
+    started_by: str = ""
+    started_by_source: str = ""
+    #: Who asked for the latest resume of this run, and the source, on the
+    #: same terms: set by every resume, whatever kind it is, through
+    #: `_resumed`. An empty source is a run never resumed since these fields
+    #: existed.
+    last_resumed_by: str = ""
+    last_resumed_by_source: str = ""
 
 
 @dataclass(frozen=True)
@@ -2904,6 +2921,8 @@ def append_event(
     judgement_words: str | None = None,
     restatement: dict | None = None,
     finding_as_written: dict | None = None,
+    requested_by: str | None = None,
+    requested_by_source: str | None = None,
 ) -> None:
     """Append one event in both renderings, from one call.
 
@@ -3052,6 +3071,15 @@ def append_event(
         "judgement_words": judgement_words,
         "restatement": restatement,
         "finding_as_written": finding_as_written,
+        # Who asked for the run's start or for one of its resumes, and where
+        # that answer came from, on the entry that records the start and on
+        # each resumed entry and on no other. The source is written on both
+        # wherever the run resolved one; the identity is omitted where none was
+        # given, so an entry carrying a source of none and no identity says
+        # nobody was named, and one carrying neither predates the fields.
+        # Attribution only, read by nothing that routes.
+        "requested_by": requested_by,
+        "requested_by_source": requested_by_source,
     }
     entry.update({key: value for key, value in optional.items() if value is not None})
     history.append(entry)
@@ -16328,13 +16356,25 @@ def _pause(
     recording.report(run_dir)
 
 
-def _resumed(run_dir: Path, state: RunState, *, note: str = "") -> None:
+def _resumed(
+    run_dir: Path,
+    state: RunState,
+    *,
+    asked: requester.Requester,
+    note: str = "",
+) -> None:
     """Say that the run resumed, in the one place that kind is spelled.
 
     Three paths reach a resume — the escalated-or-crashed one, which re-enters
-    the run; the paused one, which simply continues it; and the re-run of a
+    the run; the paused one, which simply continues it, whether in a later
+    process or in place after waiting out a usage limit; and the re-run of a
     check that could not run, which continues the run in place at that check
-    without the stage's turn — and one kind of event says so. `note` is what
+    without the stage's turn — and one kind of event says so. Each is also
+    where the run records who asked for it: `asked` is the identity the
+    process resolved once when it began, handed here rather than read back off
+    the state, set on the state as the latest resumer and saved, and written
+    on the entry, which reaches the committed execution log. Who started the
+    run is left as it is. `note` is what
     distinguishes them, in the shape `_suite_rerun_started`'s `phrase` already
     established: without it this writes byte for byte the line the resume
     wrote before a second path existed. The paused path's note names no kind
@@ -16344,15 +16384,32 @@ def _resumed(run_dir: Path, state: RunState, *, note: str = "") -> None:
     condition that sent it there — and a run carrying no record writes exactly
     the line it always did. A re-entry the verifier chose the stage of says
     so, naming the stage; one entering where the run stopped, or where --stage
-    sent it, adds nothing for that.
+    sent it, adds nothing for that. The identity changes no word of the line.
     """
+    state.last_resumed_by = asked.identity
+    state.last_resumed_by_source = asked.source
+    save_state(run_dir, state)
     append_event(
         run_dir,
         f"resumed at stage {state.current_stage} under workflow "
         f"{state.workflow}{note}",
         kind="resumed",
         stage=state.current_stage,
+        **requested_fields(asked),
     )
+
+
+def requested_fields(asked: requester.Requester) -> dict:
+    """The history entry's fields saying who asked, for `append_event`.
+
+    The source always, and the identity only where one was given, so an entry
+    whose source is none carries no identity rather than an empty one. Shared
+    by the start entry and the resumed entry, the only two that carry them.
+    """
+    return {
+        "requested_by": asked.identity or None,
+        "requested_by_source": asked.source,
+    }
 
 
 def resume_record_file(entry: int) -> str:
@@ -16722,6 +16779,7 @@ def resume_from_capacity(
     state: RunState,
     stages: list[dict],
     *,
+    asked: requester.Requester,
     paused_at: str | None = None,
 ) -> None:
     """The state transitions a paused resume makes, and nothing else.
@@ -16758,14 +16816,17 @@ def resume_from_capacity(
     defaults to the stage being resumed, which is what the in-place wait has.
     Which kind of pause it was is not known here and is not needed — a fresh
     process reads only `state.json`, which records none — so the resumed line
-    names no kind of pause either.
+    names no kind of pause either. `asked` is who asked for the resume, the
+    identity the process resolved when it began, which `_resumed` records:
+    on both paths alike, so each wait in place records a resume by the person
+    behind the process that waited.
     """
     set_aside_interrupted_inspection(
         run_dir, state, stages, paused_at=paused_at
     )
     state.status = "running"
     save_state(run_dir, state)
-    _resumed(run_dir, state, note=" after a pause")
+    _resumed(run_dir, state, asked=asked, note=" after a pause")
 
 
 def announce_item_status(
@@ -18580,6 +18641,7 @@ def run_story(
     sleep=time.sleep,
     clock=time.time,
     question=None,
+    requested_by: str | None = None,
 ) -> int:
     """Execute one story, from a fresh run or from where a run left off.
 
@@ -18618,6 +18680,22 @@ def run_story(
     `scripts/l5-run` hands one, so a run handed none asks nothing and behaves
     as a run with no terminal does: it restarts at a reset within the bound
     and otherwise stops. See `capacity_wait`.
+
+    `requested_by` is the person this run is asked for, as `l5-run`'s
+    --requested-by gave it, or None where it was not given. It is resolved
+    once, below every pre-flight refusal and above the checkout, the run's
+    first act, through `requester.resolve` — the identity given, else the
+    target repository's git identity, else none. The refusal of a checkout git
+    will not make (`_refuse_checkout`) and the refusal of a history that
+    cannot be read (`_refuse_bad_history`) come after it, so a run refused by
+    either has read the identity; a run refused anywhere records nothing of
+    it, because nothing records it before a fresh run's state is created or a
+    resume is recorded. Every record this process writes takes it from that
+    one resolution: a fresh run's state and its start entry, and each
+    resume's, the waits in place included. A value given blank or unprintable
+    is refused before anything is fetched, created or run, as `l5-run`
+    refuses it; nothing is refused, stopped or paused for lacking an
+    identity, and nothing decides anything from one.
 
     A run holds the git answers nothing it does can change, from git's first
     answer until it ends: `held_answers.for_the_run`, above, opens the holding
@@ -18669,6 +18747,16 @@ def run_story(
     wait_problems = pause_wait_problems(config)
     if wait_problems:
         return _refuse_bad_pause_wait(target_root, wait_problems)
+
+    # And the person this run is asked for, where one was given, held to the
+    # one rule a given identity is held to — printable text on one line — as
+    # l5-run holds it before calling here: above the story's reading and
+    # everything a run creates or fetches. A value left off is never refused.
+    if requested_by is not None:
+        given_problem = requester.given_problem(requested_by)
+        if given_problem:
+            return refuse(*requester.refusal(
+                "l5-run", given_problem, "Nothing was run."))
 
     # The story artifact and any existing run state are read before the
     # workflow, because both can name the workflow this run loads. Reading
@@ -19309,6 +19397,19 @@ def run_story(
     # the escalation path rather than as a traceback: the boundary around
     # run_story is told what it needs to record the stop — the run directory,
     # the tree the run commits, and the state once there is one.
+    #
+    # Who asked for this run, resolved once for the whole process, below every
+    # pre-flight refusal and above the checkout, the run's first act, so a git
+    # that cannot be started fails as any pre-flight git question does. The
+    # refusal of a checkout git will not make (_refuse_checkout, below) and of
+    # a history that cannot be read (_refuse_bad_history, further on) come
+    # after it, so a run they refuse has read the identity. A run refused
+    # anywhere records nothing of it, because nothing records it before a
+    # fresh run's state is created or a resume is recorded. Read from the
+    # tree the run was invoked from, whose configuration a
+    # worktree shares. Every record of the start and of each resume below,
+    # the waits in place included, takes it from this one value.
+    asked = requester.resolve(requested_by, invoked_root)
     _register_live_run(
         writing=True,
         run_dir=run_dir,
@@ -19479,7 +19580,9 @@ def run_story(
         # entered at another stage with --stage, it starts that stage with a
         # full budget, as advancing does.
         continuing_in_place = state.current_stage == paused_at
-        resume_from_capacity(run_dir, state, stages, paused_at=paused_at)
+        resume_from_capacity(
+            run_dir, state, stages, asked=asked, paused_at=paused_at
+        )
     elif state and rerunning_checks:
         # A re-run of the check that could not run, decided in the first pass.
         # It continues the run in place: the same attempt, nothing archived, no
@@ -19501,7 +19604,7 @@ def run_story(
         # earlier re-entry's record is still due to that stage, the state says
         # so and an invocation the re-run makes of it is given the record.
         continuing_in_place = True
-        _resumed(run_dir, state, note=unrun_resume.note)
+        _resumed(run_dir, state, asked=asked, note=unrun_resume.note)
     elif state:
         # A resume, of a crashed run or an escalated one. Chapter 18 treats
         # the two identically and so does this: restore nothing, because the
@@ -19665,7 +19768,7 @@ def run_story(
         if state.status == "escalated":
             state.status = "running"
             save_state(run_dir, state)
-        _resumed(run_dir, state, note=unrun_resume.note)
+        _resumed(run_dir, state, asked=asked, note=unrun_resume.note)
         for decision in carry_decisions:
             append_event(run_dir, pass_carry_line(decision),
                          stage=state.current_stage)
@@ -19746,6 +19849,11 @@ def run_story(
             # the choice again against an artifact that may since have been
             # amended.
             workflow=workflow_name,
+            # Who asked for the run, recorded here once and never afterwards:
+            # a resume records its own requester as the latest resumer and
+            # leaves these as they are.
+            started_by=asked.identity,
+            started_by_source=asked.source,
         )
         _register_live_run(state=state)
         save_state(run_dir, state)
@@ -19759,7 +19867,10 @@ def run_story(
         # developer recognises, and an afternoon that planned several stories
         # is where it cannot be resolved from memory. Still one append_event
         # call under the kind the event already carried, so events.log and
-        # execution-history.json stay two renderings of one write.
+        # execution-history.json stay two renderings of one write. The entry
+        # also says who asked for the run and from which source, which changes
+        # no word of the line, and the execution log's declaration routes it
+        # into the committed history, so the start outlives the run directory.
         title = story_title(reading.parsed)
         append_event(
             run_dir,
@@ -19767,6 +19878,7 @@ def run_story(
             f"{brief_key.story_name_of(story_id, reading.parsed)}"
             + (f": {title}" if title else ""),
             kind="workflow-started",
+            **requested_fields(asked),
         )
 
     # What the pre-flight walk resolved, recorded now that there is a run
@@ -20801,7 +20913,7 @@ def run_story(
                     again=capacity_restarted == name,
                 ):
                     return PAUSE_EXIT_CODE
-                resume_from_capacity(run_dir, state, stages)
+                resume_from_capacity(run_dir, state, stages, asked=asked)
                 capacity_restarted = name
                 # Re-entered as the same attempt of the same stage: nothing was
                 # spent, so nothing moves. `self_routed` is set for its one effect

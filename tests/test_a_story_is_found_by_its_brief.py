@@ -415,7 +415,7 @@ def l5_run(monkeypatch, root: Path, *argv: str) -> tuple[int, Started]:
         return plan_approval.Outcome(True)
 
     def run_story(story_id, harness_root, target_root, runner=None,
-                  start_stage=None, base=None, question=None):
+                  start_stage=None, base=None, question=None, requested_by=None):
         started.runs.append({"story_id": story_id, "start_stage": start_stage,
                              "base": base})
         return 0

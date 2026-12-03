@@ -511,6 +511,24 @@ def records(target_root: Path, log: str, story_id: str = "story-001") -> list[di
     return [json.loads(line) for line in text.splitlines() if line]
 
 
+#: The status the record of a fresh run's start carries in the outcome log —
+#: the word the run writes for that point, named as the one each fresh run
+#: here produces.
+STARTED = "workflow-started"
+
+
+def outcome_records(target_root: Path) -> list[dict]:
+    """The outcome log's records after the record of the run's start.
+
+    Since story-291 a fresh run's start is a point the outcome log records, so
+    every fresh run here leaves that record first; it is asserted to be there,
+    and the records after it are what each count below is asked of.
+    """
+    written = records(target_root, OUTCOME_LOG)
+    assert [record["status"] for record in written[:1]] == [STARTED]
+    return written[1:]
+
+
 def routed_entries(run_dir: Path, log: str) -> list[dict]:
     """The run's own history entries the log's declaration selects.
 
@@ -696,7 +714,7 @@ def test_the_harness_creates_no_log_the_declaration_does_not_name(
 
 def test_a_completed_run_appends_exactly_one_record_saying_it_completed(completed):
     target_root, run_dir = completed
-    written = records(target_root, OUTCOME_LOG)
+    written = outcome_records(target_root)
     assert len(written) == 1
     # The status is compared against the run's own state rather than against a
     # word written here, so the record and the run have to agree about how the
@@ -740,7 +758,7 @@ def test_a_run_that_escalated_leaves_the_inspection_log_untouched(
 
 def test_an_escalated_run_appends_exactly_one_record_saying_it_escalated(escalated):
     target_root, run_dir = escalated
-    written = records(target_root, OUTCOME_LOG)
+    written = outcome_records(target_root)
     assert len(written) == 1
     assert written[0]["status"] == state_of(run_dir)["status"] == "escalated"
     assert written[0]["story_id"] == run_dir.name
@@ -755,7 +773,7 @@ def test_a_run_that_retried_twice_appends_two_retry_records_and_one_outcome(
 ):
     target_root, run_dir = retried_twice
     retries = records(target_root, ROUTING_LOG)
-    outcomes = records(target_root, OUTCOME_LOG)
+    outcomes = outcome_records(target_root)
     assert len(retries) == MAX_RETRIES == state_of(run_dir)["retry_count"]
     assert len(outcomes) == 1
     assert outcomes[0]["retry_count"] == state_of(run_dir)["retry_count"]

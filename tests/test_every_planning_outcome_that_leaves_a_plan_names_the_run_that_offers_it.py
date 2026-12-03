@@ -204,14 +204,10 @@ def test_the_headless_refusal_of_a_session_written_block_names_the_run(
 def test_a_stamp_that_fails_names_the_run(tmp_path: Path):
     """The target's git identity names nobody, so nothing can be stamped."""
     planning, _ = a_carrying_target(tmp_path)
-    for key in ("user.name", "user.email"):
-        assert planning.git("config", "--unset", key).returncode == 0
-    nobody = tmp_path / "an-empty-git-config"
-    nobody.write_text("", encoding="utf-8")
+    nobody = conftest.git_names_nobody(planning.root, tmp_path)
 
     result = plan(planning, writing(planning, artifact(CARRIED)),
-                  reply=conftest.APPROVES, GIT_CONFIG_GLOBAL=str(nobody),
-                  GIT_CONFIG_NOSYSTEM="1")
+                  reply=conftest.APPROVES, **nobody)
 
     assert result.returncode != 0
     assert not stamped(kept_worktree(result), planning)
@@ -355,13 +351,9 @@ def headless_with_a_block_the_session_wrote(planning, tmp_path, first, reserved)
 
 
 def a_stamp_that_fails(planning, tmp_path, first, reserved):
-    for key in ("user.name", "user.email"):
-        assert planning.git("config", "--unset", key).returncode == 0
-    nobody = tmp_path / "an-empty-git-config"
-    nobody.write_text("", encoding="utf-8")
+    nobody = conftest.git_names_nobody(planning.root, tmp_path)
     return plan(planning, two_plans(planning, first, reserved),
-                reply=conftest.APPROVES, GIT_CONFIG_GLOBAL=str(nobody),
-                GIT_CONFIG_NOSYSTEM="1")
+                reply=conftest.APPROVES, **nobody)
 
 
 def a_validation_refusal_at_a_terminal(planning, tmp_path, first, reserved):
