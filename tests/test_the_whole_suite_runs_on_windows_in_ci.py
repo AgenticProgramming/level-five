@@ -15,7 +15,7 @@ literal path to a line, never a pattern, and the paths it selects are exactly
 the declared ones: each module `operating_system.LAYER` lists, the platform
 layer, at its path beside `operating_system` itself; each module under
 `tests/` in which a call of `conftest.windows_only` marks a test, found with
-the suite's one reader of where a marker is applied, which lives in
+the suite's one reader of which tests a call of a marker marks, which lives in
 `tests/conftest.py` and which the skip scan reads too; and the files the
 Windows run is made of, which are the workflow's own file, the split the
 shares deal by, the judgement the verdict runs, the times file the shares'
@@ -1173,8 +1173,8 @@ TESTS_DIR = Path(conftest.__file__).resolve().parent
 @functools.cache
 def windows_only_test_modules() -> tuple[str, ...]:
     """Every module under `tests/` in which a call of `conftest.windows_only`
-    marks a test, found with the suite's one reader of where a marker is
-    applied. Read once a session, since no test changes a module."""
+    marks a test, found with the suite's one reader of which tests a call of
+    a marker marks. Read once a session, since no test changes a module."""
     return tuple(repository_path(module)
                  for module in sorted(TESTS_DIR.glob("*.py"))
                  if conftest.tests_marked_by(
@@ -1339,19 +1339,16 @@ def test_the_windows_workflow_runs_weekly_by_hand_and_on_a_filtered_pull_request
 
 
 def test_the_filter_selects_exactly_the_paths_the_code_declares_windows_sensitive():
-    assert filter_problems(shipped()) == []
-
-
-def test_every_declaration_the_filter_is_drawn_from_names_a_file_the_checkout_holds():
-    """The filter's check has something to compare: the platform layer and
-    the Windows-only test modules each name at least one module, and every
-    declared path is a file the checkout holds, so a derivation that pointed
-    somewhere else is seen here rather than matched by a filter pointing
-    there too."""
+    """First its premise, that the comparison has something to compare: the
+    platform layer and the Windows-only test modules each name at least one
+    module, and every declared path is a file the checkout holds, so a
+    derivation that pointed somewhere else is seen here rather than matched by
+    a filter pointing there too."""
     declared = declared_paths(shipped())
     assert platform_layer_paths() and windows_only_test_modules(), declared
     assert [path for path in declared
             if not (HARNESS_ROOT / path).is_file()] == [], declared
+    assert filter_problems(shipped()) == []
 
 
 def test_no_workflow_but_the_windows_one_runs_a_job_on_windows():

@@ -550,6 +550,17 @@ MACHINERY_REACHED = {
         "MACHINERY = conftest.posix_test_machinery({helper}, 'a pty')\n"
         "ALSO_MACHINERY = MACHINERY\n\n\n"
         "@ALSO_MACHINERY\ndef test_it():\n    a_pseudo_terminal()\n",
+    "with the marker bound to a name its module's pytestmark holds":
+        "import conftest\nfrom test_planted_machinery import a_pseudo_terminal\n\n"
+        "MACHINERY = conftest.posix_test_machinery({helper}, 'a pty')\n"
+        "pytestmark = [MACHINERY]\n\n\n"
+        "def test_it():\n    a_pseudo_terminal()\n",
+    "with the marker bound to a module-level name its class's pytestmark holds":
+        "import conftest\nfrom test_planted_machinery import a_pseudo_terminal\n\n"
+        "MACHINERY = conftest.posix_test_machinery({helper}, 'a pty')\n\n\n"
+        "class TestIt:\n"
+        "    pytestmark = MACHINERY\n\n"
+        "    def test_it(self):\n        a_pseudo_terminal()\n",
     "with the marker in a pytest.param's marks":
         "import conftest\nimport pytest\nfrom test_planted_machinery import a_pseudo_terminal\n\n\n"
         "@pytest.mark.parametrize('case', [1, pytest.param(2, marks="

@@ -310,6 +310,28 @@ def _bound_through(scope: list[ast.stmt], names: set[str]) -> set[str]:
         names = grown
 
 
+def _held_by_pytestmark(scope_owner: ast.AST, tree: ast.Module,
+                        names: set[str]) -> list[ast.AST]:
+    """Every test a `pytestmark` holding one of `names` covers, from `scope_owner` down.
+
+    `names` are those `scope_owner`'s own statements bind to the marker call.
+    Where they reach `pytestmark`, every test of the module, or of the class
+    `scope_owner` is, is covered; and each class beneath it at any depth whose
+    own statements bind its `pytestmark` to one of those names, grown again
+    over that class's body, has its tests covered too.
+    """
+    covered = []
+    if PYTESTMARK in names:
+        covered += (tests_in(scope_owner) if isinstance(scope_owner, ast.ClassDef)
+                    else [test for statement in tree.body
+                          for test in tests_in(statement)])
+    for node in scope_owner.body:
+        if isinstance(node, ast.ClassDef):
+            covered += _held_by_pytestmark(node, tree,
+                                           _bound_through(node.body, names))
+    return covered
+
+
 def marked_tests(node: ast.Call, tree: ast.Module,
                  parents: dict[ast.AST, ast.AST]) -> list[ast.AST]:
     """The tests the marker call `node` marks.
@@ -317,8 +339,11 @@ def marked_tests(node: ast.Call, tree: ast.Module,
     The definition it decorates, a test a class it decorates holds, every
     test a `pytestmark` it is bound to covers, or every test decorated through
     a name it is bound to — directly, in a `pytest.param`'s marks, or through
-    another name bound to that one. A marker applied inside a test's own body
-    marks that test. `parents` is `parent_nodes(tree)`.
+    another name bound to that one. A name it is bound to that a module's or
+    a class's `pytestmark` then holds, directly or through another such name,
+    marks every test that `pytestmark` covers, a class's naming a module-level
+    name among them. A marker applied inside a test's own body marks that
+    test. `parents` is `parent_nodes(tree)`.
     """
     child, ancestor = node, parents.get(node)
     while ancestor is not None:
@@ -337,7 +362,14 @@ def marked_tests(node: ast.Call, tree: ast.Module,
                 return [test for statement in tree.body
                         for test in tests_in(statement)]
             bound = _bound_through(scope, set(names))
-            return _decorated_through(tree.body, bound)
+            covered = (_held_by_pytestmark(scope_owner, tree, bound)
+                       if isinstance(scope_owner, (ast.Module, ast.ClassDef))
+                       else [])
+            marked = []
+            for test in covered + _decorated_through(tree.body, bound):
+                if not any(test is listed for listed in marked):
+                    marked.append(test)
+            return marked
         child, ancestor = ancestor, parents.get(ancestor)
     return []
 
