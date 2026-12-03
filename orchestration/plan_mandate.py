@@ -48,6 +48,7 @@ import git_words
 import harness_config
 import launching
 import plan_run_offer
+import requester
 import story_coordinator
 
 #: The key the block is written under, and the only line this module looks for
@@ -219,28 +220,6 @@ def carries_a_mandate(text: str) -> bool:
     )
 
 
-def git_identity(target_root: Path) -> str:
-    """The identity the authorizing act is observed from.
-
-    The target repository's own configured identity, so the person the harness
-    records is the person git would record for the commit this act produces.
-    An identity git cannot answer for is reported as an empty string and
-    refuses the stamp: recording an act with nobody attached to it would be a
-    block that resolves to a human who is not named.
-    """
-    name = _configured(target_root, "user.name")
-    email = _configured(target_root, "user.email")
-    if name and email:
-        return f"{name} <{email}>"
-    return name or email
-
-
-def _configured(target_root: Path, key: str) -> str:
-    """The value git's configuration gives `key`, or "" where git gives none."""
-    finished = git_process.git(target_root, "config", key)
-    return finished.stdout.strip() if finished.returncode == 0 else ""
-
-
 def block(
     conferred_by: str, conferred_at: str, recorded_by: str = RECORDED_BY
 ) -> str:
@@ -280,7 +259,12 @@ def confer(
 
     Two things refuse, and neither touches the artifact: an artifact already
     carrying a block the caller has not authorized discarding, and a target
-    whose git identity cannot say who conferred anything. Otherwise the block
+    whose git identity cannot say who conferred anything. That identity is
+    the target repository's own, read through `requester.git_identity`, so the
+    person the harness records is the person git would record for the commit
+    this act produces; the reader refuses nothing, and the refusal is this
+    function's, because recording an act with nobody attached to it would be a
+    block that resolves to a human who is not named. Otherwise the block
     is appended to the text the session wrote, leaving every byte of it in
     place, and what was written is returned so the caller can record it.
     """
@@ -309,7 +293,7 @@ def confer(
         # writes in one module.
         text = strip_mandate(text)
         discarded = True
-    conferred_by = git_identity(target_root)
+    conferred_by = requester.git_identity(target_root)
     if not conferred_by:
         return Mandate(
             path,
@@ -339,7 +323,12 @@ def confer(
     )
 
 
-def record(target_root: Path, config: dict, conferred: Mandate) -> Path:
+def record(
+    target_root: Path,
+    config: dict,
+    conferred: Mandate,
+    planning_starter: requester.Requester | None = None,
+) -> Path:
     """Write the conferring record into the declared log, and say where.
 
     Through the coordinator's own per-log append, with the history directory
@@ -353,20 +342,32 @@ def record(target_root: Path, config: dict, conferred: Mandate) -> Path:
     block names, so the record and the block say the same process saw the act.
     Both callers write this only once the stamped artifact has passed every
     plan-time check, so a plan the checks refuse leaves no record behind.
+
+    `planning_starter` is who started the planning session the plan came from,
+    as that session's planning record names them, and is written beside the
+    rest as `planning_started_by` and its source as
+    `planning_started_by_source`: the planning record goes with its worktree,
+    and this record is what outlives it. The identity is left out where no
+    identity was given, and both are left out where the planning record names
+    no starter — one written before the field existed, or none at all — so a
+    record carrying neither is one nothing said the starter of. It changes
+    neither who conferred the mandate nor whether one was conferred.
     """
     directory = harness_config.history_dir(target_root, config)
+    entry: dict = {
+        "event": CONFERRED_EVENT,
+        "timestamp": conferred.conferred_at,
+        "conferred_by": conferred.conferred_by,
+        "source_kind": conferred.source_kind,
+        "recorded_by": conferred.recorded_by,
+        "discarded_session_block": conferred.discarded_block,
+    }
+    if planning_starter is not None and planning_starter.source:
+        if planning_starter.identity:
+            entry["planning_started_by"] = planning_starter.identity
+        entry["planning_started_by_source"] = planning_starter.source
     story_coordinator.append_history_records(
-        directory,
-        {
-            "event": CONFERRED_EVENT,
-            "timestamp": conferred.conferred_at,
-            "conferred_by": conferred.conferred_by,
-            "source_kind": conferred.source_kind,
-            "recorded_by": conferred.recorded_by,
-            "discarded_session_block": conferred.discarded_block,
-        },
-        conferred.story_id,
-        [],
+        directory, entry, conferred.story_id, [],
     )
     return directory
 

@@ -67,6 +67,7 @@ import item_update
 import plan_approval
 import plan_commit
 import plan_mandate
+import requester
 import story_coordinator
 import story_ids
 import worktrees
@@ -508,6 +509,11 @@ def test_planning_leaves_its_record_beside_the_worktree_and_out_of_every_tree(
     # story-268: read off the record and held to being a UUID, so every other
     # field is still compared whole.
     uuid.UUID(held.pop(plan_approval.SESSION_ID))
+    # Who started the session, since story-291: no identity was given here, so
+    # the target's git identity, read from git, with git as its source.
+    assert held.pop(plan_approval.STARTED_BY) == \
+        requester.git_identity(unapproved.worktree)
+    assert held.pop(plan_approval.STARTED_BY_SOURCE) == requester.GIT
     assert held == {"workflow": PLANNED_WORKFLOW}
     assert plan_approval.PLANNING_RECORD not in json.dumps(
         sorted(files_under(unapproved.worktree)))
@@ -1390,6 +1396,10 @@ def test_the_key_the_planning_record_names_is_carried_and_published(
     planning = session.planning
     held = json.loads(planning_record(worktree).read_text(encoding="utf-8"))
     uuid.UUID(held.pop(plan_approval.SESSION_ID))
+    # Who started the session, since story-291: the target's git identity,
+    # with git as its source, because no identity was given.
+    assert held.pop(plan_approval.STARTED_BY) == requester.git_identity(worktree)
+    assert held.pop(plan_approval.STARTED_BY_SOURCE) == requester.GIT
     assert held == {"workflow": ADDING["name"], brief_key_field.FIELD: KEY}
 
     result = run_l5_run(planning, story_id, conftest.READS + APPROVES,

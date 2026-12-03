@@ -29,6 +29,7 @@ from typing import TextIO
 
 import brief_key
 import launching
+import requester
 import terminal_input
 
 
@@ -95,6 +96,7 @@ def launch_run(
     story_id: str,
     base: str | None = None,
     cwd: Path | None = None,
+    requested_by: str | None = None,
 ) -> int:
     """Run the story as a child process, by its number, returning its status.
 
@@ -102,6 +104,15 @@ def launch_run(
     and run was chosen about exactly that story. No stdout, stderr or capture
     argument is passed at all, so the run inherits the terminal `l5-plan` was
     given and nothing buffers its output.
+
+    `requested_by` is the identity given to the `l5-plan` process that
+    approves and runs, with `requester.OPTION`, passed on to the run as that
+    same option so the run records it as given. Where none was given nothing
+    is passed, and the run reads git itself and records git as the source. It
+    reaches the run as one argument of the list, never through a shell, so it
+    arrives exactly as given on every system. The command `run_command` prints
+    for a person to type carries none, because whoever types it is the one
+    asking.
 
     `cwd` is the directory the run is started in, and it is what makes approve
     and run *continue* in the planning worktree rather than start
@@ -116,6 +127,8 @@ def launch_run(
     its shebang, so the launch is the same on every system.
     """
     script, *arguments = _arguments(harness_root, story_id, base)
+    if requested_by is not None:
+        arguments += [requester.OPTION, requested_by]
     return subprocess.run(
         [*launching.script_argv(Path(script)), *arguments],
         cwd=None if cwd is None else str(cwd),

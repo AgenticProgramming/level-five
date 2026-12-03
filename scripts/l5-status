@@ -16,7 +16,10 @@ the way l5-run finds it: the key is put once to the target's filed-query
 command, the story whose recorded key is the canonical key it answered or the
 key as typed is shown, and no story or more than one is refused naming each.
 Given --story with a story number or id, shows that story's run. Either shows
-the run from whichever tree holds its run folder, and its most recent events.
+the run from whichever tree holds its run folder, who started the run and,
+where it was resumed, who last resumed it — each with where that identity came
+from: given with l5-run's --requested-by, read from git, or none given — and
+its most recent events. A run started before that was recorded says so.
 -d with either is refused.
 
 The target repository is found by walking up from the current directory

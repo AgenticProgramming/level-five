@@ -89,6 +89,12 @@ how long since the run last recorded anything, measured against a current time
 the caller supplies. A row a day or more in its state is highlighted only when
 the caller asks, which `main` does where standard output is a terminal and
 NO_COLOR is unset or empty.
+
+The detail view of one story also says who started its run and, where a
+resume is recorded, who last resumed it, each with the source the run recorded
+it from, read off the run's state: plainly that no identity was given where
+none was, and that the run predates the record where its state carries none.
+The listing keeps its columns.
 """
 from __future__ import annotations
 
@@ -105,6 +111,7 @@ import outbox
 import outbox_sweep
 import plan_approval
 import plan_run_offer
+import requester
 import story_coordinator
 import story_ids
 import worktrees
@@ -1222,15 +1229,49 @@ def format_listing(
                      + format_receipts(target_root))
 
 
+#: What the one-story view says in place of an identity where the run's state
+#: carries no source: the run predates the record of who asked for it.
+NOT_RECORDED = "not recorded (the run predates the record)"
+
+#: What it says where the source says no identity was given.
+NONE_GIVEN = "no identity given"
+
+#: How the view names each source a recorded identity came from.
+SOURCE_WORDS = {
+    requester.SUPPLIED: f"given with {requester.OPTION}",
+    requester.GIT: "read from git",
+}
+
+
+def requester_said(identity: str, source: str) -> str:
+    """Who asked, and from which source, as the one-story view prints it.
+
+    An empty source is a run that predates the record and says so plainly; a
+    source of none says no identity was given; any other names the identity
+    and where it came from. A source this module does not name is printed as
+    recorded, beside the identity, rather than dropped.
+    """
+    if not source:
+        return NOT_RECORDED
+    if source == requester.NONE:
+        return NONE_GIVEN
+    return f"{identity} ({SOURCE_WORDS.get(source, source)})"
+
+
 def format_detail(
     target_root: Path, story_id: str, *, now: float | None = None
 ) -> str:
-    """One story's run: its state, where its folder is, both figures, and its
-    most recent events.
+    """One story's run: its state, where its folder is, both figures, who
+    started it and who last resumed it, and its most recent events.
 
     The run folder is found the way the listing finds one, so a run working in
     its own worktree is found from any tree. A story with no run folder in any
     tree fails, naming every runs directory looked in.
+
+    Who started the run is said on every view, with its source, and plainly
+    where no identity was given or the run predates the record; who last
+    resumed it is said only where a resume is recorded. Both lines come after
+    every line the view printed before they existed, which print as they did.
     """
     config = harness_config.load_config(target_root)
     now = time.time() if now is None else now
@@ -1280,7 +1321,17 @@ def format_detail(
         ("in this state for", duration(age)),
         ("quiet for", duration(quiet)),
     ]
+    # The width is taken from the lines above alone, so the lines below never
+    # move the alignment of a line the view printed before they existed.
     width = max(len(label) for label, _ in fields)
+    fields.append(
+        ("started by", requester_said(state.started_by, state.started_by_source))
+    )
+    if state.last_resumed_by_source:
+        fields.append((
+            "last resumed by",
+            requester_said(state.last_resumed_by, state.last_resumed_by_source),
+        ))
     lines = [f"{label.ljust(width)}  {value}" for label, value in fields]
 
     events = tail_events(run_dir)

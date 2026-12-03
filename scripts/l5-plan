@@ -4,9 +4,11 @@
 Usage: l5-plan [<options>] <brief-key> [<options>]
        l5-plan [<options>] "<story request>" [<options>]
        l5-plan [<options>] --brief <key> [<options>]
-       l5-plan [--base <branch>] --resume <brief-key> [--base <branch>]
-       l5-plan [--base <branch>] --resume --story <number-or-id> [--base <branch>]
-where <options> are --base <branch> and --workflow <name>.
+       l5-plan [<resume-options>] --resume <brief-key> [<resume-options>]
+       l5-plan [<resume-options>] --resume --story <number-or-id> [<resume-options>]
+where <options> are --base <branch>, --workflow <name> and --requested-by
+<identity>, and <resume-options> are --base <branch> and --requested-by
+<identity>.
 A request of one word is a brief's key and plans that brief; a request of
 more than one word is planned as text. Options may be written after the
 request as well as ahead of it, as l5-run's may: where the request is one
@@ -92,6 +94,27 @@ The commit lands on whatever branch is checked out, so the same base check
 l5-run runs at pre-flight runs here before the commit: an unstated base is
 the repository's own default branch, and --base states another deliberately.
 
+Every planning session records who started it, by the rule l5-run records who
+started a run: --requested-by names the person the session is asked for, such
+as "Ada Lovelace <ada@example.com>", recorded exactly as given, its
+surrounding whitespace gone; without it the repository's git identity is
+recorded, in the "Name <email>" form the approval records; and where git names
+nobody the session records that no identity was given and goes on. The
+identity and where it came from are written into the planning record beside
+the worktree when the session starts, kept when the record names a claimed
+id, and left as they are by --resume. Wherever the session's plan is approved,
+at the end of planning or later by l5-run, the committed conferring record
+names who started the session, because the planning record goes with its
+worktree; the mandate itself still names git's identity, and is still refused
+when git names nobody. Approve and run passes an identity given to this
+process on to the run it starts, which records it as given; where none was
+given it passes nothing, and the run reads git itself. The commands this
+script prints for a person to type carry no identity. A value given blank, or
+holding a line break, another control character or text that cannot be
+written as UTF-8, is refused before anything is fetched, reserved, created or
+invoked, --resume included. The identity is attribution, not authentication:
+nothing is decided from it.
+
 A brief is planned by naming its key as the whole request -- l5-plan 498, the
 way l5-run 498 runs a story -- or with --brief <key>, which is still accepted
 and is the way to name a key with whitespace in it. The two forms are one path:
@@ -147,7 +170,9 @@ that a request of more than one word is planned as text. Where options
 followed the word, the refusal also says the arguments after it were read as
 options, and gives the command that plans the line as text: the word and the
 arguments after it as one quoted argument, with any options written ahead of
-the word kept ahead of it as typed. It is never planned as text in its place. A first argument after the
+the word kept ahead of it as typed, except --requested-by and its value, which
+are left out of it as they are left out of every command this script prints
+for a person to type. It is never planned as text in its place. A first argument after the
 leading options that begins with a dash and is none of them, an argument
 after the request that is none of them, a value-taking option with nothing
 after it, and a request holding no non-whitespace character, are refused with
@@ -289,8 +314,9 @@ reserved, that id is claimed on the remote and recorded in the planning
 record as soon as the artifacts are known, and only then is the reserved claim
 given back; where that cannot be done the reserved claim is kept, nothing is
 asked, and the plan has to carry the reserved id first. That works because, right after creating the planning worktree, this
-script leaves a record of the workflow the session is rendered against and
-the brief key it was given in that worktree's own git directory, and holds a
+script leaves a record of the workflow the session is rendered against, the
+brief key it was given and who started it in that worktree's own git
+directory, and holds a
 lock there until it exits so no run offers a plan whose session is still
 open. A record or a lock that cannot be made is said, and planning carries
 on.
@@ -326,6 +352,7 @@ import plan_approval  # noqa: E402
 import plan_commit  # noqa: E402
 import plan_mandate  # noqa: E402
 import plan_run_offer  # noqa: E402
+import requester  # noqa: E402
 import run_status  # noqa: E402
 import story_coordinator  # noqa: E402
 import tracker  # noqa: E402
@@ -389,10 +416,16 @@ WORKFLOW_SELECTION_PERMISSION_MODE = "acceptEdits"
 
 
 #: The options of l5-plan's that take a value, each mapped to the field of
-#: Options it sets. --resume, which takes none, is RESUME_OPTION. read_options
-#: is the one reader of all four, whether they lead the line or follow a
-#: request of one argument, or --story and its value after --resume.
-VALUE_OPTIONS = {"--base": "base", "--workflow": "workflow", "--brief": "brief"}
+#: Options it sets; --requested-by is spelled once, in orchestration, for this
+#: script and l5-run alike. --resume, which takes none, is RESUME_OPTION.
+#: read_options is the one reader of them all, whether they lead the line or
+#: follow a request of one argument, or --story and its value after --resume.
+VALUE_OPTIONS = {
+    "--base": "base",
+    "--workflow": "workflow",
+    "--brief": "brief",
+    requester.OPTION: "requested_by",
+}
 RESUME_OPTION = "--resume"
 
 #: The planning lock this process holds, keyed by the planning worktree it
@@ -413,6 +446,7 @@ class Options:
     workflow: str | None = None
     brief: str | None = None
     resume: bool = False
+    requested_by: str | None = None
 
 
 def read_options(
@@ -420,8 +454,9 @@ def read_options(
 ) -> list[str]:
     """Read l5-plan's options off the front of `arguments` into `options`.
 
-    The one reader of --base <branch>, --workflow <name>, --brief <key> and
-    --resume, called for the options leading the line and again, with `every`,
+    The one reader of --base <branch>, --workflow <name>, --brief <key>,
+    --requested-by <identity> and --resume, called for the options leading the
+    line and again, with `every`,
     for the arguments after the request. It reads while the next argument is
     one of those options and returns what is left. An option written twice
     keeps the value written last, on whichever side of the request either is.
@@ -446,6 +481,29 @@ def read_options(
     if every and rest:
         sys.exit(__doc__.strip())
     return rest
+
+
+def without_identity(options_read: Sequence[str]) -> list[str]:
+    """`options_read` -- options read_options read, as typed -- with
+    --requested-by and its value left out and every other option kept, in the
+    order and form it was typed.
+
+    For a command printed for a person to type: whoever types it is the one
+    asking, so it carries no identity this process was given. It walks the
+    options as read_options read them, an option and its value together, so a
+    value that happens to be spelled like an option is never taken for one.
+    """
+    kept: list[str] = []
+    rest = list(options_read)
+    while rest:
+        if rest[0] in VALUE_OPTIONS and len(rest) >= 2:
+            if rest[0] != requester.OPTION:
+                kept.extend(rest[:2])
+            rest = rest[2:]
+            continue
+        kept.append(rest[0])
+        rest = rest[1:]
+    return kept
 
 
 def request_and_after(rest: Sequence[str], resume: bool) -> tuple[list[str], list[str]]:
@@ -487,7 +545,8 @@ def main() -> None:
     options = Options()
     rest = read_options(sys.argv[1:], options)
     # The leading options exactly as typed, kept so a fetch refusal can offer
-    # a command that keeps them ahead of the request it would plan as text.
+    # a command that keeps them ahead of the request it would plan as text,
+    # less --requested-by and its value, which that refusal leaves out.
     ahead = sys.argv[1:][: len(sys.argv[1:]) - len(rest)]
     argv, after = request_and_after(rest, options.resume)
     if after:
@@ -497,8 +556,20 @@ def main() -> None:
     brief_key = options.brief
     brief_label = ""
     resume = options.resume
+    requested_by = options.requested_by
+    # The person this session is asked for, where one was given, is held to
+    # the one rule a given identity is held to — the rule l5-run holds it to —
+    # above the --resume dispatch and everything else, so a refusal fetches,
+    # reserves, creates and invokes nothing. Leaving it off is never refused.
+    if requested_by is not None:
+        problem = requester.given_problem(requested_by)
+        if problem:
+            sys.exit(story_coordinator.refuse(*requester.refusal(
+                PROCESS, problem,
+                "Nothing was fetched, reserved, created or invoked.",
+            )))
     if resume:
-        sys.exit(resume_session(argv, base, selected, brief_key))
+        sys.exit(resume_session(argv, base, selected, brief_key, requested_by))
     # A brief and request text are two answers to what this session is planning,
     # and preferring one silently would plan something the developer did not
     # ask for. Refused rather than resolved, and above everything, so nothing
@@ -748,10 +819,18 @@ def main() -> None:
     # It names the --base the session was planned with, only where one was
     # given, so the command a later l5-plan or l5-run prints to go back to a
     # kept session carries the base this one was planned on rather than theirs.
+    #
+    # And it names who started the session, resolved once here by the rule a
+    # run resolves it by — the identity --requested-by gave, else the
+    # repository's git identity, else none — with its source. Going back to
+    # the session later does not rewrite it, and the approval at the end of
+    # this process carries this one value into the conferring record, whether
+    # or not the record could be written.
+    starter = requester.resolve(requested_by, target_root)
     session_id = str(uuid.uuid4())
     unrecorded = plan_approval.write_planning_record(
         worktree, workflow_name, brief_key, brief_label=brief_label,
-        session_id=session_id, base=base,
+        session_id=session_id, base=base, started_by=starter,
     )
     if unrecorded:
         print(f"l5-plan: {unrecorded}; planning carries on without it.")
@@ -824,6 +903,8 @@ def main() -> None:
         brief_key=brief_key,
         brief_label=brief_label,
         recorded=not unrecorded,
+        requested_by=requested_by,
+        planning_starter=starter,
     ))
 
 
@@ -832,6 +913,7 @@ def resume_session(
     base: str | None,
     selected: str | None,
     brief_key: str | None,
+    requested_by: str | None = None,
 ) -> int:
     """Go back to a planning session that ended with a draft and no story.
 
@@ -863,6 +945,12 @@ def resume_session(
     Otherwise the planner prompt is rendered again for that story and
     workflow, the planning lock is taken and held, and the recorded session is
     resumed, its end handled exactly as the first session's is.
+
+    Going back rewrites nothing in the planning record, so who started the
+    session stays whoever its record names, and an approval at the end of it
+    carries that starter into the conferring record. `requested_by`, given
+    here with --requested-by, is passed on to the run approve and run starts,
+    and to nothing else.
     """
     nothing = "Nothing was invoked, written or committed."
     if brief_key is not None or selected is not None:
@@ -1046,6 +1134,8 @@ def resume_session(
         brief_key=record.brief_key,
         brief_label=record.brief_label,
         recorded=True,
+        requested_by=requested_by,
+        planning_starter=record.starter,
     )
     planning_lock.release()
     return status
@@ -1275,6 +1365,8 @@ def run_sessions(
     brief_key: str | None,
     brief_label: str,
     recorded: bool,
+    requested_by: str | None = None,
+    planning_starter: requester.Requester | None = None,
 ) -> int:
     """Run the session, and deal with every end of it the same way.
 
@@ -1305,6 +1397,11 @@ def run_sessions(
     story by --story and reads no enumeration. An interrupt during a discard
     says that whatever was already given back or removed stands. Each exits
     with the interrupted status.
+
+    `requested_by` is the identity given to this process, passed on to the
+    run approve and run starts, and `planning_starter` is who started the
+    session, which the approval writes into the conferring record; both go to
+    `report` untouched.
     """
     name = brief_key_field.story_name(
         reservation.story_id, brief_key or "", brief_label
@@ -1381,6 +1478,7 @@ def run_sessions(
             status, worktree, stories_dir, before, stages, config, base,
             workflow_name, reservation=reservation, invoked_root=invoked_root,
             remote=remote, brief_key=brief_key, brief_label=brief_label,
+            requested_by=requested_by, planning_starter=planning_starter,
         )
 
 
@@ -1670,10 +1768,13 @@ def refuse_fetch(
     gives the command that has the line planned as text instead: the word and
     the arguments after it as one quoted argument, which is a request of more
     than one word, with `options_ahead` -- the options written ahead of the
-    word -- kept ahead of it exactly as typed. So a developer who typed a
-    word, an option and a value meaning all of it as text is told what was
-    read and how to say it, without losing an option they wrote first. A word
-    given alone, and --brief, are worded as they were.
+    word -- kept ahead of it exactly as typed, except --requested-by and its
+    value, which are left out of it as they are left out of every command
+    this script prints for a person to type, because whoever types one is the
+    one asking. So a developer who typed a word, an option and a value meaning
+    all of it as text is told what was read and how to say it, without losing
+    an option they wrote first. A word given alone, and --brief, are worded as
+    they were.
 
     Reached above the workflow decision, above the template render and above
     the stories directory snapshot, so this refuses an invocation that has
@@ -1683,7 +1784,7 @@ def refuse_fetch(
         read_as_options = " ".join(options_after)
         as_text = launching.printed_by_name(
             "l5-plan", plan_run_offer.plan_script(HARNESS_ROOT),
-            [*options_ahead, " ".join([key, *options_after])],
+            [*without_identity(options_ahead), " ".join([key, *options_after])],
         )
         return story_coordinator.refuse(
             f"l5-plan read the request {key} as a brief's key, read the "
@@ -1949,6 +2050,8 @@ def report(
     remote: str = "",
     brief_key: str | None = None,
     brief_label: str = "",
+    requested_by: str | None = None,
+    planning_starter: requester.Requester | None = None,
 ) -> int:
     """Compose planning's approval and commit of the session's artifacts.
 
@@ -1983,6 +2086,11 @@ def report(
     session that wrote neither a story nor a draft removes it, because there is
     nothing in it. A session that wrote a draft and no story never reaches
     here: `run_sessions` keeps that worktree and asks what becomes of the draft.
+
+    `planning_starter` is who started the planning session, which the
+    conferring record carries, left out where it is None; `requested_by` is the
+    identity given to this process, which approve and run passes on to the run
+    it starts, and which nothing printed for a person to type carries.
     """
     artifacts = plan_commit.new_artifacts(stories_dir, before)
     # The commit the worktree was cut from, taken before anything is committed,
@@ -2274,10 +2382,12 @@ def report(
     # The conferring record is written here, once the checks have passed,
     # rather than at the stamp: a plan the checks refuse then leaves nothing in
     # the history file, and nothing to collide with when it is repaired and
-    # approved later on a base that has moved on.
+    # approved later on a base that has moved on. It carries who started the
+    # planning session, which outlives the planning record this way.
     if not plan_approval.record_conferrals(
         PROCESS, target_root, config or {}, conferred,
         names=plan_approval.names_of(plans),
+        planning_starter=planning_starter,
     ):
         print(
             "l5-plan: committed nothing; "
@@ -2382,6 +2492,7 @@ def report(
         briefs={plan.path: (plan.brief_key, plan.brief_label) for plan in plans},
         config=config,
         choice=choice,
+        requested_by=requested_by,
     )
 
 
@@ -2537,6 +2648,7 @@ def offer(
     briefs: dict | None = None,
     config: dict | None = None,
     choice: plan_approval.Choice = plan_approval.APPROVE_AND_EXIT,
+    requested_by: str | None = None,
 ) -> int:
     """Carry out the approving choice the developer made, asking nothing.
 
@@ -2560,7 +2672,11 @@ def offer(
     the lookup would refuse as naming several stories. Where that enumeration
     cannot be read, `--story` is printed, which reaches the story whatever
     else records the key. Approve and run starts the story by its number,
-    which the choice was made about exactly.
+    which the choice was made about exactly, and passes on `requested_by`, the
+    identity given to this process, where one was given, so the run records
+    it as given; where none was, the run reads git itself. The commands
+    printed for a person to type carry no identity, because whoever types one
+    is the one asking.
     """
     named = {artifact.stem: (titles or {}).get(artifact, "") for artifact in artifacts}
     ids = list(named)
@@ -2581,7 +2697,9 @@ def offer(
         # already standing on the story branch. Neither the worktree nor the
         # branch is removed on this path — a run is about to use both.
         print(f"l5-plan: running {naming(ids[0])} now.", flush=True)
-        return plan_run_offer.launch_run(HARNESS_ROOT, ids[0], base, cwd=worktree)
+        return plan_run_offer.launch_run(
+            HARNESS_ROOT, ids[0], base, cwd=worktree, requested_by=requested_by
+        )
     # Approve and exit, or more than one story. The push landed, so
     # the plan survives on the remote and the worktree and the local branch have
     # nothing in them the remote does not have.

@@ -388,13 +388,24 @@ def outcome_entries(target: Path, since: int = 0) -> list[dict]:
     """The history entries a run wrote, from `since` on, whose kind the
     outcome log's declaration routes there — in the order the run wrote them.
 
-    A run that paused at its first invocation reached one point, its pause;
-    a resumed run reaches its resume and then its outcome. So these are how a
-    pause's entry and a resume's entry are found without writing their kinds.
+    A run that paused at its first invocation reached two points, its start
+    and its pause — since story-291 a fresh run's start is routed there too —
+    and a resumed run reaches its resume and then its outcome. So these are how
+    a pause's entry and a resume's entry are found without writing their kinds.
     """
     routed = OUTCOME[EVENT]["enum"]
     return [entry for entry in capacity.history(target)[since:]
             if entry[EVENT] in routed]
+
+
+def pause_entry(target: Path) -> dict:
+    """The entry recording a run's pause at its first invocation: the one
+    point that run reached after its start, which is its first history entry.
+    """
+    start, *after = outcome_entries(target)
+    assert start == capacity.history(target)[0]
+    [paused] = after
+    return paused
 
 
 def kinds(target: Path) -> set[str]:
@@ -608,7 +619,7 @@ def what_a_pause_said(target: Path, printed: str) -> dict[str, str]:
     than by its kind; its line is then read off events.log and off what the
     process printed, each by the message that entry carries.
     """
-    [paused] = outcome_entries(target)
+    paused = pause_entry(target)
     message = paused["message"]
     events = (capacity.run_dir_of(target) / "events.log").read_text(
         encoding="utf-8").splitlines()
@@ -704,17 +715,21 @@ def committed_outcome_records(target: Path, revision: str = "HEAD") -> list[dict
 
 def test_a_login_pause_reaches_the_execution_log_inside_its_own_commit(
         environment):
-    """One line, with a status the log declares and not the capacity pause's,
-    and carried by the pause's own commit."""
+    """One line after the run's start, with a status the log declares and not
+    the capacity pause's, and carried by the pause's own commit. Since
+    story-291 both runs' start is a line of its own ahead of the pause's, and
+    the two starts carry one status, which neither pause carries."""
     target, _, _, _, _ = paused_by_a_lapsed_login(environment, name="cross-run")
     control, _, _, _, _ = capacity.paused_at_the_first_invocation(
         environment, name="capacity-cross-run")
 
-    [record] = committed_outcome_records(target)
+    started, record = committed_outcome_records(target)
     assert record["status"] in OUTCOME["status"]["enum"]
     assert record["story_id"] == STORY_ID
-    [capacity_record] = committed_outcome_records(control)
+    capacity_started, capacity_record = committed_outcome_records(control)
     assert record["status"] != capacity_record["status"]
+    assert started["status"] == capacity_started["status"]
+    assert started["status"] not in {record["status"], capacity_record["status"]}
 
 
 # --------------------------------------------------------------------------
@@ -798,12 +813,12 @@ def test_both_pauses_resume_through_one_resume_whose_line_names_neither(
     """
     login_target, harness, _, _, _ = paused_by_a_lapsed_login(
         environment, name="login-resume")
-    [login_paused] = outcome_entries(login_target)
+    login_paused = pause_entry(login_target)
     _, login_resumed = resumed(login_target, harness)
 
     capacity_target, harness, _, _, _ = capacity.paused_at_the_first_invocation(
         environment, name="capacity-resume")
-    [capacity_paused] = outcome_entries(capacity_target)
+    capacity_paused = pause_entry(capacity_target)
     _, capacity_resumed = resumed(capacity_target, harness)
 
     assert login_resumed[EVENT] == capacity_resumed[EVENT]
