@@ -88,6 +88,7 @@ import output_check
 import run_status
 import schema_validator
 import story_coordinator
+import story_inspection
 import suite_pass
 import tracker
 import worktrees
@@ -399,13 +400,18 @@ INSPECT_MAX_COST = 0.29
 INSPECT_MIN_SEVERITY = min(INSPECT_BRIEF["properties"]["severity"]["enum"])
 
 #: How many files the fixture allows one post-story inspection to take into
-#: scope. A bound no harness would pick: there is no default at all — the key's
-#: absence switches the mechanism off — and this repository configures sixty.
-#: It stands in for the token the value cannot carry, and its proof pins it
-#: from both sides: the repository the run inspects holds more files in scope
-#: than the bound, so exactly the bound reaches the invocation and the rest are
-#: reported as trimmed, where an unbounded scope would carry every one of them.
-INSPECT_AFTER_STORY_MAX_FILES = 3
+#: scope. It stands in for the token the value cannot carry, and its proof pins
+#: it from both sides: the repository the run inspects holds more files in
+#: scope than the bound, so exactly the bound reaches the invocation and the
+#: rest are reported as trimmed, where an unbounded scope would carry every one
+#: of them. Since story-294 the key's absence is the harness's declared default
+#: rather than the mechanism switched off, so a read of the key replaced by
+#: nothing — the source pin below — inspects under that default. The bound is
+#: therefore chosen to differ from the default, read from its declaration: the
+#: replaced read then hands the invocation a scope of another size, and the
+#: proof goes red, whatever number the default is.
+INSPECT_AFTER_STORY_MAX_FILES = (
+    3 if story_inspection.DEFAULT_MAX_FILES != 3 else 2)
 
 #: How many files the fixture puts in the inspected part of that repository.
 #: More than the bound, which is what gives the bound something to trim.
@@ -2511,10 +2517,13 @@ def test_inspect_after_story_max_files_bounds_what_a_completed_run_inspects(
     The fixture's inspected directory holds more files than the bound and the
     story changes one of them, so the expansion is the change plus the files
     beside it — more than the bound — and exactly the bound is what the
-    invocation is handed. A harness that had stopped reading the key would make
-    no invocation at all, because the key's absence is the mechanism switched
-    off; one that read it and ignored it would hand over all of them.
+    invocation is handed. A harness that had stopped reading the key would
+    inspect under the declared default, which the fixture's bound differs from,
+    and so hand over another number of them; one that read it and ignored it
+    would hand over all of them.
     """
+    assert INSPECT_AFTER_STORY_MAX_FILES != story_inspection.DEFAULT_MAX_FILES
+    assert FILES_IN_THE_INSPECTED_SCOPE > INSPECT_AFTER_STORY_MAX_FILES
     values = fixture_config(source_dirs=[CHANGED_SOURCE_DIR])
     harness = build_harness(tmp_path)
     target = build_target(tmp_path, values)

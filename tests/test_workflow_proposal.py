@@ -302,7 +302,7 @@ architecture_docs:
   - .harness/docs/ARCHITECTURE.md
 test_command: echo tests-ok
 tests_dir: {tests_dir}
-"""
+""" + conftest.INSPECTION_SWITCHED_OFF
 
 #: Where a target built here keeps the raw output of the agents it runs, and so
 #: where phase one's answer and phase one's transcript are asked for. Declared

@@ -96,7 +96,6 @@ import context_assembler
 import harness_config
 import launching
 import story_coordinator
-import story_inspection
 from agent_runner import AgentResult
 import conftest
 
@@ -299,7 +298,7 @@ architecture_docs:
   - {doc}
 test_command: {test_command}
 tests_dir: tests/
-"""
+""" + conftest.INSPECTION_SWITCHED_OFF
 
 
 # --------------------------------------------------------------------------
@@ -1106,14 +1105,15 @@ def inspected_target(root: Path, *extra: str) -> Path:
     """This module's target under the inspecting definition, with the source
     directory the inspection module declares — so the story's change is
     inside an inspected scope — the cap on its scope that module configures,
-    and any further configuration lines given."""
+    set in place of the line switching the inspection off, and any further
+    configuration lines given."""
     build_target(root, workflow=INSPECTED_WORKFLOW["name"])
     config = root / ".harness" / "config.yaml"
-    lines = [f"source_dirs:\n  - {inspected.SOURCE_DIR}\n",
-             f"{story_inspection.MAX_FILES_KEY}: {inspected.ROOMY_CAP}\n",
-             *extra]
-    config.write_text(config.read_text(encoding="utf-8") + "".join(lines),
-                      encoding="utf-8")
+    lines = [f"source_dirs:\n  - {inspected.SOURCE_DIR}\n", *extra]
+    config.write_text(
+        conftest.with_file_cap(config.read_text(encoding="utf-8"),
+                               inspected.ROOMY_CAP) + "".join(lines),
+        encoding="utf-8")
     git(root, "commit", "-q", "-am", "the inspected scope")
     return root
 

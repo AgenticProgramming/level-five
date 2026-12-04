@@ -225,9 +225,9 @@ def target_root(target_root: Path) -> Path:
     """
     config = target_root / ".harness" / "config.yaml"
     config.write_text(
-        config.read_text(encoding="utf-8")
-        + f"{inspection.SOURCE_DIRS_KEY}:\n  - src/\n"
-        + f"{story_inspection.MAX_FILES_KEY}: {INSPECTION_FILE_CAP}\n",
+        conftest.with_file_cap(config.read_text(encoding="utf-8"),
+                               INSPECTION_FILE_CAP)
+        + f"{inspection.SOURCE_DIRS_KEY}:\n  - src/\n",
         encoding="utf-8")
     stories = target_root / ".harness" / "stories"
     (stories / f"{SECOND_STORY}.yaml").write_text(

@@ -150,7 +150,7 @@ architecture_docs:
   - .harness/docs/ARCHITECTURE.md
 test_command: {test_command}
 tests_dir: {tests_dir}
-"""
+""" + conftest.INSPECTION_SWITCHED_OFF
 
 
 # --------------------------------------------------------------------------

@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Initialize the .harness/ structure in a target repository.
+"""Set a repository up for the harness, or bring it up to date.
 
 Usage: l5-init [--test-command "<command>"]
 Run from the root of the repository you want the harness to work on.
-Creates .harness/ with a starter config, starter standards, a copy of the
-harness's list of the kinds a brief may be filed under at the path the
-starter config names, and the stories, runs, and logs directories. No
-tracker script is installed: the starter config carries a commented tracker
-block that names the GitHub adapter the harness ships, with every setting at
-its default, and the command keys for a tracker no adapter covers. Starter standards are templates; replace them with the
-repository's real expectations before running stories. The list of kinds is
-this repository's own to edit.
+In a repository with no .harness/config.yaml it sets the repository up:
+.harness/ with a starter config written with the test command, starter
+standards, a copy of the harness's list of the kinds a brief may be filed
+under at the path the starter config names, and the stories, runs, and logs
+directories. Run again in a repository already set up, it brings it up to
+date: every file the harness ships that the repository lacks is installed,
+nothing it has is overwritten, and no setting is changed, so --test-command
+is refused there; edit the config's test_command line instead. Each file
+installed is named. Either way it ends by listing what the repository still
+has to fill in, by feature, with the line of its config to change.
+No tracker script is installed: the starter config carries a commented
+tracker block that names the GitHub adapter the harness ships, with every
+setting at its default, and the command keys for a tracker no adapter
+covers. Starter standards are templates; replace them with the repository's
+real expectations before running stories. The list of kinds is this
+repository's own to edit.
 """
 import sys
 from pathlib import Path
@@ -24,7 +32,7 @@ import target_init  # noqa: E402
 
 
 def main() -> int:
-    test_command = target_init.DEFAULT_TEST_COMMAND
+    test_command = None
     args = sys.argv[1:]
     if args[:1] == ["--test-command"] and len(args) == 2:
         test_command = args[1]

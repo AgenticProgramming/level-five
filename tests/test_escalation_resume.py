@@ -216,7 +216,7 @@ architecture_docs:
   - .harness/docs/ARCHITECTURE.md
 test_command: echo tests-ok
 tests_dir: {TESTS_DIR}
-"""
+""" + conftest.INSPECTION_SWITCHED_OFF
 
 APP_AT_HEAD = "print('hello')\n"
 TEST_AT_HEAD = "def test_nothing():\n    assert True\n"

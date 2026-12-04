@@ -119,7 +119,7 @@ architecture_docs:
   - .harness/docs/ARCHITECTURE.md
 test_command: {TEST_COMMAND}
 tests_dir: {CONFINED_TO}
-"""
+""" + conftest.INSPECTION_SWITCHED_OFF
 
 
 # --------------------------------------------------------------------------

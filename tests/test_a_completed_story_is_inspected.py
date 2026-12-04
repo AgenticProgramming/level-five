@@ -13,8 +13,8 @@ The subjects are kept apart deliberately:
     turn — the agent unavailable, the filed query failing, the enqueue dropping
     every item, the record commit unable to stage — and each run must still
     commit its work, still complete, and exit with the status the same fixture
-    has with the feature unconfigured. That status is asserted by *running* the
-    unconfigured fixture and comparing, rather than by writing a zero here.
+    has with the inspection switched off. That status is asserted by *running*
+    the switched-off fixture and comparing, rather than by writing a zero here.
 
   * **the ordering.** Observed rather than read off the source. The fake
     inspector records the subject of the commit at the target's HEAD at the
@@ -36,10 +36,17 @@ The subjects are kept apart deliberately:
     for capacity and a run that stopped rather than wait out a capacity reset,
     each against the same fixture that inspects when it completes.
 
+  * **what the cap's value means.** Since story-294 a target that sets no cap
+    is inspected at the harness's declared default, read from its declaration
+    rather than typed here, and the cap at the deliberate off value is the one
+    way to have no inspection; a target that declares no `source_dirs` has its
+    change inspected wherever it is, outside the blocked paths.
+
 Every absence asserted here carries a demonstration that it can fail:
 
-  * "the unconfigured run appended nothing" sits beside the configured run
-    under the same fixture, where the same reading finds the line;
+  * "the switched-off run appended nothing" sits beside the run that sets no
+    cap and the run that sets one, under the same fixture, where the same
+    readings find the invocation and the line;
   * "no invocation was made" sits beside the completing run, where the same
     fake records one;
   * "the subdirectory is not in scope" sits beside the sibling that is;
@@ -314,7 +321,7 @@ def rendered_field(prompt: str, name: str) -> str:
 
 
 def build_target(root: Path, journal: Path, *, ignore_history: bool = False,
-                 **config_keys) -> Path:
+                 declares_sources: bool = True, **config_keys) -> Path:
     """A target repository a run can execute in, with a recording sync command.
 
     The same shape `conftest.target_root` builds — its config and its story,
@@ -322,6 +329,12 @@ def build_target(root: Path, journal: Path, *, ignore_history: bool = False,
     added: the source layout above, a sync command at the configured path, the
     run directory, the log directory and the queue ignored, and whatever
     configuration the caller departs from.
+
+    The shared configuration switches the inspection off. A caller that sets
+    the file cap sets it in place of that line, through `conftest.with_file_cap`,
+    and a cap of None leaves no line setting it, which is a target that wrote
+    nothing. `declares_sources` False leaves `source_dirs` undeclared, as
+    `l5-init` leaves it, while `tests_dir` stays declared as it does there.
 
     The run directory is ignored for the reason this harness ignores its own:
     an inspection appends its line to that run's events.log *after* the
@@ -337,7 +350,11 @@ def build_target(root: Path, journal: Path, *, ignore_history: bool = False,
                 "sync"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     config = conftest.CONFIG.format(workflow=WORKFLOW["name"])
-    config += f"source_dirs:\n  - {SOURCE_DIR}\n"
+    if story_inspection.MAX_FILES_KEY in config_keys:
+        config = conftest.with_file_cap(
+            config, config_keys.pop(story_inspection.MAX_FILES_KEY))
+    if declares_sources:
+        config += f"source_dirs:\n  - {SOURCE_DIR}\n"
     config += f"sync_command: {conftest.yaml_command(SYNC_COMMAND)}\n"
     config += "".join(f"{key}: {value}\n"
                       for key, value in sorted(config_keys.items()))
@@ -831,13 +848,17 @@ def test_a_run_whose_inspection_fails_still_commits_completes_and_exits_as_it_wo
 
 
 def unconfigured_exit_status(tmp_path: Path, harness: Path) -> int:
-    """The status the same fixture returns with the key unset.
+    """The status the same fixture returns with the inspection switched off.
 
     Run rather than written down, so the comparison above is against what this
-    fixture actually does rather than against a zero somebody typed.
+    fixture actually does rather than against a zero somebody typed. Switched
+    off with the value that says so, because a target that sets no cap is
+    inspected.
     """
     journal = tmp_path / "control-journal.txt"
-    target = build_target(tmp_path / "unconfigured-control", journal)
+    target = build_target(
+        tmp_path / "unconfigured-control", journal,
+        **{story_inspection.MAX_FILES_KEY: story_inspection.SWITCHED_OFF})
     return run(target, harness, Runner(target, journal))
 
 
@@ -1088,23 +1109,66 @@ def test_the_completing_run_is_the_control_for_all_three(
 
 
 # ==========================================================================
-# The unconfigured run is the run it was
+# A target that sets no cap is inspected; the off value is the run it was
 # ==========================================================================
 
 
-def test_a_run_with_the_key_unset_inspects_nothing_and_says_nothing(
+def post_story_lines(target: Path) -> list[str]:
+    """Every events.log line this run's post-story inspection wrote under its
+    own label, and its announcement, told by its kind."""
+    return [line for kind, line in kinds_and_messages(target)
+            if kind == ANNOUNCEMENT or line.startswith("post-story inspection")]
+
+
+def test_a_run_with_the_key_unset_inspects_under_the_declared_default_cap(
+        tmp_path, harness, monkeypatch):
+    """A target that wrote nothing is inspected, at the cap the harness
+    declares for it.
+
+    The run that sets no cap makes the invocation, writes the record and its
+    commit — every reading the switched-off run below finds empty finds
+    something here, which is that test's control. The cap it is held to is
+    the declaration's: the declared default is replaced for this test by one
+    the fixture's expansion exceeds, so a run that applied any other bound —
+    no bound, or a number of its own — would hand the invocation a scope of
+    another size and trim nothing.
+    """
+    monkeypatch.setattr(story_inspection, "DEFAULT_MAX_FILES",
+                        CAP_THE_RUN_EXCEEDS)
+    target, _journal, code, inspector, _runner = completing_run(
+        tmp_path, harness, monkeypatch, name="unset", findings=[finding()],
+        **{story_inspection.MAX_FILES_KEY: None})
+
+    assert story_inspection.MAX_FILES_KEY not in harness_config.load_config(
+        target), "the fixture set a cap, so this is not a target that set none"
+    assert code == 0
+    assert len(inspector.invocations) == 1
+    assert len(history_records(target)) == 1
+    assert post_story_lines(target), messages(target)
+    assert head_subject(target) == \
+        story_inspection.COMMIT_SUBJECT.format(story_id=STORY_ID)
+    assert len(rendered_paths(inspector.prompt)) == CAP_THE_RUN_EXCEEDS
+    assert detail_under(in_the_runs_tree(target), TRIMMED_LABEL), \
+        "the declared default trimmed nothing, so it was not the bound applied"
+
+
+def test_a_run_with_the_inspection_switched_off_inspects_nothing_and_says_nothing(
         tmp_path, harness, no_model):
-    """Unset is off: no invocation, no event, no record, no commit."""
-    journal = tmp_path / "unset-journal.txt"
-    target = build_target(tmp_path / "unset", journal)
+    """The off value is off: no invocation, no event, no record, no commit —
+    the run a target that set no cap made before the default existed.
+
+    Every absence here is found present by the same reading in the run above,
+    which differs from this one in the cap alone.
+    """
+    journal = tmp_path / "off-journal.txt"
+    target = build_target(
+        tmp_path / "off", journal,
+        **{story_inspection.MAX_FILES_KEY: story_inspection.SWITCHED_OFF})
 
     assert run(target, harness, Runner(target, journal)) == 0
     assert no_model.calls == 0
     assert history_records(target) == []
-    assert [line for line in messages(target)
-            if line.startswith("post-story inspection")] == [], messages(target)
-    assert [kind for kind, _ in kinds_and_messages(target)
-            if kind == ANNOUNCEMENT] == [], messages(target)
+    assert post_story_lines(target) == [], messages(target)
     assert head_subject(target).startswith(f"{STORY_ID}: ")
 
 
@@ -1113,12 +1177,14 @@ def test_the_key_adds_the_inspection_line_to_events_log_and_nothing_else(
     """"Byte-for-byte what the same run leaves today", as a comparison between
     two runs of one fixture differing in that key alone.
 
-    The unconfigured run's lines must be exactly the configured run's with the
+    The switched-off run's lines must be exactly the inspecting run's with the
     inspection's own line removed — so the key adds that line and moves
     nothing else in the stream.
     """
-    journal = tmp_path / "unset-journal.txt"
-    unset = build_target(tmp_path / "unset-half", journal)
+    journal = tmp_path / "off-journal.txt"
+    unset = build_target(
+        tmp_path / "off-half", journal,
+        **{story_inspection.MAX_FILES_KEY: story_inspection.SWITCHED_OFF})
     assert run(unset, harness, Runner(unset, journal)) == 0
     assert no_model.calls == 0
 
@@ -1252,6 +1318,54 @@ def test_a_changed_file_outside_both_scope_keys_is_left_out_and_named(
     # The control for both absences: a file in the same shape that *is* under a
     # scope key is in scope, so the exclusion is the prefix deciding.
     assert CHANGED_TEST in found.paths
+
+
+def without(config: dict, key: str) -> dict:
+    """`config` with `key` undeclared."""
+    return {name: value for name, value in config.items() if name != key}
+
+
+def test_with_no_source_dirs_a_change_anywhere_outside_the_blocked_paths_is_in_scope(
+        tmp_path, harness):
+    """A target declaring no `source_dirs` has its change inspected wherever it
+    is, as l5-inspect already reads such a target — with `tests_dir` declared,
+    which is how l5-init leaves every target it sets up, and without it.
+
+    The file outside every directory the fixture names is in the changed set
+    and so are the files beside it, which a target declaring `source_dirs`
+    leaves out: the control at the end is the same records against the same
+    fixture declaring them, where that file is left out and named. The blocked
+    paths stay out under either reading, and the exclusion that names them is
+    what shows the expansion saw them rather than never reaching them.
+    """
+    target, found = expanded_against(tmp_path, harness,
+                                     RECORDS_NAMING_EVERY_CASE,
+                                     name="no-sources", declares_sources=False)
+    config = harness_config.load_config(target)
+    assert inspection.SOURCE_DIRS_KEY not in config
+    assert config.get(inspection.TESTS_DIR_KEY), \
+        "the fixture declares no tests_dir, so the first reading is not l5-init's"
+    no_tests_dir = story_inspection.expansion(
+        target, without(config, inspection.TESTS_DIR_KEY), harness,
+        changed_set(tmp_path, RECORDS_NAMING_EVERY_CASE))
+
+    for reading in (found, no_tests_dir):
+        assert set(reading.changed) == {CHANGED_SOURCE, CHANGED_TEST,
+                                        OUT_OF_SCOPE_FILE}, reading.changed
+        assert DECLARED_NEIGHBOUR in reading.siblings, reading.siblings
+        assert BLOCKED_FILE not in reading.paths
+        assert BLOCKED_SIBLING not in reading.paths
+        assert any(BLOCKED_FILE in one for one in reading.excluded), \
+            reading.excluded
+        assert not any(OUT_OF_SCOPE_FILE in one for one in reading.excluded), \
+            reading.excluded
+
+    declared = expanded(tmp_path, harness, RECORDS_NAMING_EVERY_CASE,
+                        name="with-sources")
+    assert OUT_OF_SCOPE_FILE not in declared.paths
+    assert DECLARED_NEIGHBOUR not in declared.paths
+    assert any(OUT_OF_SCOPE_FILE in one for one in declared.excluded), \
+        declared.excluded
 
 
 def test_a_changed_file_under_a_blocked_prefix_is_left_out_with_its_directory(
@@ -2100,13 +2214,17 @@ def rendered_paths(prompt: str) -> list[str]:
 # ==========================================================================
 
 
-@pytest.mark.parametrize("value", ["lots", "0", "-1", "1.5"])
+@pytest.mark.parametrize("value", ["lots", "-1", "1.5", ""])
 def test_a_cap_that_is_not_a_positive_integer_disables_and_names_itself(
         value, tmp_path, harness, no_model):
     """It refuses nothing, because a total function has no way to refuse.
 
     The key and the value are both named in the record, the run completes, and
-    the status is the one the same fixture has with the key unset.
+    the status is the one the same fixture has with the inspection switched
+    off. An empty value is one of these rather than the key unset. The off
+    value itself is not: it is a choice and writes nothing, which the
+    switched-off run above asserts — and the record this one writes is what
+    tells the two apart.
     """
     journal = tmp_path / f"bad-{value}-journal.txt"
     target = build_target(tmp_path / f"bad-cap-{value}", journal,
@@ -2124,22 +2242,30 @@ def test_a_cap_that_is_not_a_positive_integer_disables_and_names_itself(
     assert len(history_records(target)) == 1
 
 
-def test_the_bound_reader_tells_an_absent_key_from_an_unusable_one():
-    """The two answers are different, and only one of them is a problem.
+def test_the_bound_reader_tells_an_absent_key_the_off_value_and_an_unusable_one_apart():
+    """Three answers, each different, and only one of them is a problem.
 
-    Absent is the mechanism switched off and reports nothing at all; unusable
-    is named. Driven at the reader so both are stated once, against values this
-    test supplies rather than against a run.
+    Absent is the declared default, read from its declaration rather than
+    typed here, and that default is itself a usable cap. The off value is
+    neither a cap nor a problem — the mechanism switched off on purpose —
+    whether a test hands it over as a number or a configuration file is read
+    into the text "0". Unusable is named. Driven at the reader so all three are
+    stated once, against values this test supplies rather than against a run.
     """
-    cap, problem = story_inspection.max_files({})
-    assert (cap, problem) == (None, "")
-    cap, problem = story_inspection.max_files(
-        {story_inspection.MAX_FILES_KEY: "3"})
-    assert (cap, problem) == (3, "")
-    cap, problem = story_inspection.max_files(
-        {story_inspection.MAX_FILES_KEY: "not-a-count"})
+    key = story_inspection.MAX_FILES_KEY
+    default = story_inspection.DEFAULT_MAX_FILES
+    assert story_inspection.max_files({}) == (default, "")
+    assert story_inspection.max_files({key: str(default)}) == (default, "")
+    assert story_inspection.max_files({key: "3"}) == (3, "")
+
+    off = story_inspection.SWITCHED_OFF
+    assert story_inspection.max_files({key: off}) == (None, "")
+    assert story_inspection.max_files(
+        conftest.INSPECTION_SWITCHED_OFF_CONFIG) == (None, "")
+
+    cap, problem = story_inspection.max_files({key: "not-a-count"})
     assert cap is None
-    assert story_inspection.MAX_FILES_KEY in problem
+    assert key in problem
     assert "not-a-count" in problem
 
 

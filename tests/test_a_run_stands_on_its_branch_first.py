@@ -156,7 +156,7 @@ architecture_docs:
   - .harness/docs/ARCHITECTURE.md
 test_command: echo tests-ok
 tests_dir: tests/
-"""
+""" + conftest.INSPECTION_SWITCHED_OFF
 
 #: The shape this story is about: the run directory is execution state and is
 #: not versioned, and the cross-run history *is* — which is what makes the

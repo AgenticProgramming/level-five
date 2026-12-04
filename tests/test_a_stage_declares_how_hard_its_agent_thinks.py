@@ -85,7 +85,6 @@ import conftest
 import harness_config
 import inspection
 import story_coordinator
-import story_inspection
 from agent_runner import AgentResult
 from conftest import StageRef, build_workflow, workflow_stage
 
@@ -263,13 +262,14 @@ def build_target(root: Path, workflow: str) -> Path:
     The shape `conftest.target_root` builds — its config and its story, read
     off conftest so neither is spelled twice — with a source declaration added,
     so the change these runs make is inside an inspected scope and the
-    pre-stage inspection has something to be made about.
+    pre-stage inspection has something to be made about, and the inspection
+    switched on by a cap set in place of the shared line switching it off.
     """
     for sub in (".harness/standards", ".harness/stories", ".harness/docs"):
         (root / sub).mkdir(parents=True, exist_ok=True)
-    config = conftest.CONFIG.format(workflow=workflow)
+    config = conftest.with_file_cap(conftest.CONFIG.format(workflow=workflow),
+                                    ROOMY_CAP)
     config += f"source_dirs:\n  - {SOURCE_DIR}\n"
-    config += f"{story_inspection.MAX_FILES_KEY}: {ROOMY_CAP}\n"
     write(root / ".harness" / "config.yaml", config)
     write(root / ".harness" / "stories" / f"{STORY_ID}.yaml", conftest.STORY)
     write(root / ".harness" / "standards" / "coding.md",

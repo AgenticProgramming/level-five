@@ -153,7 +153,7 @@ architecture_docs:
   - .harness/docs/ARCHITECTURE.md
 test_command: echo tests-ok
 tests_dir: tests/
-"""
+""" + conftest.INSPECTION_SWITCHED_OFF
 
 # A target that keeps every run-produced directory out of its tree. The
 # cross-run history joins the two here because this module's subject is the

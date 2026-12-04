@@ -5,7 +5,8 @@ small line format of the harness's own. It borrows YAML's look — `key: value`
 pairs, lists of `- item` lines, and one level of block (a key whose indented
 lines beneath it are its own `key: value` pairs and lists, as the `tracker`
 block is written) — but is read by the rules the next paragraph and
-`load_config` state rather than by YAML's, so a line YAML would read
+`config_from_text`, the one reading `load_config` hands a file's text to,
+state rather than by YAML's, so a line YAML would read
 differently, or refuse, is read as those rules say. Parsing it directly keeps
 the harness free of third-party dependencies. The story parser reads nested
 blocks too, but by the story dialect's rule that a trailing `#` is part of a
@@ -157,7 +158,23 @@ def written_value(value: str) -> str:
 
 
 def load_config(target_root: Path) -> dict:
-    """The target's configuration, each value read by `configured_value`.
+    """The target's configuration, read from its `.harness/config.yaml`.
+
+    The file is read as UTF-8 and handed to `config_from_text`, the one
+    reading of a configuration's text, so a caller holding text that is not
+    yet a target's file — `l5-init` reading the starter configuration's
+    values — reads it by the same rules.
+    """
+    path = target_root / ".harness" / "config.yaml"
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"No .harness/config.yaml under {target_root}; run l5-init first."
+        )
+    return config_from_text(path.read_text(encoding="utf-8"))
+
+
+def config_from_text(text: str) -> dict:
+    """A configuration's text, each value read by `configured_value`.
 
     A line is cut at its first `COMMENT`, wherever it falls. A `key: value`
     line sets the key. A key with nothing after it opens a list, and each
@@ -170,13 +187,8 @@ def load_config(target_root: Path) -> dict:
     system before the configuration is answered — inside a block as well,
     and a block written `key@windows` takes the place of `key` whole.
     """
-    path = target_root / ".harness" / "config.yaml"
-    if not path.is_file():
-        raise FileNotFoundError(
-            f"No .harness/config.yaml under {target_root}; run l5-init first."
-        )
     lines = [raw.split(COMMENT, 1)[0].rstrip()
-             for raw in path.read_text(encoding="utf-8").splitlines()]
+             for raw in text.splitlines()]
     lines = [line for line in lines if line.strip()]
     config: dict = {}
     current_list: list | None = None

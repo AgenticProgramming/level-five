@@ -69,7 +69,6 @@ import harness_config
 import inspection
 import schema_validator
 import story_coordinator
-import story_inspection
 
 import test_coordinator_runs_the_suite as suite
 import test_cross_run_history as cross
@@ -804,11 +803,11 @@ def every_timed_target(tmp_path: Path) -> Path:
     suite.write(root / CENSUS_SCRIPT_REL, CENSUS_SCRIPT)
     config = root / ".harness" / "config.yaml"
     config.write_text(
-        config.read_text(encoding="utf-8")
+        conftest.with_file_cap(config.read_text(encoding="utf-8"),
+                               cross.INSPECTION_FILE_CAP)
         + "census_command: " + conftest.yaml_command(
             conftest.interpreter_command(root / CENSUS_SCRIPT_REL)) + "\n"
-        + f"{inspection.SOURCE_DIRS_KEY}:\n  - {suite.GOVERNED_PREFIX}\n"
-        + f"{story_inspection.MAX_FILES_KEY}: {cross.INSPECTION_FILE_CAP}\n",
+        + f"{inspection.SOURCE_DIRS_KEY}:\n  - {suite.GOVERNED_PREFIX}\n",
         encoding="utf-8")
     conftest.commit_setup(root, "the census and the inspection this run makes")
     return root

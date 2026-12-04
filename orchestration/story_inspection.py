@@ -165,10 +165,35 @@ import tracker
 
 #: The maximum number of files one inspection may take into scope after the
 #: expansion below, whichever of the two a run makes — the one before the
-#: judging stage or the one after a completed story. Its absence disables the
-#: whole mechanism, both positions alike. The key keeps the name it was given
-#: when the inspection after a completed story was the only one.
+#: judging stage or the one after a completed story. Its absence is the cap
+#: below, both positions alike, and `SWITCHED_OFF` switches the whole
+#: mechanism off. The key keeps the name it was given when the inspection
+#: after a completed story was the only one.
 MAX_FILES_KEY = "inspect_after_story_max_files"
+
+#: The cap a run inspects under where its target sets no `MAX_FILES_KEY`.
+#: Absence once meant no inspection at all, and that was reversed on purpose:
+#: a repository that has written nothing has not chosen to go without
+#: inspection, it was never told the inspection exists. Declared once, here,
+#: so every repository already set up reaches it with no edit, and so
+#: whatever states the figure — `l5-init`'s list of what is left to fill in
+#: among them — reads it from here.
+DEFAULT_MAX_FILES = 60
+
+#: The value of `MAX_FILES_KEY` that switches the inspection off on purpose:
+#: no invocation, nothing filed, and, where the workflow declares an
+#: inspection, a findings record saying it is switched off. It is not a
+#: problem, so it is told apart from a value that is not a usable cap.
+SWITCHED_OFF = 0
+
+#: What the findings record a judging stage is handed says where the
+#: inspection is switched off: a statement of a choice, worded apart from the
+#: problem `max_files` names for a value that is not a usable cap, so the
+#: stage and a reader of the record can tell the two apart.
+SWITCHED_OFF_REASON = (
+    f"{MAX_FILES_KEY} is {SWITCHED_OFF}, which switches the inspection off, "
+    "so no inspection was made"
+)
 
 #: The kind the record is appended under, and which mode this producer is.
 #: Which cross-run log the kind reaches — one, and only the one whose
@@ -293,21 +318,26 @@ NOT_A_FINDING = inspection.NOT_A_FINDING
 def max_files(config: dict):
     """How many files one inspection may take into scope, or why it will not.
 
-    Returns `(cap, problem)`. An *absent* key is neither: the mechanism is off,
-    and the caller does nothing at all rather than reporting that it did
-    nothing. A value that is not a positive integer is a problem, and the
-    problem is named in the record rather than refusing anything — a total
-    function cannot refuse, and obeying a default in place of a bound the
-    target got wrong would obey a number nobody wrote.
+    Returns `(cap, problem)`. An *absent* key is `DEFAULT_MAX_FILES`: a target
+    that wrote nothing is inspected at the declared default. `SWITCHED_OFF` is
+    `(None, "")`, neither a cap nor a problem: the mechanism is off on
+    purpose, and the caller reports it only where a stage is waiting to be
+    told why it was handed nothing. Any other value that is not a positive
+    integer, an empty one included, is a problem, and the problem is named in
+    the record rather than refusing anything — a total function cannot refuse,
+    and obeying a default in place of a bound the target got wrong would obey
+    a number nobody wrote.
     """
     declared = config.get(MAX_FILES_KEY)
     if declared is None:
-        return None, ""
+        return DEFAULT_MAX_FILES, ""
     try:
         cap = int(str(declared))
     except (TypeError, ValueError):
-        cap = 0
-    if cap <= 0:
+        cap = None
+    if cap == SWITCHED_OFF:
+        return None, ""
+    if cap is None or cap <= 0:
         # Worded for whichever inspection reads it: the line it lands on is
         # headed by that inspection's own label, and the key bounds both.
         return None, (
@@ -315,6 +345,32 @@ def max_files(config: dict):
             "inspection was made"
         )
     return cap, ""
+
+
+#: The setting bounding what one Inspector invocation may spend. Declared in
+#: the inspection module beside the rest of an invocation's bounds, and reached
+#: through here so a module outside the two that may reach the inspection
+#: module — `l5-init`'s list of what is left to fill in — names it without
+#: importing that module or respelling the key.
+MAX_COST_KEY = inspection.MAX_COST_KEY
+
+
+def allowance(config: dict):
+    """What one inspection invocation may spend under `config`, or why none
+    is resolved.
+
+    Returns `(max_cost_usd, problem)`, taken from `inspection.bounds`, the one
+    resolution of an invocation's bounds, which both of a run's inspections
+    obey. So whatever states the figure for a repository — `l5-init`'s list
+    of what is left to fill in among them — states the amount an inspection
+    is held to there, and resolves it nowhere else. Where the bounds are
+    refused, this setting or another of them unusable, there is no amount and
+    the problem is the one a run records, which makes no inspection.
+    """
+    bound, problem = inspection.bounds(config)
+    if bound is None:
+        return None, problem
+    return bound.max_cost_usd, ""
 
 
 # --------------------------------------------------------------------------
@@ -407,11 +463,15 @@ def containing_directory(path: str) -> str:
 def scope_prefixes(config: dict) -> tuple[str, ...]:
     """The directory prefixes an inspection's scope is bounded to.
 
-    `source_dirs` plus `tests_dir`, which is the same pair broad mode covers.
-    A target that declares neither is bounded to its whole working tree rather
-    than to nothing — the reading `inspection.scopes` already takes, and the
-    alternative would silently inspect nothing in every target that has not
-    declared a source layout.
+    Where the target declares `source_dirs`, those plus `tests_dir`, which is
+    the same pair broad mode covers. A target that declares no `source_dirs`
+    is bounded to its whole working tree, whatever `tests_dir` says — the
+    reading `inspection.scopes` takes, where an unset `source_dirs` is the
+    whole tracked tree. Bounding such a target to `tests_dir` alone would
+    record a story that changed only source as having changed nothing in an
+    inspected scope, and every target `l5-init` sets up declares `tests_dir`.
+    The blocked paths stay out either way: `expansion` excludes them after
+    this.
 
     These are the *prefix* half of the scope and not the whole of it: the
     documents the target declares under `architecture_docs` are in scope too,
@@ -419,14 +479,15 @@ def scope_prefixes(config: dict) -> tuple[str, ...]:
     this. They are kept apart because a prefix pulls a directory in and a
     document pulls in itself alone.
     """
-    declared = list(config.get(inspection.SOURCE_DIRS_KEY) or [])
-    tests_dir = config.get(inspection.TESTS_DIR_KEY)
-    if tests_dir:
-        declared.append(tests_dir)
-    found = tuple(
-        one for one in (_prefix(entry) for entry in declared) if one
+    sources = tuple(
+        one for one in (_prefix(entry) for entry in
+                        config.get(inspection.SOURCE_DIRS_KEY) or [])
+        if one
     )
-    return found or ("",)
+    if not sources:
+        return ("",)
+    tests_dir = _prefix(config.get(inspection.TESTS_DIR_KEY) or "")
+    return sources + ((tests_dir,) if tests_dir else ())
 
 
 def declared_documents(config: dict) -> tuple[str, ...]:
@@ -468,10 +529,12 @@ def expansion(target_root: Path, config: dict, harness_root: Path,
     The changed paths, plus for each of them the files the target tree holds
     *directly* in its containing directory — one level and not recursively, so
     a populated subdirectory beneath a changed file's directory is not pulled
-    in. Bounded to the `source_dirs` and `tests_dir` prefixes plus the exact
-    paths the target declares under `architecture_docs`, and with the
-    execution rules' blocked prefixes excluded. A declared document is on the
-    same terms as a changed source file: changed, it is in the changed set;
+    in. Bounded to the prefixes `scope_prefixes` answers — the `source_dirs`
+    and `tests_dir` prefixes, or the whole tree where no `source_dirs` is
+    declared — plus the exact paths the target declares under
+    `architecture_docs`, and with the execution rules' blocked prefixes
+    excluded. A declared document is on the same terms as a changed source
+    file: changed, it is in the changed set;
     unchanged, it joins the siblings only where it sits directly beside a
     changed file; and a file beside a changed document that is neither under
     a prefix nor itself declared stays out.
@@ -484,7 +547,7 @@ def expansion(target_root: Path, config: dict, harness_root: Path,
     commit the tree and the index agree, so the post-story caller sees exactly
     what it saw before.
 
-    A changed path outside both scope keys is dropped and named, and its
+    A changed path outside that scope is dropped and named, and its
     directory is not pulled in: what the harness will not inspect it should not
     inspect the neighbours of either. A changed path the tree does not hold —
     deleted by the story, deleted in the working tree with its index entry
@@ -1429,8 +1492,10 @@ class _Preparation:
     same sentence rather than two that agree today.
 
     `problem` non-empty is a reason there will be no invocation, worded for the
-    record. `off` is the narrower case of the mechanism being switched off
-    entirely, which is not a problem and is reported nowhere.
+    record. `off` is the narrower case of the mechanism being switched off on
+    purpose, by `SWITCHED_OFF`, which is not a problem: it is reported only in
+    the findings record a stage that judges the work is handed, as
+    `SWITCHED_OFF_REASON`, and nowhere else.
     """
 
     paths: tuple = ()
@@ -1798,7 +1863,7 @@ def inspect_after_story(run_dir: Path, target_root: Path, config: dict,
     declares one has already inspected this story's change before that stage
     ran, and inspecting again from here would inspect the same diff twice.
 
-    Every way this can go wrong ends here: the key unset, the key unusable, no
+    Every way this can go wrong ends here: the key unusable, no
     changed path in scope, an agent that cannot be reached, a filed query that
     fails, an enqueue that drops every item, a record that cannot be appended
     and a commit that cannot be made. None of them has a way to tell the caller
@@ -1864,12 +1929,13 @@ def _inspect_after_story(run_dir: Path, target_root: Path, config: dict,
     )
     if prepared.bound is None:
         if prepared.off:
-            # An absent key is the mechanism switched off: no invocation, no
-            # event, no commit, and an events.log byte-for-byte what it was.
+            # The cap at `SWITCHED_OFF` is the mechanism switched off on
+            # purpose: no invocation, no event, no commit, and an events.log
+            # byte-for-byte what it was.
             return
         # Named in the record rather than refused. The run completes with the
-        # status it would have had with the key unset, which is what a total
-        # function's answer to a bad bound has to be.
+        # status it would have had with the inspection switched off, which is
+        # what a total function's answer to a bad bound has to be.
         # No floor is stated: a file cap or bounds that could not be used, or
         # nothing in scope, resolved none.
         write_problem = _say_inspection(run_dir, f"{label}: {prepared.problem}",
@@ -2039,9 +2105,7 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
         position=position, attempt=attempt,
     )
     if prepared.bound is None:
-        reason = prepared.problem or (
-            f"{MAX_FILES_KEY} is not set, so no inspection was made"
-        )
+        reason = prepared.problem or SWITCHED_OFF_REASON
         if not prepared.off:
             # No floor is stated: nothing that resolved one was reached.
             _say_inspection(run_dir, f"{label}: {prepared.problem}",
@@ -6107,9 +6171,9 @@ def file_at_completion(run_dir: Path, target_root: Path, config: dict,
     Where no attempt of any entry holds either artifact, or the ones that do
     have nothing to file, it files nothing and writes no `inspection-filed`
     event — so a run under a workflow declaring no inspection, or one whose
-    file cap is unset, leaves events.log byte-for-byte what it was — though
-    the one line naming the records it could not read is still written where
-    there are any. With no earlier entry present the behaviour, and the line,
+    file cap switches the inspection off, leaves events.log byte-for-byte
+    what it was — though the one line naming the records it could not read is
+    still written where there are any. With no earlier entry present the behaviour, and the line,
     are what they were before it read them.
 
     No Inspector is invoked and no model is reached: everything filed comes
