@@ -6,7 +6,8 @@ hands control over, which is what the architecture standard asks of scripts/.
 **Setting up and bringing up to date are one install path.** Every file the
 harness ships is installed where the repository lacks it and left alone where
 it has it, and each one installed is named: the starter configuration,
-carrying a commented tracker block; the starter standards; the harness's own
+carrying a commented tracker block for each adapter the harness ships; the
+starter standards; the harness's own
 list of the kinds a brief may be filed under, copied to the path the
 repository's configuration names, so a new repository starts with a list of
 its own to edit rather than one it cannot; and the harness's directories. So
@@ -16,8 +17,8 @@ installs nothing and changes no file. A file the developer deleted on purpose
 comes back and is named, so it can be deleted again. Nothing a repository has
 is overwritten and no setting in an existing configuration is changed. No
 tracker script is installed and no .harness/scripts/ is made: a repository
-reaches GitHub through the adapter the harness ships, named in its tracker
-block, and any other tracker through commands of its own.
+reaches GitHub or GitLab through the adapter the harness ships for it, named
+in its tracker block, and any other tracker through commands of its own.
 
 Starter standards go where the first run has always put them, whatever the
 configuration names as its standards folder, so the harness keeps one reader

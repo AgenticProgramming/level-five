@@ -4270,14 +4270,17 @@ FAKE_TRACKER_ENVIRONMENT = tuple(fake_tracker_overrides(Path("gh.py"), Path("led
 
 
 @contextlib.contextmanager
-def tracker_environment(environment: dict):
+def tracker_environment(environment: dict, names: Sequence[str] | None = None):
     """This process's environment carrying the fake's names from `environment`.
 
     For a job the harness itself runs in this process through the tracker
-    seam, which hands the adapter this process's environment.
+    seam, which hands the adapter this process's environment. `names` are the
+    names set, the fake `gh`'s where None; the fake `glab`'s are
+    `FAKE_GLAB_ENVIRONMENT`.
     """
-    previous = {name: os.environ.get(name) for name in FAKE_TRACKER_ENVIRONMENT}
-    os.environ.update({name: environment[name] for name in FAKE_TRACKER_ENVIRONMENT})
+    names = FAKE_TRACKER_ENVIRONMENT if names is None else tuple(names)
+    previous = {name: os.environ.get(name) for name in names}
+    os.environ.update({name: environment[name] for name in names})
     try:
         yield
     finally:
@@ -4334,60 +4337,89 @@ def tracker_invocations(ledger: Path, call: str | None = None) -> list[list[str]
             if call is None or one["call"] == call]
 
 
-#: The GitHub adapter's setting for how long a refused read waits before it is
-#: asked again. Every drive against the fake sets it to zero unless the drive
-#: names its own: no drive against the fake is a dropped connection, and none
-#: measures the wait.
+#: The setting each built-in tracker adapter declares for how long a refused
+#: read waits before it is asked again. Every drive against a fake sets it to
+#: zero unless the drive names its own: no drive against a fake is a dropped
+#: connection, and none measures the wait.
 RETRY_WAIT_SETTING = "read_retry_seconds"
 
 
-def _without_a_retry_wait(block: dict) -> dict:
+def _github_adapter():
     import github_tracker
 
-    assert RETRY_WAIT_SETTING in github_tracker.ADAPTER.declared(), (
-        f"the GitHub adapter declares no {RETRY_WAIT_SETTING}; it declares "
-        f"{github_tracker.ADAPTER.declared()}")
+    return github_tracker
+
+
+def _gitlab_adapter():
+    import gitlab_tracker
+
+    return gitlab_tracker
+
+
+def _without_a_retry_wait(block: dict, adapter=None) -> dict:
+    declared = (adapter or _github_adapter().ADAPTER).declared()
+    assert RETRY_WAIT_SETTING in declared, (
+        f"the adapter declares no {RETRY_WAIT_SETTING}; it declares {declared}")
     # A list setting is held as the configuration reader holds one: a list.
     return {RETRY_WAIT_SETTING: "0",
             **{name: list(value) if isinstance(value, tuple) else value
                for name, value in block.items()}}
 
 
-def tracker_settings(**block) -> dict:
-    """The GitHub adapter's settings as a tracker block carrying `block` reads them.
+def adapter_settings(adapter, **block) -> dict:
+    """`adapter`'s settings as a tracker block carrying `block` reads them.
 
     Read through the adapter convention against the adapter's own declaration,
     so every setting `block` leaves out is at its declared default and a value
     is read by its declared kind.
     """
     import adapters
-    import github_tracker
 
-    settings, problems = adapters.read_settings(
-        github_tracker.ADAPTER, _without_a_retry_wait(block))
+    settings, problems = adapters.read_settings(adapter,
+                                                _without_a_retry_wait(block, adapter))
     assert not problems, problems
     return settings
 
 
-def tracker_block(**block) -> dict:
-    """A configuration naming the GitHub adapter with `block` beside it, as
+def tracker_settings(**block) -> dict:
+    """The GitHub adapter's settings as a tracker block carrying `block` reads them."""
+    return adapter_settings(_github_adapter().ADAPTER, **block)
+
+
+def gitlab_settings(**block) -> dict:
+    """The GitLab adapter's settings as a tracker block carrying `block` reads them."""
+    return adapter_settings(_gitlab_adapter().ADAPTER, **block)
+
+
+def adapter_block(adapter, **block) -> dict:
+    """A configuration naming `adapter` with `block` beside it, as
     `harness_config.load_config` reads one: values as text or lists of text."""
     import adapters
-    import github_tracker
     import tracker
 
-    return {tracker.TRACKER_KEY: {adapters.ADAPTER_KEY: github_tracker.NAME,
-                                  **_without_a_retry_wait(block)}}
+    return {tracker.TRACKER_KEY: {adapters.ADAPTER_KEY: adapter.name,
+                                  **_without_a_retry_wait(block, adapter)}}
 
 
-def tracker_block_text(**block) -> str:
-    """The lines a configuration file carries for `tracker_block(**block)`.
+def tracker_block(**block) -> dict:
+    """A configuration naming the GitHub adapter with `block` beside it."""
+    return adapter_block(_github_adapter().ADAPTER, **block)
+
+
+def gitlab_block(**block) -> dict:
+    """A configuration naming the GitLab adapter with `block` beside it."""
+    return adapter_block(_gitlab_adapter().ADAPTER, **block)
+
+
+def configuration_text(config: dict) -> str:
+    """The lines a configuration file carries for `config`, a mapping of
+    blocks, each a mapping of settings, as `adapter_block` answers one.
 
     Each value is written by `harness_config.written_value`, the harness's own
     writer of a configured value, and a list as `- item` lines beneath its key.
     """
     lines = []
-    for key, settings in tracker_block(**block).items():
+    for key, settings in config.items():
         lines.append(f"{key}:")
         for name, value in settings.items():
             if isinstance(value, (list, tuple)) or value == "":
@@ -4402,6 +4434,16 @@ def tracker_block_text(**block) -> str:
     return "\n".join(lines) + "\n"
 
 
+def tracker_block_text(**block) -> str:
+    """The lines a configuration file carries for `tracker_block(**block)`."""
+    return configuration_text(tracker_block(**block))
+
+
+def gitlab_block_text(**block) -> str:
+    """The lines a configuration file carries for `gitlab_block(**block)`."""
+    return configuration_text(gitlab_block(**block))
+
+
 @dataclass(frozen=True)
 class TrackerRun:
     """What one adapter job answered, as text."""
@@ -4412,22 +4454,726 @@ class TrackerRun:
     timed_out: bool
 
 
-def run_tracker_job(job: str, question, settings: dict, environment: dict, *,
+def run_adapter_job(module, job: str, question, settings: dict, environment: dict, *,
                     timeout: float = 60.0, cwd: Path | None = None) -> TrackerRun:
-    """One job of the GitHub adapter, run in this process against the fake.
+    """One job of the adapter `module` declares, run in this process.
 
     `question` is a document (dumped as JSON) or bytes as a job is handed
     them. `timeout` is the job's bound, handed to the adapter, which holds
-    every gh call to what is left of it.
+    every call of its tool to what is left of it.
     """
-    import github_tracker
-
     asked = question if isinstance(question, bytes) else \
         json.dumps(question).encode("utf-8")
-    outcome = github_tracker.run_job(
+    outcome = module.run_job(
         job, asked, settings, timeout=timeout,
         cwd=None if cwd is None else str(cwd), env=environment)
     return TrackerRun(outcome.returncode,
                       outcome.stdout.decode("utf-8", "replace"),
                       outcome.stderr.decode("utf-8", "replace"),
                       outcome.timed_out)
+
+
+def run_tracker_job(job: str, question, settings: dict, environment: dict, *,
+                    timeout: float = 60.0, cwd: Path | None = None) -> TrackerRun:
+    """One job of the GitHub adapter, run in this process against the fake `gh`."""
+    return run_adapter_job(_github_adapter(), job, question, settings, environment,
+                           timeout=timeout, cwd=cwd)
+
+
+def run_gitlab_job(job: str, question, settings: dict, environment: dict, *,
+                   timeout: float = 60.0, cwd: Path | None = None) -> TrackerRun:
+    """One job of the GitLab adapter, run in this process against the fake `glab`."""
+    return run_adapter_job(_gitlab_adapter(), job, question, settings, environment,
+                           timeout=timeout, cwd=cwd)
+
+
+# ---------------------------------------------------------------------------
+# The fake glab: a `glab` the suite writes, standing in for GitLab
+#
+# One home for it, beside the fake `gh`, and started the same way: the GitLab
+# adapter reaches GitLab only by starting glab, and `launching.glab_command`
+# starts whatever `launching.GLAB_COMMAND_VARIABLE` names in its place on
+# every system, so the fake is named there, through the interpreter running
+# the suite.
+#
+# It answers as GitLab does where a wrong design would differ. Its issue
+# search reads every term as AND and matches a term anywhere in the fields it
+# searches, so it over-matches and cannot OR. A page holds at most what one of
+# GitLab's does, so a listing longer than that comes back over several pages.
+# On the Free tier, its default, it keeps every label of a scope and refuses a
+# blocking link; on Premium it holds one label per scope. It answers only the
+# newest status of a name unless asked for all of them. Its member lists carry
+# GitLab's access levels, and an inherited member only in the list that
+# includes inherited ones.
+# ---------------------------------------------------------------------------
+
+#: Where the fake keeps what it holds and what it was asked: one JSON file.
+GLAB_LEDGER_VARIABLE = "L5_FAKE_GLAB_LEDGER"
+
+#: Call names the fake refuses, written as the fake `gh`'s refusals are: each
+#: refused every time, or a count of times where `TRACKER_REFUSAL_SEPARATOR`
+#: and a count follow it.
+GLAB_FAIL_VARIABLE = "L5_FAKE_GLAB_FAILS_AT"
+
+#: Call names the fake carries out and then answers with nothing and a zero
+#: exit: a response lost after the request it answers was made.
+GLAB_SILENT_VARIABLE = "L5_FAKE_GLAB_ANSWERS_NOTHING_AT"
+
+#: A call name, `TRACKER_REFUSAL_SEPARATOR` and a number of seconds the fake
+#: sleeps before answering that call: a GitLab that has stopped answering.
+GLAB_SLEEP_VARIABLE = "L5_FAKE_GLAB_SLEEPS_AT"
+
+#: A page number every listing refuses to answer.
+GLAB_UNREADABLE_PAGE_VARIABLE = "L5_FAKE_GLAB_UNREADABLE_PAGE"
+
+#: Who a status the fake is asked to post is created by; where it is unset the
+#: author is `GLAB_STUB_ACCOUNT`, a member of no project.
+GLAB_POSTS_AS_VARIABLE = "L5_FAKE_GLAB_POSTS_AS"
+GLAB_STUB_ACCOUNT = "the-fake-glabs-own-account"
+
+#: What opens every refusal the fake was told to make, after glab's own
+#: `glab: `, so a failure carrying what glab said can be told by it.
+GLAB_TOLD_TO_REFUSE = "the fake glab was told to refuse"
+
+#: What the Free tier answers a request for a blocking link with.
+GLAB_FREE_REFUSES_BLOCKING = ("403 Forbidden: blocked issues are not available "
+                              "on this project's tier")
+
+#: The most items one page of a GitLab listing holds, whatever `per_page`
+#: asks: a fact about GitLab the fake holds, from GitLab's REST API
+#: documentation, and no value the adapter declares.
+GITLAB_MOST_PER_PAGE = 100
+
+#: What separates a scoped label's scope from its value, GitLab's way: a
+#: label's scope is everything before its last `::` (GitLab's "Scoped labels"
+#: documentation). A fact about GitLab the fake holds, like the page size.
+GITLAB_SCOPE_SEPARATOR = "::"
+
+#: The tiers the fake answers as.
+GITLAB_FREE = "free"
+GITLAB_PREMIUM = "premium"
+
+#: The host the fake's addresses name, and the project the target's git remote
+#: names, which glab's `:id` placeholder is resolved to.
+GLAB_HOST = "gitlab.invalid"
+GLAB_REMOTE_PROJECT = "a-group/a-project"
+
+#: How the fake writes an issue's address from its host, project and number.
+GLAB_ISSUE_ADDRESS = "https://%s/%s/-/issues/%d"
+
+#: The id the fake gives the first project and the first user it holds.
+GLAB_FIRST_PROJECT_ID = 501
+GLAB_FIRST_USER_ID = 7001
+
+#: The names the fake records each request under, and a test names to refuse
+#: one, sleep at one or lose one's answer.
+GLAB_PROJECT_READ = "project-read"
+GLAB_ISSUE_LIST = "issue-list"
+#: A listing of issues carrying `search`: what the fake answers by its search.
+GLAB_ISSUE_SEARCH = "issue-search"
+GLAB_ISSUE_READ = "issue-read"
+GLAB_ISSUE_CREATE = "issue-create"
+GLAB_ISSUE_EDIT = "issue-edit"
+GLAB_LINK_LIST = "link-list"
+GLAB_LINK_CREATE = "link-create"
+GLAB_STATUS_CREATE = "status-create"
+GLAB_STATUS_LIST = "status-list"
+#: The member list that includes inherited members, and the one that does not.
+GLAB_MEMBER_LIST = "member-list"
+GLAB_DIRECT_MEMBER_LIST = "direct-member-list"
+GLAB_UNANSWERED = "something-the-fake-glab-does-not-do"
+
+FAKE_GLAB = '''
+"""A fake `glab`, standing in for GitLab. It reaches no network.
+
+It answers `glab api` alone -- a method, perhaps a host, perhaps a header, a
+body on stdin (`--input -`) and one endpoint -- and refuses anything else:
+another subcommand, `--paginate`, a body read from a file, and a field given
+on the command line (`-f`, `-F`, `--field`, `--raw-field`), which is where an
+issue body must never travel. Every request is recorded before it is
+answered, with its name, its whole argv, its host, its method, its endpoint
+and the body it carried; a listing's record also names the issue numbers it
+answered.
+
+  GET  projects/P                          the project; `:id` is the one the
+                                           target's remote names
+  GET  projects/P/issues                   `state`, `labels` (each one named,
+                                           case ignored), `search` (every term,
+                                           AND, matched anywhere in the fields
+                                           `in` names), `sort`, `page`,
+                                           `per_page` (at most MOST_PER_PAGE)
+  GET  projects/P/issues/N                 one issue
+  POST projects/P/issues                   title, description and labels; any
+                                           label the project lacks is made
+  PUT  projects/P/issues/N                 title, description, labels,
+                                           remove_labels, add_labels; Premium
+                                           holds one label per scope
+  GET  projects/P/issues/N/links           linked issues, link_type from N's side
+  POST projects/P/issues/N/links           one link between two issues; a
+                                           blocking one only on Premium
+  POST projects/P/statuses/SHA             a status, by POSTS_AS or the account
+  GET  projects/P/repository/commits/SHA/statuses
+                                           newest first; the newest per name
+                                           unless all=true
+  GET  projects/P/members(/all)            direct (and inherited) members
+"""
+import json
+import os
+import sys
+from urllib.parse import parse_qsl, unquote
+
+sys.stdout.reconfigure(encoding="utf-8")
+if sys.stdin is not None:
+    sys.stdin.reconfigure(encoding="utf-8")
+
+argv = sys.argv[1:]
+ledger = os.environ["@LEDGER@"]
+with open(ledger, encoding="utf-8") as handle:
+    state = json.load(handle)
+
+
+def save():
+    with open(ledger, "w", encoding="utf-8") as handle:
+        json.dump(state, handle)
+
+
+def refuse(message):
+    sys.stderr.write("glab: " + message + "\\n")
+    sys.exit(1)
+
+
+VALUED = ("--method", "-X", "--hostname", "--header", "-H", "--input")
+ON_THE_COMMAND_LINE = ("-f", "-F", "--field", "--raw-field")
+
+
+def read_request(words):
+    if words[:1] != ["api"]:
+        return None, "the fake answers glab api alone, not %s" % " ".join(words[:1])
+    asked = {"method": "GET", "host": "", "input": None, "endpoint": None}
+    rest = words[1:]
+    index = 0
+    while index < len(rest):
+        word = rest[index]
+        if word in ON_THE_COMMAND_LINE:
+            return None, "a field was given on the command line (%s)" % word
+        if word in VALUED:
+            if index + 1 >= len(rest):
+                return None, "%s names nothing" % word
+            value = rest[index + 1]
+            if word in ("--method", "-X"):
+                asked["method"] = value.upper()
+            elif word == "--hostname":
+                asked["host"] = value
+            elif word == "--input":
+                asked["input"] = value
+            index += 2
+            continue
+        if word.startswith("-"):
+            return None, "the fake takes no %s" % word
+        if asked["endpoint"] is not None:
+            return None, "a second endpoint, %s" % word
+        asked["endpoint"] = word
+        index += 1
+    if asked["endpoint"] is None:
+        return None, "no endpoint was named"
+    return asked, ""
+
+
+LITERAL = ("issues", "links", "statuses", "repository", "commits", "members", "all")
+
+
+def route(asked):
+    path, _, query = asked["endpoint"].partition("?")
+    parts = path.split("/")
+    query = dict(parse_qsl(query, keep_blank_values=True))
+    if len(parts) < 2 or parts[0] != "projects" or not parts[1]:
+        return "@UNANSWERED@", "", [], query
+    rest = parts[2:]
+    shape = tuple(one if one in LITERAL else "*" for one in rest)
+    names = {
+        ("GET", ()): "@PROJECT_READ@",
+        ("GET", ("issues",)): "@ISSUE_SEARCH@" if query.get("search") else "@ISSUE_LIST@",
+        ("POST", ("issues",)): "@ISSUE_CREATE@",
+        ("GET", ("issues", "*")): "@ISSUE_READ@",
+        ("PUT", ("issues", "*")): "@ISSUE_EDIT@",
+        ("GET", ("issues", "*", "links")): "@LINK_LIST@",
+        ("POST", ("issues", "*", "links")): "@LINK_CREATE@",
+        ("POST", ("statuses", "*")): "@STATUS_CREATE@",
+        ("GET", ("repository", "commits", "*", "statuses")): "@STATUS_LIST@",
+        ("GET", ("members",)): "@DIRECT_MEMBER_LIST@",
+        ("GET", ("members", "all")): "@MEMBER_LIST@",
+    }
+    return names.get((asked["method"], shape), "@UNANSWERED@"), parts[1], rest, query
+
+
+def told(variable, call):
+    for entry in (os.environ.get(variable, "") or "").split(","):
+        name, _, limit = entry.partition("@SEPARATOR@")
+        if name != call:
+            continue
+        if not limit:
+            return True
+        spent = state["refusals"].get(call, 0)
+        if spent >= int(limit):
+            return False
+        state["refusals"][call] = spent + 1
+        save()
+        return True
+    return False
+
+
+def project_named(segment):
+    if segment == ":id":
+        return state["remote_project"]
+    named = unquote(segment)
+    for path, number in state["projects"].items():
+        if named in (path, str(number)):
+            return path
+    return None
+
+
+def address(issue):
+    return "@ADDRESS@" % (state["host"], issue["project"], issue["iid"])
+
+
+def shown(issue):
+    return {"id": issue["id"], "iid": issue["iid"],
+            "project_id": state["projects"][issue["project"]],
+            "title": issue["title"], "description": issue["description"],
+            "labels": list(issue["labels"]), "state": issue["state"],
+            "web_url": address(issue), "created_at": issue["created_at"]}
+
+
+def issue_at(project, iid):
+    found = [one for one in state["issues"]
+             if one["project"] == project and str(one["iid"]) == str(iid)]
+    return found[0] if found else None
+
+
+def carries(issue, label):
+    return any(one.casefold() == label.casefold() for one in issue["labels"])
+
+
+def listed(text):
+    return [one.strip() for one in str(text or "").split(",") if one.strip()]
+
+
+def scope_of(label):
+    return label.rsplit("@SCOPE@", 1)[0] if "@SCOPE@" in label else ""
+
+
+def add_labels(issue, labels):
+    for label in labels:
+        if state["tier"] == "@PREMIUM@" and scope_of(label):
+            issue["labels"] = [one for one in issue["labels"]
+                               if scope_of(one) != scope_of(label)]
+        if not carries(issue, label):
+            issue["labels"].append(label)
+
+
+def remove_labels(issue, labels):
+    issue["labels"] = [one for one in issue["labels"]
+                       if not any(one.casefold() == label.casefold() for label in labels)]
+
+
+def page_of(items, query):
+    if query.get("page", "1") == os.environ.get("@UNREADABLE_PAGE@"):
+        refuse("500 Internal Server Error: page %s could not be read"
+               % query.get("page", "1"))
+    try:
+        size = min(int(query.get("per_page") or 20), @MOST_PER_PAGE@)
+        page = int(query.get("page") or 1)
+    except ValueError:
+        refuse("400 Bad request - page and per_page are whole numbers")
+    start = (page - 1) * size
+    return items[start:start + size]
+
+
+def user_id(name):
+    if name not in state["users"]:
+        state["users"][name] = @FIRST_USER_ID@ + len(state["users"])
+    return state["users"][name]
+
+
+def shown_status(status):
+    return {"id": status["id"], "sha": status["sha"], "ref": "main",
+            "name": status["name"], "status": status["status"],
+            "description": status["description"], "target_url": status["target_url"],
+            "author": {"id": user_id(status["author"]), "username": status["author"]},
+            "created_at": status["created_at"]}
+
+
+asked, problem = read_request(argv)
+name, segment, rest, query = route(asked) if asked else ("@UNANSWERED@", "", [], {})
+body = None
+if asked and asked["input"] is not None:
+    if asked["input"] != "-":
+        problem = problem or "a body was read from %s and not from stdin" % asked["input"]
+    else:
+        given = sys.stdin.read()
+        try:
+            body = json.loads(given) if given.strip() else {}
+        except ValueError:
+            problem = problem or "the body on stdin is not JSON"
+record = {"call": name, "argv": argv, "host": asked["host"] if asked else "",
+          "method": asked["method"] if asked else "",
+          "endpoint": asked["endpoint"] if asked else "", "body": body}
+state["invocations"].append(record)
+save()
+if problem:
+    refuse(problem)
+if name == "@UNANSWERED@":
+    refuse("the fake glab was asked for something it does not do: " + " ".join(argv))
+
+for entry in (os.environ.get("@SLEEP@", "") or "").split(","):
+    sleeping, _, seconds = entry.partition("@SEPARATOR@")
+    if sleeping == name and seconds:
+        import time
+        time.sleep(float(seconds))
+
+if told("@FAIL@", name):
+    refuse("@TOLD_TO_REFUSE@ " + name)
+
+project = project_named(segment)
+if project is None:
+    refuse("404 Project Not Found")
+body = body or {}
+silent = name in (os.environ.get("@SILENT@", "") or "").split(",")
+
+
+def answered(items):
+    record["answered"] = [one.get("iid") for one in items]
+    return items
+
+
+if name == "@PROJECT_READ@":
+    answer = {"id": state["projects"][project], "path_with_namespace": project,
+              "web_url": "https://%s/%s" % (state["host"], project)}
+elif name in ("@ISSUE_LIST@", "@ISSUE_SEARCH@"):
+    held = [one for one in state["issues"] if one["project"] == project]
+    wanted = query.get("state", "all")
+    if wanted in ("opened", "closed"):
+        held = [one for one in held if one["state"] == wanted]
+    for label in listed(query.get("labels")):
+        held = [one for one in held if carries(one, label)]
+    terms = (query.get("search") or "").split()
+    fields = listed(query.get("in")) or ["title", "description"]
+    held = [one for one in held
+            if all(any(term.casefold() in (one.get(field) or "").casefold()
+                       for field in fields) for term in terms)]
+    held.sort(key=lambda one: one["iid"], reverse=query.get("sort", "desc") != "asc")
+    answer = answered([shown(one) for one in page_of(held, query)])
+elif name == "@ISSUE_READ@":
+    issue = issue_at(project, rest[1])
+    if issue is None:
+        refuse("404 Not found")
+    answer = shown(issue)
+elif name == "@ISSUE_CREATE@":
+    if not body.get("title"):
+        refuse("400 Bad request - title is missing")
+    number = 1 + max([one["iid"] for one in state["issues"] if one["project"] == project],
+                     default=0)
+    issue = {"id": len(state["issues"]) + 1, "iid": number, "project": project,
+             "title": body["title"], "description": body.get("description") or "",
+             "labels": [], "state": "opened",
+             "created_at": "2026-01-01T00:%02d:00Z" % (len(state["issues"]) % 60)}
+    add_labels(issue, listed(body.get("labels")))
+    state["issues"].append(issue)
+    answer = shown(issue)
+elif name == "@ISSUE_EDIT@":
+    issue = issue_at(project, rest[1])
+    if issue is None:
+        refuse("404 Not found")
+    for field in ("title", "description"):
+        if field in body:
+            issue[field] = body[field]
+    if "labels" in body:
+        issue["labels"] = []
+        add_labels(issue, listed(body["labels"]))
+    remove_labels(issue, listed(body.get("remove_labels")))
+    add_labels(issue, listed(body.get("add_labels")))
+    answer = shown(issue)
+elif name == "@LINK_LIST@":
+    issue = issue_at(project, rest[1])
+    if issue is None:
+        refuse("404 Not found")
+    here = [project, issue["iid"]]
+    answer = []
+    for link in state["links"]:
+        if link["source"] == here:
+            other, kind = link["target"], link["link_type"]
+        elif link["target"] == here:
+            other = link["source"]
+            kind = "is_blocked_by" if link["link_type"] == "blocks" else link["link_type"]
+        else:
+            continue
+        answer.append(dict(shown(issue_at(*other)), link_type=kind,
+                           issue_link_id=link["id"]))
+    answered(answer)
+elif name == "@LINK_CREATE@":
+    source = issue_at(project, rest[1])
+    target_project = project_named(str(body.get("target_project_id", "")))
+    target = issue_at(target_project, body.get("target_issue_iid")) if target_project else None
+    if source is None or target is None:
+        refuse("404 Not found")
+    kind = body.get("link_type") or "relates_to"
+    if kind not in ("relates_to", "blocks", "is_blocked_by"):
+        refuse("400 Bad request - link_type does not have a valid value")
+    if kind != "relates_to" and state["tier"] != "@PREMIUM@":
+        refuse("@BLOCKS_REFUSAL@")
+    ends = [[project, source["iid"]], [target_project, target["iid"]]]
+    if ends[0] == ends[1]:
+        refuse("400 Bad request - an issue cannot be linked to itself")
+    if any(sorted([link["source"], link["target"]]) == sorted(ends)
+           for link in state["links"]):
+        refuse("409 Conflict: Issue(s) already assigned")
+    if kind == "is_blocked_by":
+        ends, kind = [ends[1], ends[0]], "blocks"
+    state["links"].append({"id": len(state["links"]) + 1, "source": ends[0],
+                           "target": ends[1], "link_type": kind})
+    answer = {"source_issue": shown(issue_at(*ends[0])),
+              "target_issue": shown(issue_at(*ends[1])), "link_type": kind}
+elif name == "@STATUS_CREATE@":
+    if body.get("state") not in ("pending", "running", "success", "failed", "canceled",
+                                 "skipped"):
+        refuse("400 Bad request - state does not have a valid value")
+    author = os.environ.get("@POSTS_AS@") or "@STUB_ACCOUNT@"
+    status = {"id": len(state["statuses"]) + 1, "project": project, "sha": rest[1],
+              "name": body.get("name") or body.get("context") or "default",
+              "status": body["state"], "description": body.get("description"),
+              "target_url": body.get("target_url"), "author": author,
+              "created_at": "2026-01-01T00:00:%02dZ" % (len(state["statuses"]) % 60)}
+    state["statuses"].append(status)
+    answer = shown_status(status)
+elif name == "@STATUS_LIST@":
+    held = [one for one in state["statuses"]
+            if one["project"] == project and one["sha"] == rest[2]]
+    if query.get("name"):
+        held = [one for one in held if one["name"] == query["name"]]
+    held.sort(key=lambda one: one["id"], reverse=True)
+    if query.get("all") != "true":
+        newest = {}
+        for one in held:
+            newest.setdefault(one["name"], one["id"])
+        held = [one for one in held if newest[one["name"]] == one["id"]]
+    answer = [shown_status(one) for one in page_of(held, query)]
+else:
+    held = [one for one in state["members"] if one["project"] == project
+            and (name == "@MEMBER_LIST@" or not one["inherited"])]
+    users = listed(query.get("user_ids"))
+    answer = [{"id": user_id(one["username"]), "username": one["username"],
+               "access_level": one["access_level"], "state": "active"} for one in held]
+    answer = page_of([one for one in answer if not users or str(one["id"]) in users],
+                     query)
+
+save()
+if not silent:
+    print(json.dumps(answer))
+'''
+
+#: Each placeholder in `FAKE_GLAB` and the value written in its place.
+_FAKE_GLAB_NAMES = {
+    "@LEDGER@": GLAB_LEDGER_VARIABLE,
+    "@FAIL@": GLAB_FAIL_VARIABLE,
+    "@SILENT@": GLAB_SILENT_VARIABLE,
+    "@SLEEP@": GLAB_SLEEP_VARIABLE,
+    "@SEPARATOR@": TRACKER_REFUSAL_SEPARATOR,
+    "@UNREADABLE_PAGE@": GLAB_UNREADABLE_PAGE_VARIABLE,
+    "@POSTS_AS@": GLAB_POSTS_AS_VARIABLE,
+    "@STUB_ACCOUNT@": GLAB_STUB_ACCOUNT,
+    "@TOLD_TO_REFUSE@": GLAB_TOLD_TO_REFUSE,
+    "@BLOCKS_REFUSAL@": GLAB_FREE_REFUSES_BLOCKING,
+    "@MOST_PER_PAGE@": str(GITLAB_MOST_PER_PAGE),
+    "@SCOPE@": GITLAB_SCOPE_SEPARATOR,
+    "@PREMIUM@": GITLAB_PREMIUM,
+    "@ADDRESS@": GLAB_ISSUE_ADDRESS,
+    "@FIRST_USER_ID@": str(GLAB_FIRST_USER_ID),
+    "@PROJECT_READ@": GLAB_PROJECT_READ,
+    "@ISSUE_LIST@": GLAB_ISSUE_LIST,
+    "@ISSUE_SEARCH@": GLAB_ISSUE_SEARCH,
+    "@ISSUE_READ@": GLAB_ISSUE_READ,
+    "@ISSUE_CREATE@": GLAB_ISSUE_CREATE,
+    "@ISSUE_EDIT@": GLAB_ISSUE_EDIT,
+    "@LINK_LIST@": GLAB_LINK_LIST,
+    "@LINK_CREATE@": GLAB_LINK_CREATE,
+    "@STATUS_CREATE@": GLAB_STATUS_CREATE,
+    "@STATUS_LIST@": GLAB_STATUS_LIST,
+    "@MEMBER_LIST@": GLAB_MEMBER_LIST,
+    "@DIRECT_MEMBER_LIST@": GLAB_DIRECT_MEMBER_LIST,
+    "@UNANSWERED@": GLAB_UNANSWERED,
+}
+
+
+def fake_glab_text() -> str:
+    """The fake `glab`'s program, every placeholder written in."""
+    text = FAKE_GLAB
+    for placeholder, value in _FAKE_GLAB_NAMES.items():
+        text = text.replace(placeholder, value)
+    left = re.findall(r"@[A-Z_]+@", text)
+    assert not left, f"placeholders the fake glab was not given a value for: {left}"
+    return text
+
+
+def empty_glab_state(*, tier: str = GITLAB_FREE, projects: Sequence[str] = ()) -> dict:
+    """What the fake `glab` holds before anything is asked of it: the project
+    the target's remote names and each of `projects`, and nothing in them."""
+    held = [GLAB_REMOTE_PROJECT, *(one for one in projects if one != GLAB_REMOTE_PROJECT)]
+    return {
+        "tier": tier, "host": GLAB_HOST, "remote_project": GLAB_REMOTE_PROJECT,
+        "projects": {path: GLAB_FIRST_PROJECT_ID + index for index, path in enumerate(held)},
+        "issues": [], "links": [], "statuses": [], "members": [],
+        # Each user's id by name, given the first time the fake names one.
+        "users": {},
+        # One entry per request of any kind, in order, whatever it answered.
+        "invocations": [],
+        # How many times each named call has already been refused.
+        "refusals": {},
+    }
+
+
+def fake_glab(tmp_path: Path, *, tier: str = GITLAB_FREE, projects: Sequence[str] = (),
+              environ: dict | None = None) -> tuple[dict, Path]:
+    """The fake `glab` written under `tmp_path`, an environment naming it, and its ledger.
+
+    The environment is `environ` (this process's where None) with the fake
+    named in `launching.GLAB_COMMAND_VARIABLE` and the ledger in
+    `GLAB_LEDGER_VARIABLE`.
+    """
+    directory = tmp_path / "fake-glab"
+    directory.mkdir(parents=True, exist_ok=True)
+    program = directory / "glab.py"
+    program.write_text(fake_glab_text(), encoding="utf-8")
+    ledger = tmp_path / "glab-ledger.json"
+    ledger.write_text(json.dumps(empty_glab_state(tier=tier, projects=projects)),
+                      encoding="utf-8")
+    environment = dict(os.environ if environ is None else environ)
+    environment.update(fake_glab_overrides(program, ledger))
+    return environment, ledger
+
+
+def fake_glab_overrides(program: Path, ledger: Path) -> dict:
+    """What `fake_glab` puts into the environment it hands back."""
+    return {launching.GLAB_COMMAND_VARIABLE: interpreter_command(program),
+            GLAB_LEDGER_VARIABLE: str(ledger)}
+
+
+#: The names a process driving the fake `glab` needs in its environment.
+FAKE_GLAB_ENVIRONMENT = tuple(fake_glab_overrides(Path("glab.py"), Path("ledger")))
+
+
+def glab_environment(environment: dict):
+    """This process's environment carrying the fake `glab`'s names, for a job
+    the harness runs in this process through the tracker seam."""
+    return tracker_environment(environment, FAKE_GLAB_ENVIRONMENT)
+
+
+def glab_ledger(ledger: Path) -> dict:
+    """Everything the fake `glab` holds and was asked, as it holds it now."""
+    return json.loads(ledger.read_text(encoding="utf-8"))
+
+
+def rewrite_glab_ledger(ledger: Path, change) -> None:
+    """Change what the fake `glab` holds between calls: `change` is handed the
+    state and edits it in place."""
+    state = glab_ledger(ledger)
+    change(state)
+    ledger.write_text(json.dumps(state), encoding="utf-8")
+
+
+def glab_requests(ledger: Path, call: str | None = None) -> list[dict]:
+    """Every request the fake `glab` was made, in order, optionally of one call:
+    each its name, argv, host, method, endpoint and body."""
+    return [one for one in glab_ledger(ledger)["invocations"]
+            if call is None or one["call"] == call]
+
+
+def glab_issues(ledger: Path, project: str | None = None) -> list[dict]:
+    """The issues the fake `glab` holds, in the order they were made."""
+    return [one for one in glab_ledger(ledger)["issues"]
+            if project is None or one["project"] == project]
+
+
+def glab_issue(ledger: Path, iid: int, project: str = GLAB_REMOTE_PROJECT) -> dict:
+    """One issue the fake `glab` holds, by its number in its project."""
+    (found,) = [one for one in glab_issues(ledger, project) if one["iid"] == iid]
+    return found
+
+
+def glab_issue_address(iid: int, project: str = GLAB_REMOTE_PROJECT) -> str:
+    """The address the fake `glab` gives an issue."""
+    return GLAB_ISSUE_ADDRESS % (GLAB_HOST, project, iid)
+
+
+def seed_glab_issues(ledger: Path, descriptions: Sequence[str], *,
+                     labels: Sequence[str] = (), state: str = "opened",
+                     project: str = GLAB_REMOTE_PROJECT) -> list[int]:
+    """Give the fake `glab` one issue per description, as though somebody had
+    filed them, in one rewrite of its ledger, and answer their numbers."""
+    made: list[int] = []
+
+    def give(held: dict) -> None:
+        for description in descriptions:
+            number = 1 + max([one["iid"] for one in held["issues"]
+                              if one["project"] == project], default=0)
+            held["issues"].append({
+                "id": len(held["issues"]) + 1, "iid": number, "project": project,
+                "title": f"an issue seeded as number {number}",
+                "description": description, "labels": list(labels), "state": state,
+                "created_at": "2025-12-31T00:00:00Z"})
+            made.append(number)
+
+    rewrite_glab_ledger(ledger, give)
+    return made
+
+
+def seed_glab_issue(ledger: Path, *, description: str = "", labels: Sequence[str] = (),
+                    state: str = "opened", project: str = GLAB_REMOTE_PROJECT) -> int:
+    """Give the fake `glab` one issue, and answer its number in its project."""
+    (number,) = seed_glab_issues(ledger, [description], labels=labels, state=state,
+                                 project=project)
+    return number
+
+
+def seed_glab_status(ledger: Path, sha: str, *, name: str, author: str, description: str,
+                     state: str = "success", project: str = GLAB_REMOTE_PROJECT) -> None:
+    """Give the fake `glab` a commit status, as though `author` had posted it,
+    later than every status it already holds."""
+    def give(held: dict) -> None:
+        held["statuses"].append({
+            "id": len(held["statuses"]) + 1, "project": project, "sha": sha,
+            "name": name, "status": state, "description": description,
+            "target_url": None, "author": author,
+            "created_at": "2025-12-31T00:00:00Z"})
+    rewrite_glab_ledger(ledger, give)
+
+
+def gitlab_scoped(scope: str, value: str) -> str:
+    """The scoped label for `value` under `scope`, written as GitLab writes one."""
+    return f"{scope}{GITLAB_SCOPE_SEPARATOR}{value}"
+
+
+def gitlab_setting(name: str) -> str:
+    """One setting of the GitLab adapter a test drives by name.
+
+    Resolved against the adapter's declaration, so a setting renamed or
+    dropped there fails while the module naming it is collected, naming it,
+    rather than becoming an override that quietly overrides nothing.
+    """
+    declared = _gitlab_adapter().ADAPTER.declared()
+    assert name in declared, (
+        f"the GitLab adapter declares no {name!r}; it declares {declared}")
+    return name
+
+
+def seed_glab_member(ledger: Path, username: str, role: str, *,
+                     project: str = GLAB_REMOTE_PROJECT, inherited: bool = False) -> None:
+    """Make `username` a member of the fake's `project` at `role`, a role named
+    as the GitLab adapter's configuration names one and given the access level
+    the adapter's own table of GitLab's roles gives it; an inherited member is
+    answered only by the member list that includes inherited ones."""
+    import gitlab_tracker
+
+    level = gitlab_tracker.ROLES[role]
+    rewrite_glab_ledger(ledger, lambda held: held["members"].append(
+        {"project": project, "username": username, "access_level": level,
+         "inherited": inherited}))

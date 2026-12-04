@@ -24,8 +24,8 @@ indistinguishable downstream, which is right, because they are the same
 artifact differing only in what noticed the work. A target that wants briefs as
 local files gets them by configuring a files-in-source-control sync command and
 filed-query command, which the filing design names as a first-class target
-rather than a workaround; a GitHub target names the built-in adapter in its
-tracker block instead.
+rather than a workaround; a GitHub or GitLab target names its built-in adapter
+in its tracker block instead.
 
 **Nothing here plans, and nothing here writes to the repository.** A filed
 brief becomes a story through l5-plan's interview, and the mandate is conferred

@@ -168,12 +168,13 @@ TOKENS = item_update.STATUSES
 #: Where each module lives, as the scans below report a source.
 BRIEF_KEY_MODULE = str(Path("orchestration") / "brief_key.py")
 ITEM_UPDATE_MODULE = str(Path("orchestration") / "item_update.py")
-GITHUB_TRACKER_MODULE = str(Path("orchestration") / "github_tracker.py")
+TRACKER_JOBS_MODULE = str(Path("orchestration") / "tracker_jobs.py")
 
-#: The sources, besides the contract's own, that may spell a token: the tracker
-#: adapters, each of which is the invoked command for its tracker and so where
-#: a token is given its meaning.
-THE_ADAPTER_DECIDING_MEANING = {GITHUB_TRACKER_MODULE}
+#: The sources, besides the contract's own, that may spell a token: what the
+#: tracker adapters share, which maps a token to its column for each of them,
+#: each adapter being the invoked command for its tracker and so where a token
+#: is given its meaning.
+THE_ADAPTER_DECIDING_MEANING = {TRACKER_JOBS_MODULE}
 
 
 # ==========================================================================
@@ -396,9 +397,10 @@ def test_one_harness_source_spells_a_status_token(token):
     A source that spelled one for itself would be a source that could branch on
     it, which is what the harness must not do: it knows a key and which moment
     was reached, and what a token means in a tracker is decided in the invoked
-    command and nowhere else. For GitHub the invoked command is the adapter, so
-    it is the one source besides the contract allowed to write a token: it is
-    where a token becomes a column. Any other source is still reported.
+    command and nowhere else. For a tracker a built-in adapter covers, the
+    invoked command is the adapter, and what the adapters share is where a
+    token becomes a column, so it is the one source besides the contract
+    allowed to write a token. Any other source is still reported.
     """
     assert sources_spelling(token, REPO_ROOT) - THE_ADAPTER_DECIDING_MEANING \
         == {ITEM_UPDATE_MODULE}

@@ -1,10 +1,10 @@
 """The adapter convention: how a built-in adapter is declared, found and set up.
 
 An adapter is a part of the harness that carries out work against an outside
-service on the harness's behalf — the GitHub tracker adapter is the first, and
-the runtime adapters `.harness/docs/model-accounts.md` plans are meant to
-follow the same convention. This module is the generic part, and it knows
-nothing about trackers:
+service on the harness's behalf — the GitHub and GitLab tracker adapters are
+built in, and the runtime adapters `.harness/docs/model-accounts.md` plans are
+meant to follow the same convention. This module is the generic part, and it
+knows nothing about trackers:
 
 - **Declared by a block.** A configuration block names its adapter with
   `adapter: <name>` and carries that adapter's settings beside it.
@@ -14,9 +14,10 @@ nothing about trackers:
   every setting it reads — its name, its kind and its default. The block is
   read against that declaration: a setting the adapter does not declare is
   refused naming it and listing those declared, a value of the wrong kind is
-  refused naming the setting and the value, and an absent setting takes its
-  default. A setting's name and default are therefore stated once, in the
-  declaration, and a test reads them from there.
+  refused naming the setting and the value, a value outside a text setting's
+  declared choices is refused naming the setting, the value and the choices,
+  and an absent setting takes its default. A setting's name and default are
+  therefore stated once, in the declaration, and a test reads them from there.
 - **Tested against a fake.** An adapter reaches its service through one seam
   the suite can replace; that seam is the adapter's own, and this module
   says only that there is one.
@@ -48,7 +49,10 @@ class Setting:
 
     A number may also declare `maximum`, the most the adapter can use, with
     `maximum_reason` saying why; a value above it is refused like a value of
-    the wrong kind, naming the setting, the value and the maximum.
+    the wrong kind, naming the setting, the value and the maximum. A text
+    setting may declare `choices`, the only values it takes; a value outside
+    them is refused the same way, naming the setting, the value and the
+    choices.
     """
 
     name: str
@@ -57,6 +61,7 @@ class Setting:
     description: str = ""
     maximum: float | None = None
     maximum_reason: str = ""
+    choices: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -96,10 +101,13 @@ def read_value(setting: Setting, value) -> tuple[object, str]:
     shown = repr(value)
     if setting.kind == TEXT:
         if value == []:
-            return "", ""
-        if isinstance(value, str):
-            return value, ""
-        return None, f"{setting.name}: {shown} is not text"
+            value = ""
+        if not isinstance(value, str):
+            return None, f"{setting.name}: {shown} is not text"
+        if setting.choices and value not in setting.choices:
+            return None, (f"{setting.name}: {value!r} is not one of its choices: "
+                          f"{', '.join(setting.choices)}")
+        return value, ""
     if setting.kind == TEXT_LIST:
         if isinstance(value, list) and all(isinstance(one, str) for one in value):
             return tuple(value), ""

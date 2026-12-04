@@ -4,15 +4,16 @@ The harness files an entry by handing it to the sync job and knowing nothing
 else about the tracker. The payload goes over as JSON, a reference comes back
 on stdout, and the exit code says landed, retry or stop. What carries the job
 out is the tracker seam's choice: the adapter the configuration's `tracker`
-block names, run in this process, or a configured `sync_command` for a
-tracker no adapter covers — GitLab, Jira, files in source control. Either
-answers in a command's terms, so everything below reads them the same way.
+block names — GitHub's or GitLab's — run in this process, or a configured
+`sync_command` for a tracker no adapter covers — Jira, files in source
+control. Either answers in a command's terms, so everything below reads them
+the same way.
 
 This module once recorded the decision against built-in providers: a
 provider per tracker would be the no-target-stack rule broken once per
 tracker, so every tracker was a script the target wrote, as `test_command`
 is. That decision was reversed for the trackers the harness ships an adapter
-for (GitHub's first). The script every GitHub target copied was the harness's
+for (GitHub's and GitLab's). The script every GitHub target copied was the harness's
 code in all but name — a target edited its constants and never its logic —
 and it needed bash and jq, which a Windows machine does not have, and it put
 issue bodies on a command line Windows caps. An adapter run in process needs
@@ -37,12 +38,13 @@ handed over in the entry this transport already passes whole. A command that
 searches them where the entry's own key finds nothing lands a renamed kind's
 brief on the item it already has; one that ignores them searches its own key
 alone, exactly as before. The harness cannot enforce either, so it is
-documented here as a contract and kept by the GitHub adapter's sync job
-(`github_tracker`), which a command for another tracker can be read against.
-An entry whose brief waits on others is handed over only once they have
-landed, with their tracker references under `blockers`; a command may ignore
-them, and one that records a dependency only weakly says so on stderr (see
-`WEAK_DEPENDENCY_PREFIX`).
+documented here as a contract and kept by each built-in adapter's sync job
+(`github_tracker`, `gitlab_tracker`), which a command for another tracker can
+be read against. An entry whose brief waits on others is handed over only
+once they have landed, with their tracker references under `blockers`; a
+command may ignore them, and one that records a dependency only weakly says
+so on stderr (see `WEAK_DEPENDENCY_PREFIX`), as the GitLab adapter does where
+it records one as a related link.
 It is also why this transport offers **no `look_up` at all**: an ambiguous
 write is resolved by re-invoking an idempotent command, not by a second call
 the harness makes, and `outbox._look_up` already reports no problem for a
@@ -107,7 +109,8 @@ KEY_ENVIRONMENT_VARIABLE = "L5_SYNC_KEY"
 #: line on stderr beginning with this, the rest of the line saying what. The
 #: entry lands all the same and the sweep's report names it. A tracker that
 #: records every dependency it is handed, as GitHub's adapter does, never
-#: writes one.
+#: writes one; GitLab's adapter writes one for each blocker it records as a
+#: related link.
 WEAK_DEPENDENCY_PREFIX = "l5-weak-dependency:"
 
 

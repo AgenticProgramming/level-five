@@ -21,7 +21,16 @@ What it holds:
     beside a command key, and the refusal names the key;
   * it refuses a job it has no such job for through its usage;
   * the shipped CI workflow looks a pass up and records one by running it, for
-    the jobs it answers to and with flags it accepts, and runs no `jq`.
+    the jobs it answers to and with flags it accepts, and runs no `jq`;
+  * through the GitLab adapter, against the suite's fake `glab`, `pass`
+    records a success status in the project `--repo` names, a nested group's
+    included, on the host `--host` names, and `lookup` prints the trusted pass
+    the adapter's own lookup answers, or exits non-zero saying why;
+  * its refusal of a configuration naming no adapter names every adapter the
+    tracker seam ships, and a GitLab block with a value outside a setting's
+    choices is refused naming the setting, asking `glab` nothing; and
+  * the GitLab CI job the README gives asks it only for jobs it answers to,
+    with flags it accepts.
 
 The jobs are named by the tracker seam and the keys by the seam's own table
 rather than written here. Every absence asserted is shown able to fail: "the
@@ -42,12 +51,15 @@ import pytest
 
 import conftest
 import github_tracker
+import gitlab_tracker
 import harness_config
 import tracker
+import tracker_jobs
 
 REPO_ROOT = Path(github_tracker.__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "scripts" / "l5-tracker"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "tests.yml"
+README = REPO_ROOT / "README.md"
 
 #: A hang limit for one entry point started as a process, never a measure of
 #: how long it takes.
@@ -451,3 +463,172 @@ def test_the_scan_for_jq_reports_a_step_with_jq_put_back():
     put_back = shipped.replace(recording, f"jq -n . | {recording}", 1)
 
     assert len(blocks_invoking_jq(put_back)) == 1
+
+
+# --------------------------------------------------------------------------
+# Through the GitLab adapter
+# --------------------------------------------------------------------------
+
+#: A project in a nested group, on a host of its own, which `--repo` and
+#: `--host` name; and the role a member who posts a pass is given: the least
+#: the adapter's declared default trusts, read from its declaration.
+NESTED = "xyzzy-group/xyzzy-subgroup/xyzzy-project"
+A_HOST = "gitlab.xyzzy.invalid"
+A_MEMBER = "xyzzy-maintainer"
+TRUSTED_ROLE = gitlab_tracker.ADAPTER.defaults()[conftest.gitlab_setting(
+    "trusted_minimum_role")]
+
+
+def a_gitlab_target(tmp_path: Path) -> tuple[Path, dict, Path]:
+    """A target naming the GitLab adapter, and the fake `glab` holding the
+    nested group's project with `A_MEMBER` a member of it."""
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+    conftest.seed_glab_member(ledger, A_MEMBER, TRUSTED_ROLE, project=NESTED)
+    return a_target(tmp_path, conftest.gitlab_block_text()), environment, ledger
+
+
+def gitlab_pass(root: Path, environment: dict) -> subprocess.CompletedProcess:
+    return run_l5_tracker(root, {**environment, conftest.GLAB_POSTS_AS_VARIABLE: A_MEMBER},
+                          *pass_arguments(repo=NESTED), "--host", A_HOST)
+
+
+def gitlab_lookup(root: Path, environment: dict, **flags) -> subprocess.CompletedProcess:
+    return run_l5_tracker(root, environment, *lookup_arguments(repo=NESTED, **flags),
+                          "--host", A_HOST)
+
+
+def the_gitlab_adapters_lookup(environment: dict, *, commits=(COMMIT,), tree: str = TREE,
+                               prefix: str | None = VERSION_PREFIX) -> conftest.TrackerRun:
+    """What the GitLab adapter's own lookup job answers the question the flags ask."""
+    asked = {"repo": NESTED, "host": A_HOST, "tree": tree, "commits": list(commits)}
+    if prefix is not None:
+        asked["version_prefix"] = prefix
+    return conftest.run_gitlab_job(tracker.LOOKUP, asked, conftest.gitlab_settings(),
+                                   environment)
+
+
+def test_through_gitlab_pass_records_a_success_status_in_a_nested_group_on_the_host(
+        tmp_path):
+    root, environment, ledger = a_gitlab_target(tmp_path)
+
+    posted = gitlab_pass(root, environment)
+
+    assert posted.returncode == 0, posted.stderr
+    (status,) = conftest.glab_ledger(ledger)["statuses"]
+    assert (status["project"], status["sha"]) == (NESTED, COMMIT)
+    assert status["status"] == "success"
+    assert status["name"] == tracker_jobs.PASS_CONTEXT
+    assert status["description"] == tracker_jobs.pass_text(TREE, RUNNER_VERSION)
+    (request,) = conftest.glab_requests(ledger)
+    assert request["call"] == conftest.GLAB_STATUS_CREATE
+    assert request["host"] == A_HOST
+
+
+def test_through_gitlab_lookup_prints_the_trusted_pass_the_adapter_answers(tmp_path):
+    root, environment, _ledger = a_gitlab_target(tmp_path)
+    assert gitlab_pass(root, environment).returncode == 0
+
+    found = gitlab_lookup(root, environment)
+
+    assert found.returncode == 0, found.stderr
+    assert len(found.stdout.strip().splitlines()) == 1, found.stdout
+    named = json.loads(found.stdout)
+    assert (named["commit"], named["creator"]) == (COMMIT, A_MEMBER)
+    adapters_answer = the_gitlab_adapters_lookup(environment)
+    assert adapters_answer.returncode == 0, adapters_answer.stderr
+    assert json.loads(adapters_answer.stdout) == named
+
+
+@pytest.mark.parametrize("asked", [
+    pytest.param({"tree": ANOTHER_TREE}, id="another-tree"),
+    pytest.param({"prefix": ANOTHER_PREFIX}, id="another-version-line"),
+    pytest.param({"commits": (ANOTHER_COMMIT,)}, id="another-commit"),
+])
+def test_through_gitlab_lookup_exits_non_zero_saying_why_where_no_trusted_pass_names_it(
+        asked, tmp_path):
+    """The control for each case is the question with nothing changed, which
+    the test above shows found."""
+    root, environment, _ledger = a_gitlab_target(tmp_path)
+    assert gitlab_pass(root, environment).returncode == 0
+    flags = {"tree": TREE, "prefix": VERSION_PREFIX, "commits": (COMMIT,)}
+    flags.update(asked)
+
+    none = gitlab_lookup(root, environment, **flags)
+
+    assert none.returncode != 0
+    assert none.stdout.strip() == ""
+    adapters_answer = the_gitlab_adapters_lookup(environment, **flags)
+    assert adapters_answer.returncode != 0
+    assert adapters_answer.stderr.strip()
+    assert adapters_answer.stderr.strip() in none.stderr
+
+
+def test_its_refusal_of_a_configuration_naming_no_adapter_names_each_one_it_ships(tmp_path):
+    root = a_target(tmp_path, "test_command: echo tests-ok\n")
+    environment, _ledger = conftest.fake_tracker(tmp_path)
+
+    refused = run_l5_tracker(root, environment, *pass_arguments())
+
+    assert refused.returncode != 0
+    shipped = sorted(tracker.shipped())
+    assert len(shipped) > 1, shipped
+    for name in shipped:
+        assert name in refused.stderr, (name, refused.stderr)
+
+
+def test_through_gitlab_a_value_outside_a_settings_choices_is_refused_asking_glab_nothing(
+        tmp_path):
+    """The control is the same pass under the block without that value, which
+    asks the fake."""
+    (declared, *_rest) = [one for one in gitlab_tracker.SETTINGS if one.choices]
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+    value = "zzz-no-such-choice"
+    root = a_target(tmp_path, conftest.gitlab_block_text(**{declared.name: value}))
+
+    refused = run_l5_tracker(root, environment, *pass_arguments(repo=NESTED))
+
+    assert refused.returncode != 0
+    assert declared.name in refused.stderr and value in refused.stderr, refused.stderr
+    assert conftest.glab_requests(ledger) == []
+
+    root = a_target(tmp_path, conftest.gitlab_block_text())
+    asked = run_l5_tracker(root, environment, *pass_arguments(repo=NESTED))
+    assert asked.returncode == 0, asked.stderr
+    assert conftest.glab_requests(ledger, conftest.GLAB_STATUS_CREATE)
+
+
+#: Where a shell line in a CI job the README gives asks `l5-tracker` for a
+#: job: the script's path, perhaps closed by a quote, the job and the rest of
+#: the line.
+README_ASKS = re.compile(
+    rf"{re.escape(SCRIPT.name)}[\"']?\s+(?P<job>[a-z][\w-]*)(?P<rest>[^\n]*)")
+
+
+def readme_ci_jobs() -> list[str]:
+    """Each YAML block the README fences that runs `l5-tracker`, its comment
+    lines left out and its lines continued with a backslash joined."""
+    blocks = re.findall(r"^```yaml\n(.*?)^```", README.read_text(encoding="utf-8"),
+                        flags=re.MULTILINE | re.DOTALL)
+    kept = ["\n".join(line for line in block.splitlines()
+                      if not line.lstrip().startswith("#"))
+            for block in blocks if SCRIPT.name in block]
+    return [re.sub(r"\\\n\s*", " ", block) for block in kept]
+
+
+def test_every_job_and_flag_the_readmes_gitlab_ci_job_gives_l5_tracker_is_one_it_answers_to(
+        tmp_path):
+    """A reference that resolves: each job the README's CI job asks for and
+    each flag it gives is one `l5-tracker <job> --help` names."""
+    environment, _ledger = conftest.fake_glab(tmp_path)
+    root = a_target(tmp_path, conftest.gitlab_block_text())
+    asked = [(found.group("job"), found.group("rest"))
+             for block in readme_ci_jobs() for found in README_ASKS.finditer(block)]
+    assert asked, "the README gives no CI job running l5-tracker"
+
+    for job, rest in asked:
+        usage = run_l5_tracker(root, environment, job, "--help")
+        assert usage.returncode == 0, (job, usage.stderr)
+        flags = re.findall(r"(?<![\w-])--[a-z][a-z-]*", rest)
+        assert flags, (job, rest)
+        for flag in flags:
+            assert flag in usage.stdout, (job, flag)

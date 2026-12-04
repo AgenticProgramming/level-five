@@ -427,9 +427,16 @@ NOT_GIT = {
     ("orchestration/github_tracker.py", "run_gh", "run.stderr"):
         "gh's error output, decoded and handed back whole in the answer to one "
         "gh call: the command is gh, not git",
-    ("orchestration/github_tracker.py", "_said", "result.stderr"):
-        "the bounded tail of what gh said, which every failure of an adapter "
-        "job carries: the command is gh, not git",
+    ("orchestration/tracker_jobs.py", "said", "result.stderr"):
+        "the bounded tail of what a tracker adapter's tool said, which every "
+        "failure of an adapter job carries: the command is gh or glab, not git",
+    ("orchestration/tracker_jobs.py", "said_or_printed", "result.stderr"):
+        "whether a tracker adapter's tool said anything on its error stream, "
+        "before falling back to what it printed, for a failure to carry: the "
+        "command is gh or glab, not git",
+    ("orchestration/gitlab_tracker.py", "run_glab", "run.stderr"):
+        "glab's error output, decoded and handed back whole in the answer to one "
+        "glab call: the command is glab, not git",
     ("orchestration/github_tracker.py", "_sync", "created.stderr"):
         "gh's answer to an issue create, searched for the new issue's address "
         "beside its standard output: the command is gh, not git",

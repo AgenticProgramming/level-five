@@ -10,11 +10,11 @@
     },
     "key": {
       "type": "string",
-      "description": "Optional. The canonical key of the item the typed key resolved to: the one form this command answers for that item however its key was typed — for a GitHub issue in the reference script, its number. It need not be the form the filed-items answer reports as the item's key, which for the reference script is the issue's web address. The harness records it on the story planned from the item and compares it for equality with the keys stories recorded; it never parses, normalizes or derives anything from it. Absent, the key is used exactly as it was typed."
+      "description": "Optional. The canonical key of the item the typed key resolved to: the one form this command answers for that item however its key was typed — for an issue answered by the GitHub adapter, its number, and by the GitLab adapter, its number within its project (its IID). It need not be the form the filed-items answer reports as the item's key, which for either adapter is the issue's web address. The harness records it on the story planned from the item and compares it for equality with the keys stories recorded; it never parses, normalizes or derives anything from it. Absent, the key is used exactly as it was typed."
     },
     "label": {
       "type": "string",
-      "description": "Optional. A one-line display label for the item the key resolved to — for a GitHub issue, # and its number. The harness records it beside the canonical key and names the story's brief by it on every line it prints, the story number following in parentheses. Absent, the recorded key is shown in its place."
+      "description": "Optional. A one-line display label for the item the key resolved to — for a GitHub or GitLab issue, # and its number. The harness records it beside the canonical key and names the story's brief by it on every line it prints, the story number following in parentheses. Absent, the recorded key is shown in its place."
     }
   }
 }

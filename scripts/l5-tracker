@@ -2,25 +2,30 @@
 """Ask the tracker adapter to look up or record a passing suite run.
 
 Usage:
-  l5-tracker lookup --repo OWNER/NAME [--host HOST] --tree TREE
+  l5-tracker lookup --repo REPOSITORY [--host HOST] --tree TREE
                     [--version-prefix PREFIX] --commit SHA [--commit SHA ...]
   l5-tracker pass --commit SHA --tree TREE [--runner-version TEXT]
-                  [--repo OWNER/NAME [--host HOST]]
+                  [--repo REPOSITORY [--host HOST]]
 
 The two jobs a repository's CI asks of the tracker, so CI can skip a suite
 the harness already ran on exactly the same files, and record its own pass
 for the next run. Run it from a checkout of the harness, inside the
 repository whose configuration names the adapter; the target repository is
 found by walking up from the current directory to the nearest
-.harness/config.yaml.
+.harness/config.yaml. REPOSITORY is OWNER/NAME on GitHub, and on GitLab the
+project's full path, nested groups included (group/subgroup/name), or its
+numeric id.
 
 lookup prints the trusted pass it found, as one JSON document, and exits
-zero; it exits non-zero, saying why on stderr, where no pass named by its
-repository's owner, GitHub's Actions bot or a configured trusted account
-names exactly the tree (and, where asked, a runner version beginning with
-the prefix) on any commit asked about, and where the statuses could not be
-read at all. pass records one success status on the commit naming the tree
-and the runner's version, and exits non-zero where it could not.
+zero; it exits non-zero, saying why on stderr, where no trusted pass names
+exactly the tree (and, where asked, a runner version beginning with the
+prefix) on any commit asked about, and where the statuses could not be read
+at all. On GitHub a pass is trusted where its repository's owner, GitHub's
+Actions bot or a configured trusted account posted it; on GitLab, where a
+configured trusted account posted it or a member of the project at the
+configured minimum role or above, an access token's bot user included. pass
+records one success status on the commit naming the tree and the runner's
+version, and exits non-zero where it could not.
 
 It answers only through the adapter the configuration's tracker block names,
 held to suite_pass_timeout_seconds or its default, and refuses where the
@@ -89,9 +94,10 @@ def main(argv=None) -> int:
         print(tracker.refusal_text(target_root, problems), file=sys.stderr)
         return 1
     if not tracker.adapter_named(config):
+        shipped = " or ".join(f"adapter: {name}" for name in sorted(tracker.shipped()))
         print(f"{PROCESS}: {target_root / '.harness' / 'config.yaml'} names no "
               "tracker adapter, so there is nothing to ask; name one in its "
-              "tracker block (adapter: github)", file=sys.stderr)
+              f"tracker block ({shipped})", file=sys.stderr)
         return 1
     timeout, problem = item_update.bound_from(
         suite_pass.declared_bound(config), suite_pass.TIMEOUT_KEY,
