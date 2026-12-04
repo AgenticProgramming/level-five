@@ -304,12 +304,15 @@ def _filed_under(job: _Job, key: str, unknown: str) -> dict | None:
     key's marker as a line of its own, or None.
 
     GitLab is searched for the key alone, restricted to descriptions. Its
-    search is token based, so a term standing alone, as the key stands in its
-    marker, is found: measured on 2026-12-03 against gitlab.com's public
-    projects, a term standing alone was found in 30 of 30 issues carrying a
-    40-character commit hash, across gitlab-org/cli and gitlab-org/gitlab-runner,
-    while a term inside a longer token, such as a URL, was missed in 13 of 30
-    and 7 of 56. The search also answers issues that carry the key anywhere
+    search is token based, and a term standing alone, as the key stands in its
+    marker, was found where measured: on 2026-12-03 against gitlab.com's
+    public projects, measured on 40-character commit hashes, a term standing
+    alone was found in 30 of 30 issues carrying one, across gitlab-org/cli and
+    gitlab-org/gitlab-runner, while a term inside a longer token, such as a
+    URL, was missed in 13 of 30 and 7 of 56. The keys the harness files
+    under are 64 hexadecimal characters, a sha256 hexdigest, and those were
+    not measured, so whether GitLab's search finds one, and so whether a
+    retried filing finds its issue, is not established. The search also answers issues that carry the key anywhere
     else, so an issue is taken as filed under the key only where its
     description carries the marker exactly, and a search that over-matches
     never lands an entry on the wrong issue. Every page is read; where more
