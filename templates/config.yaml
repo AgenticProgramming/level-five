@@ -104,14 +104,15 @@ test_command: {test_command}
 # by filing. There are two ways in, and a configuration uses one of them.
 #
 # A TRACKER BLOCK NAMES AN ADAPTER THE HARNESS SHIPS, run inside the harness
-# with no script to install: GitHub's is built in, and it needs the GitHub CLI
+# with no script to install: GitHub's and GitLab's are built in, and a block
+# names one of them. GitHub's, the first block below, needs the GitHub CLI
 # (gh), logged in, and nothing else — no bash and no jq. Each line below is a
 # setting the adapter declares, shown at its default; a setting you leave out
 # takes that default, so "adapter: github" alone works. A setting the adapter
-# does not declare, or a value of the wrong kind, is refused before any work
-# starts, naming it. The columns and fields name your board's own: a field is
-# matched by name with spaces and letter case ignored, and a column exactly as
-# the board spells it.
+# does not declare, a value of the wrong kind, or a value outside the choices
+# a setting offers is refused before any work starts, naming it. The columns
+# and fields name your board's own: a field is matched by name with spaces and
+# letter case ignored, and a column exactly as the board spells it.
 # tracker:
 #   adapter: github
 #   # The project board new briefs are put on — its number or URL — and who
@@ -163,17 +164,84 @@ test_command: {test_command}
 #   read_attempts: 3
 #   read_retry_seconds: 1
 #
+# GITLAB'S BLOCK takes the place of GitHub's for a project on gitlab.com or a
+# self-managed GitLab. It needs the GitLab CLI (glab), logged in with "glab
+# auth login" (with --hostname for a self-managed GitLab) or given a token in
+# GITLAB_TOKEN, and nothing else; the harness never reads the token. A board's
+# columns are labels on GitLab, so a story's column and a brief's
+# classification are written as scoped labels, <scope>::<value>, and an empty
+# scope writes that label nowhere. Each line is a setting at its default, so
+# "adapter: gitlab" alone works.
+# tracker:
+#   adapter: gitlab
+#   # The GitLab host, and the project: its full path, nested groups included
+#   # (group/subgroup/name), or its numeric id. Empty leaves each to glab,
+#   # which reads them from this repository's git remote, the host falling
+#   # back to GITLAB_HOST and then gitlab.com.
+#   host: ""
+#   project: ""
+#   # The label every filed issue carries, and the prefix a brief's category
+#   # label is applied under; GitLab makes any label the project lacks.
+#   label: l5
+#   category_label_prefix: l5-
+#   # The label you add when you close a brief nobody wants, so what is filed
+#   # still reports it and it is not filed again; empty reports nothing
+#   # closed.
+#   rejected_label: l5-rejected
+#   # The scope a story's column is written under (status::Planned, say); a
+#   # board with one list per column label shows the moves. Empty writes no
+#   # status label and moves nothing.
+#   status_scope: ""
+#   # The column a new brief lands in, the column a brief routed for review
+#   # lands in, and the column a deferred brief lands in; empty writes no
+#   # status label, and an empty deferred column turns routing off.
+#   new_item_column: ""
+#   review_column: ""
+#   deferred_column: ""
+#   # Briefs of these kinds are deferred, unless a path they carry begins with
+#   # one of the overriding prefixes, which sends them to review instead.
+#   deferring_categories:
+#   overriding_path_prefixes:
+#   # The scopes a brief's classification is written under as scoped labels;
+#   # empty writes none.
+#   category_scope: ""
+#   severity_scope: ""
+#   confidence_scope: ""
+#   effort_scope: ""
+#   workflow_scope: ""
+#   area_scope: ""
+#   # The columns a story's issue is moved to as it is being planned, is
+#   # planned, is run and is complete.
+#   planning_column: Planning
+#   planned_column: Planned
+#   in_progress_column: In progress
+#   ready_to_merge_column: Ready to merge
+#   # How a brief's blocker is recorded: relates_to, on every tier, links it
+#   # as related and names it in a "Blocked by" line, and the filing reports
+#   # the dependency as recorded only weakly; blocks, on Premium and Ultimate,
+#   # links it as blocking.
+#   dependency_link: relates_to
+#   # Whose recorded suite pass CI trusts: a member of the project, directly
+#   # or inherited, at this role or above, an access token's bot user by its
+#   # role included, and the accounts named, whatever their role.
+#   trusted_minimum_role: maintainer
+#   trusted_accounts:
+#   # How many times a read GitLab refused is asked, and how many seconds
+#   # apart. A write is made exactly once.
+#   read_attempts: 3
+#   read_retry_seconds: 1
+#
 # A TRACKER BLOCK NAMING AN ADAPTER IS REFUSED BESIDE ANY OF sync_command,
 # filed_query_command, item_update_command OR suite_pass_command, naming each
 # one present: every job must agree about the markers an item carries, and an
 # adapter filing while a command answers dedupe would quietly break dedupe.
 #
 # THE FOUR COMMAND KEYS are the way to reach a tracker no adapter covers —
-# GitLab, Jira, files in this repository. Each names a command the harness
-# runs with one JSON document on stdin; it is split into words by the running
-# system's rules and started directly, so on Windows name a program, not a
-# bash script. Their contracts follow, and the GitHub adapter keeps each one,
-# so its behaviour is a reading of them.
+# Jira, files in this repository. Each names a command the harness runs with
+# one JSON document on stdin; it is split into words by the running system's
+# rules and started directly, so on Windows name a program, not a bash
+# script. Their contracts follow, and each built-in adapter keeps every one,
+# so the adapters' behaviour is a reading of them.
 #
 # sync_command files one outbox entry per invocation. The entry goes to it on
 # stdin as JSON and its key is in the environment as L5_SYNC_KEY; the last
@@ -219,9 +287,10 @@ test_command: {test_command}
 # could not. ONE DEDUPE QUESTION CARRIES THE WHOLE SCOPE UNDER ONE TIMEOUT,
 # however large the scope: how the answer scales with the scope is the
 # command's business (the GitHub adapter batches path markers per search and
-# re-asks one path at a time a batch whose page fills), never a bound the
-# harness raises, because a scope trimmed to fit would be a partial answer
-# reported as whole. A failed dedupe question costs dedupe and nothing else,
+# re-asks one path at a time a batch whose page fills; the GitLab adapter,
+# whose search has no OR, reads the open and rejected briefs once), never a
+# bound the harness raises, because a scope trimmed to fit would be a partial
+# answer reported as whole. A failed dedupe question costs dedupe and nothing else,
 # while a failed fetch refuses that l5-plan invocation before anything is
 # written. IT IS THE PAIR OF sync_command, and the pair is a contract the
 # harness requires and cannot enforce: the two must agree about where a path
@@ -264,9 +333,10 @@ test_command: {test_command}
 # story id and the remote the push landed on. Its stdout is not read; exit 0
 # means recorded and any other code means not, and nothing retries it. A pass
 # vouches only for the files outside the record directories, so this
-# repository's suite must not read them. With the GitHub adapter, CI looks a
-# pass up and records its own through scripts/l5-tracker, run from a checkout
-# of the harness; the README's section on CI shows the steps.
+# repository's suite must not read them. With either adapter, CI looks a pass
+# up and records its own through scripts/l5-tracker, run from a checkout of
+# the harness; the README's section on CI shows the steps for GitHub Actions
+# and for GitLab CI.
 # suite_pass_command: ./record-the-pass
 # How long recording one pass may take before it is stopped, in seconds. A
 # value that is not a positive number is named as the reason nothing was

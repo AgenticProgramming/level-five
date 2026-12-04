@@ -60,6 +60,7 @@ import pytest
 import agent_runner
 import git_process
 import github_tracker
+import gitlab_tracker
 import process_tree
 import suite_pass
 import tracker
@@ -88,7 +89,9 @@ EXEMPT = Path(process_tree.__file__).resolve()
 #: story-290 the filing, query and item commands are started by one helper in
 #: the tracker seam, `tracker.run_command`, rather than by their three modules
 #: each, and every gh call the GitHub adapter makes goes through its `run_gh`.
-MOVED_CALLERS = (git_process, suite_pass, tracker, github_tracker)
+#: Since story-293 every glab call the GitLab adapter makes goes through its
+#: `run_glab` in the same way.
+MOVED_CALLERS = (git_process, suite_pass, tracker, github_tracker, gitlab_tracker)
 
 
 def _seeds(tree: ast.Module, members: set[str], module: str) -> list[ast.stmt]:

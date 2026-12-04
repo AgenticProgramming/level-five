@@ -3,10 +3,11 @@
 What `scripts/l5-init` does, held here so the script parses its arguments and
 hands control over, which is what the architecture standard asks of scripts/.
 The templates directory beside this module holds what is installed: the
-starter configuration, carrying a commented tracker block, and the starter
-standards. No tracker script is installed and no .harness/scripts/ is made:
-a repository reaches GitHub through the adapter the harness ships, named in
-its tracker block, and any other tracker through commands of its own. Beside
+starter configuration, carrying a commented tracker block for each adapter
+the harness ships, and the starter standards. No tracker script is installed
+and no .harness/scripts/ is made: a repository reaches GitHub or GitLab
+through the adapter the harness ships for it, named in its tracker block, and
+any other tracker through commands of its own. Beside
 them, the harness's own list of the kinds a brief may be
 filed under is copied to the path the starter configuration names, so a new
 repository starts with a list of its own to edit rather than one it cannot.

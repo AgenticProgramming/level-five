@@ -19,7 +19,7 @@ entry — is named and left exactly as it is: the harness cannot know what a
 human meant by it.
 
 A target files an entry through the adapter its configuration's tracker
-block names — GitHub's is built in and runs in this process — or, for a
+block names — GitHub's and GitLab's are built in and run in this process — or, for a
 tracker no adapter covers, through sync_command, one command the harness
 invokes per entry and knows nothing else about the tracker through: the entry
 on stdin, a reference on stdout, and an exit code saying landed, retry or

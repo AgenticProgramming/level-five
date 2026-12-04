@@ -82,7 +82,9 @@ import pytest
 
 import conftest
 import github_tracker
+import gitlab_tracker
 import item_update
+import tracker_jobs
 
 from test_filed_query import (
     ASKED,
@@ -129,8 +131,9 @@ READ_WAIT_SETTING = setting("read_retry_seconds")
 #: The two settings the adapter's read reads.
 THE_TWO_SETTINGS = (READ_ATTEMPTS_SETTING, READ_WAIT_SETTING)
 
-#: The one method that reads them, and the class holding it.
-THE_READER = ("_Job", "read")
+#: The one method that reads them, and the class holding it, in the module
+#: whose job frame every tracker adapter's jobs run in.
+THE_READER = ("Job", "read")
 
 #: The board calls that are writes, under the names the fake records them by.
 #: Listed rather than derived, because what is asserted is that each of these
@@ -670,8 +673,8 @@ def test_given_one_attempt_that_same_search_costs_the_fallback(
 
 
 def names_outside_the_reader(source: str, name: str) -> list[int]:
-    """The lines of `source` holding the string `name` anywhere but in the
-    adapter's declaration of its settings and the one method that reads them.
+    """The lines of `source` holding the string `name` anywhere but in a
+    declaration of settings and the one method that reads them.
 
     What the story asks is that neither setting is written into a call site:
     one declaration, one reading of it in one place, and nothing anywhere else
@@ -688,7 +691,7 @@ def names_outside_the_reader(source: str, name: str) -> list[int]:
     def declares_settings(node: ast.stmt) -> bool:
         targets = node.targets if isinstance(node, ast.Assign) else \
             [node.target] if isinstance(node, ast.AnnAssign) else []
-        return any(isinstance(one, ast.Name) and one.id == "SETTINGS"
+        return any(isinstance(one, ast.Name) and one.id.endswith("SETTINGS")
                    for one in targets)
 
     for node in tree.body:
@@ -720,10 +723,21 @@ def the_adapters_source() -> str:
     return Path(github_tracker.__file__).read_text(encoding="utf-8")
 
 
+#: Every built-in tracker adapter, each of whose reads is asked through the
+#: one job frame: GitHub's, and since story-293 GitLab's.
+TRACKER_ADAPTERS = (github_tracker, gitlab_tracker)
+
+
+def the_readers_source() -> str:
+    """The module holding the job frame the adapter's reads are asked through."""
+    return Path(tracker_jobs.__file__).read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("name", THE_TWO_SETTINGS)
 def test_the_adapter_declares_each_setting_and_reads_it_in_one_place(name):
     """Each is declared with a default and read by the one method that asks a
-    refused read again, and by nothing else.
+    refused read again, and by nothing else — in the module holding that
+    method, and in each adapter, which names neither.
 
     That the reader does name it is asserted beside the absence, so "named
     nowhere else" is a scan that can see it rather than one that has stopped
@@ -731,9 +745,12 @@ def test_the_adapter_declares_each_setting_and_reads_it_in_one_place(name):
     """
     assert name in DECLARED_SETTINGS
     assert DEFAULTS[name] not in (None, "")
-    source = the_adapters_source()
+    source = the_readers_source()
     assert the_reader_names(source, name), name
     assert names_outside_the_reader(source, name) == [], name
+    for adapter in TRACKER_ADAPTERS:
+        adapters_source = Path(adapter.__file__).read_text(encoding="utf-8")
+        assert names_outside_the_reader(adapters_source, name) == [], (adapter.NAME, name)
 
 
 @pytest.mark.parametrize("name", THE_TWO_SETTINGS)
@@ -762,6 +779,20 @@ def test_that_scan_reports_a_source_naming_a_setting_at_a_call_site(name):
     assert source.count(marker) == 1
     planted = source.replace(
         marker, marker + f'    job.settings["{name}"]\n', 1)
+
+    assert names_outside_the_reader(planted, name), \
+        "the scan sees no call site it should report"
+
+
+@pytest.mark.parametrize("name", THE_TWO_SETTINGS)
+def test_that_scan_reports_the_gitlab_adapter_naming_a_setting_at_a_call_site(name):
+    """story-293: the same control over the GitLab adapter's own source, so
+    its silence above is the adapter naming neither setting rather than a scan
+    that does not read it."""
+    source = Path(gitlab_tracker.__file__).read_text(encoding="utf-8")
+    marker = "def _sync(job: _Job, question: bytes) -> str:\n"
+    assert source.count(marker) == 1
+    planted = source.replace(marker, marker + f'    job.settings["{name}"]\n', 1)
 
     assert names_outside_the_reader(planted, name), \
         "the scan sees no call site it should report"

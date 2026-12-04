@@ -22,10 +22,11 @@ body, not the severity, not the confidence. Those are the parts a writer
 rephrases and re-rates between two writings of one piece of work, and an
 identity carrying them is an identity that drifts.
 
-**The paths a brief carries are bare repository-relative paths.** The GitHub
-adapter's sync job writes one searchable marker per entry of the payload's
-paths and its query job searches for the marker of a bare path, as a command
-for another tracker is asked to, so a path
+**The paths a brief carries are bare repository-relative paths.** Each
+built-in adapter's sync job writes one marker per entry of the payload's
+paths, and its query job looks for the marker of a bare path — the GitHub
+adapter by searching for it, the GitLab adapter by reading it out of each open
+or rejected brief — as a command for another tracker is asked to, so a path
 carrying a line number would be filed under a marker no scoped query ever asks
 for, and the dedupe both producers depend on would silently never match. The
 line is not lost: file:line evidence is the evidentiary standard and it lives
