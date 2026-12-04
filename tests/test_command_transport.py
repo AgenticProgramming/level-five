@@ -919,11 +919,7 @@ def test_an_unset_timeout_is_the_default_duration_rather_than_zero(tmp_path):
 def initialized(tmp_path: Path) -> Path:
     """A target built by running the real l5-init, as a target's own would be."""
     root = tmp_path / "fresh"
-    root.mkdir()
-    result = subprocess.run(
-        [sys.executable, str(SCRIPTS / "l5-init"), "--test-command",
-         "echo tests-ok"],
-        cwd=root, capture_output=True, text=True, timeout=120)
+    result = conftest.initialise(root, "--test-command", "echo tests-ok")
     assert result.returncode == 0, result.stderr
     return root
 

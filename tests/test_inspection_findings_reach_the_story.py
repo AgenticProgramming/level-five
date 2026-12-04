@@ -293,13 +293,16 @@ def build_target(root: Path, *, workflow: str = WORKFLOW["name"],
     The shape `conftest.target_root` builds — its config and its story, read off
     conftest so neither is spelled twice — with the source layout above added,
     a source-dirs declaration so the change is inside an inspected scope, and
-    whatever configuration the caller departs from.
+    whatever configuration the caller departs from. The file cap is set in
+    place of the shared configuration's line switching the inspection off,
+    through `conftest.with_file_cap`, so the text says one thing about it.
     """
     for sub in (".harness/standards", ".harness/stories", ".harness/docs"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     config = conftest.CONFIG.format(workflow=workflow)
+    config = conftest.with_file_cap(
+        config, config_keys.pop(story_inspection.MAX_FILES_KEY, ROOMY_CAP))
     config += f"source_dirs:\n  - {SOURCE_DIR}\n"
-    config_keys.setdefault(story_inspection.MAX_FILES_KEY, ROOMY_CAP)
     # The lowest severity the scale defines, which is no floor at all. The
     # findings this module builds carry that severity and this module's subject
     # is where a finding goes rather than which findings the floor files; with
@@ -1469,26 +1472,56 @@ def test_an_inspection_that_could_not_run_says_so_and_costs_the_run_nothing(
     assert rendered["ran"] is False
 
 
-def test_the_mechanism_switched_off_still_tells_the_stage_it_is_off(
-        tmp_path, harness, no_model):
-    """The cap unset is the mechanism off. No invocation is made — the guard
-    installed for every test here is what makes that observable — and the stage
-    is still handed a statement saying so rather than an absence it would have
-    to interpret, which is also what keeps the once-per-attempt rule one rule.
-    """
-    target = build_target(tmp_path / "switched-off",
-                          **{story_inspection.MAX_FILES_KEY: ""})
-    journal = tmp_path / "off-journal.txt"
+def run_under_cap(tmp_path: Path, harness: Path, name: str, cap) -> Run:
+    """One run of the fixture with the file cap at `cap` and no Inspector
+    installed, so the guard installed for every test here is what an
+    invocation would reach."""
+    target = build_target(tmp_path / name,
+                          **{story_inspection.MAX_FILES_KEY: cap})
+    journal = tmp_path / f"{name}-journal.txt"
     code = story_coordinator.run_story(
         STORY_ID, harness, target, Runner(target, journal, [PASS]),
         sleep=lambda _seconds: None)
-    run = Run(code, target, journal, Inspector(target, journal), None)
+    return Run(code, target, journal, Inspector(target, journal), None)
 
-    assert code == 0
+
+def test_the_mechanism_switched_off_still_tells_the_stage_it_is_off(
+        tmp_path, harness, no_model):
+    """The cap at the off value is the mechanism switched off on purpose. No
+    invocation is made — the guard installed for every test here is what makes
+    that observable — and the stage is still handed a statement saying so
+    rather than an absence it would have to interpret, which is also what
+    keeps the once-per-attempt rule one rule.
+
+    The statement is the harness's own sentence for the choice, and it is not
+    what a cap that is not usable records: the same fixture with an empty
+    value, which is such a cap rather than the key unset, is handed a reason
+    naming the key and the run's log names it too, where the switched-off run's
+    log names nothing — that run is the control for the absence.
+    """
+    off = run_under_cap(tmp_path, harness, "switched-off",
+                        story_inspection.SWITCHED_OFF)
+    unusable = run_under_cap(tmp_path, harness, "unusable", "")
+
+    assert off.code == unusable.code == 0
     assert no_model.calls == 0
-    record = run.findings_record()
+    record = off.findings_record()
     assert record["ran"] is False
     assert record["findings"] == []
+    assert record["reason"] == story_inspection.SWITCHED_OFF_REASON
+    rendered = json.loads(rendered_findings(off.prompt(JUDGING)).strip())
+    assert rendered["ran"] is False
+    assert rendered["reason"] == story_inspection.SWITCHED_OFF_REASON
+
+    problem = unusable.findings_record()
+    assert problem["ran"] is False
+    assert story_inspection.MAX_FILES_KEY in problem["reason"]
+    assert problem["reason"] != record["reason"]
+    named = [line for line in unusable.messages
+             if story_inspection.MAX_FILES_KEY in line]
+    assert named, unusable.messages
+    assert [line for line in off.messages
+            if story_inspection.MAX_FILES_KEY in line] == [], off.messages
 
 
 def test_a_stage_declaring_no_inspection_renders_nothing_for_it(driven):

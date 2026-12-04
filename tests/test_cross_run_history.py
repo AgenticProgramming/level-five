@@ -61,7 +61,6 @@ import harness_config
 import inspection
 import schema_validator
 import story_coordinator
-import story_inspection
 from agent_runner import AgentResult
 
 REPO_ROOT = Path(story_coordinator.__file__).resolve().parents[1]
@@ -327,14 +326,16 @@ def target_root(target_root: Path) -> Path:
 
     Overrides the fixture in `tests/conftest.py` and requests it, so what these
     runs execute in is the same repository every other module's runs execute
-    in plus the one key this module needs. The addition is committed, because a
-    test's own setup is part of the repository the run starts *from*.
+    in plus the keys this module needs: a source directory, and the cap that
+    turns the inspection on, set in place of the shared line switching it off.
+    The addition is committed, because a test's own setup is part of the
+    repository the run starts *from*.
     """
     config = target_root / ".harness" / "config.yaml"
     config.write_text(
-        config.read_text(encoding="utf-8")
-        + f"{inspection.SOURCE_DIRS_KEY}:\n  - src/\n"
-        + f"{story_inspection.MAX_FILES_KEY}: {INSPECTION_FILE_CAP}\n",
+        conftest.with_file_cap(config.read_text(encoding="utf-8"),
+                               INSPECTION_FILE_CAP)
+        + f"{inspection.SOURCE_DIRS_KEY}:\n  - src/\n",
         encoding="utf-8")
     conftest.commit_setup(target_root, "turn the post-story inspection on")
     return target_root

@@ -300,6 +300,10 @@ def complete(root: Path, *, coordinator=story_coordinator,
     The record is asserted to have been written whenever one was asked for, so
     a directory that stopped being established fails here rather than turning
     every case that sets it back into a case that does not.
+
+    The completion is handed a configuration switching the story inspection
+    off: one handed none inspects at the harness's default, and the record
+    commit that inspection makes is a commit these cases do not count.
     """
     run_dir = Path(root) / RUNS_REL / story_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -308,7 +312,9 @@ def complete(root: Path, *, coordinator=story_coordinator,
     story = {"story": {"id": story_id, "title": title}}
     coordinator.set_history_dir(Path(root) / HISTORY_REL if history else None)
     try:
-        assert coordinator._complete(run_dir, state, story, Path(root)) == 0
+        assert coordinator._complete(
+            run_dir, state, story, Path(root),
+            config=dict(conftest.INSPECTION_SWITCHED_OFF_CONFIG)) == 0
     finally:
         coordinator.set_history_dir(None)
     assert bool(history_records(root)) == history, \

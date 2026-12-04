@@ -756,7 +756,7 @@ architecture_docs:
   - .harness/docs/ARCHITECTURE.md
 test_command: {TEST_COMMAND}
 tests_dir: {CONFIGURED}
-""")
+""" + conftest.INSPECTION_SWITCHED_OFF)
     write(root / ".harness" / "stories" / f"{STORY_ID}.yaml", conftest.STORY)
     write(root / ".harness" / "standards" / "coding.md", "# Coding\n- simple\n")
     write(root / ".harness" / "standards" / "testing.md", "# Testing\n- test it\n")

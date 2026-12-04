@@ -1,0 +1,172 @@
+story:
+  id: story-294
+  title: A repository set up by l5-init inspects each story's change by default, and running l5-init again reports what it still has to fill in
+  description: |
+    A repository set up with l5-init never has its stories' changes inspected, and nothing tells the developer. The inspection only runs when one setting is filled in, and the starter configuration ships that setting blank. l5-init also says nothing about the other settings a repository has to fill in before a feature works, and running it a second time to find out only says the repository is already set up. level-five-mobile's first two stories ran with no inspection, and the settings it needed were found one at a time, by hand.
+
+    This story turns the inspection on by default: with the setting blank, a run inspects with a cap of 60 files, and setting it to 0 switches the inspection off on purpose, which the run records as switched off rather than as a mistake. A repository that names no source folders has its stories' changes inspected wherever they are, as l5-inspect already treats such a repository, rather than only in its test folder. l5-init ends by listing what the repository still has to fill in, grouped by feature, with the file and line to change and what goes wrong until it is filled in; the list is read from marks in the starter configuration itself, so the two cannot drift apart. Running l5-init again in a repository already set up prints that list for the repository as it stands and installs any file the harness ships that the repository lacks, overwriting nothing. Because a blank setting is today also what keeps the test suite's story runs from starting a real Claude Code session for an inspection, the suite is made safe first: a test that names no Claude Code is handed one that starts nothing on every system, as Windows already is, and the test runs that are not about inspection switch it off.
+
+    The story leaves alone how a cap that is not a usable number is handled — it is named in the run's record and refuses nothing — and how l5-inspect divides a repository into scopes. l5-init never changes a file or a setting a repository already has. Choosing a tracker and writing its settings belong to brief #631, which builds on the re-run this story adds.
+
+    This story is planned from the brief filed under 624.
+
+    The default. max_files in orchestration/story_inspection.py answers no cap and no problem for an absent inspect_after_story_max_files, and the run records "inspect_after_story_max_files is not set, so no inspection was made" — the line level-five-mobile's story-001 carries in both of its findings records. The reader will answer a default declared once beside MAX_FILES_KEY for an absent key, so the default reaches every repository already set up. This reverses a deliberate design, and the reason is recorded here: max_files' docstring says obeying a default in place of a bound the target got wrong "would obey a number nobody wrote", and that clause is about an unusable value, which keeps today's handling. What is reversed is only what absence means. A repository that has written nothing has not chosen to go without inspection; it was never told the inspection exists. The value 0 becomes the deliberate off: no invocation, nothing filed, and where the workflow declares an inspection, the findings record the judging stage reads says the inspection is switched off; the post-story position writes nothing, as an absent key did before. Any other value that is not a positive integer, an empty value included, is named in the record as before, refusing nothing. templates/config.yaml keeps the key commented at the default; its comment says that deleting the key inspects at the default cap, that every inspection spends up to the inspect_max_cost_usd allowance whether or not anyone chose to, and that 0 switches the inspection off. .harness/config.yaml keeps declaring the cap, and its comment stops saying that deleting the key stops every inspection.
+
+    The scope with no source folders. scope_prefixes bounds a story inspection to source_dirs plus tests_dir, and to the whole tree only where neither is declared. l5-init always declares tests_dir, so a fresh repository's inspections see only tests/ and its declared architecture documents, and a story that changed only source records that nothing it changed is in an inspected scope. inspection.scopes, l5-inspect's reading, takes an unset source_dirs as the whole tracked tree whatever tests_dir says, and scope_prefixes' docstring claims the same reading. The story makes the story inspection match: with no source_dirs, the whole tree, with the blocked paths still excluded. Where source_dirs is declared, nothing changes.
+
+    The list. Each setting the list can name is marked in templates/config.yaml, on a comment line beside the setting, saying which feature it belongs to and what goes wrong until it is filled in. No second list of those settings is kept in code. A marked setting is unfilled where the repository's configuration leaves it unset, or holds exactly the value the starter configuration gives it when l5-init is given no options. The tracker is the exception: it is unfilled where the harness's own tracker reading (tracker.configured) carries out none of its jobs, because a tracker is set up either by a block or by command keys. The starter's values are read with the harness's one configuration reader, harness_config.load_config's reading, never a second parser. Each entry names the setting, the file and line in the repository's own configuration to change — or says the file has no line for it and what to add — and what goes wrong until it is filled in. Entries are grouped by feature. A figure an entry states, such as the default cap or the per-invocation allowance, is the value the harness declares or resolves for that repository, never a copy typed into the template. Where nothing is left to fill in, l5-init says so. The marked settings are test_command, while it is the starter's placeholder echo, so every suite check a run makes tests nothing; allowed_tools, while it is the starter's read-only list, so stages cannot run the test command or build tools to check their own work (level-five-mobile added its test tools by hand, commit 30c2707); source_dirs, while unset, so inspections take the whole tracked tree as source, l5-inspect hands one agent the whole tree and a story's inspection takes in neighbouring files that are not source; inspect_after_story_max_files, while unset, so every story's change is inspected at the default cap and each inspection spends up to the allowance, the entry saying how to choose a cap or switch the inspection off; and the tracker, while none is set up, so nothing is filed, published or moved on a board, with #631 supplying the detail. Considered and left off: tests_dir, whose starter value works for a repository that keeps its tests in tests/, and "still the starter's value" cannot tell such a repository from one that does not, so it would be listed forever; architecture_docs, because a missing document is skipped and the documenter writes it; census_command, because only refactor-workflow declares a census; and model, verification_runner, test_selection_command and the other commented keys, each of which has a working default.
+
+    Running l5-init again. orchestration/target_init.py refuses a repository holding .harness/config.yaml. Instead, setting up and bringing up to date become one install path. Every file the harness ships is installed where the repository lacks it and left alone where it has it; that covers the configuration (written with the test command), the starter standards, the list of brief kinds at the path the repository's own configuration names, and the harness's directories. A file a later harness adds to that path is picked up by the next re-run with no other change. Each file installed is named. A file the developer deleted on purpose comes back and is named, so they can delete it again; that is the brief's accepted cost. Starter standards go where the first run has always put them, so no second reader of the standards folder is added; a repository that moved its standards elsewhere gets the file where nothing reads it, and the output names it. --test-command given where the configuration already exists is refused before anything is written, naming the line to edit. A repository configuration that cannot be read is reported and nothing is installed. A re-run that finds nothing missing installs nothing and changes no file. l5-init asks nothing, so it behaves the same with or without a terminal. scripts/l5-init's usage text and docstring, target_init's docstrings and README.md say the command sets a repository up or brings it up to date.
+
+    Keeping the suite off a real Claude Code. The story inspection is invoked through agent_runner.run_agent rather than the runner a test hands run_story, so today an unset cap is what keeps every story run in the suite from starting Claude Code for an inspection. On macOS and Linux a test naming no Claude Code would start the developer's own claude, each inspection allowed the default allowance. On Windows an autouse fixture in tests/conftest.py already names a stand-in that starts nothing. The implementer, under a grant on tests/conftest.py the developer agreed during planning, extends that stand-in to every system and writes the deliberate off into the shared run fixture's configuration, before the default changes. The tester then switches the inspection off in every other test that runs a story on a configuration of its own and is not about the inspection, and fakes the Inspector where a test is about it. A fixture that sets the cap itself sets it in place of the shared fixture's value rather than in a second line beside it.
+
+    Tests the change reverses, to be rewritten to the new behaviour rather than loosened: test_a_run_with_the_key_unset_inspects_nothing_and_says_nothing and test_the_bound_reader_tells_an_absent_key_from_an_unusable_one in tests/test_a_completed_story_is_inspected.py; test_the_mechanism_switched_off_still_tells_the_stage_it_is_off in tests/test_inspection_findings_reach_the_story.py and test_under_an_unset_file_cap_the_filing_writes_nothing in tests/test_one_defect_found_on_several_attempts_is_filed_once.py, both of which switch the inspection off with an empty value that already reads as unusable rather than unset, so they pass for a reason other than the one they state; test_l5_init_keeps_its_arguments_its_refusal_and_its_exit_codes in tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py, whose re-init refusal becomes the re-run; test_a_freshly_initialised_target_can_run_a_story in tests/test_undeclared_config_keys.py, whose run now inspects; the cap's entries in tests/test_config_keys_are_obeyed.py, whose source pin replaces the key's read with None, which now yields the default rather than off, so its proof must use a cap other than the declared default to fail under that replacement; and any test whose story inspection relied on the scope being tests/ alone where no source_dirs is declared.
+
+    The sweep. These state or consume the rules this story changes, and each lands in scope: orchestration/story_inspection.py (the reader, its docstring, the comment on MAX_FILES_KEY, the switched-off reason text, scope_prefixes); orchestration/target_init.py, scripts/l5-init, and README.md's scripts table and its line on setting up another repository; templates/config.yaml (the cap's comment, the source_dirs comment, the marks); schemas/harness-config.schema.json (the descriptions of inspect_after_story_max_files, "by its absence — whether that inspection happens at all" and "UNSET DISABLES IT", and of source_dirs); .harness/config.yaml (the cap's comment); .harness/docs/ARCHITECTURE.md ("A completed story is inspected", for the expansion's bound and "This repository turns the mechanism on for itself"; the story_inspection.py module entry; the l5-init and starter-configuration paragraphs; and "The suite on Windows", on the stand-in); the tests above; and tests/conftest.py. prompts/story-verifier.md and prompts/refactor-verifier.md read a findings record's ran and reason generically, and stay true; .harness/docs/model-accounts.md states nothing about either rule.
+
+    What the change would break, by the planning questions. A second implementation: the list needs the starter's values and reads them with the harness's one configuration reader, so harness_config.py exposes that reading for text if it needs to, and no second parser is written; whether a tracker is set up is the tracker module's answer, reused rather than restated as a list of keys; setting up and bringing up to date share one install path; in the validating machinery, the stand-in that starts nothing already exists for Windows, and the guard extends it rather than adding a second one, and a new test that runs l5-init takes the helper the suite's l5-init tests already use (initialise, moved to tests/conftest.py if a second module needs it) rather than writing another. Another path doing the same job: l5-inspect reads an unset source_dirs as the whole tree while the story inspection reads it as tests/ alone when tests_dir is set, which this story fixes; both inspection positions resolve the cap through one reader and one preparation step, so both get the default and the off value at once; and the test machinery guards against a real Claude Code on Windows alone, which this story extends. I looked in the source directories, tests/, .harness/docs/, README.md, .harness/config.yaml and plugin/, and beyond them in level-five-mobile's configuration history, for what a set-up repository fills in by hand. The second time through: a re-run is idempotent; a run started before the harness is updated and resumed after it begins inspecting at its next entry to the judging stage, which is harmless because the inspection is total; every attempt is inspected once the default is on, as it already is wherever the cap is set; and --test-command on a re-run is refused rather than dropped. Validation that could pass either way: the default's test reads the declared default and fails if absence still meant off or if the applied cap were not the declared one; the re-run's test compares every file that existed before, byte for byte; the test holding the list to the template's marks has planted controls, a copy of the template with a mark added listing that setting and one with a mark removed not listing it; the cap's source pin must still make its proof fail; and the guard is test machinery, which the testing standard writes no test of, so the verifier reads it in the diff. Absent, unwritable or unreadable: a repository configuration l5-init cannot read is reported and nothing is installed; a file it cannot write raises and exits non-zero naming it, as today; a mark that cannot be tied to a setting fails loudly rather than being dropped; and an unusable cap is named in the record as before. Written statements made untrue: the texts in the sweep above, and the docstrings of the tests to be rewritten; I looked in the same places as for another path.
+  workflow: story-workflow
+
+tasks:
+  - Implementer, first. In tests/conftest.py, under the grant, name the stand-in that starts nothing on every system wherever a test names no Claude Code, and switch the inspection off with the deliberate off value in the shared run fixture's configuration, before the default changes.
+  - Implementer. In orchestration/story_inspection.py, declare the default beside MAX_FILES_KEY; make the reader answer it for an absent key and treat 0 as switched off, keeping every other unusable value's handling; reword the switched-off reason; make scope_prefixes take the whole tree where no source_dirs is declared; and correct the docstrings and comments that state the old rules.
+  - Implementer. In templates/config.yaml, mark each setting the list can name with its feature and what goes wrong until it is filled in, and rewrite the cap's comment (the default, the allowance, 0 for off) and the source_dirs comment (the story inspection's reading too).
+  - Implementer. In orchestration/target_init.py, make one install path that installs only what is missing and names each file; derive and print the grouped list for the repository as it stands; refuse --test-command where the configuration exists; report an unreadable configuration before installing anything; and update the docstrings. In orchestration/harness_config.py, expose the configuration reader for text only if the starter's values need it.
+  - Implementer. Update scripts/l5-init's usage text and docstring, README.md, the descriptions of inspect_after_story_max_files and source_dirs in schemas/harness-config.schema.json, and .harness/config.yaml's comment on the cap.
+  - Tester. Switch the inspection off in every other test that runs a story on a configuration of its own and is not about the inspection, and fake the Inspector where a test is about it; rewrite the tests the change reverses, as the description lists them.
+  - Tester. Write tests for the default (read from its declaration); the deliberate off, recorded as switched off and distinguishable from an unusable value; an unusable value handled as before; the story inspection with no source_dirs; the re-run (missing files installed and named, every existing file unchanged, a second re-run changing nothing, --test-command refused); the list held to the template's marks with planted controls; a filled-in setting dropping off; and figures read from what the harness resolves.
+  - Documenter. Update .harness/docs/ARCHITECTURE.md where the description's sweep lists it, and add a section recording the default's reversal and why, the off value, the scope with no source_dirs, the list and its marks, the re-run, and the guard.
+
+acceptance_criteria:
+  - A run whose configuration does not set inspect_after_story_max_files inspects the story's change, in whichever position its workflow declares, bounded by the harness's declared default cap.
+  - inspect_after_story_max_files set to 0 makes no Inspector invocation and files nothing, and where the workflow declares an inspection the record the judging stage is handed says the inspection was switched off, distinguishable from what an unusable value records.
+  - A cap that is neither 0 nor a positive integer, an empty value included, is named in the record with no inspection made and nothing refused, exactly as before.
+  - In a repository declaring no source_dirs, a story inspection takes into scope a changed file anywhere in the tree outside the blocked paths, whether or not tests_dir is declared; where source_dirs is declared, the scope is as before.
+  - l5-init in a repository with no .harness/config.yaml installs what it installed before and then prints the list.
+  - l5-init in a repository holding .harness/config.yaml exits zero, installs each file the harness ships that the repository lacks, names each one, prints the list for the repository as it stands, and leaves every file that existed before byte for byte as it was; run again with nothing missing, it installs nothing and changes no file.
+  - --test-command given where .harness/config.yaml exists is refused before anything is written, naming the line to edit.
+  - The list is grouped by feature, and each entry names the setting, the file and line in the repository's configuration to change (or that the file has no line for it, and what to add), and what goes wrong until it is filled in; where nothing is unfilled, l5-init says so.
+  - Which settings the list can name is stated in templates/config.yaml alone, by a mark on each; for a repository l5-init has just set up with no options, the list names exactly the marked settings, and those include test_command, allowed_tools, source_dirs, inspect_after_story_max_files and the tracker.
+  - A marked setting is left off the list once the repository sets it to a value other than the starter's, and the tracker is left off once the harness's tracker reading carries out any of its jobs.
+  - A figure a list entry states is the value the harness declares or resolves for that repository.
+  - A test holds the printed list in step with the template's marks by reading both, and fails when a mark is added without being listed or an entry is printed without a mark.
+  - On every system, a test that names no Claude Code is given the stand-in that starts nothing, and no test's story run makes an inspection invocation the test does not fake.
+  - No test types the default cap; a test that checks it reads it from its declaration.
+  - Each text the description's sweep lists states the new rules, and scripts/l5-init's usage text, its docstring and README.md say the command sets a repository up or brings it up to date.
+
+technical_plan:
+  implementation_steps:
+    - Land the guard and the shared fixture's off value in tests/conftest.py before changing what an unset cap means, so no test run made after the change can start a real Claude Code.
+    - Change the reader in orchestration/story_inspection.py, then scope_prefixes, then the texts stating the old rules there.
+    - Mark the template, then build the list in orchestration/target_init.py from the marks and the repository's loaded configuration, reading the starter's values with the one configuration reader.
+    - Rebuild l5-init's install as one path that skips what exists, then the re-run's output, the --test-command refusal and the unreadable-configuration report.
+    - Update the schema descriptions, README.md, scripts/l5-init and .harness/config.yaml.
+  likely_file_changes:
+    - file: tests/conftest.py
+      stage: implementer
+      reason: The stand-in that starts nothing, extended to every system, and the deliberate off in the shared run fixture's configuration, landed with the default under the story's grant.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The declared default, the deliberate off, the reworded switched-off reason, scope_prefixes with no source_dirs, and the docstrings and comments stating the old rules.
+    - file: orchestration/target_init.py
+      stage: implementer
+      reason: One install path, the re-run, the --test-command refusal, the unreadable-configuration report, and the list derived from the template's marks.
+    - file: orchestration/harness_config.py
+      stage: implementer
+      reason: Only if the starter's values need it, the configuration reader exposed for text so the list reads them with the one reader.
+    - file: scripts/l5-init
+      stage: implementer
+      reason: Its usage text and docstring say it sets a repository up or brings it up to date.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: The marks, the cap's comment and the source_dirs comment.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The descriptions of inspect_after_story_max_files and source_dirs.
+    - file: README.md
+      stage: implementer
+      reason: The scripts table's l5-init row and the line on setting up another repository.
+    - file: .harness/config.yaml
+      stage: implementer
+      reason: The cap's comment, which says deleting the key stops every inspection.
+    - file: tests/test_a_completed_story_is_inspected.py
+      stage: tester
+      reason: The two tests premised on an unset cap meaning off, rewritten to the default and the deliberate off, and the scope with no source_dirs.
+    - file: tests/test_inspection_findings_reach_the_story.py
+      stage: tester
+      reason: The switched-off test, rewritten to the deliberate off.
+    - file: tests/test_one_defect_found_on_several_attempts_is_filed_once.py
+      stage: tester
+      reason: The unset-cap filing test, rewritten to the deliberate off.
+    - file: tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py
+      stage: tester
+      reason: The re-init refusal becomes the re-run.
+    - file: tests/test_undeclared_config_keys.py
+      stage: tester
+      reason: The freshly initialised run now inspects.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: tester
+      reason: The cap's source pin and proof, so the proof still fails when the key's read is replaced.
+    - file: tests/test_l5_init_says_what_is_left_and_installs_what_is_missing.py
+      stage: tester
+      reason: The list, its marks with planted controls, a filled-in setting dropping off, and the re-run.
+    - file: tests/
+      stage: tester
+      reason: The other modules that run a story on a configuration of their own, switched off or given a fake Inspector.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sections the description's sweep lists, and a section for this story.
+
+scope:
+  modify:
+    - orchestration/story_inspection.py
+    - orchestration/target_init.py
+    - orchestration/harness_config.py
+    - scripts/l5-init
+    - templates/config.yaml
+    - schemas/harness-config.schema.json
+    - README.md
+    - .harness/config.yaml
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - orchestration/inspection.py (l5-inspect's scopes, one invocation per declared source folder and the whole tracked tree where none is declared, are the reading the story inspection is brought into line with, so what l5-inspect covers does not change)
+    - orchestration/tracker.py, orchestration/adapters.py and orchestration/github_tracker.py (how a tracker is chosen, configured and set up belongs to #631, which builds on this re-run; this story only asks whether a tracker is set up)
+    - orchestration/context_assembler.py (it stays the one reader and the one glob of a repository's standards folder, because l5-init installs starter standards where its first run always has)
+    - workflows/ (which stage carries the inspection declaration stays as it is; what changes is what an unset cap means)
+    - prompts/ (the verifiers read a findings record's ran and reason generically, so no stage is told anything new)
+
+verification_requirements:
+  - Confirm from the diff that max_files' handling of a value that is neither absent, 0, nor a positive integer is unchanged.
+  - Confirm from the re-run tests that no file existing before a re-run changes, the configuration included.
+  - Confirm from the diff that the stand-in in tests/conftest.py applies on macOS and Linux as well as Windows, and that the shared run fixture switches the inspection off.
+  - Confirm that the cap's source-pin entry in tests/test_config_keys_are_obeyed.py still makes its proof fail when the key's read is replaced.
+  - Confirm that each text the description's sweep lists was updated, and that .harness/docs/ARCHITECTURE.md describes the default, the off value, the scope with no source_dirs, the list and its marks, the re-run and the guard.
+  - Confirm that the list's settings come from the template's marks and that no list of them is kept in code.
+
+constraints:
+  - An inspection still never blocks, delays or refuses a run, in either position.
+  - l5-init never overwrites a file a repository has and never changes a setting in an existing configuration.
+  - Setting up and bringing up to date go through one install path, and the starter configuration's values are read with the harness's one configuration reader.
+  - Whether a tracker is set up is decided by the tracker module's own reading, not by a list of keys stated again.
+  - l5-init asks nothing, with or without a terminal.
+  - Everything works on macOS, Linux and Windows, and l5-init's output reaches the terminal through the platform layer as today.
+  - .harness/config.yaml keeps declaring inspect_after_story_max_files.
+
+gaps_left:
+  - The list's tracker entry says only whether a tracker is set up; asking which tracker a repository uses, writing its settings and listing what it still needs are left. (A different part of the system, the trackers; carried by brief #631, already filed and already recorded as waiting on #624, so no brief was filed during planning.)
+
+stage_exceptions:
+  - stage: implementer
+    create: tests/conftest.py
+    reason: The guard that keeps the suite's story runs from starting a real Claude Code must land in the same turn as the default that removes today's protection. Under the revert check, the whole suite would run with the default on and this file's guard reverted, starting a real session in every test run that sets no cap. The grant names this one file and leaves every other path under tests/ governed; the developer agreed it during planning.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-03 13:34:41
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 624
+brief_label: #624

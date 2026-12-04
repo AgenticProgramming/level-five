@@ -133,7 +133,7 @@ architecture_docs:
   - .harness/docs/ARCHITECTURE.md
 test_command: {TEST_COMMAND}
 tests_dir: {GOVERNED_PREFIX}
-"""
+""" + conftest.INSPECTION_SWITCHED_OFF
 
 # --------------------------------------------------------------------------
 # The target repository: a real module and a real suite over it.

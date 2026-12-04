@@ -1,4 +1,16 @@
 # Target-repository harness configuration (created by l5-init)
+#
+# A comment opening "Left to fill in", with a feature in parentheses, and the
+# indented comment lines beneath it, mark the setting on the line after them:
+# they say what goes wrong until that setting is filled in. l5-init reads these
+# marks from the harness's own copy of this file and, each time it runs, lists
+# every marked setting this repository still leaves unset or at the value this
+# file gives it, with the line to change. A name in braces in a mark is a figure
+# l5-init reads from the harness each time it runs, so no figure is written
+# here: a setting's name stands for the value the harness resolves for that
+# setting in this repository, and any other name for a value the harness
+# declares that is no setting's, such as the cap that switches the inspection
+# off.
 workflow: story-workflow
 branch_prefix: story/
 # The branch a story branch is cut from, and the branch l5-plan commits a plan
@@ -73,6 +85,8 @@ brief_categories_file: .harness/brief-categories.vocabulary.json
 # reads where no line names it, and a suffix naming neither system is refused
 # on every system. A block may be written for one system the same way: a
 # tracker@windows block takes the place of the tracker block whole.
+# Left to fill in (Checking a story's work): while this is the starter's
+#   placeholder, every suite check a run makes runs it and tests nothing.
 test_command: {test_command}
 # The executable the clean-clone and revert checks run the test command under:
 # it replaces the command's first word, and every other word is the command's
@@ -113,6 +127,8 @@ test_command: {test_command}
 # a setting offers is refused before any work starts, naming it. The columns
 # and fields name your board's own: a field is matched by name with spaces and
 # letter case ignored, and a column exactly as the board spells it.
+# Left to fill in (The tracker): while no tracker is set up, by a tracker block
+#   or by the command keys, nothing is filed, published or moved on a board.
 # tracker:
 #   adapter: github
 #   # The project board new briefs are put on — its number or URL — and who
@@ -343,15 +359,21 @@ test_command: {test_command}
 # published, and refuses nothing. Delete the key and the bound is 60 seconds.
 # suite_pass_timeout_seconds: 60
 # The parts of this repository's own source l5-inspect covers when you name no
-# scope on the command line. One agent invocation is made per entry, so
-# declaring them is what turns an inspection into several coherent invocations
-# instead of one agent handed the whole tree. Delete the key and the scope is
-# everything git tracks minus the blocked paths and minus tests_dir. Tests are
+# scope on the command line, and what the inspection of a story's change takes
+# in as source. One agent invocation is made per entry, so declaring them is
+# what turns an inspection into several coherent invocations instead of one
+# agent handed the whole tree. Delete the key and l5-inspect's scope is
+# everything git tracks minus the blocked paths and minus tests_dir, and a
+# story's inspection takes in a changed file anywhere in the tree outside the
+# blocked paths, with the files beside it, whatever tests_dir says. Tests are
 # inspected either way, as a scope of their own beside these: source and tests
 # are a union and not a merge, and setting this decides nothing about the
 # create restriction tests_dir governs. The planner is told the same list
 # under [Workflow facts], so its sweep for every text a story's rule is
 # written in knows where this repository's source is.
+# Left to fill in (Inspection): while this is unset, inspections take the whole
+#   tracked tree as source: l5-inspect hands one agent the whole tree, and a
+#   story's inspection takes in files beside its change that are not source.
 # source_dirs:
 #   - src/
 # How many briefs one whole inspection may file, across every scope it covered.
@@ -375,26 +397,35 @@ test_command: {test_command}
 # with its severity. It is applied before inspect_max_findings, so a finding the
 # floor excluded is never reported as having been crowded out by the cap.
 # inspect_min_severity: 2
-# Whether a run inspects what its story changed, and how many files that
-# inspection may take into scope. It governs both of a run's inspections, and
-# which one a run makes is the workflow's to say: where a stage declares an
-# inspection — every shipped workflow declares one, on the stage that judges
-# the work — the inspection is made before that stage on every attempt, and
-# what it finds about the story's own change is handed to that stage; where no
-# stage declares one, it is made once, after the run's completion commit and
-# before its completion sweep. The key keeps the name it was given when the
-# inspection after a completed story was the only one. Delete the key and no
-# run inspects anything, in either position: the whole mechanism is off, and a
-# run leaves exactly what it left before. Set it and the inspection covers the
-# files the run's stages recorded as changed plus the files the tree holds
-# directly beside them — one level, so that duplication and parity gaps, which
-# live in the file the story did not change, are visible at all. Where the expansion exceeds this the
-# scope is trimmed to it, siblings before changed files, and the record says
-# what was trimmed. It bounds files and nothing else: what an invocation may
-# spend is inspect_max_cost_usd above and how many briefs it may file is
+# How many files a run's inspection of what its story changed may take into
+# scope, and whether that inspection is made at all. It governs both of a run's
+# inspections, and which one a run makes is the workflow's to say: where a
+# stage declares an inspection — every shipped workflow declares one, on the
+# stage that judges the work — the inspection is made before that stage on
+# every attempt, and what it finds about the story's own change is handed to
+# that stage; where no stage declares one, it is made once, after the run's
+# completion commit and before its completion sweep. The key keeps the name it
+# was given when the inspection after a completed story was the only one.
+# Delete the key and every run still inspects, in either position, at the
+# harness's default cap — and every inspection spends up to the
+# inspect_max_cost_usd allowance above, whether or not anyone chose it. Set it
+# to 0 to switch the inspection off: no inspection is made, nothing is filed,
+# and the stage that judges the work is told the inspection is switched off.
+# The inspection covers the files the run's stages recorded as changed plus
+# the files the tree holds directly beside them — one level, so that
+# duplication and parity gaps, which live in the file the story did not
+# change, are visible at all. Where the expansion exceeds the cap the scope is
+# trimmed to it, siblings before changed files, and the record says what was
+# trimmed. It bounds files and nothing else: what an invocation may spend is
+# inspect_max_cost_usd above and how many briefs it may file is
 # inspect_max_findings. An inspection may never block, delay or refuse a run,
-# so a value that is not a positive integer switches it off and is named in the
-# record rather than refusing anything.
+# so any other value that is not a positive integer makes no inspection and is
+# named in the record rather than refusing anything.
+# Left to fill in (Inspection): while this is unset, every story's change is
+#   inspected at a cap of {inspect_after_story_max_files} files, and each
+#   inspection may spend up to {inspect_max_cost_usd} US dollars whether or not
+#   anyone chose it. Set a cap of your own, or {inspection_switched_off} to
+#   switch the inspection off.
 # inspect_after_story_max_files: 60
 # How long a cross-run history record is kept, in days. Unset keeps the whole
 # history. Set, a run rewrites nothing: it counts the records past the bound
@@ -423,6 +454,9 @@ tests_dir: tests/
 # run, not by this list. Mutation is denied by hooks/bash_guard.py, which
 # ships with the harness and is passed to every stage invocation, rather
 # than by these entries happening to omit it.
+# Left to fill in (Checking a story's work): while this is the starter's
+#   read-only list, stages cannot run the test command or the build tools to
+#   check their own work; add a grant for each command they need.
 allowed_tools:
   - "Bash(git status:*)"
   - "Bash(git diff:*)"

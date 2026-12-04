@@ -1430,14 +1430,8 @@ def test_a_list_a_stage_breaks_stops_the_run_at_its_artifact_check(
 # l5-init installs the list, and is a thin entry point
 # ==========================================================================
 
-L5_INIT = REPO_ROOT / "scripts" / "l5-init"
-
-
-def initialise(target: Path, *arguments: str,
-               script: Path = L5_INIT) -> subprocess.CompletedProcess:
-    target.mkdir(parents=True, exist_ok=True)
-    return subprocess.run([sys.executable, str(script), *arguments],
-                          cwd=target, capture_output=True, text=True)
+L5_INIT = conftest.L5_INIT
+initialise = conftest.initialise
 
 
 def installed_list(target: Path) -> Path:
@@ -1473,13 +1467,7 @@ def harness_with_the_path_moved(root: Path) -> Path:
     the list, and nothing else changed: the copy of l5-init, the programs it
     imports, the schemas and the templates as they ship, with that one line
     of the template rewritten."""
-    copy = story_coordinator.copy_with_current_access_time
-    for tree in ("orchestration", "schemas", "templates"):
-        shutil.copytree(REPO_ROOT / tree, root / tree,
-                        ignore=shutil.ignore_patterns("__pycache__"),
-                        copy_function=copy)
-    (root / "scripts").mkdir()
-    copy(L5_INIT, root / "scripts" / L5_INIT.name)
+    conftest.harness_for_l5_init(root)
     lines = TEMPLATE.read_text(encoding="utf-8").splitlines(keepends=True)
     naming = [index for index, line in enumerate(lines)
               if line.startswith(f"{KEY}:")]
@@ -1529,7 +1517,11 @@ def test_a_run_against_a_freshly_initialised_repository_reads_the_installed_copy
     """l5-init's configuration and the copy it installed, carried into a
     target a run can execute, the copy then edited the way the repository
     may: the run reaches its stages, and the verifier is told the edited
-    kinds — the added one, and not the one taken out."""
+    kinds — the added one, and not the one taken out.
+
+    l5-init's configuration sets no file cap, so its run would inspect; this
+    test is about the list rather than the inspection, so the inspection is
+    switched off with the value that says so."""
     from test_undeclared_config_keys import configure
 
     fresh = tmp_path / "fresh-init"
@@ -1543,7 +1535,9 @@ def test_a_run_against_a_freshly_initialised_repository_reads_the_installed_copy
     # and succeeds, as /bin/echo did where only macOS and Linux have one.
     runner_path = conftest.echoing_runner(tmp_path / "runner")
     configure(target_root,
-              verification_runner=conftest.yaml_command(runner_path))
+              verification_runner=conftest.yaml_command(runner_path),
+              **{story_inspection.MAX_FILES_KEY:
+                 str(story_inspection.SWITCHED_OFF)})
 
     run_dir = conftest.run_dir_for(target_root)
     runner = RecordingRunner(target_root, run_dir)
@@ -1693,8 +1687,14 @@ def test_l5_init_installs_everything_it_installed_before(tmp_path):
 
 def test_l5_init_keeps_its_arguments_its_refusal_and_its_exit_codes(tmp_path):
     """A named test command is written; an argument it does not take is
-    refused with nothing created; a second initialisation is refused with
-    nothing changed; an unwritable repository exits non-zero."""
+    refused with nothing created; run again where it has run, it brings the
+    repository up to date and exits zero, and refuses a test command there,
+    exiting one with nothing changed and the configuration's test command
+    still the one first written; an unwritable repository exits non-zero.
+
+    What a second run installs and leaves byte for byte as it was is
+    `tests/test_l5_init_says_what_is_left_and_installs_what_is_missing.py`'s
+    subject; this one holds the arguments and the exit codes."""
     named = tmp_path / "named"
     assert initialise(named, "--test-command", "zzz-run-our-tests").returncode \
         == 0
@@ -1705,14 +1705,19 @@ def test_l5_init_keeps_its_arguments_its_refusal_and_its_exit_codes(tmp_path):
     assert initialise(unknown, "--not-an-argument").returncode == 1
     assert not (unknown / ".harness").exists()
 
+    again = initialise(named)
+    assert again.returncode == 0, again.stderr
+
     before = {path: path.read_bytes()
               for path in (named / ".harness").rglob("*") if path.is_file()}
-    again = initialise(named)
-    assert again.returncode == 1
-    assert str(named / ".harness") in again.stderr
+    refused = initialise(named, "--test-command", "zzz-another-command")
+    assert refused.returncode == 1
+    assert str(target_init.CONFIG_PATH.name) in refused.stderr, refused.stderr
     assert {path: path.read_bytes()
             for path in (named / ".harness").rglob("*")
             if path.is_file()} == before
+    assert harness_config.load_config(named)["test_command"] == \
+        "zzz-run-our-tests"
 
     unwritable = tmp_path / "unwritable"
     unwritable.mkdir()

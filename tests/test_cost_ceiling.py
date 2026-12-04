@@ -237,7 +237,7 @@ architecture_docs:
   - .harness/docs/ARCHITECTURE.md
 test_command: echo tests-ok
 tests_dir: {tests_dir}
-"""
+""" + conftest.INSPECTION_SWITCHED_OFF
 
 APP_AT_HEAD = "print('hello')\n"
 
@@ -271,15 +271,21 @@ def _init(root: Path, message: str) -> None:
 
 
 def build_target(root: Path, workflow_name: str,
-                 extra_config: str = "") -> Path:
+                 extra_config: str = "", file_cap=None) -> Path:
     """A target running `workflow_name`, with whatever configuration the
-    caller adds beneath the module's own."""
+    caller adds beneath the module's own.
+
+    The module's own switches the inspection off; a caller giving `file_cap`
+    switches it on with that cap, set in place of the line switching it off.
+    """
     for sub in (".harness/standards", ".harness/stories", ".harness/runs",
                 ".harness/logs", ".harness/docs"):
         (root / sub).mkdir(parents=True)
-    write(root / ".harness" / "config.yaml",
-          CONFIG.format(workflow=workflow_name, tests_dir=TESTS_DIR)
-          + extra_config)
+    config = (CONFIG.format(workflow=workflow_name, tests_dir=TESTS_DIR)
+              + extra_config)
+    if file_cap is not None:
+        config = conftest.with_file_cap(config, file_cap)
+    write(root / ".harness" / "config.yaml", config)
     write(root / ".harness" / "stories" / f"{STORY_ID}.yaml", STORY)
     write(root / ".harness" / "standards" / "coding.md", "# Coding\n- simple\n")
     write(root / ".harness" / "standards" / "testing.md", "# Testing\n- test it\n")
@@ -1381,10 +1387,10 @@ def inspecting(workflow: dict) -> dict:
 INSPECTED = inspecting(CEILINGED)
 
 #: What the target adds so the change its writing stage makes is inside an
-#: inspected scope and the inspection is switched on, with a cap larger than
+#: inspected scope, and the cap that switches the inspection on, larger than
 #: anything these runs change.
-INSPECTED_CONFIG = (f"source_dirs:\n  - src/\n"
-                    f"{story_inspection.MAX_FILES_KEY}: 60\n")
+INSPECTED_CONFIG = "source_dirs:\n  - src/\n"
+INSPECTED_FILE_CAP = 60
 
 
 class CostingInspector:
@@ -1420,7 +1426,8 @@ def inspection_switched_on(workflow: dict, tmp_path: Path) -> tuple[Path, Path]:
           "{{framing}}\n\n{{scope_paths}}\n\n{{findings_path}}\n")
     _init(harness, "harness")
     target = build_target(tmp_path / f"target-{workflow['name']}",
-                          workflow["name"], extra_config=INSPECTED_CONFIG)
+                          workflow["name"], extra_config=INSPECTED_CONFIG,
+                          file_cap=INSPECTED_FILE_CAP)
     return target, harness
 
 

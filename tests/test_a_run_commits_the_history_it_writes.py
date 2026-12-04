@@ -195,7 +195,7 @@ architecture_docs:
   - .harness/docs/ARCHITECTURE.md
 test_command: echo tests-ok
 tests_dir: tests/
-"""
+""" + conftest.INSPECTION_SWITCHED_OFF
 
 #: The run directory and the log directory are ignored, as they are in every
 #: real target: a repository that tracked its run directory would be dirty at

@@ -27,6 +27,7 @@ import harness_config  # noqa: E402
 import plan_approval  # noqa: E402
 import plan_mandate  # noqa: E402
 import story_coordinator  # noqa: E402
+import story_inspection  # noqa: E402
 import worktrees  # noqa: E402
 
 # --------------------------------------------------------------------------
@@ -1725,6 +1726,52 @@ constraints:
 """ + MANDATE_BLOCK
 
 
+#: The line of a target's configuration that switches the story inspection off
+#: with the value that says so on purpose. A run inspects its change by
+#: default, through `agent_runner.run_agent` rather than the runner a test
+#: hands `run_story`, so a target a test writes for itself carries this line
+#: wherever the test is not about the inspection: without it the run would
+#: reach for Claude Code to inspect.
+INSPECTION_SWITCHED_OFF = (
+    f"{story_inspection.MAX_FILES_KEY}: {story_inspection.SWITCHED_OFF}\n")
+
+#: The same choice as a loaded configuration holds it, for a test that hands
+#: the coordinator a configuration rather than writing one: an empty one, or
+#: none at all, is a target that wrote nothing, which is inspected.
+INSPECTION_SWITCHED_OFF_CONFIG = harness_config.config_from_text(
+    INSPECTION_SWITCHED_OFF)
+
+
+def with_file_cap(config: str, cap) -> str:
+    """`config` with its story-inspection file cap set to `cap`.
+
+    Set in place of the line that sets it now, so a fixture about the
+    inspection says one thing about the cap rather than writing a second line
+    beside the shared configuration's; added at the end where no line sets it.
+    `cap` None leaves no line setting it, which is a target that wrote nothing
+    and is inspected at the harness's declared default.
+    """
+    prefix = f"{story_inspection.MAX_FILES_KEY}:"
+    setting = "" if cap is None else f"{story_inspection.MAX_FILES_KEY}: {cap}\n"
+    lines = config.splitlines(keepends=True)
+    written: list[str] = []
+    placed = False
+    for line in lines:
+        if not line.startswith(prefix):
+            written.append(line)
+        elif not placed:
+            written.append(setting)
+            placed = True
+    if not placed and setting:
+        if written and not written[-1].endswith("\n"):
+            written.append("\n")
+        written.append(setting)
+    return "".join(written)
+
+
+#: The sample target's configuration. It switches the story inspection off
+#: (`INSPECTION_SWITCHED_OFF`), for the reason that line states; a test about
+#: the inspection sets the cap in place of that line, through `with_file_cap`.
 CONFIG = """\
 workflow: {workflow}
 branch_prefix: story/
@@ -1737,7 +1784,45 @@ architecture_docs:
   - .harness/docs/ARCHITECTURE.md
 test_command: echo tests-ok
 tests_dir: tests/
-"""
+""" + INSPECTION_SWITCHED_OFF
+
+
+#: The script that sets a repository up for the harness, or brings one already
+#: set up up to date.
+L5_INIT = HARNESS_ROOT / "scripts" / "l5-init"
+
+
+def initialise(target: Path, *arguments: str,
+               script: Path = L5_INIT) -> subprocess.CompletedProcess:
+    """Run l5-init in `target` as a developer runs it there, making `target`
+    first where it does not exist, and answer what it printed and exited.
+
+    The one way the suite runs it, shared by every module that does, so a
+    change to how it is started is made once. `script` names a copy of it in a
+    harness a test built, where a test needs l5-init to read that harness's
+    templates rather than this repository's.
+    """
+    target.mkdir(parents=True, exist_ok=True)
+    return subprocess.run([sys.executable, str(script), *arguments],
+                          cwd=target, capture_output=True, text=True)
+
+
+def harness_for_l5_init(root: Path) -> Path:
+    """A copy of what l5-init reads, at `root`, for a test to change and run.
+
+    The programs it imports, the schemas and the templates as they ship, and
+    the script itself, copied rather than linked so a change made to the copy
+    reaches nothing here. Answers the copy of the script, for `initialise`'s
+    `script`.
+    """
+    for tree in ("orchestration", "schemas", "templates"):
+        shutil.copytree(HARNESS_ROOT / tree, root / tree,
+                        ignore=shutil.ignore_patterns("__pycache__"),
+                        copy_function=story_coordinator.copy_with_current_access_time)
+    (root / "scripts").mkdir()
+    script = root / "scripts" / L5_INIT.name
+    story_coordinator.copy_with_current_access_time(L5_INIT, script)
+    return script
 
 
 @pytest.fixture
@@ -2294,9 +2379,9 @@ def _no_real_inhibitor_of_idle_sleep(inhibitor_stand_ins: Path, monkeypatch):
         "PATH", f"{inhibitor_stand_ins}{os.pathsep}{os.environ.get('PATH', '')}")
 
 
-#: The Claude Code a test on Windows starts where it names none of its own.
-#: It starts nothing and says so, so a test that never meant to reach Claude
-#: Code fails naming that rather than running the developer's own.
+#: The Claude Code a test starts where it names none of its own, on every
+#: system. It starts nothing and says so, so a test that never meant to reach
+#: Claude Code fails naming that rather than running the developer's own.
 UNNAMED_CLAUDE_STAND_IN = (
     "import sys\n"
     "print('no fake Claude Code was named for this test: name one through '\n"
@@ -2314,20 +2399,22 @@ def unnamed_claude_stand_in(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(autouse=True)
-def _a_startable_claude_code_on_windows(unnamed_claude_stand_in: Path, monkeypatch):
-    """On Windows, name a Claude Code every entry point can start, where none is named.
+def _a_claude_code_that_starts_nothing(unnamed_claude_stand_in: Path, monkeypatch):
+    """Name a Claude Code that starts nothing, on every system, for every test.
 
-    `l5-plan`, `l5-assist`, `l5-run` and `l5-inspect` each refuse before they
-    do anything where Claude Code cannot be started, and a Windows CI runner
-    has no `claude.exe` on PATH. So where a test names no Claude Code through
-    `launching.CLAUDE_COMMAND_VARIABLE`, this one is named, which reaches every
-    entry point's check and answers nothing if it is ever started. A test
-    naming its own fake, or deleting the variable to test the lookup, does so
-    after this and wins. On macOS and Linux nothing is set: `claude` is found
-    on PATH as it always was.
+    Two things need it. `l5-plan`, `l5-assist`, `l5-run` and `l5-inspect` each
+    refuse before they do anything where Claude Code cannot be started, and a
+    Windows CI runner has no `claude.exe` on PATH. And a story run inspects
+    its change by default, through `agent_runner.run_agent` rather than the
+    runner a test hands `run_story`, so a test naming no Claude Code would
+    otherwise start the developer's own — `claude` found on PATH, or whatever
+    `launching.CLAUDE_COMMAND_VARIABLE` names in the environment the suite was
+    started from — spending a real allowance on every inspection. So this one
+    is named through that variable before every test, in place of whatever
+    the environment named, which reaches every entry point's check and
+    answers nothing if it is ever started. A test naming its own fake, or
+    deleting the variable to test the lookup, does so after this and wins.
     """
-    if not ON_WINDOWS or os.environ.get(launching.CLAUDE_COMMAND_VARIABLE):
-        return
     monkeypatch.setenv(launching.CLAUDE_COMMAND_VARIABLE,
                        interpreter_command(unnamed_claude_stand_in))
 
@@ -2349,9 +2436,9 @@ def starts_a_model(command) -> bool:
 
     It does where its words begin with the words the harness would start
     Claude Code with on the running system, asked of `launching` now rather
-    than once: on Windows that is the program it resolves or the suite's
-    stand-in, whichever the test's environment names. Where the harness can
-    start no Claude Code there are no such words. It does too where its first
+    than once: that is the suite's stand-in or the fake the test names, or,
+    where a test deleted the variable, the program the lookup resolves. Where
+    the harness can start no Claude Code there are no such words. It does too where its first
     word ends in `claude`, as the guard always refused on macOS and Linux.
     """
     if isinstance(command, (list, tuple)):

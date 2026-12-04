@@ -35,8 +35,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import conftest
@@ -199,11 +197,7 @@ def test_l5_init_writes_what_the_template_offers(tmp_path):
     """What a new repository is given is the template, so every key offered
     there reaches it."""
     target = tmp_path / "fresh"
-    target.mkdir()
-    result = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "l5-init"),
-         "--test-command", "echo tests-ok"],
-        cwd=target, capture_output=True, text=True)
+    result = conftest.initialise(target, "--test-command", "echo tests-ok")
     assert result.returncode == 0, result.stderr
     written = (target / ".harness" / "config.yaml").read_text(encoding="utf-8")
     assert written == TEMPLATE_TEXT.replace(TEST_COMMAND_SLOT, "echo tests-ok")

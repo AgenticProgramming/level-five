@@ -156,7 +156,7 @@ All harness capabilities are invoked through `l5-` scripts in `scripts/`:
 
 | Script | Purpose |
 | --- | --- |
-| `l5-init` | Initialize a `.harness/` structure in a target repository |
+| `l5-init` | Set a target repository up with a `.harness/` structure, or bring one already set up up to date by installing what it lacks; either way, list what it still has to fill in |
 | `l5-plan` | Plan a story interactively, from request text or a filed brief named by its key (`l5-plan 464`); approving commits and pushes the plan. `--resume` goes back to a session that was kept with only a draft. `--requested-by "Name <email>"` names the person the session is asked for, recorded as its starter in place of the repository's git identity and passed on to the run approve and run starts |
 | `l5-run` | Execute an approved story through its workflow, named by its brief key (`l5-run 464`) or with `--story`, or chosen from a list at a terminal; a completed run pushes its branch. `--requested-by "Name <email>"` names the person a start or a resume is asked for, recorded in place of the repository's git identity |
 | `l5-status` | List every story in flight, or show one story's run |
@@ -245,13 +245,14 @@ Issues the script filed carry the same markers the adapter writes, so they are f
     scripts/         thin l5- entry points
     hooks/           the deny-only tool guard each invocation carries, and the
                      turn-end check that asks a stage for the outputs it owes
-    templates/       starter files l5-init copies into a new target repository
+    templates/       starter files l5-init copies into a target repository
+                     that lacks them
     tests/           the coordinator's test suite, run without model calls
     .harness/        target-repository state: config, standards, stories and
                      the architecture documents under docs/; plus runs, logs
                      and the outbox queue, which are gitignored execution state
 
-The harness pieces are reusable across target repositories. The `.harness/` directory is target-repository state; run `l5-init` to create it in any other repository you want the harness to work on.
+The harness pieces are reusable across target repositories. The `.harness/` directory is target-repository state; run `l5-init` to set it up in any other repository you want the harness to work on, and run it again there after updating the harness to bring that repository up to date. A second run installs each file the harness ships that the repository lacks, names it, and overwrites nothing and changes no setting, so `--test-command` is refused once the configuration exists. Every run ends by listing what the repository still has to fill in before a feature works, grouped by feature, with the line of `.harness/config.yaml` to change and what goes wrong until it is filled in; the settings it can list are the ones the starter configuration marks with a `Left to fill in` comment.
 
 This repository is both the harness repository and its own first target repository. Every demo story is a real harness feature, so the harness participates in building itself from the start.
 

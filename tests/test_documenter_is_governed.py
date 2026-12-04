@@ -217,6 +217,7 @@ def config_text(documents: list[str]) -> str:
         f"{DOCS_KEY}:\n{listed}"
         f"test_command: {conftest.yaml_command(TEST_COMMAND)}\n"
         f"tests_dir: {SUITE_DIR}\n"
+        + conftest.INSPECTION_SWITCHED_OFF
     )
 
 

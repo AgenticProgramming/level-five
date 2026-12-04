@@ -59,7 +59,7 @@ The subjects, in the order the criteria state them:
     dropped anything.
 
   * **the controls.** Under a workflow declaring no inspection, and under one
-    whose file cap is unset, the run's events.log is what it would be with the
+    whose file cap switches the inspection off, the run's events.log is what it would be with the
     completion filing removed altogether.
 
   * **the guarantee.** The entry point is total in the shape of the three
@@ -765,7 +765,7 @@ def test_the_cross_run_log_receives_one_filing_record_per_run_that_filed(
 
 
 # ==========================================================================
-# The controls: nothing changes where nothing is declared or the cap is unset
+# The controls: nothing changes where nothing is declared or the cap is off
 # ==========================================================================
 
 
@@ -827,15 +827,16 @@ def test_under_a_workflow_declaring_no_inspection_the_filing_is_not_reached(
                    for line in with_it.messages)
 
 
-def test_under_an_unset_file_cap_the_filing_writes_nothing(
+def test_under_a_switched_off_file_cap_the_filing_writes_nothing(
         tmp_path, harness, completion_filing, no_model):
-    """The cap unset is the inspection off: no invocation, nothing held, and
-    the completion filing — reached, because the workflow declares the
-    inspection — writes no event and no artifact, so the events.log is line
-    for line what it is with the filing removed."""
+    """The cap at the off value is the inspection switched off on purpose: no
+    invocation, nothing held, and the completion filing — reached, because the
+    workflow declares the inspection — writes no event and no artifact, so the
+    events.log is line for line what it is with the filing removed."""
     def switched_off(name: str) -> Run:
-        target = build_target(tmp_path / name,
-                              **{story_inspection.MAX_FILES_KEY: ""})
+        target = build_target(
+            tmp_path / name,
+            **{story_inspection.MAX_FILES_KEY: story_inspection.SWITCHED_OFF})
         journal = tmp_path / f"{name}-journal.txt"
         code = story_coordinator.run_story(
             STORY_ID, harness, target, Runner(target, journal, [PASS]),

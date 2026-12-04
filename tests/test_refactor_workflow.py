@@ -323,7 +323,7 @@ architecture_docs:
 test_command: {test_command}
 census_command: {census_command}
 tests_dir: {tests_dir}
-"""
+""" + conftest.INSPECTION_SWITCHED_OFF
 
 
 def write(path: Path, text: str) -> None:

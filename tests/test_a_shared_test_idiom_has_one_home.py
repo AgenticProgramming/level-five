@@ -33,10 +33,15 @@ alone — and reports each one that is not at the idiom's home:
   * the child-spawning fixture, a function answering a written command whose
     script backgrounds a child that writes its own pid before it sleeps, and
     in which the leader waits for that write before it records `$!`, at home
-    as `spawns_a_child` in `tests/test_filed_query.py`; and
+    as `spawns_a_child` in `tests/test_filed_query.py`;
   * the marker wait, a function answering whether a path it was given came to
     exist within a time it was given, through `wait_until` or through a clock
-    loop of its own, at home as `waited_for` in `tests/test_filed_query.py`.
+    loop of its own, at home as `waited_for` in `tests/test_filed_query.py`;
+    and
+  * the l5-init launcher, a function that starts a child program whose
+    command names `scripts/l5-init` -- by a path ending in its name, by a name
+    bound to one, conftest's among them, or by a parameter defaulting to
+    one -- at home as `initialise`.
 
 Each idiom's home is shown recognized in the real suite, so a recognizer that
 stopped seeing anything cannot pass; a planted copy of each, under a name of
@@ -476,6 +481,100 @@ def is_marker_wait(function: ast.AST, module: Module) -> bool:
                for node in nodes) and bool(paths)
 
 
+#: The calls that start a child program, by the name `subprocess` gives each.
+CHILD_STARTS = ("run", "Popen", "call", "check_call", "check_output")
+
+#: The name of the script the l5-init launcher starts, read off its home's
+#: path to it.
+L5_INIT_NAME = conftest.L5_INIT.name
+
+
+def _names_l5_init(node: ast.AST, names: set[str]) -> bool:
+    """Whether `node` names l5-init: a text whose last path part is its name,
+    or a name or an attribute in `names`, the names bound to it."""
+    for child in ast.walk(node):
+        if (isinstance(child, ast.Constant) and isinstance(child.value, str)
+                and re.split(r"[\\/]", child.value)[-1] == L5_INIT_NAME):
+            return True
+        if isinstance(child, ast.Name) and child.id in names:
+            return True
+        if isinstance(child, ast.Attribute) and child.attr in names:
+            return True
+    return False
+
+
+def _bound_to_l5_init(statements, names: set[str]) -> set[str]:
+    """`names`, and every name `statements` bind, by plain or annotated
+    assignment, to a value naming l5-init through any of them, until no more
+    are found."""
+    bindings = []
+    for node in statements:
+        if isinstance(node, ast.Assign):
+            bindings += [(target.id, node.value) for target in node.targets
+                         if isinstance(target, ast.Name)]
+        elif (isinstance(node, ast.AnnAssign) and node.value is not None
+              and isinstance(node.target, ast.Name)):
+            bindings.append((node.target.id, node.value))
+    names = set(names)
+    grew = True
+    while grew:
+        grew = False
+        for name, value in bindings:
+            if name not in names and _names_l5_init(value, names):
+                names.add(name)
+                grew = True
+    return names
+
+
+@functools.cache
+def _conftest_names_for_l5_init() -> frozenset[str]:
+    """The names conftest binds to a value naming l5-init, which another
+    module reaches as conftest's attributes or imports by name."""
+    return frozenset(_bound_to_l5_init(suite_modules()[CONFTEST].tree.body,
+                                       set()))
+
+
+@functools.cache
+def _module_names_for_l5_init(module: Module) -> frozenset[str]:
+    """Conftest's names for l5-init, and every name `module` binds at its
+    top level to a value naming it, read once for each module."""
+    return frozenset(_bound_to_l5_init(module.tree.body,
+                                       set(_conftest_names_for_l5_init())))
+
+
+def _parameters_defaulting_to_l5_init(function: ast.AST,
+                                      names: set[str]) -> set[str]:
+    arguments = function.args
+    positional = [*arguments.posonlyargs, *arguments.args]
+    paired = list(zip(positional[len(positional) - len(arguments.defaults):],
+                      arguments.defaults))
+    paired += [(argument, default) for argument, default
+               in zip(arguments.kwonlyargs, arguments.kw_defaults)
+               if default is not None]
+    return {argument.arg for argument, default in paired
+            if _names_l5_init(default, names)}
+
+
+def is_l5_init_launcher(function: ast.AST, module: Module) -> bool:
+    """Starts a child program whose command names l5-init: by a path ending
+    in its name, by a name its module, conftest or the function itself binds
+    to one, or by a parameter defaulting to one. A function that names
+    l5-init without starting it, or starts another program, is not one."""
+    nodes = list(_own_nodes(function))
+    commands = [node.args[0] if node.args else next(
+                    (keyword.value for keyword in node.keywords
+                     if keyword.arg == "args"), None)
+                for node in nodes
+                if isinstance(node, ast.Call) and _called(node) in CHILD_STARTS]
+    commands = [command for command in commands if command is not None]
+    if not commands:
+        return False
+    names = set(_module_names_for_l5_init(module))
+    names |= _parameters_defaulting_to_l5_init(function, names)
+    names = _bound_to_l5_init(nodes, names)
+    return any(_names_l5_init(command, names) for command in commands)
+
+
 # --------------------------------------------------------------------------
 # The idioms and their homes.
 # --------------------------------------------------------------------------
@@ -517,6 +616,8 @@ IDIOMS = (
           (test_filed_query.spawns_a_child.__name__,), is_child_spawning_fixture),
     Idiom("the marker wait", KILL_CASE_CHILD_HOME,
           (test_filed_query.waited_for.__name__,), is_marker_wait),
+    Idiom("the l5-init launcher", CONFTEST,
+          (conftest.initialise.__name__,), is_l5_init_launcher),
 )
 
 #: The names a module that uses the kill helpers calls them by, read off the
@@ -805,6 +906,38 @@ PLANTED_COPIES = {
         "        time.sleep(0.1)\n"
         "    return flag.exists()\n",
         "came_to_exist"),
+    # The shape the suite's own copies took before they were given a home: a
+    # fixture or a test starting the script by its path.
+    "the l5-init launcher": (
+        "import subprocess\nimport sys\nfrom pathlib import Path\n\n"
+        "SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'\n\n\n"
+        "def test_it(tmp_path):\n"
+        "    result = subprocess.run(\n"
+        f"        [sys.executable, str(SCRIPTS / '{L5_INIT_NAME}'),\n"
+        "         '--test-command', 'echo tests-ok'],\n"
+        "        cwd=tmp_path, capture_output=True, text=True, timeout=120)\n"
+        "    assert result.returncode == 0, result.stderr\n",
+        "test_it"),
+    "the l5-init launcher, through conftest's path to it": (
+        "import subprocess\nimport sys\nimport conftest\n\n\n"
+        "def started(target):\n"
+        "    return subprocess.Popen([sys.executable, str(conftest.L5_INIT)],\n"
+        "                            cwd=target)\n",
+        "started"),
+    # The home's own shape under a name of its own.
+    "the l5-init launcher, through a parameter defaulting to it": (
+        "import subprocess\nimport sys\nfrom pathlib import Path\n\n"
+        f"SCRIPT = Path('scripts') / '{L5_INIT_NAME}'\n\n\n"
+        "def brought_up_to_date(target, *arguments, script=SCRIPT):\n"
+        "    return subprocess.run([sys.executable, str(script), *arguments],\n"
+        "                          cwd=target, capture_output=True, text=True)\n",
+        "brought_up_to_date"),
+    "the l5-init launcher, through a command built first": (
+        "import subprocess\nimport sys\n\n\n"
+        "def set_up(target):\n"
+        f"    command = [sys.executable, 'scripts/{L5_INIT_NAME}']\n"
+        "    return subprocess.check_output(command, cwd=target)\n",
+        "set_up"),
 }
 
 
@@ -902,6 +1035,20 @@ NOT_COPIES = (
     # A wait on a path's existence with no time of its own.
     "from conftest import wait_until\n\n\ndef there(flag):\n"
     "    return wait_until(flag.exists)\n",
+    # A child started from another script beside l5-init.
+    "import subprocess\nimport sys\nfrom pathlib import Path\n\n"
+    "SCRIPTS = Path('scripts')\n\n\n"
+    "def another(target):\n"
+    "    return subprocess.run(\n"
+    "        [sys.executable, str(SCRIPTS / 'zzz-another-script')], cwd=target)\n",
+    # l5-init named and read, never started.
+    "from pathlib import Path\n\n\n"
+    "def its_usage():\n"
+    f"    return (Path('scripts') / '{L5_INIT_NAME}').read_text(encoding='utf-8')\n",
+    # l5-init started through its home.
+    "import conftest\n\n\n"
+    "def set_up(target):\n"
+    "    return conftest.initialise(target, '--test-command', 'echo tests-ok')\n",
 )
 
 

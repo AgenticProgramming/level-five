@@ -169,8 +169,6 @@ import difflib
 import inspect
 import json
 import re
-import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import NamedTuple
@@ -203,7 +201,6 @@ from conftest import (  # the shared kill bounds and helpers, from their one hom
 )
 
 REPO_ROOT = Path(filed_query.__file__).resolve().parents[1]
-SCRIPTS = REPO_ROOT / "scripts"
 TEMPLATES = REPO_ROOT / "templates"
 
 #: The jobs of the tracker seam this module and the modules importing it drive,
@@ -1402,11 +1399,7 @@ def test_the_adapter_writes_the_markers_every_filed_item_already_carries():
 def initialized(tmp_path: Path) -> Path:
     """A target built by running the real l5-init, as a target's own would be."""
     root = tmp_path / "fresh"
-    root.mkdir()
-    result = subprocess.run(
-        [sys.executable, str(SCRIPTS / "l5-init"), "--test-command",
-         "echo tests-ok"],
-        cwd=root, capture_output=True, text=True, timeout=120)
+    result = conftest.initialise(root, "--test-command", "echo tests-ok")
     assert result.returncode == 0, result.stderr
     return root
 

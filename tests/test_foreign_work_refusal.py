@@ -156,7 +156,7 @@ architecture_docs:
   - .harness/docs/ARCHITECTURE.md
 test_command: echo tests-ok
 tests_dir: tests/
-"""
+""" + conftest.INSPECTION_SWITCHED_OFF
 
 GITIGNORE = ".harness/runs/\n.harness/logs/\n"
 

@@ -47,17 +47,19 @@ import json
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
+import agent_runner
 import conftest
 import harness_config
 import harness_source
 import story_coordinator
+import story_inspection
 from agent_runner import AgentResult
 from conftest import commit_setup
+from test_inspection_findings_reach_the_story import Inspector
 
 import test_no_target_stack_in_harness_source as stack_module
 
@@ -651,11 +653,7 @@ def test_l5_init_writes_a_config_a_run_would_not_refuse(tmp_path):
     what l5-init wrote.
     """
     target = tmp_path / "fresh"
-    target.mkdir()
-    result = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "l5-init"),
-         "--test-command", "echo tests-ok"],
-        cwd=target, capture_output=True, text=True)
+    result = conftest.initialise(target, "--test-command", "echo tests-ok")
     assert result.returncode == 0, result.stderr
 
     written = (target / ".harness" / "config.yaml").read_text(encoding="utf-8")
@@ -669,7 +667,7 @@ def test_l5_init_writes_a_config_a_run_would_not_refuse(tmp_path):
 
 
 def test_a_freshly_initialised_target_can_run_a_story(
-    tmp_path, target_root, harness_root, working_runner,
+    tmp_path, target_root, harness_root, working_runner, monkeypatch,
 ):
     """Not merely that l5-init's config loads: a story run against it reaches
     its stages, which is the guarantee the story states.
@@ -677,13 +675,16 @@ def test_a_freshly_initialised_target_can_run_a_story(
     The config l5-init writes is copied over the shared fixture's, so the
     story artifact, standards and git repository the fixture builds are
     reused and the only thing under test is the configuration.
+
+    That configuration sets no file cap, so since story-294 the run inspects
+    its change at the harness's default — the Inspector is faked for that
+    invocation, and the run is asserted to have made it, which is what a
+    repository l5-init sets up now gets.
     """
+    inspector = Inspector(target_root, tmp_path / "inspected-journal.txt")
+    monkeypatch.setattr(agent_runner, "run_agent", inspector)
     fresh = tmp_path / "fresh-init"
-    fresh.mkdir()
-    result = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "l5-init"),
-         "--test-command", "echo tests-ok"],
-        cwd=fresh, capture_output=True, text=True)
+    result = conftest.initialise(fresh, "--test-command", "echo tests-ok")
     assert result.returncode == 0, result.stderr
 
     shutil.copyfile(fresh / ".harness" / "config.yaml",
@@ -705,6 +706,9 @@ def test_a_freshly_initialised_target_can_run_a_story(
         name=harness_config.configured_workflow(
             harness_config.load_config(target_root)))
     assert runner.calls == [stage["name"] for stage in initialised["stages"]]
+    assert story_inspection.MAX_FILES_KEY not in harness_config.load_config(
+        target_root)
+    assert inspector.invocations, "the freshly initialised target was not inspected"
 
 
 #: The declared set, read once, for deciding which runs of lines in a test

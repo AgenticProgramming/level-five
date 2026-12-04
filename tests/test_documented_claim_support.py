@@ -262,7 +262,7 @@ logs_dir: .harness/logs
 standards_dir: .harness/standards
 test_command: {test_command}
 tests_dir: tests/
-{documents}"""
+""" + conftest.INSPECTION_SWITCHED_OFF + "{documents}"
 
 
 def configured_documents(documents) -> str:

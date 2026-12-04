@@ -202,11 +202,18 @@ def build_target(root: Path, **config_keys) -> Path:
     inspection records about itself rather than which findings the floor files:
     with the default floor in force every one of them would be dropped before
     it reached the queue, which is the floor's own module's question.
+
+    The shared configuration switches the inspection off; a caller that sets
+    the file cap sets it in place of that line, through
+    `conftest.with_file_cap`, so the text says one thing about it.
     """
     config_keys.setdefault(inspection.MIN_SEVERITY_KEY, str(min(SEVERITY_ENUM)))
     for sub in (".harness/standards", ".harness/stories", ".harness/docs"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     config = conftest.CONFIG.format(workflow=WORKFLOW["name"])
+    if story_inspection.MAX_FILES_KEY in config_keys:
+        config = conftest.with_file_cap(
+            config, config_keys.pop(story_inspection.MAX_FILES_KEY))
     config += f"source_dirs:\n  - {SOURCE_DIR}\n"
     config += "".join(f"{key}: {value}\n"
                       for key, value in sorted(config_keys.items()))
