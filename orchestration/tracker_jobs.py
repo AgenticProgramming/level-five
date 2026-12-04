@@ -1,0 +1,603 @@
+"""What every built-in tracker adapter's jobs share, whichever tracker answers them.
+
+The GitHub adapter (`github_tracker`) and the GitLab adapter (`gitlab_tracker`)
+carry out the same five jobs — sync, query, item, pass and lookup — against
+different services. Everything about those jobs that is not about a service is
+here, once, and both adapters use it:
+
+- **the markers** an item's body carries (`l5-sync-key: `, `l5-path: `,
+  `l5-payload: `, and the `l5-story-begin`/`l5-story-end` projection region),
+  how a filed body is composed from an entry and how a recorded payload and a
+  filed item are read back out of one;
+- **how each job's question is read**, with the words a malformed one is
+  refused in;
+- **the routing** of a newly filed item's column, and the mapping of a story's
+  moment to its column;
+- **the pass text** a passing suite run is recorded under, and the reading of
+  it back;
+- **the reading of a remote URL** into the host and path it names;
+- **the frame a job runs in**: its bound, a read asked again up to
+  `read_attempts` times and a write made once, the failure vocabulary — exit
+  75 for a sync, so the entry stays pending, and 1 for every other job — and
+  the bounded tail of what the service's tool said.
+
+A setting both adapters declare with one name, kind, default and meaning is
+declared here once, and each adapter puts it in its own declaration. What a
+service is reached through, how it is searched and what it calls a board stays
+with each adapter.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import time
+from dataclasses import dataclass
+
+import adapters
+import tracker
+
+#: The markers an item's body carries; sync writes them and query reads them.
+PATH_MARKER_PREFIX = "l5-path: "
+PAYLOAD_MARKER_PREFIX = "l5-payload: "
+KEY_MARKER_PREFIX = "l5-sync-key: "
+
+#: What opens and closes a story's projection region, with the story id after.
+STORY_BEGIN_PREFIX = "l5-story-begin: "
+STORY_END_PREFIX = "l5-story-end: "
+
+PASS_CONTEXT = "l5/suite-pass"
+PASS_TEXT_LIMIT = 140
+ERROR_TAIL_LENGTH = 2048
+TRANSIENT = 75
+JOB_NAMES = (tracker.SYNC, tracker.QUERY, tracker.ITEM, tracker.PASS, tracker.LOOKUP)
+
+#: The parts of a brief's classification an adapter may write, in the order
+#: an entry's payload names them.
+CLASSIFICATION = ("category", "severity", "confidence", "effort", "workflow", "area")
+
+#: The tokens a story's moment is named by, and the setting naming its column.
+MOMENT_COLUMNS = {
+    "planning": "planning_column",
+    "planned": "planned_column",
+    "in_progress": "in_progress_column",
+    "ready_to_merge": "ready_to_merge_column",
+}
+
+_T = adapters.TEXT
+
+#: The filing label and the prefix of a brief's category label.
+FILING_SETTINGS: tuple[adapters.Setting, ...] = (
+    adapters.Setting("label", _T, "l5", "The label every filed issue carries."),
+    adapters.Setting("category_label_prefix", _T, "l5-",
+                     "The prefix a brief's category label is applied under."),
+)
+
+#: Where a newly filed item lands, read by `routed_column`.
+ROUTING_SETTINGS: tuple[adapters.Setting, ...] = (
+    adapters.Setting("new_item_column", _T, "",
+                     "The column a newly filed item lands in where nothing routes it elsewhere."),
+    adapters.Setting("review_column", _T, "", "The column a brief lands in for review."),
+    adapters.Setting("deferred_column", _T, "",
+                     "The column a deferred brief lands in; empty turns routing off."),
+    adapters.Setting("deferring_categories", adapters.TEXT_LIST, (),
+                     "The categories whose briefs are deferred."),
+    adapters.Setting("overriding_path_prefixes", adapters.TEXT_LIST, (),
+                     "Path prefixes whose briefs go to review rather than being deferred."),
+)
+
+#: The column for each of a story's moments, read by `moment_column`.
+MOMENT_SETTINGS: tuple[adapters.Setting, ...] = (
+    adapters.Setting("planning_column", _T, "Planning", "The column for a story being planned."),
+    adapters.Setting("planned_column", _T, "Planned", "The column for a planned story."),
+    adapters.Setting("in_progress_column", _T, "In progress", "The column for a story being run."),
+    adapters.Setting("ready_to_merge_column", _T, "Ready to merge",
+                     "The column for a story whose run is complete."),
+)
+
+#: How a refused read is asked again, read by `Job.read`.
+READ_SETTINGS: tuple[adapters.Setting, ...] = (
+    adapters.Setting("read_attempts", adapters.POSITIVE_INTEGER, 3,
+                     "How many times a refused read is asked."),
+    adapters.Setting("read_retry_seconds", adapters.NON_NEGATIVE_NUMBER, 1.0,
+                     "How long to wait before a refused read is asked again."),
+)
+
+
+# --- what one call of a service's tool answered --------------------------
+
+@dataclass(frozen=True)
+class ToolResult:
+    """What one call of a service's command-line tool answered."""
+
+    returncode: int | None
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+
+
+# --- small helpers -------------------------------------------------------
+
+class Failure(Exception):
+    """A job's failure, with the exit code it answers with."""
+
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class Expired(Exception):
+    """The job's bound passed."""
+
+
+def tail(text: str) -> str:
+    """The last of what a tool said, bounded, with the bound made visible."""
+    text = (text or "").strip()
+    if len(text) <= ERROR_TAIL_LENGTH:
+        return text
+    return "…" + text[-ERROR_TAIL_LENGTH:]
+
+
+def said(result: ToolResult) -> str:
+    """What a tool said on stderr, as a clause a failure ends with."""
+    words = tail(result.stderr)
+    return f": {words}" if words else ""
+
+
+def said_or_printed(result: ToolResult) -> str:
+    """What a tool said on stderr, or where it said nothing there, what it printed."""
+    if result.stderr.strip() or not result.stdout.strip():
+        return said(result)
+    return f": {tail(result.stdout)}"
+
+
+def text(value) -> str:
+    """A payload value as text the way `tostring` reads it; absent is empty."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value.rstrip("\n")
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def compact(value) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def parsed(words: str):
+    """A JSON document, or None where `words` is not one."""
+    try:
+        return json.loads(words)
+    except ValueError:
+        return None
+
+
+def marker_line(marker: str) -> str:
+    """The line a body carries `marker` on."""
+    return f"<!-- {marker} -->"
+
+
+def recorded_payload(body: str, marker: str):
+    """The payload last recorded under `marker`, None where none; raises if undecodable."""
+    start, end = f"<!-- {marker}", " -->"
+    found = None
+    for line in body.split("\n"):
+        line = line.rstrip("\r")
+        if line.startswith(start) and line.endswith(end):
+            found = line[len(start):-len(end)]
+    if found is None:
+        return None
+    return json.loads(base64.b64decode(found, validate=True).decode("utf-8"))
+
+
+def carries_key_marker(body: str, key: str) -> bool:
+    """Whether `body` carries the key marker for `key` as a line of its own."""
+    wanted = marker_line(f"{KEY_MARKER_PREFIX}{key}")
+    return any(line.rstrip() == wanted for line in (body or "").split("\n"))
+
+
+# --- the frame a job runs in ---------------------------------------------
+
+class Job:
+    """One job's state: its bound, its settings and what it has said so far.
+
+    An adapter's own job class names the service in `service`, which starts
+    the adapter's tool once under the time the job has left; every call the
+    job makes goes through `call`, or through `read` for one that only asks.
+    `clock` is the module the job reads the time from and pauses through.
+    """
+
+    def __init__(self, settings: dict, timeout: float, cwd, env, *, clock=time):
+        self.settings = settings
+        self.cwd = cwd
+        self.env = env
+        self.clock = clock
+        self.deadline = clock.monotonic() + timeout
+        self.err: list[str] = []
+        self.out: list[str] = []
+        self.fail_code = 1
+
+    def say(self, line: str) -> None:
+        self.err.append(line)
+
+    def fail(self, message: str):
+        raise Failure(self.fail_code, message)
+
+    def service(self, args: list[str], *, input: bytes | None, timeout: float) -> ToolResult:
+        raise NotImplementedError
+
+    def call(self, args: list[str], *, input: bytes | None = None) -> ToolResult:
+        """One call of the service's tool, made once, inside the job's bound."""
+        left = self.deadline - self.clock.monotonic()
+        if left <= 0:
+            raise Expired()
+        result = self.service(args, input=input, timeout=left)
+        if result.timed_out:
+            raise Expired()
+        return result
+
+    def read(self, args: list[str]) -> ToolResult:
+        """A read, asked again on a non-zero exit up to `read_attempts` times."""
+        attempts = max(1, int(self.settings["read_attempts"]))
+        attempt = 1
+        while True:
+            result = self.call(args)
+            if result.returncode == 0 or attempt >= attempts:
+                return result
+            pause = min(float(self.settings["read_retry_seconds"]),
+                        max(0.0, self.deadline - self.clock.monotonic()))
+            if pause > 0:
+                self.clock.sleep(pause)
+            attempt += 1
+
+
+def _bytes(lines: list[str]) -> bytes:
+    return "".join(f"{line}\n" for line in lines).encode("utf-8")
+
+
+def run(name: str, question: bytes, make_job, jobs: dict, *,
+        stdout_limit=None, stderr_limit=None) -> tracker.Outcome:
+    """Carry out one job as a command would: an exit status, stdout and stderr.
+
+    `make_job` builds the adapter's job state; `jobs` maps each job name to
+    the adapter's function answering it, which returns what it prints on
+    stdout, or None where it prints nothing. A job past its bound answers as
+    a command killed at it; a failure answers with its code and its words; and
+    anything else a job raises answers 75 for a sync and 1 for the others.
+    """
+    if name not in JOB_NAMES:
+        return tracker.Outcome(1, stderr=_bytes([
+            f"the job {name} is not one this adapter answers to; it answers to one of: "
+            + ", ".join(JOB_NAMES)]))
+    state = None
+    try:
+        state = make_job()
+        code = 0
+        answered = jobs[name](state, question)
+        if answered is not None:
+            state.out.append(answered)
+    except Expired:
+        return tracker.Outcome(None, _bytes(state.out) if state else b"",
+                               _bytes(state.err) if state else b"", timed_out=True)
+    except Failure as failure:
+        code = failure.code
+        state.say(failure.message)
+        state.out = []
+    except Exception as error:  # noqa: BLE001 - a job answers; it never raises
+        code = TRANSIENT if name == tracker.SYNC else 1
+        if state is None:
+            return tracker.Outcome(code, stderr=_bytes([f"{type(error).__name__}: {error}"]))
+        state.say(f"{name} failed: {type(error).__name__}: {error}")
+    out, err = _bytes(state.out), _bytes(state.err)
+    if stdout_limit is not None:
+        out = out[:stdout_limit]
+    if stderr_limit is not None:
+        err = err[-stderr_limit:]
+    return tracker.Outcome(code, out, err)
+
+
+# --- sync ----------------------------------------------------------------
+
+def routed_column(settings: dict, category: str, paths: list[str]) -> str:
+    """The column a newly filed item lands in, by its category and paths."""
+    if not settings["deferred_column"]:
+        return settings["new_item_column"]
+    column = settings["review_column"]
+    prefixes = settings["overriding_path_prefixes"]
+    if any(one.startswith(prefix) for one in paths for prefix in prefixes):
+        return column
+    if category in settings["deferring_categories"]:
+        return settings["deferred_column"]
+    return column
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One entry a sync job is handed, read for filing.
+
+    `body` is the body an item is filed with, the markers composed into it;
+    `marker` is the key marker it carries; `column` is the column routing
+    chose; `classification` holds each of `CLASSIFICATION` as text, empty
+    where the payload names none; `document` is the entry as handed over.
+    """
+
+    key: str
+    title: str
+    body: str
+    marker: str
+    paths: tuple[str, ...]
+    classification: dict
+    column: str
+    aliases: tuple[str, ...]
+    document: dict
+
+
+def read_entry(job: Job, question: bytes) -> Entry:
+    """The entry on stdin, read and composed for filing, or the reason it cannot be."""
+    entry = parsed(question.decode("utf-8", "replace"))
+    if not isinstance(entry, dict):
+        raise Failure(1, "the entry on stdin is not a JSON document")
+    key = text(entry.get("key")) or (job.env or os.environ).get("L5_SYNC_KEY", "")
+    if not key:
+        raise Failure(1, "the entry carries no key; there is no key to be idempotent on")
+    payload = entry.get("payload")
+    payload = payload if isinstance(payload, dict) else {}
+
+    title = text(payload.get("title")) or f"l5: {key}"
+    body = text(payload.get("body"))
+    classification = {name: text(payload.get(name)) for name in CLASSIFICATION}
+
+    marker = f"{KEY_MARKER_PREFIX}{key}"
+    body += f"\n\n{marker_line(marker)}"
+    raw_paths = payload.get("paths")
+    paths = [one for one in (text(p) for p in raw_paths) if one] \
+        if isinstance(raw_paths, list) else []
+    for one in paths:
+        body += f"\n{marker_line(PATH_MARKER_PREFIX + one)}"
+    column = routed_column(job.settings, classification["category"], paths)
+    encoded = base64.b64encode(compact(payload).encode("utf-8")).decode("ascii")
+    body += f"\n\n{marker_line(PAYLOAD_MARKER_PREFIX + encoded)}"
+
+    aliases = entry.get("aliases")
+    aliases = [text(one) for one in aliases] if isinstance(aliases, list) else []
+    return Entry(key=key, title=title, body=body, marker=marker, paths=tuple(paths),
+                 classification=classification, column=column,
+                 aliases=tuple(one for one in aliases if one), document=entry)
+
+
+def wanted_blockers(entry: Entry) -> list[str] | None:
+    """The blockers the entry was handed with, None where it was handed none."""
+    blockers = entry.document.get("blockers")
+    if blockers is None:
+        return None
+    if not isinstance(blockers, list) or not all(
+            isinstance(one, (str, int)) and not isinstance(one, bool) for one in blockers):
+        raise Failure(1, "the entry's blockers are not a list of issue references")
+    return [str(one).strip() for one in blockers if str(one).strip()]
+
+
+# --- query ---------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Query:
+    """A query question: a key to fetch, or the paths dedupe asks about."""
+
+    key: str
+    asked: tuple[str, ...]
+    paths: tuple[str, ...]
+
+
+def read_query(question: bytes) -> Query:
+    """The question on stdin, or the reason it is not one."""
+    document = parsed(question.decode("utf-8", "replace"))
+    if not isinstance(document, dict):
+        raise Failure(1, "the question on stdin is not a JSON document")
+    key = text(document.get("key"))
+    if key:
+        return Query(key, (), ())
+    asked = document.get("paths", [])
+    if not isinstance(asked, list):
+        raise Failure(1, "the question on stdin is not a JSON document carrying paths")
+    asked = [one for one in asked if isinstance(one, str)]
+    return Query("", tuple(asked), tuple(one for one in asked if one))
+
+
+NO_ITEMS = '{"items":[]}'
+
+
+def fetched(job: Job, key: str, number: str, body: str) -> str:
+    """The fetch question's answer: the item's number and the brief recorded on it."""
+    try:
+        brief = recorded_payload(body, PAYLOAD_MARKER_PREFIX)
+    except Exception:  # noqa: BLE001 - an undecodable payload is this answer's failure
+        job.fail(f"the payload recorded against {key} could not be decoded")
+    answer = {"key": number, "label": f"#{number}"}
+    if brief is not None:
+        answer["brief"] = brief
+    return compact(answer)
+
+
+def filed_item(key: str, title: str, body: str, asked) -> dict:
+    """One item of the dedupe answer: the asked paths it carries, its body without
+    path or payload markers, and its kind from the recorded payload."""
+    kept = [line for line in body.split("\n")
+            if f"<!-- {PATH_MARKER_PREFIX}" not in line
+            and f"<!-- {PAYLOAD_MARKER_PREFIX}" not in line]
+    item = {
+        "key": key,
+        "title": title,
+        "summary": "\n".join(kept),
+        "paths": [one for one in asked if marker_line(PATH_MARKER_PREFIX + one) in body],
+    }
+    try:
+        kind = recorded_payload(body, PAYLOAD_MARKER_PREFIX).get("category")
+    except Exception:  # noqa: BLE001 - no usable payload is no kind
+        kind = None
+    if isinstance(kind, str) and kind:
+        item["category"] = kind
+    return item
+
+
+def items_answer(items: list[dict]) -> str:
+    return compact({"items": items})
+
+
+# --- item ----------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ItemQuestion:
+    """An item question: the item, the story, and a document, a status or both."""
+
+    key: str
+    story_id: str
+    document: str
+    status: str
+
+
+def read_item_question(job: Job, question: bytes) -> ItemQuestion:
+    """The item question on stdin, or the reason it cannot be acted on."""
+    document = parsed(question.decode("utf-8", "replace"))
+    if not isinstance(document, dict):
+        raise Failure(1, "the question on stdin is not a JSON document")
+    key = text(document.get("key")) or (job.env or os.environ).get("L5_ITEM_KEY", "")
+    if not key:
+        job.fail("no item key was given; there is nothing to publish onto")
+    story_id = text(document.get("story_id"))
+    if not story_id:
+        job.fail("the question named no story id, so nothing could be marked with one")
+    projection = text(document.get("document"))
+    status = text(document.get("status"))
+    if not projection and not status:
+        job.fail("the question carried neither a document nor a status; "
+                 f"there was nothing to do to {key}")
+    return ItemQuestion(key, story_id, projection, status)
+
+
+def with_projection(body: str, story_id: str, projection: str) -> str:
+    """`body` with the story's earlier projection region replaced by `projection`.
+
+    Every line outside the region is kept as it was, so the markers the sync
+    and query jobs depend on are not disturbed; a body with no region gains
+    one at its end.
+    """
+    begin = marker_line(f"{STORY_BEGIN_PREFIX}{story_id}")
+    end = marker_line(f"{STORY_END_PREFIX}{story_id}")
+    kept, skipping = [], False
+    for line in body.rstrip("\n").split("\n") if body.strip("\n") else []:
+        if begin in line:
+            skipping = True
+        elif end in line:
+            skipping = False
+        elif not skipping:
+            kept.append(line)
+    return ("\n".join(kept).rstrip("\n") + "\n" + f"\n{begin}\n\n" + projection
+            + f"\n\n{end}\n")
+
+
+def moment_column(job: Job, status: str, key: str) -> str:
+    """The column a moment's token maps to, refusing an unknown token or no column."""
+    if status not in MOMENT_COLUMNS:
+        job.fail(f"the status {status} is not one this command knows an option for, "
+                 f"so {key} was not moved")
+    column = job.settings[MOMENT_COLUMNS[status]]
+    if not column:
+        job.fail(f"this copy names no board option for {status}, so {key} was not moved")
+    return column
+
+
+# --- pass and lookup -----------------------------------------------------
+
+_URL_FORMS = (
+    re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]+@)?([^/:]+)(?::[0-9]+)?/(.+)$"),
+    re.compile(r"^(?:[^@/:]+@)?([^/:]+):([^/].*)$"),
+)
+
+
+def repository_of_url(url: str) -> tuple[str, str]:
+    """The host and repository path a remote URL names, or ("", "") where it names no host."""
+    for form in _URL_FORMS:
+        found = form.match(url.strip())
+        if found:
+            host, path = found.group(1), found.group(2)
+            path = re.sub(r"\.git$", "", path)
+            return host, re.sub(r"/$", "", path)
+    return "", ""
+
+
+def pass_text(tree: str, runner: str) -> str:
+    text_ = f"tree {tree}; runner {runner}" if runner else f"tree {tree}"
+    return text_[:PASS_TEXT_LIMIT]
+
+
+def pass_names(description: str, tree: str, prefix: str) -> bool:
+    """Whether a pass's text names exactly `tree` and, where asked, a runner
+    beginning with `prefix`."""
+    parts = re.fullmatch(r"tree ([0-9a-f]+)(?:; runner (.*))?", description or "")
+    return bool(parts and parts.group(1) == tree
+                and (not prefix or (parts.group(2) or "").startswith(prefix)))
+
+
+@dataclass(frozen=True)
+class PassQuestion:
+    """A pass question: the commit, its tree and the runner's version."""
+
+    document: dict
+    commit: str
+    tree: str
+    runner: str
+
+
+def read_pass_question(job: Job, question: bytes) -> PassQuestion:
+    document = parsed(question.decode("utf-8", "replace"))
+    if not isinstance(document, dict):
+        job.fail("the question on stdin is not a JSON document")
+    commit, tree = text(document.get("commit")), text(document.get("tree"))
+    runner = text(document.get("runner_version"))
+    if not commit:
+        job.fail("the question named no commit, so no pass was recorded")
+    if not tree:
+        job.fail("the question named no tree, so no pass was recorded")
+    return PassQuestion(document, commit, tree, runner)
+
+
+@dataclass(frozen=True)
+class LookupQuestion:
+    """A lookup question: the tree, the runner prefix and the commits to look on."""
+
+    document: dict
+    tree: str
+    prefix: str
+    commits: tuple[str, ...]
+
+
+def read_lookup_question(job: Job, question: bytes) -> LookupQuestion:
+    document = parsed(question.decode("utf-8", "replace"))
+    if not isinstance(document, dict):
+        job.fail("the question on stdin is not a JSON document")
+    tree, prefix = text(document.get("tree")), text(document.get("version_prefix"))
+    commits = document.get("commits")
+    commits = [c for c in commits if isinstance(c, str) and c] if isinstance(commits, list) else []
+    if not tree:
+        job.fail("the question named no tree, so no pass can name it")
+    return LookupQuestion(document, tree, prefix, tuple(commits))
+
+
+def found_pass(commit: str, creator, description, created_at, url) -> str:
+    """The lookup's answer: the trusted pass it found."""
+    return compact({"commit": commit, "creator": creator, "description": description,
+                    "created_at": created_at, "url": url})
+
+
+def no_pass(job: Job, tree: str, repo: str, unread: list[tuple[str, str]]):
+    """Fail the lookup: no trusted pass, naming each commit whose statuses could not be read."""
+    if unread:
+        # Each unread commit carries the tail of what the tool said when its
+        # read was refused, so the failure says why and not only which.
+        words = "".join(f"; {commit}{said_there}" for commit, said_there in unread
+                        if said_there)
+        job.fail(f"no trusted pass names tree {tree} in {repo}; the statuses of "
+                 f"{' '.join(commit for commit, _ in unread)} could not be read, "
+                 f"which is no pass either{words}")
+    job.fail(f"no trusted pass names tree {tree} on the commits asked about in {repo}")

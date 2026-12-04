@@ -1471,6 +1471,53 @@ def test_a_freshly_initialized_target_carries_every_tracker_setting_commented_at
     assert choice.chosen.settings == DEFAULTS
 
 
+def commented_tracker_blocks(text: str) -> list[str]:
+    """Every tracker block a starter configuration carries commented out,
+    uncommented and in order, each read as `commented_tracker_block` reads
+    the first."""
+    opening = f"# {tracker.TRACKER_KEY}:"
+    lines = text.splitlines()
+    blocks = []
+    for start, line in enumerate(lines):
+        if line != opening:
+            continue
+        block = [line[2:]]
+        for following in lines[start + 1:]:
+            if not following.startswith("#   "):
+                break
+            block.append(following[2:])
+        blocks.append("\n".join(block) + "\n")
+    return blocks
+
+
+def test_a_freshly_initialized_target_carries_a_commented_block_for_each_adapter_shipped(
+        initialized, tmp_path):
+    """story-293: beside GitHub's block the starter configuration carries one
+    for each other adapter the tracker seam ships — GitLab's — and each,
+    uncommented, names its adapter and every setting it declares, each read
+    back as its declared default. The first block is GitHub's, which the test
+    above holds as it always has."""
+    written = (initialized / ".harness" / "config.yaml").read_text(encoding="utf-8")
+    blocks = commented_tracker_blocks(written)
+    assert blocks[0] == commented_tracker_block(written)
+
+    read = {}
+    for index, text in enumerate(blocks):
+        uncommented = tmp_path / f"uncommented-{index}"
+        (uncommented / ".harness").mkdir(parents=True)
+        (uncommented / ".harness" / "config.yaml").write_text(text, encoding="utf-8")
+        block = harness_config.load_config(uncommented)[tracker.TRACKER_KEY]
+        choice = tracker.choose({tracker.TRACKER_KEY: block})
+        assert choice.problems == (), (index, choice.problems)
+        adapter = choice.chosen.adapter
+        assert set(block) - {adapters.ADAPTER_KEY} == set(adapter.declared()), adapter.name
+        assert choice.chosen.settings == adapter.defaults(), adapter.name
+        read[adapter.name] = index
+
+    assert sorted(read) == sorted(tracker.shipped())
+    assert len(read) == len(blocks)
+
+
 def test_a_freshly_initialized_target_gets_none_of_the_three_old_directories(
         initialized):
     """The three directories an earlier layout used are not created.

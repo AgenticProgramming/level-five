@@ -15,8 +15,9 @@ runs them everywhere: `sh` on macOS and Linux, and Git Bash — which Claude Cod
 runs its Bash tool and its hook commands through on Windows — with paths
 written with forward slashes. `shell_word` and `shell_path` are that quoting.
 
-**Claude Code is found here.** On macOS and Linux it is the bare name `claude`,
-looked up on PATH by the system exactly as it always was. On Windows it is a
+**Claude Code is found here**, and so are the GitHub and GitLab CLIs, `gh`
+and `glab`, by the same rule. On macOS and Linux Claude Code is the bare name
+`claude`, looked up on PATH by the system exactly as it always was. On Windows it is a
 `claude.exe` found on PATH and never in the current directory; where only a
 batch-file launcher such as a `claude.cmd` is found, the harness refuses
 before starting anything, because Windows runs a batch file through `cmd.exe`
@@ -72,6 +73,20 @@ GH_GUIDANCE = (
     "Install the GitHub CLI (https://cli.github.com), log in with gh auth "
     f"login, or name the command to start in its place with "
     f"{GH_COMMAND_VARIABLE}."
+)
+
+#: The variable naming a command started in place of `glab`, on every system.
+GLAB_COMMAND_VARIABLE = "L5_GLAB_COMMAND"
+
+#: The GitLab CLI's program name.
+GLAB = "glab"
+
+#: How to make the GitLab CLI available to the harness.
+GLAB_GUIDANCE = (
+    "Install the GitLab CLI (https://gitlab.com/gitlab-org/cli), log in with "
+    "glab auth login (with --hostname for a self-managed GitLab) or set "
+    "GITLAB_TOKEN, or name the command to start in its place with "
+    f"{GLAB_COMMAND_VARIABLE}."
 )
 
 #: What every git command sent to a remote is started with, on every system:
@@ -234,8 +249,8 @@ def program_command(
 ) -> list[str]:
     """The words that start `program`, before its arguments.
 
-    The one lookup both `claude_command` and `gh_command` make, so the two
-    programs the harness starts on a target's behalf are found by one rule.
+    The one lookup `claude_command`, `gh_command` and `glab_command` make, so
+    every program the harness starts on a target's behalf is found by one rule.
     `variable`, where it is set, names the command on every system, split by
     the system's own rules. Otherwise, on POSIX, it is the bare program name,
     found on PATH when it is started. On Windows it is a program found on
@@ -318,6 +333,22 @@ def gh_command(
     and for one made by an entry point it runs as a separate process.
     """
     return program_command(GH, GH_COMMAND_VARIABLE, guidance=GH_GUIDANCE,
+                           system=system, environ=environ)
+
+
+def glab_command(
+    *,
+    system: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> list[str]:
+    """The words that start the GitLab CLI, before its arguments.
+
+    Found by the rule `gh_command` is found by: `GLAB_COMMAND_VARIABLE` names
+    a command started in its place on every system; otherwise the bare `glab`
+    on macOS and Linux, and on Windows a `glab.exe` on PATH alone, a
+    batch-file launcher refused, naming what was found.
+    """
+    return program_command(GLAB, GLAB_COMMAND_VARIABLE, guidance=GLAB_GUIDANCE,
                            system=system, environ=environ)
 
 

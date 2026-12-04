@@ -6,8 +6,9 @@ already filed or fetch one brief (`query`), say something about one item
 (`lookup`). Each is carried out one of three ways, and this module is the one
 place that decides which:
 
-- **by the adapter the `tracker` block names**, run in this process — GitHub
-  is the first, see `github_tracker`;
+- **by the adapter the `tracker` block names**, run in this process —
+  GitHub's and GitLab's are built in, see `github_tracker` and
+  `gitlab_tracker`, and what their jobs share is `tracker_jobs`;
 - **by the job's configured command** — `sync_command`, `filed_query_command`,
   `item_update_command` or `suite_pass_command` — for a tracker no adapter
   covers, exactly as before the block existed;
@@ -59,8 +60,10 @@ def shipped() -> dict:
     configured pulls in no adapter.
     """
     import github_tracker
+    import gitlab_tracker
 
-    return {github_tracker.NAME: lambda: github_tracker.ADAPTER}
+    return {github_tracker.NAME: lambda: github_tracker.ADAPTER,
+            gitlab_tracker.NAME: lambda: gitlab_tracker.ADAPTER}
 
 
 @dataclass(frozen=True)

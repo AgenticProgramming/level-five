@@ -113,8 +113,10 @@ that under `blocked_by`, a list in which each entry names exactly one of two
 things:
 
 - `{"key": "<key>"}` — an item already filed, by its key exactly as the
-  tracker gave it (for GitHub, the issue's address). The key is not checked
-  when the brief is filed, so copy it rather than retype it.
+  tracker gave it (for GitHub, the issue's address; for GitLab, the issue's
+  address, or its number, or `#` and its number, for an issue in the same
+  project). The key is not checked when the brief is filed, so copy it rather
+  than retype it.
 - `{"slug": "<slug>"}` — another brief this harness holds, queued, being sent
   or already filed, by its slug. Use this for a brief you are filing in the
   same session, before it has a key.

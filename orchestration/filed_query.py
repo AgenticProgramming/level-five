@@ -4,9 +4,9 @@ This is the read side of the harness's external filing, and it is the filing
 side's shape run backwards. The tracker is asked one scoped question, the
 question goes to it as JSON, the answer comes back as JSON, and the exit code
 says whether it answered. Who answers is the tracker seam's choice: the
-adapter the `tracker` block names, run in this process (GitHub's is built
-in), or the `filed_query_command` a target configured for a tracker no
-adapter covers (GitLab, Jira, files in source control), exactly as
+adapter the `tracker` block names, run in this process (GitHub's and
+GitLab's are built in), or the `filed_query_command` a target configured for
+a tracker no adapter covers (Jira, files in source control), exactly as
 `sync_command` files for one. Either answers in a command's terms, and the
 reading below is the same for both.
 
@@ -18,7 +18,12 @@ transfers what is about that code, which stays small however large the tracker
 is, and it pushes the searching to the only thing that knows how the tracker
 searches. So there is no listing operation here and no call site may ask for
 everything: the cost of that grows with the tracker rather than with the code
-being asked about.
+being asked about. The question stays scoped however an answerer finds the
+answer: GitLab's issue search reads every term as AND and has no OR, so the
+GitLab adapter's query job (`gitlab_tracker`) answers it by reading the open
+briefs and the rejected ones and reporting only those carrying a marker for
+an asked path — a cost that grows with the briefs filed rather than with the
+scope — and what crosses this boundary is still only what is about that code.
 
 **Nothing known and nothing filed are different answers, and a caller must be
 able to tell them apart.** An empty item list is what both look like, so the
@@ -76,8 +81,9 @@ shown to the inspector.
 **Whether a closed item suppresses a refiling is the answering command's
 policy.** The harness must not encode it, must not infer it, and must not add a
 field that would let it start; see `schemas/filed-items.schema.json`, where a
-reader meets the rule, and the GitHub adapter's query job, which reports open
-items and items closed as not planned.
+reader meets the rule, the GitHub adapter's query job, which reports open
+items and items closed as not planned, and the GitLab adapter's, which reports
+open items and closed items carrying its rejection label.
 """
 from __future__ import annotations
 

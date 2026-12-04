@@ -50,7 +50,6 @@ Everything below arrived as a story the harness planned, executed, verified and 
 
 The roadmap, in the order it is being worked:
 
-- **More tracker adapters.** GitHub is built in as the first, chosen by a `tracker` block in the configuration (see [Your tracker](#your-tracker)); GitLab is next, and configured commands stay the way to reach any other tracker *(from Ch. 17)*.
 - **Story review and pull request creation** as part of the story and refactor workflows.
 - **A watcher script** that follows a run's detailed logs as it goes.
 - **Multiple models and providers**, with each workflow stage able to use its own *(from Ch. 16)*.
@@ -75,14 +74,15 @@ Run directories are execution state rather than source, so `.harness/runs/` is g
 - Claude Code CLI (`claude`) with an active subscription, and a long-lived token for runs to log in with — see [How runs log in](#how-runs-log-in)
 - Python 3 (3.10+)
 - Git
-- The GitHub CLI (`gh`), logged in with `gh auth login`, where your configuration names the GitHub tracker adapter. Nothing else is needed for it — no bash and no jq.
+- The GitHub CLI (`gh`), logged in with `gh auth login`, where your configuration names the GitHub tracker adapter. Nothing else is needed for it — no bash and no jq. Moving items across a project board also needs gh's `project` permission, which a plain `gh auth login` does not grant: add it with `gh auth refresh -s project`.
+- The GitLab CLI (`glab`), logged in with `glab auth login` or given a token in `GITLAB_TOKEN`, where your configuration names the GitLab tracker adapter — see [Setting up GitLab](#setting-up-gitlab). Nothing else is needed for it either.
 
 The harness itself has no third-party runtime dependency — it uses only the Python standard library. Running its test suite needs what `requirements-dev.txt` declares; see [Tests](#tests).
 
 ### On Windows
 
 - **Python 3.10 or later** from python.org or the Microsoft Store, with the `py` launcher. The harness starts its own scripts and hooks through the interpreter running it, never by their first line, which Windows does not read, so every script is run as `py scripts\l5-run 464` rather than by its name.
-- **Git for Windows.** Claude Code runs its Bash tool and its hook commands through Git Bash on Windows, so a stage's commands and the harness's hooks need it. The GitHub tracker adapter does not need it: it runs `gh` directly. Like `claude`, `gh` is looked for as `gh.exe` on PATH alone and never as a batch file, and `L5_GH_COMMAND` names a command to start in its place on any system.
+- **Git for Windows.** Claude Code runs its Bash tool and its hook commands through Git Bash on Windows, so a stage's commands and the harness's hooks need it. The tracker adapters do not need it: the GitHub adapter runs `gh` directly and the GitLab adapter runs `glab` directly. Like `claude`, `gh` is looked for as `gh.exe` on PATH alone and never as a batch file, and `L5_GH_COMMAND` names a command to start in its place on any system; `glab` is found by the same rule, as `glab.exe`, with `L5_GLAB_COMMAND` in place of `L5_GH_COMMAND`.
 - **Claude Code's native build**, installed as [Claude Code's setup guide](https://code.claude.com/docs/en/setup) describes for Windows, so that `claude.exe` is on PATH. A `claude.cmd` launcher of the kind a package manager installs is refused, naming what was found: Windows runs a batch file through `cmd.exe`, where text on its command line — a brief's, say — can be read as commands. The harness looks for `claude.exe` on PATH alone, never in the current directory, so a `claude.exe` or `git.exe` committed at a repository's root is never the one started. Set `L5_CLAUDE_COMMAND` to start another command in place of `claude` on any system; on Windows it is split by Windows' own rules and must name a program, not a batch file. `l5-plan`, `l5-run` and `l5-inspect` make this check before anything else — on Windows the lookup of `claude.exe` and the refusal of a batch file, on every system the reading of `L5_CLAUDE_COMMAND` — and refuse, saying why, where it fails, so nothing is reserved, approved, cut or recorded first.
 - **Long paths.** A worktree's path can run past Windows' default limit of 260 characters. Turn long paths on once, in an elevated PowerShell, for both Windows and Git:
 
@@ -194,16 +194,35 @@ A block may be written for one system the same way: a `tracker@windows` block ta
 
 ### Your tracker
 
-The harness files briefs, asks what is already filed, publishes planned stories onto their items and moves them across a board, and records passing suite runs — all through your tracker, and only once you opt in. A GitHub repository names the adapter the harness ships in a `tracker` block in `.harness/config.yaml`:
+The harness files briefs, asks what is already filed, publishes planned stories onto their items and moves them across a board, and records passing suite runs — all through your tracker, and only once you opt in. The harness ships two tracker adapters, GitHub's and GitLab's, and a repository names one in a `tracker` block in `.harness/config.yaml`. A GitHub repository names GitHub's:
 
     tracker:
       adapter: github
       project: 1
       new_item_column: Inbox
 
-Every setting the adapter declares is listed, commented and at its default, in the starter configuration `l5-init` writes (`templates/config.yaml`); a setting you leave out takes its default, so `adapter: github` alone works. A setting the adapter does not declare, a value of the wrong kind, or an adapter the harness does not ship is refused before any work starts, naming it. A tracker no adapter covers is reached through four command keys instead — `sync_command`, `filed_query_command`, `item_update_command` and `suite_pass_command` — whose contracts the starter configuration states. A configuration naming an adapter together with any of those keys is refused, naming each one, because the jobs must agree about the markers an item carries.
+A project on gitlab.com or a self-managed GitLab names GitLab's (see [Setting up GitLab](#setting-up-gitlab)):
 
-A brief can name what it waits on under `blocked_by`, each entry either an item already filed (`{"key": ...}`) or another brief this harness holds (`{"slug": ...}`). A brief waiting on another is filed after it, and the GitHub adapter records each dependency on the issue.
+    tracker:
+      adapter: gitlab
+      status_scope: status
+      new_item_column: Inbox
+
+Every setting each adapter declares is listed, commented and at its default, in the starter configuration `l5-init` writes (`templates/config.yaml`); a setting you leave out takes its default, so `adapter: github` or `adapter: gitlab` alone works. A setting the adapter does not declare, a value of the wrong kind, a value outside the choices a setting offers, or an adapter the harness does not ship is refused before any work starts, naming it. A tracker no adapter covers is reached through four command keys instead — `sync_command`, `filed_query_command`, `item_update_command` and `suite_pass_command` — whose contracts the starter configuration states. A configuration naming an adapter together with any of those keys is refused, naming each one, because the jobs must agree about the markers an item carries.
+
+A brief can name what it waits on under `blocked_by`, each entry either an item already filed (`{"key": ...}`) or another brief this harness holds (`{"slug": ...}`). A brief waiting on another is filed after it. The GitHub adapter records each dependency on the issue. The GitLab adapter records it as a blocking link where its `dependency_link` setting is `blocks`, which GitLab offers on Premium and Ultimate; by default, `relates_to`, it links the blocker as related, names it in a "Blocked by" line in the issue's description, and the filing reports the dependency as recorded only weakly.
+
+### Setting up GitLab
+
+The GitLab adapter talks to GitLab through `glab`, GitLab's own command-line tool, the way the GitHub adapter uses `gh`, so logging in and certificates stay `glab`'s business and the harness never reads, stores or prints a token. Nothing checks this setup before it is first used: a step left out is learned from the first job that fails, in `glab`'s own words.
+
+1. **Install `glab` and log in** with `glab auth login` (adding `--hostname gitlab.example.com` for a self-managed GitLab), or set `GITLAB_TOKEN` to a token `glab` reads. For a self-managed GitLab, set `GITLAB_HOST` too, or name the host in the block. A missing `glab` is refused with guidance on how to install it.
+2. **Give the account the role each job needs.** GitLab's permissions require Planner or above to edit an issue's labels or description, which filing, publishing a story and moving it do; Developer or above to create a commit status, which recording a pass does; and Reporter or above to read one, which looking a pass up does. Recording a pass on a protected branch's pipeline needs an account that may push or merge to that branch.
+3. **Write the block.** `adapter: gitlab` alone files into the project this repository's git remote names, on the remote's host. Name `host` and `project` — the project's full path, nested groups included (`group/subgroup/name`), or its numeric id — where `glab` cannot tell them from the remote.
+4. **Make a board for the status labels.** A GitLab board's columns are labels, so a story's column is written as a scoped label under `status_scope` — with `status_scope: status`, the labels `status::Planning`, `status::Planned`, `status::In progress` and `status::Ready to merge`, and the column a new brief lands in. Add a board list for each. A move replaces every other label in that scope itself, so this works the same on every tier. A brief's classification is written the same way under `category_scope`, `severity_scope` and the other `*_scope` settings; an empty scope, the default, writes that label nowhere.
+5. **Close a brief nobody wants with the rejection label.** Asking what is already filed reads the open briefs and the closed ones carrying `rejected_label` (`l5-rejected` by default), so add that label when you close a brief you do not want filed again. A brief closed without it is treated as done, and a later finding about the same code can be filed afresh.
+6. **On Premium or Ultimate, set `dependency_link: blocks`** to record a brief's blockers as blocking links. On Free and Community Edition GitLab refuses that link, so leave it at `relates_to`.
+7. **For CI, make a project access token** with the `api` scope and a role of Developer or above, which creating a commit status needs, and keep it in a masked CI/CD variable named `GITLAB_TOKEN`. The token posts as a bot user who is a member of the project at the token's role, so the passes it records are trusted where that role is at least `trusted_minimum_role` (`maintainer` by default): give the token the Maintainer role, or name its bot user in `trusted_accounts`, which trusts its passes whatever its role. See [Letting CI trust a pass the harness already made](#letting-ci-trust-a-pass-the-harness-already-made).
 
 ### Moving from the tracker script to the adapter
 
@@ -257,7 +276,7 @@ Before a story's branch can be merged, the harness has already run your whole su
 
 **What a pass vouches for.** When the fresh-clone check's suite passes, the harness writes down git's tree hash of the files it tested and a *fingerprint*: that tree with the harness's record directories left out — the history, run and log directories your configuration names (`history_dir`, `runs_dir`, `logs_dir`, or their defaults under `.harness/`), wherever they lie beneath the repository root. The harness writes those directories after its suite has run, so a pushed commit with the same fingerprint holds exactly the files that were tested. That is only true if **your suite never reads those directories** — a test that read `.harness/history/` could pass on the tested files and fail on the pushed ones, and the pass would vouch for something it did not test. One changed character anywhere else changes the fingerprint, so a needed run is never skipped. The pass also records the first line your test runner printed when asked `--version`, and the publish skips a run that was narrowed to part of the suite or that failed.
 
-**Configuring the publish.** Name the GitHub adapter in `.harness/config.yaml`'s `tracker` block (see [Your tracker](#your-tracker)); a repository on another tracker names a `suite_pass_command` instead. The adapter's `pass` job puts a commit status, under the context `l5/suite-pass`, on the pushed commit in the repository the push landed on, with a text naming the tree and the runner's version. It runs `gh`, so the account `gh` is authenticated as must be allowed to write commit statuses on the repository — on GitHub that is write access to the repository, or for a fine-grained token the *Commit statuses: read and write* permission. `suite_pass_timeout_seconds` bounds how long the job may run (60 seconds unset). With no adapter named and no `suite_pass_command` configured, nothing is invoked and nothing is said. A job that fails or times out changes nothing about the run: it is reported in one line on the terminal and the run completes as it would have. Nothing is published for a push that did not land or a repository with no remote, because a status can only go on a commit the remote holds; a branch you push later by hand carries no record, and CI simply runs the suite for it.
+**Configuring the publish.** Name the GitHub or the GitLab adapter in `.harness/config.yaml`'s `tracker` block (see [Your tracker](#your-tracker)); a repository on another tracker names a `suite_pass_command` instead. The adapter's `pass` job puts a commit status, under the context `l5/suite-pass`, on the pushed commit in the repository the push landed on, with a text naming the tree and the runner's version. The GitHub adapter runs `gh`, so the account `gh` is authenticated as must be allowed to write commit statuses on the repository — on GitHub that is write access to the repository, or for a fine-grained token the *Commit statuses: read and write* permission. The GitLab adapter runs `glab`, posting a success status named `l5/suite-pass` on the commit in the project the push landed on, nested groups included, so the account `glab` is logged in as must be Developer or above; GitLab adds the status to that commit's newest pipeline, or makes an external pipeline where the commit has none. `suite_pass_timeout_seconds` bounds how long the job may run (60 seconds unset). With no adapter named and no `suite_pass_command` configured, nothing is invoked and nothing is said. A job that fails or times out changes nothing about the run: it is reported in one line on the terminal and the run completes as it would have. Nothing is published for a push that did not land or a repository with no remote, because a status can only go on a commit the remote holds; a branch you push later by hand carries no record, and CI simply runs the suite for it.
 
 **Making CI honour a pass.** This repository's own [`.github/workflows/tests.yml`](.github/workflows/tests.yml) is the reference. The job named `tests`, on the oldest interpreter the project supports, runs on every pull request and every push to `main`, and is the reference for honouring a pass. The whole suite also runs on Windows, on the same interpreter, in a workflow of its own, [`.github/workflows/windows.yml`](.github/workflows/windows.yml), split into parallel shares: jobs named `windows share N of M`, each running its own share of the tests on a runner of its own, so the suite takes roughly a share's time rather than the whole suite's. That workflow does not run on every change. It runs once a week against `main`; whenever you start it by hand, against any branch, from the Actions tab's *Run workflow* button or with `gh workflow run windows.yml --ref BRANCH`, which works once the workflow's file is on the default branch; and on a pull request that changes a file where Windows behaviour actually differs: a module of the platform layer, a test module holding a test that runs only on Windows, or one of the files the Windows run itself is made of. The workflow lists those files, and a test fails when the list and the code disagree. A change elsewhere that breaks only Windows is found by the next weekly run, or sooner by a run you start. The job named `tests (windows)` runs after the shares whatever their outcome and reports the Windows result. It passes only when every share passed and the suite's limit on tests that report the machine was too busy for them holds over every share together, which it checks from a record each share hands it. Neither the shares nor `tests (windows)` look for a trusted pass or record one, because the harness's fresh-clone check runs on the developer's machine and makes no Windows pass to trust. The job named `tests` works out the tree it would test — the merge commit's for a pull request, the pushed commit's for a push — and runs `scripts/l5-tracker lookup` from its checkout of the harness, handing it the repository, that tree, a required version prefix and each commit to look on as flags: the pull request's head commit, or for a push the pushed commit, its parents and the heads of the pull requests associated with it, which covers merge, squash and rebase merges. Where the lookup finds a trusted pass the job succeeds without installing or running anything and names the record it trusted. Otherwise it runs the suite and, on a first-attempt pass, records its own pass through `scripts/l5-tracker pass`, the same adapter job, so the push after merging a pull request it already tested is skipped too. Any failure to look runs the suite, and a record it cannot post — as with the read-only token a contributor's fork gets — is a warning that changes nothing. The job named `tests` runs with `contents: read`, `statuses: write` and `pull-requests: read`, and hands `gh` the job's own token; the shares ask only for `contents: read`, and `tests (windows)` asks for `actions: read` beside it, to read the shares' records through the artifact API.
 
@@ -266,6 +285,63 @@ Before a story's branch can be merged, the harness has already run your whole su
 **Naming trusted accounts.** The lookup trusts a pass only where it is a status in the repository it was asked about, under the `l5/suite-pass` context, in the success state, whose text names exactly the tree asked about and the required version — and whose creator is the repository's owner, GitHub's Actions bot (`github-actions[bot]`), or an account you name. A contributor's fork cannot post a status in your repository, so it cannot make a pass the lookup trusts. An organisation cannot post a status itself, so an organisation-owned repository names the accounts that post its passes in the `tracker` block's `trusted_accounts` list.
 
 **Requiring the check before merging is your decision.** Nothing here makes GitHub's merge button wait for the `tests` check. If you want it to, make that check required: in the repository's settings, add a branch protection rule or a ruleset for `main` that requires the status check `tests` to pass, or from the command line, for example `gh api --method PUT repos/OWNER/REPO/branches/main/protection --input protection.json` with a body whose `required_status_checks.contexts` lists `tests`. Then a pull request cannot be merged until the check is green. Do not make `tests (windows)` required while the Windows workflow is filtered by path: a pull request that changes none of the files it lists never runs it, GitHub leaves a required check that never ran pending, and a pull request whose required check is pending cannot be merged, so every such pull request would be blocked. A repository that wants Windows to gate every merge takes the `paths` filter off the Windows workflow's `pull_request` trigger, so that it runs on every pull request, and then requires `tests (windows)` rather than a share: it is the one that reports whether every share passed, and a share's name changes with the number of shares. On a private repository this needs a paid GitHub plan. Without it, whoever merges is responsible for waiting until the `tests` check is green.
+
+### On GitLab
+
+**Which passes are trusted.** The GitLab adapter's lookup reads, for each commit it is asked about, every status named `l5/suite-pass` — all of them, not only the latest — and trusts one only where it succeeded, its text names exactly the tree asked about and, where asked, a runner version beginning with the prefix, and its author is named in the `tracker` block's `trusted_accounts` or is a member of the project, directly or inherited, at `trusted_minimum_role` (`maintainer` by default) or above. A project or group access token posts as a bot user who is a member at the token's role, so its passes are trusted by that same rule, and naming its bot user in `trusted_accounts` trusts them whatever its role. A status read that fails is no pass, and the lookup says what `glab` said.
+
+**Making GitLab CI honour a pass.** This job mirrors this repository's `tests` workflow: it works out the tree it would test, asks `l5-tracker lookup` for a trusted pass of that tree before running anything, runs the suite only where it finds none, and records its own first-attempt pass through `l5-tracker pass`. It runs on merge request pipelines and on pushes to the default branch. It needs three CI/CD variables of yours: `GITLAB_TOKEN`, the masked project access token from [Setting up GitLab](#setting-up-gitlab); `L5_HARNESS_URL`, where the harness's repository is cloned from, since `l5-tracker` runs from a checkout of the harness; and `L5_CI_IMAGE`, an image carrying git, `glab`, Python 3.10 or later for the harness, and whatever your suite needs. Replace `./run-the-suite` with your own test command; `--version` asks its runner for the version line the harness records with a pass.
+
+```yaml
+tests:
+  image: $L5_CI_IMAGE
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    GIT_DEPTH: "0"
+    GITLAB_HOST: $CI_SERVER_HOST
+    L5: $CI_BUILDS_DIR/l5-harness
+  script:
+    # A checkout of the harness. l5-tracker, run from it, finds this
+    # repository's configuration by walking up from the current directory.
+    - git clone --depth 1 "$L5_HARNESS_URL" "$L5"
+    - |
+      # The commit a pass is recorded on: the merge request's head, or the
+      # pushed commit. A trusted pass is looked for on the head, or for a
+      # push on the pushed commit, its parents and the heads of the merge
+      # requests that brought it in, which covers merge, squash and rebase.
+      head="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+      tree="$(git rev-parse 'HEAD^{tree}')" || tree=""
+      version="$(./run-the-suite --version 2>&1 | head -n 1)" || version=""
+      if [ "$CI_PIPELINE_SOURCE" = merge_request_event ]; then
+        commits="$head"
+      else
+        commits="$(git rev-list --parents -n 1 HEAD)" || commits="$CI_COMMIT_SHA"
+        heads="$(glab api "projects/$CI_PROJECT_ID/repository/commits/$CI_COMMIT_SHA/merge_requests" \
+          | python3 -c 'import json, sys; print(" ".join(m.get("sha") or "" for m in json.load(sys.stdin)))')" || heads=""
+        commits="$commits $heads"
+      fi
+      set --
+      for commit in $commits; do set -- "$@" --commit "$commit"; done
+      # Any failure to look runs the suite.
+      if [ -n "$tree" ] && [ -n "$version" ] && trusted="$(python3 "$L5/scripts/l5-tracker" lookup \
+          --repo "$CI_PROJECT_PATH" --host "$CI_SERVER_HOST" --tree "$tree" \
+          --version-prefix "$version" "$@")"; then
+        echo "Tree $tree already passed the whole suite on $version; trusted record: $trusted"
+        exit 0
+      fi
+      ./run-the-suite
+      # A first-attempt pass is recorded; one that cannot be is a warning.
+      if ! python3 "$L5/scripts/l5-tracker" pass --commit "$head" --tree "$tree" \
+          --runner-version "$version" --repo "$CI_PROJECT_PATH" --host "$CI_SERVER_HOST"; then
+        echo "This pass of tree $tree could not be recorded on $head, so a later run of the same tree will run the suite again."
+      fi
+```
+
+The job has no retry, so every pass it records was made on the first attempt. `--repo` takes the project's full path, nested groups included, and `--host` its host, so the job works on gitlab.com and on a self-managed GitLab alike.
+
+**Requiring the pipeline before merging is your decision.** Nothing here makes GitLab's merge button wait for this job. If you want it to, turn on *Pipelines must succeed* in the project's merge request settings; then a merge request cannot be merged until its pipeline has passed. Without it, whoever merges is responsible for waiting until the job is green.
 
 ## Tests
 

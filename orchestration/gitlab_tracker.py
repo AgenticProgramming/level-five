@@ -1,0 +1,758 @@
+"""The GitLab tracker adapter: every job the harness asks of a tracker, in process.
+
+It files a brief as an issue, answers what is filed and fetches one brief,
+publishes a planned story onto an issue and moves it across a board, records a
+passing suite run as a commit status and looks one up, against gitlab.com or a
+self-managed GitLab. It does what the GitHub adapter does, in the terms of
+each job's contract, and everything the two share — the markers, the reading
+of each question, the routing of a new item's column, the mapping of a moment
+to its column, the projection region, the pass text, the reading of a remote
+URL and the frame a job runs in — is `tracker_jobs`. What is here is what is
+about GitLab.
+
+**glab, and nothing else.** Every call goes through `run_glab`, the adapter's
+one service seam, which starts the words `launching.glab_command` answers —
+glab found by the rule gh is found by — through `process_tree.run_bounded`
+with the time the job has left. It calls only `glab api`, naming the method,
+the host where one is known (`--hostname`) and a body on stdin (`--input -`),
+never on the command line. It reads a listing page by page itself, by `page`
+and `per_page`, until a page comes back short, rather than through
+`--paginate`, whose output differs between glab versions; and it never reads
+an HTTP status out of glab's words. The token is glab's — its login, or
+`GITLAB_TOKEN` as glab reads it — and the harness reads none.
+
+**A board's columns are labels.** A story's column and each part of a brief's
+classification are written as a scoped label, `<scope>::<value>`, under the
+scope the configuration names; an empty scope writes that label nowhere. GitLab
+holds only one label per scope on Premium and Ultimate, so a move removes every
+other label in the status scope itself, the same on every tier.
+
+**A dependency is a blocking link or a related one.** GitLab records one issue
+blocking another only on Premium and Ultimate. With `dependency_link: blocks`
+a blocker is linked from its own side as blocking the new issue; with the
+default, `relates_to`, it is linked as related, a "Blocked by" line naming it is
+written into the description, and the filing says on stderr that the
+dependency was recorded only weakly.
+
+**A pass is trusted by role or by name.** A recorded pass is trusted where
+its author is named in `trusted_accounts` or is a member of the project,
+directly or inherited, at `trusted_minimum_role` or above; a project or group
+access token posts as a bot user who is a member at the token's role.
+
+A refused read is asked again and a refused write is not. Each job answers as
+a command would: an exit status and what it printed, and a job that runs past
+its bound answers as a command killed at it.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from dataclasses import dataclass
+from urllib.parse import quote, urlencode
+
+import adapters
+import launching
+import process_tree
+import tracker
+import tracker_jobs
+from tracker_jobs import KEY_MARKER_PREFIX, PASS_CONTEXT, PATH_MARKER_PREFIX, TRANSIENT
+from tracker_jobs import ToolResult as GlabResult  # what one glab call answered
+
+NAME = "gitlab"
+
+#: GitLab's default roles, by the name the configuration gives one, and the
+#: access level GitLab's API reports a member at for each ("Roles and
+#: permissions"; the Members API's `access_level`).
+ROLES = {"guest": 10, "planner": 15, "reporter": 20, "developer": 30,
+         "maintainer": 40, "owner": 50}
+
+#: The two ways a blocker is recorded: as related, which every tier offers,
+#: or as blocking, which Premium and Ultimate offer.
+RELATES_TO = "relates_to"
+BLOCKS = "blocks"
+
+#: The link type a blocker linked from its own side as blocking an issue
+#: carries on that issue's list of links.
+IS_BLOCKED_BY = "is_blocked_by"
+
+#: What opens the description line naming a blocker under `relates_to`.
+BLOCKED_BY = "Blocked by"
+
+#: How many items one page of a listing asks for: the most GitLab answers.
+PAGE_SIZE = 100
+
+#: What separates a scoped label's scope from its value.
+SCOPE_SEPARATOR = "::"
+
+_T = adapters.TEXT
+
+
+def _scope_setting(part: str) -> adapters.Setting:
+    return adapters.Setting(
+        f"{part}_scope", _T, "",
+        f"The scope a brief's {part} is written under as a scoped label; empty writes none.")
+
+
+SETTINGS: tuple[adapters.Setting, ...] = (
+    adapters.Setting("host", _T, "",
+                     "The GitLab host; empty leaves it to glab: the target's remote, "
+                     "GITLAB_HOST, else gitlab.com."),
+    adapters.Setting("project", _T, "",
+                     "The project, by full path such as group/subgroup/name or by numeric "
+                     "id; empty means the project the target's git remote names, as glab "
+                     "resolves it."),
+    *tracker_jobs.FILING_SETTINGS,
+    adapters.Setting("rejected_label", _T, "l5-rejected",
+                     "The label a brief closed because nobody wants it carries, so dedupe "
+                     "still reports it; empty reports nothing closed."),
+    adapters.Setting("status_scope", _T, "",
+                     "The scope a story's column is written under as a scoped label; empty "
+                     "means no status labels and no moves."),
+    *tracker_jobs.ROUTING_SETTINGS,
+    *(_scope_setting(part) for part in tracker_jobs.CLASSIFICATION),
+    *tracker_jobs.MOMENT_SETTINGS,
+    adapters.Setting("dependency_link", _T, RELATES_TO,
+                     "How a blocker is recorded: relates_to, on every tier, or blocks, on "
+                     "Premium and Ultimate.",
+                     choices=(RELATES_TO, BLOCKS)),
+    adapters.Setting("trusted_minimum_role", _T, "maintainer",
+                     "The least role a project member's recorded pass is trusted at.",
+                     choices=tuple(ROLES)),
+    adapters.Setting("trusted_accounts", adapters.TEXT_LIST, (),
+                     "Accounts whose recorded pass is trusted whatever their role."),
+    *tracker_jobs.READ_SETTINGS,
+)
+
+
+# --- the one service seam ------------------------------------------------
+
+def run_glab(args: list[str], *, input: bytes | None = None, timeout: float,
+             cwd=None, env=None) -> GlabResult:
+    """Run glab once with `args` under `timeout`. Every glab call goes through here."""
+    try:
+        argv = list(launching.glab_command(environ=env if env is not None else os.environ))
+        argv += list(args)
+        run = process_tree.run_bounded(argv, timeout, input=input, cwd=cwd, env=env)
+    except launching.ProgramUnavailable as error:
+        return GlabResult(None, "", f"glab could not be started: {error}", False)
+    except OSError as error:
+        return GlabResult(None, "", f"glab could not be started: {error}. "
+                          f"{launching.GLAB_GUIDANCE}", False)
+    return GlabResult(run.returncode, process_tree.decoded(run.stdout),
+                      process_tree.decoded(run.stderr), run.timed_out)
+
+
+# --- small helpers -------------------------------------------------------
+
+said = tracker_jobs.said
+parsed = tracker_jobs.parsed
+
+
+def scoped(scope: str, value: str) -> str:
+    """The scoped label for `value` under `scope`."""
+    return f"{scope}{SCOPE_SEPARATOR}{value}"
+
+
+def scope_of(label: str) -> str:
+    """The scope a label is in, GitLab's way: all before its last `::`, or ""."""
+    if SCOPE_SEPARATOR not in label:
+        return ""
+    return label.rsplit(SCOPE_SEPARATOR, 1)[0]
+
+
+def _labels(issue: dict) -> list[str]:
+    held = issue.get("labels")
+    if not isinstance(held, list):
+        return []
+    return [one if isinstance(one, str) else str(one.get("name") or "")
+            for one in held if isinstance(one, (str, dict))]
+
+
+def _segment(project: str) -> str:
+    """A project, by numeric id or full path, as one segment of an API path."""
+    return quote(project, safe="")
+
+
+@dataclass(frozen=True)
+class Where:
+    """Where one issue is: the host (empty for glab's own), the project's
+    segment of an API path, and the issue's number in its project."""
+
+    host: str
+    project: str
+    iid: str
+
+    @property
+    def endpoint(self) -> str:
+        return f"projects/{self.project}/issues/{self.iid}"
+
+
+_NUMBER = re.compile(r"^#?([0-9]+)$")
+_ADDRESS = re.compile(
+    r"^https?://([^/]+)/(.+?)(?:/-)?/(?:issues|work_items)/([0-9]+)/?(?:[?#].*)?$")
+
+#: How an issue reference is written, for a failure naming one that is not.
+REFERENCE_FORMS = "a number, # and a number, or an issue's address"
+
+
+class _Job(tracker_jobs.Job):
+    """One job's state, and the project it is about once it is known."""
+
+    def __init__(self, settings: dict, timeout: float, cwd, env):
+        # The clock is this module's, read when the job starts.
+        super().__init__(settings, timeout, cwd, env, clock=time)
+        self.host = settings["host"].strip()
+        self._project = ""
+
+    def service(self, args: list[str], *, input: bytes | None, timeout: float) -> GlabResult:
+        return run_glab(args, input=input, timeout=timeout, cwd=self.cwd, env=self.env)
+
+    def _args(self, method: str, endpoint: str, host: str, has_body: bool) -> list[str]:
+        args = ["api", "--method", method]
+        if host:
+            args += ["--hostname", host]
+        if has_body:
+            args += ["--header", "Content-Type: application/json", "--input", "-"]
+        return args + [endpoint]
+
+    def get(self, endpoint: str, *, host: str | None = None) -> GlabResult:
+        """A read, asked again as every read is."""
+        return self.read(self._args("GET", endpoint, self.host if host is None else host,
+                                    False))
+
+    def write(self, method: str, endpoint: str, body: dict, *,
+              host: str | None = None) -> GlabResult:
+        """A write, made once, its body on glab's stdin."""
+        return self.call(self._args(method, endpoint, self.host if host is None else host,
+                                    True),
+                         input=json.dumps(body, ensure_ascii=False).encode("utf-8"))
+
+    def project(self) -> str:
+        """The configured project's segment of an API path, or, where none is
+        configured, the id of the project glab resolves from the target's
+        git remote, read once for the job."""
+        if self._project:
+            return self._project
+        configured = self.settings["project"].strip()
+        if configured:
+            self._project = _segment(configured)
+            return self._project
+        read = self.get("projects/:id")
+        document = parsed(read.stdout) if read.returncode == 0 else None
+        found = document.get("id") if isinstance(document, dict) else None
+        if found is None or str(found) == "":
+            self.fail("the project the target's git remote names could not be read, so "
+                      f"nothing was asked of it{said(read)}; name it in the tracker "
+                      "block's project setting where glab cannot tell it from the remote")
+        self._project = _segment(str(found))
+        return self._project
+
+    def pages(self, endpoint: str, query: dict, *,
+              host: str | None = None) -> tuple[list | None, str]:
+        """Every item a listing holds, read page by page until one comes back
+        short; or None and why, where a page could not be read."""
+        found: list = []
+        page = 1
+        while True:
+            asked = urlencode({**query, "per_page": PAGE_SIZE, "page": page})
+            read = self.get(f"{endpoint}?{asked}", host=host)
+            items = parsed(read.stdout) if read.returncode == 0 else None
+            if not isinstance(items, list):
+                return None, f": page {page} could not be read{said(read)}"
+            found.extend(items)
+            if len(items) < PAGE_SIZE:
+                return found, ""
+            page += 1
+
+    def where(self, reference: str) -> Where | None:
+        """Where the issue `reference` names is: a number, or `#` and a
+        number, is an issue of this project; an address names its issue
+        wherever it is."""
+        reference = reference.strip()
+        found = _NUMBER.match(reference)
+        if found:
+            return Where(self.host, self.project(), found.group(1))
+        found = _ADDRESS.match(reference)
+        if found:
+            return Where(found.group(1), _segment(found.group(2)), found.group(3))
+        return None
+
+    def issue(self, where: Where, unknown: str) -> dict:
+        """The issue at `where`, or the job's failure, `unknown` saying what it costs."""
+        read = self.get(where.endpoint, host=where.host)
+        document = parsed(read.stdout) if read.returncode == 0 else None
+        if not isinstance(document, dict):
+            self.fail(f"{unknown}{said(read)}")
+        return document
+
+
+def _address(job: _Job, issue: dict, what: str) -> str:
+    address = str(issue.get("web_url") or "")
+    if not address:
+        job.fail(f"{what} named no address")
+    return address
+
+
+# ==========================================================================
+# sync
+# ==========================================================================
+
+def _filed_under(job: _Job, key: str, unknown: str) -> dict | None:
+    """The issue filed under `key`: the one whose description carries the
+    key's marker as a line of its own, or None.
+
+    GitLab is searched for the key alone, restricted to descriptions. Its
+    search is token based, so a term standing alone, as the key stands in its
+    marker, is found: measured on 2026-12-03 against gitlab.com's public
+    projects, a term standing alone was found in 30 of 30 issues carrying a
+    40-character commit hash, across gitlab-org/cli and gitlab-org/gitlab-runner,
+    while a term inside a longer token, such as a URL, was missed in 13 of 30
+    and 7 of 56. The search also answers issues that carry the key anywhere
+    else, so an issue is taken as filed under the key only where its
+    description carries the marker exactly, and a search that over-matches
+    never lands an entry on the wrong issue. Every page is read; where more
+    than one issue carries the marker, the earliest filed is the one.
+    """
+    issues, why = job.pages(f"projects/{job.project()}/issues",
+                            {"search": key, "in": "description",
+                             "order_by": "created_at", "sort": "asc"})
+    if issues is None:
+        job.fail(f"{unknown}{why}")
+    held = [one for one in issues if isinstance(one, dict)
+            and tracker_jobs.carries_key_marker(str(one.get("description") or ""), key)]
+    if not held:
+        return None
+    return min(held, key=lambda one: int(one["iid"]) if str(one.get("iid", "")).isdigit()
+               else 0)
+
+
+def _wanted_labels(job: _Job, entry: tracker_jobs.Entry) -> list[tuple[str, str]]:
+    """Each label a filing carries, with the scope it is held one-to in, "" for none."""
+    settings = job.settings
+    wanted: list[tuple[str, str]] = []
+    if settings["label"]:
+        wanted.append((settings["label"], ""))
+    category = entry.classification["category"]
+    if category:
+        wanted.append((f"{settings['category_label_prefix']}{category}", ""))
+    for part in tracker_jobs.CLASSIFICATION:
+        scope, value = settings[f"{part}_scope"], entry.classification[part]
+        if scope and value:
+            wanted.append((scoped(scope, value), scope))
+    if settings["status_scope"] and entry.column:
+        wanted.append((scoped(settings["status_scope"], entry.column),
+                       settings["status_scope"]))
+    unique: list[tuple[str, str]] = []
+    for one in wanted:
+        if one[0] not in (label for label, _ in unique):
+            unique.append(one)
+    return unique
+
+
+def _create(job: _Job, entry: tracker_jobs.Entry) -> dict:
+    """A new issue carrying the entry's title, body and labels, in one request;
+    GitLab makes any label the project lacks."""
+    body = {"title": entry.title, "description": entry.body}
+    labels = [label for label, _ in _wanted_labels(job, entry)]
+    if labels:
+        body["labels"] = ",".join(labels)
+    created = job.write("POST", f"projects/{job.project()}/issues", body)
+    if created.returncode != 0:
+        job.fail(f"the issue could not be created{tracker_jobs.said_or_printed(created)}")
+    issue = parsed(created.stdout)
+    if not isinstance(issue, dict):
+        job.fail("the issue was created but named no address")
+    _address(job, issue, "the issue was created but")
+    return issue
+
+
+def _add_missing_labels(job: _Job, entry: tracker_jobs.Entry, issue: dict,
+                        address: str) -> None:
+    """On an issue found under its own key, add in one edit whatever label it
+    lacks: a scoped label only where it holds none in that scope."""
+    held = _labels(issue)
+    scopes = {scope_of(one) for one in held}
+    missing = [label for label, scope in _wanted_labels(job, entry)
+               if label not in held and not (scope and scope in scopes)]
+    if not missing:
+        return
+    added = job.write("PUT", f"projects/{job.project()}/issues/{issue.get('iid')}",
+                      {"add_labels": ",".join(missing)})
+    if added.returncode != 0:
+        job.fail(f"the issue is filed at {address} but the labels {', '.join(missing)} "
+                 f"could not be added{said(added)}")
+
+
+def _with_blocked_by(description: str, lines: list[str]) -> str | None:
+    """`description` with each of `lines` it lacks written above its key
+    marker, outside the markers and the projection; None where it lacks none."""
+    rows = description.split("\n")
+    held = {row.rstrip() for row in rows}
+    missing = [line for line in lines if line not in held]
+    if not missing:
+        return None
+    added = [row for line in missing for row in (line, "")]
+    opening = f"<!-- {KEY_MARKER_PREFIX}"
+    at = next((index for index, row in enumerate(rows) if row.startswith(opening)), None)
+    if at is None:
+        return "\n".join(rows + [""] + added).rstrip("\n")
+    return "\n".join(rows[:at] + added + rows[at:])
+
+
+def _record_blockers(job: _Job, issue: dict, address: str, blockers: list[str]) -> None:
+    """Record each blocker on the issue, reading what it is linked to first."""
+    from command_transport import WEAK_DEPENDENCY_PREFIX
+
+    this_project, this_iid = str(issue.get("project_id") or ""), str(issue.get("iid") or "")
+    links_read = job.get(f"projects/{job.project()}/issues/{this_iid}/links")
+    links = parsed(links_read.stdout) if links_read.returncode == 0 else None
+    if not isinstance(links, list):
+        job.fail(f"the issue is filed at {address} but what it is linked to could not be "
+                 f"read, so no blocker was recorded{said(links_read)}")
+    linked = {(str(one.get("project_id")), str(one.get("iid"))): str(one.get("link_type") or "")
+              for one in links if isinstance(one, dict)}
+    mode = job.settings["dependency_link"]
+    lines: list[str] = []
+    weak: list[str] = []
+    for reference in blockers:
+        where = job.where(reference)
+        if where is None:
+            job.fail(f"the issue is filed at {address} but {reference} is not an issue "
+                     f"reference ({REFERENCE_FORMS}), so it was not recorded as a blocker")
+        blocker = job.issue(where, f"the issue is filed at {address} but {reference} "
+                                   "could not be read, so it was not recorded as a blocker")
+        pair = (str(blocker.get("project_id")), str(blocker.get("iid")))
+        held = linked.get(pair)
+        if mode == BLOCKS:
+            if held is None:
+                made = job.write(
+                    "POST", f"projects/{_segment(pair[0])}/issues/{pair[1]}/links",
+                    {"target_project_id": this_project, "target_issue_iid": this_iid,
+                     "link_type": BLOCKS}, host=where.host)
+                if made.returncode != 0:
+                    job.fail(f"the issue is filed at {address} but {reference} could not be "
+                             f"recorded as blocking it{said(made)}; GitLab Free and "
+                             "Community Edition offer only related links, which "
+                             f"dependency_link: {RELATES_TO} records")
+                linked[pair] = IS_BLOCKED_BY
+            elif held != IS_BLOCKED_BY:
+                weak.append(f"{reference} was already linked to {address} as {held}, and "
+                            "GitLab holds one link between two issues, so it was left "
+                            f"alone and does not record that {reference} blocks it")
+            continue
+        if held is None:
+            made = job.write("POST", f"projects/{job.project()}/issues/{this_iid}/links",
+                             {"target_project_id": pair[0], "target_issue_iid": pair[1],
+                              "link_type": RELATES_TO})
+            if made.returncode != 0:
+                job.fail(f"the issue is filed at {address} but {reference} could not be "
+                         f"linked to it{said(made)}")
+            linked[pair] = RELATES_TO
+        line = f"{BLOCKED_BY} {blocker.get('web_url') or reference}"
+        if line not in lines:
+            lines.append(line)
+        if linked[pair] != IS_BLOCKED_BY:
+            weak.append(f"{reference} is linked to {address} as related and named in a "
+                        f"{BLOCKED_BY} line, because dependency_link is {RELATES_TO}: "
+                        "GitLab records one issue blocking another only on Premium and "
+                        "Ultimate")
+    updated = _with_blocked_by(str(issue.get("description") or ""), lines)
+    if updated is not None:
+        written = job.write("PUT", f"projects/{job.project()}/issues/{this_iid}",
+                            {"description": updated})
+        if written.returncode != 0:
+            job.fail(f"the issue is filed at {address} but its {BLOCKED_BY} lines could not "
+                     f"be written{said(written)}")
+    for one in weak:
+        job.say(f"{WEAK_DEPENDENCY_PREFIX} {one}")
+
+
+def _sync(job: _Job, question: bytes) -> str:
+    job.fail_code = TRANSIENT
+    entry = tracker_jobs.read_entry(job, question)
+    blockers = tracker_jobs.wanted_blockers(entry)
+    issue = _filed_under(job, entry.key,
+                         f"the search for {entry.key} failed, so nothing was created")
+    if issue is None:
+        for alias in entry.aliases:
+            landed = _filed_under(job, alias,
+                                  f"the search for {alias}, a key {entry.key} may already "
+                                  "be filed under, failed, so nothing was created")
+            if landed is not None:
+                return _address(job, landed, f"the issue filed under {alias}")
+        issue = _create(job, entry)
+        address = _address(job, issue, "the issue was created but")
+    else:
+        address = _address(job, issue, f"the issue filed under {entry.key}")
+        _add_missing_labels(job, entry, issue, address)
+    if blockers:
+        _record_blockers(job, issue, address, blockers)
+    return address
+
+
+# ==========================================================================
+# query
+# ==========================================================================
+
+def _carries(issue: dict, label: str) -> bool:
+    wanted = label.casefold()
+    return any(one.casefold() == wanted for one in _labels(issue))
+
+
+def _briefs(job: _Job) -> list[dict]:
+    """Every open issue carrying the filing label, and every closed one
+    carrying it and the rejection label where one is set.
+
+    The dedupe question is answered by reading these rather than by searching,
+    because GitLab's issue search reads every term as AND and has no OR:
+    measured on 2026-12-03 against gitlab.com's public projects, in
+    gitlab-org/cli `pagination` matched 61 issues, `tokens` 356, the two
+    together 8, and `pagination OR tokens` 8. Its source agrees:
+    `PgFullTextSearchable.build_tsquery` joins every term with `&`, and the
+    fallback `Gitlab::SQL::Pattern.fuzzy_arel_match` reduces its terms with
+    AND. So one search cannot cover several paths, as GitHub's batched search
+    does. Searching path by path would miss some — a path was found in 173 of
+    179 issues carrying one, the 6 missed all beginning `./` — and would cost
+    0.33 to 0.41 seconds a search, about 25 seconds for a 60-path scope against
+    the query's 30-second default bound; reading the open and rejected briefs
+    costs a page of 100 per hundred briefs, 1.3 to 2.0 seconds a page, and this
+    repository's own tracker held 100 open issues and 158 closed as not
+    planned, 3 pages. So the cost grows with the open and rejected briefs
+    rather than with the scope. A page that cannot be read fails the answer
+    rather than shortening it.
+    """
+    settings = job.settings
+    label, rejected = settings["label"], settings["rejected_label"]
+    endpoint = f"projects/{job.project()}/issues"
+    opened = {"state": "opened"}
+    if label:
+        opened["labels"] = label
+    found, why = job.pages(endpoint, opened)
+    if found is None:
+        job.fail("the open briefs could not all be read, so what is filed is not known"
+                 f"{why}")
+    briefs = [one for one in found if isinstance(one, dict)
+              and one.get("state") == "opened" and (not label or _carries(one, label))]
+    if not rejected:
+        return briefs
+    closed = {"state": "closed",
+              "labels": ",".join(one for one in (label, rejected) if one)}
+    found, why = job.pages(endpoint, closed)
+    if found is None:
+        job.fail("the briefs closed as rejected could not all be read, so what is filed "
+                 f"is not known{why}")
+    return briefs + [one for one in found if isinstance(one, dict)
+                     and one.get("state") == "closed" and _carries(one, rejected)
+                     and (not label or _carries(one, label))]
+
+
+def _fetch(job: _Job, key: str) -> str:
+    where = job.where(key)
+    if where is None:
+        job.fail(f"the item {key} is not an issue reference ({REFERENCE_FORMS}), so its "
+                 "brief is not known")
+    issue = job.issue(where, f"the item {key} could not be read, so its brief is not known")
+    return tracker_jobs.fetched(job, key, str(issue.get("iid")),
+                                str(issue.get("description") or ""))
+
+
+def _query(job: _Job, question: bytes) -> str:
+    asked = tracker_jobs.read_query(question)
+    if asked.key:
+        return _fetch(job, asked.key)
+    if not asked.paths:
+        return tracker_jobs.NO_ITEMS
+    markers = [tracker_jobs.marker_line(PATH_MARKER_PREFIX + one) for one in asked.paths]
+    wanted: dict[str, dict] = {}
+    for issue in _briefs(job):
+        body = str(issue.get("description") or "")
+        if any(marker in body for marker in markers):
+            wanted.setdefault(str(issue.get("web_url") or issue.get("iid")), issue)
+    items = [tracker_jobs.filed_item(key, str(wanted[key].get("title") or ""),
+                                     str(wanted[key].get("description") or ""), asked.asked)
+             for key in sorted(wanted)]
+    return tracker_jobs.items_answer(items)
+
+
+# ==========================================================================
+# item
+# ==========================================================================
+
+def _item(job: _Job, question: bytes) -> None:
+    asked = tracker_jobs.read_item_question(job, question)
+    key, story_id, status = asked.key, asked.story_id, asked.status
+    found: list = []
+
+    def where_and_issue(unknown: str) -> tuple[Where, dict]:
+        if not found:
+            where = job.where(key)
+            if where is None:
+                job.fail(f"the item {key} is not an issue reference ({REFERENCE_FORMS}), "
+                         f"so {unknown}")
+            found.append((where, job.issue(where, f"the item {key} could not be read, "
+                                                  f"so {unknown}")))
+        return found[0]
+
+    if asked.document:
+        where, issue = where_and_issue("nothing was published onto it")
+        updated = tracker_jobs.with_projection(str(issue.get("description") or ""),
+                                               story_id, asked.document)
+        edited = job.write("PUT", where.endpoint, {"description": updated}, host=where.host)
+        if edited.returncode != 0:
+            job.fail(f"the item {key} could not be updated, so {story_id} was not "
+                     f"published onto it{said(edited)}")
+
+    column = tracker_jobs.moment_column(job, status, key) if status else ""
+    scope = job.settings["status_scope"]
+    if not (status and scope):
+        return
+    where, issue = where_and_issue(f"it was not moved to {column}")
+    label = scoped(scope, column)
+    held = _labels(issue)
+    stale = [one for one in held if scope_of(one) == scope and one != label]
+    if not stale and label in held:
+        return
+    change = {"add_labels": label}
+    if stale:
+        change["remove_labels"] = ",".join(stale)
+    moved = job.write("PUT", where.endpoint, change, host=where.host)
+    if moved.returncode != 0:
+        job.fail(f"the item {key} could not be moved to {column}{said(moved)}")
+
+
+# ==========================================================================
+# pass and lookup
+# ==========================================================================
+
+@dataclass(frozen=True)
+class Place:
+    """Where a pass is posted or looked for: the host (empty for glab's own),
+    the project's segment of an API path and the project as a reader names it."""
+
+    host: str
+    project: str
+    named: str
+
+
+def _is_project(project: str) -> bool:
+    """Whether `project` can name a GitLab project: a numeric id, or a full
+    path of a namespace and a name, nested groups included."""
+    if project.isdigit():
+        return True
+    parts = project.split("/")
+    return len(parts) >= 2 and all(parts)
+
+
+def _place(job: _Job, question: dict) -> Place | None:
+    """The project the question names — its repo, else the configured project,
+    else the path its remote URL names — on the host it names — its host, else
+    the configured host, else the remote URL's host. Where nothing names a
+    project, the project glab resolves from the target's git remote."""
+    url = tracker_jobs.text(question.get("remote_url"))
+    url_host, url_path = tracker_jobs.repository_of_url(url) if url else ("", "")
+    project = (tracker_jobs.text(question.get("repo")) or job.settings["project"].strip()
+               or url_path)
+    host = tracker_jobs.text(question.get("host")) or job.host or url_host
+    if not project:
+        job.host = host
+        return Place(host, job.project(), "the project the target's git remote names")
+    if not _is_project(project):
+        return None
+    return Place(host, _segment(project), project)
+
+
+def _pass(job: _Job, question: bytes) -> None:
+    asked = tracker_jobs.read_pass_question(job, question)
+    place = _place(job, asked.document)
+    if place is None:
+        job.fail("the question names no project a status could be posted in, so no "
+                 f"pass was recorded on {asked.commit}")
+    posted = job.write("POST", f"projects/{place.project}/statuses/{asked.commit}",
+                       {"state": "success", "name": PASS_CONTEXT,
+                        "description": tracker_jobs.pass_text(asked.tree, asked.runner)},
+                       host=place.host)
+    if posted.returncode != 0:
+        job.fail(f"the pass could not be posted on {asked.commit} in {place.named}"
+                 f"{said(posted)}")
+
+
+def _trusted(job: _Job, place: Place, author: dict, known: dict) -> bool:
+    """Whether a pass's author is trusted: named in `trusted_accounts`, or a
+    member of the project, directly or inherited, at the minimum role or above.
+
+    A project or group access token posts as a bot user who is a member at the
+    token's role, so its passes are trusted by the same rule. Membership is
+    asked of the member list filtered by the author, which answers empty for a
+    non-member rather than failing; a list that cannot be read leaves the
+    author untrusted, said.
+    """
+    username = str(author.get("username") or "")
+    if username and username in job.settings["trusted_accounts"]:
+        return True
+    user = str(author.get("id") or "")
+    if not user.isdigit():
+        return False
+    if user not in known:
+        asked = urlencode({"user_ids": user})
+        read = job.get(f"projects/{place.project}/members/all?{asked}", host=place.host)
+        members = parsed(read.stdout) if read.returncode == 0 else None
+        if not isinstance(members, list):
+            job.say(f"the membership of {username or user} in {place.named} could not be "
+                    f"read, so the passes they posted are not trusted{said(read)}")
+            known[user] = False
+        else:
+            levels = [int(one.get("access_level") or 0) for one in members
+                      if isinstance(one, dict) and str(one.get("id")) == user
+                      and str(one.get("access_level") or "0").isdigit()]
+            minimum = ROLES[job.settings["trusted_minimum_role"]]
+            known[user] = max(levels, default=0) >= minimum
+    return known[user]
+
+
+def _lookup(job: _Job, question: bytes) -> str:
+    asked = tracker_jobs.read_lookup_question(job, question)
+    place = _place(job, asked.document)
+    if place is None:
+        job.fail("the question names no project to look for a pass in")
+    known: dict = {}
+    unread: list[tuple[str, str]] = []
+    for commit in asked.commits:
+        statuses, why = job.pages(
+            f"projects/{place.project}/repository/commits/{commit}/statuses",
+            {"name": PASS_CONTEXT, "all": "true"}, host=place.host)
+        if statuses is None:
+            unread.append((commit, why))
+            continue
+        for status in statuses:
+            if not isinstance(status, dict):
+                continue
+            author = status.get("author") if isinstance(status.get("author"), dict) else {}
+            if (status.get("name") == PASS_CONTEXT
+                    and status.get("status") == "success"
+                    and tracker_jobs.pass_names(str(status.get("description") or ""),
+                                                asked.tree, asked.prefix)
+                    and _trusted(job, place, author, known)):
+                return tracker_jobs.found_pass(
+                    commit, author.get("username"), status.get("description"),
+                    status.get("created_at"), status.get("target_url"))
+    tracker_jobs.no_pass(job, asked.tree, place.named, unread)
+
+
+# ==========================================================================
+# the runner
+# ==========================================================================
+
+def run_job(job: str, question: bytes, settings: dict, *, timeout: float,
+            cwd: str | None = None, env: dict | None = None,
+            stdout_limit=None, stderr_limit=None) -> tracker.Outcome:
+    """Carry out one job as a command would: an exit status, stdout and stderr."""
+    return tracker_jobs.run(
+        job, question, lambda: _Job(settings, timeout, cwd, env),
+        {tracker.SYNC: _sync, tracker.QUERY: _query, tracker.ITEM: _item,
+         tracker.PASS: _pass, tracker.LOOKUP: _lookup},
+        stdout_limit=stdout_limit, stderr_limit=stderr_limit)
+
+
+ADAPTER = adapters.Adapter(name=NAME, settings=SETTINGS, runner=run_job)
