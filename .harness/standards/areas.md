@@ -78,5 +78,9 @@ file it happens to touch.
   recorded about what a run and a stage spent.
 - **workflows** — workflow definitions, the stage rules they declare, and
   choosing one for a piece of work.
+- **phone-link** — connecting the harness to the Level Five phone app:
+  `l5-serve`, the state repository it keeps and what it publishes there,
+  pairing phones and the signed commands they send, push notifications, and
+  starting, steering, planning and drafting from the phone.
 - **suite-rules** — the standing rules the test suite holds itself to: what a
   test may bound, what it may pin, naming, and the controls over its controls.
