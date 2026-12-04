@@ -61,6 +61,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import harness_config
+import per_system_config
 import story_inspection
 import tracker
 
@@ -97,9 +98,11 @@ MARKED_SETTING = re.compile(r"^(?:# )?(?P<key>[a-z_][a-z0-9_]*):")
 FIGURE =re.compile(r"\{(?P<key>[a-z_][a-z0-9_]*)\}")
 
 #: A top-level setting's line in a repository's configuration, written out or
-#: commented out, under its plain key or a key written for one system.
+#: commented out, under its plain key or a key written for one system:
+#: `written` is the key as the line writes it, `key` the setting it names.
 CONFIG_LINE = re.compile(
-    r"^(?P<commented>#\s*)?(?P<key>[a-z_][a-z0-9_]*)(?:@[a-z]+)?\s*:")
+    r"^(?P<commented>#\s*)?"
+    r"(?P<written>(?P<key>[a-z_][a-z0-9_]*)(?:@[a-z]+)?)\s*:")
 
 
 class MarkProblem(ValueError):
@@ -250,21 +253,44 @@ def left_unfilled(mark: Mark, config: dict, starter: dict) -> bool:
 
 
 def line_for(text: str, key: str):
-    """`(line, commented)` for `key`'s line in a configuration's `text`, or None.
+    """`(line, commented)` for the line of a configuration's `text` that
+    `key`'s value is changed on, or None.
 
-    The first line setting it, where one does; otherwise the first line
-    commenting it out.
+    The written-out line the configuration reader takes `key`'s value from on
+    the system l5-init runs on. Which of the keys the top-level lines write
+    for `key` — the plain key, or the key written for one system — governs is
+    asked of `per_system_config.resolve_lines`, the reader's own choice, so a
+    line written for this system is named in place of the plain key and a
+    line written for the other system never is; and of the lines writing that
+    key, the last is named, as the reader keeps the last. Where no written-out
+    line sets `key` on this system, the first line commenting out the plain
+    key or this system's key is named, and otherwise there is none.
     """
-    commented_at = None
+    written: dict[str, int] = {}
+    commented: list[tuple[int, str]] = []
     for number, line in enumerate(text.splitlines(), start=1):
         found = CONFIG_LINE.match(line)
         if found is None or found.group("key") != key:
             continue
-        if not found.group("commented"):
-            return number, False
-        if commented_at is None:
-            commented_at = number
-    return None if commented_at is None else (commented_at, True)
+        if found.group("commented"):
+            commented.append((number, found.group("written")))
+        else:
+            written[found.group("written")] = number
+    governing = _governing(written, key)
+    if governing is not None:
+        return written[governing], False
+    for number, name in commented:
+        if _governing([name], key) == name:
+            return number, True
+    return None
+
+
+def _governing(written, key: str) -> str | None:
+    """Which of the keys in `written`, each a way of writing `key`, the
+    configuration reader takes `key`'s value from on this system, or None
+    where none of them sets it here."""
+    return per_system_config.resolve_lines(
+        {name: name for name in written}).get(key)
 
 
 def _where(mark: Mark, config_text: str) -> str:

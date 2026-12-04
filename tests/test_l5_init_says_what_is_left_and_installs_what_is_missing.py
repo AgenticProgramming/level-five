@@ -32,7 +32,10 @@ The subjects:
   * **an entry.** Each names the line of the repository's configuration to
     change, or says the configuration has no line for it and where the
     starter configuration writes one, and says what goes wrong until it is
-    filled in; a figure an entry states is the one the harness declares or
+    filled in. Where the configuration names a setting on more than one line,
+    the line named is the one the harness reads the setting's value from on
+    the system l5-init runs on, and the refusal of a test command names the
+    same line. A figure an entry states is the one the harness declares or
     resolves for the repository, never one typed into the template.
 
   * **what fills a setting in.** Any value other than the starter's takes a
@@ -64,10 +67,13 @@ import pytest
 import conftest
 import harness_config
 import inspection
+import operating_system
 import schema_validator
 import story_inspection
 import target_init
 import tracker
+from test_a_config_key_can_be_written_per_system import line_for as written_for
+from test_a_config_key_can_be_written_per_system import other as other_system
 
 REPO_ROOT = conftest.HARNESS_ROOT
 
@@ -575,6 +581,138 @@ def test_a_setting_the_configuration_has_no_line_for_is_told_what_to_add(
     entry = listing(result.stdout).entries[mark.key]
     assert template_path in entry.where, entry
     assert re.search(rf"\bline {mark.line}\b", entry.where), (mark, entry)
+
+
+#: The system the suite runs on, which the l5-init it starts runs on too, and
+#: the other one, each as the platform layer names it.
+THIS_SYSTEM = operating_system.running()
+OTHER_SYSTEM = other_system(THIS_SYSTEM)
+
+#: A line number as an entry or a refusal states one.
+LINE_NUMBER = re.compile(r"\bline (\d+)\b")
+
+
+@dataclass(frozen=True)
+class Placeholder:
+    """A freshly set-up configuration as its lines, and the one line among
+    them naming the test command's setting, which holds the starter's
+    placeholder.
+
+    `at` is that line's index, from 0; `value` is what it writes after the
+    setting's colon, line ending included.
+    """
+
+    lines: list[str]
+    at: int
+    key: str
+    value: str
+
+
+def placeholder(text: str, key: str) -> Placeholder:
+    """Where a freshly set-up configuration's `text` writes `key`, which it
+    must do on one written-out line and on no other line, commented out or
+    not, so each case below writes every line that names it."""
+    lines = text.splitlines(keepends=True)
+    naming = [index for index, line in enumerate(lines)
+              if setting_line(key, commented=False).match(line)
+              or setting_line(key, commented=True).match(line)]
+    assert len(naming) == 1, (key, naming)
+    (at,) = naming
+    assert setting_line(key, commented=False).match(lines[at]), lines[at]
+    return Placeholder(lines, at, key, lines[at].split(":", 1)[1])
+
+
+def a_line_for_the_other_system_above(start: Placeholder):
+    """A line for the system the suite is not running on, holding a command of
+    the test's own, written immediately above the placeholder. The harness
+    reads the placeholder here, so its line is named, now one further down."""
+    planted = f"{written_for(start.key, OTHER_SYSTEM)}: {FILLED_IN}\n"
+    return (start.lines[:start.at] + [planted] + start.lines[start.at:],
+            start.at + 2)
+
+
+def the_plain_key_written_twice(start: Placeholder):
+    """The plain key written as the configuration's opening line, with a value
+    of the test's own, and the placeholder after it. The harness keeps the
+    later line, so the placeholder's is named."""
+    return [f"{start.key}: {FILLED_IN}\n", *start.lines], start.at + 2
+
+
+def a_line_for_this_system_after_the_plain_key(start: Placeholder):
+    """The plain key holding a value of the test's own, followed by a line for
+    the system the suite runs on holding the placeholder. The harness reads
+    this system's line in place of the plain key, so this system's line is
+    named: the control showing that a line written for one system is named
+    where it is the one read."""
+    return (start.lines[:start.at]
+            + [f"{start.key}: {FILLED_IN}\n",
+               f"{written_for(start.key, THIS_SYSTEM)}:{start.value}"]
+            + start.lines[start.at + 1:],
+            start.at + 2)
+
+
+def only_a_line_for_the_other_system(start: Placeholder):
+    """The placeholder's line written for the other system in place of the
+    plain key. Nothing sets the setting on this system, so the entry says the
+    configuration has no line for it."""
+    return (start.lines[:start.at]
+            + [f"{written_for(start.key, OTHER_SYSTEM)}:{start.value}"]
+            + start.lines[start.at + 1:],
+            None)
+
+
+#: Configurations naming the test command's setting on more than one line, or
+#: on a line written for one system: each a change of a freshly set-up
+#: configuration answering its lines and the line, from 1, its entry must
+#: name, or None where the entry must say the configuration has no line.
+LINE_CASES = {case.__name__: case for case in (
+    a_line_for_the_other_system_above,
+    the_plain_key_written_twice,
+    a_line_for_this_system_after_the_plain_key,
+    only_a_line_for_the_other_system,
+)}
+
+
+@pytest.mark.parametrize("case", sorted(LINE_CASES))
+def test_an_entry_names_the_line_the_harness_reads_its_setting_from(
+        case, tmp_path):
+    """Where a configuration writes the test command's setting on more than
+    one line, the entry names the line the harness reads the value from on
+    the system l5-init runs on: a line for this system in place of the plain
+    key, the last line where the key is written twice, and never a line for
+    the other system. Where only the other system's line is left, the entry
+    says the configuration has no line for the setting and names where the
+    starter configuration writes one.
+
+    The line each case expects is worked out from the text that case wrote,
+    and the setting is listed in every case, since the value read is still
+    the starter's placeholder or is unset. A test command given to the same
+    configuration is refused naming the same line, since the refusal finds
+    its line the same way.
+    """
+    target = set_up(tmp_path)
+    key = key_of_the_test_command()
+    lines, expected = LINE_CASES[case](placeholder(config_text(target), key))
+    write_config(target, "".join(lines))
+
+    result = conftest.initialise(target)
+    assert result.returncode == 0, result.stderr
+    printed = listing(result.stdout)
+    assert key in printed.entries, result.stdout
+    where = printed.entries[key].where
+
+    if expected is None:
+        (mark,) = [one for one in SHIPPED_MARKS if one.key == key]
+        assert target_init.TEMPLATE_PATH.as_posix() in where, where
+        assert LINE_NUMBER.findall(where) == [str(mark.line)], where
+        return
+
+    assert target_init.CONFIG_PATH.as_posix() in where, where
+    assert LINE_NUMBER.findall(where) == [str(expected)], where
+
+    refused = conftest.initialise(target, "--test-command", "zzz-another-command")
+    assert refused.returncode != 0, refused.stdout
+    assert LINE_NUMBER.findall(refused.stderr) == [str(expected)], refused.stderr
 
 
 #: Figures this module puts in place of what the harness declares, each one

@@ -494,10 +494,15 @@ def declared_documents(config: dict) -> tuple[str, ...]:
     """The architecture documents the target declares, as exact paths.
 
     Each entry of `architecture_docs` is in scope as itself and nothing more:
-    a changed declared document is kept in the changed set, and a file beside
-    it in the same directory is a sibling only where it is itself declared —
-    the document is inspected as a declared document, not reclassified as
-    source, so its directory is not pulled in wholesale. A target declaring
+    a changed declared document is kept in the changed set, and declaring it
+    pulls in the document alone — the document is inspected as a declared
+    document, not reclassified as source, so its declaration does not pull its
+    directory in. A file beside it is a sibling only where that file is in
+    scope on its own account: itself declared, or under a prefix
+    `scope_prefixes` answers. Where no `source_dirs` is declared that prefix
+    is the whole tree, so every file beside a changed document outside the
+    blocked paths is a sibling, as in every repository `l5-init` sets up. A
+    target declaring
     none computes exactly the scope it computed before the documents were in
     it. The key is fetched under the same literal name every other reader and
     the declared-keys scan use; each entry is matched as one exact path, and
