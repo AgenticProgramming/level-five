@@ -1,0 +1,173 @@
+story:
+  id: story-295
+  title: A completed run's pass is posted in the project and on the server its push landed on, on GitLab as on GitHub
+  description: |
+    When a story's run finishes with its tests passing, the harness pushes the branch and leaves a "tests passed" mark on the pushed commit, so the project's CI can see that the whole suite already passed on exactly those files and skip running it again. The mark only counts in the project that holds the commit. On GitLab, the harness puts it in the project named in its tracker settings, which is the project issues are filed in, and uses the project the branch was pushed to only when no project is named. So when a team keeps its issues in one project and its code in another, or a developer pushes to a fork, the mark goes to a project that does not hold the commit: GitLab refuses it, or CI never sees it, and CI runs the whole suite again. Separately, on GitHub and GitLab alike, a push address that uses a nickname from the developer's SSH settings, such as git@github-work:org/repo.git, common for anyone with two accounts, is read as though github-work were a server, so the mark is sent to a server that does not exist.
+
+    This story makes GitLab put the mark in the project the branch was pushed to, as GitHub already does, and refuse, with a one-line reason and before anything is sent, a push that went somewhere that is not a GitLab project at all, such as a folder on the same machine. Both adapters ask SSH which server a nickname stands for, the way the GitHub and GitLab command-line tools already read the same addresses, and treat each provider's own server for SSH over port 443 as that provider's main server. Where SSH cannot answer, the server is used as written, as it is today, and a mark that then fails says why SSH gave no answer.
+
+    It leaves everything else where it is: briefs are still filed in the configured project, a CI job that names its own project, as every CI recipe the harness documents does, still gets exactly that project, a GitLab server named in the settings still wins over the one in the push address, and no setting is added.
+
+    This story was planned from the brief filed under 633.
+
+    GitLab's choice of project, in orchestration/gitlab_tracker.py's _place, becomes: the question's repo; otherwise, where the question carries remote_url, the project that address names, nested groups included; otherwise the configured project; otherwise the project glab resolves from the target's remote. An address that names no server, as a local or relative path does, or whose path no project could have, gets no place, so the pass is refused with the message the adapter already gives for a question naming no project, before any glab call. GitLab's choice of server keeps its order, the question's host, otherwise the configured host, otherwise the server the push address names, and the last of these is now read through SSH. GitLab's lookup shares _place, so a lookup question carrying a push address and no project would follow the new order too; CI's lookup always names its project, so nothing the lookup does changes, and keeping one reading avoids a second copy of it.
+
+    The reading of an SSH push address's server is written once, in orchestration/tracker_jobs.py beside repository_of_url, and both adapters use it wherever the server comes from the push address: in github_tracker._repository whenever the question names no repository, and in gitlab_tracker._place where neither the question nor the configuration names a server. For an address in an SSH form, user@host:path or ssh://, it asks SSH which server it would connect to for that host, as ssh -G prints it, inside the time the job has left. It never connects, never starts SSH for an address in another form, and never hands SSH a host it could read as an option. Where SSH cannot be started, exits non-zero or prints no server, the host is used as written and the reason is kept, so a post that then fails says why SSH gave no answer beside the tool's own words. Each adapter declares its provider's server for SSH over port 443 and the main server it stands for, ssh.github.com for GitHub and altssh.gitlab.com for GitLab, each a setup its provider documents, and the reading answers the main server for it; without that mapping, reading through SSH would break the passes of everyone using SSH over port 443 today. gh maps ssh.github.com back the same way, and glab has a proposed change doing the same for altssh.gitlab.com.
+
+    SSH is found in orchestration/launching.py by program_command, the rule gh and glab are found by, with a variable of its own naming a command started in its place on every system. That variable is how the suite starts a fake SSH on Windows, and how someone whose SSH settings live in a file of their own points the harness at it. On Windows the program is ssh.exe on PATH, the OpenSSH client Windows ships.
+
+    Decisions approved with this plan. No setting is added: the brief offered a setting naming the code project, following the push makes it unnecessary, and a setting is public surface that is hard to remove. The GitLab server order stays, because a self-managed GitLab often serves SSH from a different name than its web address and the configured server is what serves that setup; the adapter talks to one GitLab server, so code on one GitLab server with issues on another is not something it supports, before or after this story. A push to something that is not a GitLab project is refused rather than sent to the configured project, where the commit cannot be. SSH nicknames are read the way gh and glab read them, so where SSH points a server's real name somewhere else, such as an IP address, the server read is that one; gh and glab make the same reading for their own commands, so such a setup already makes the harness's filing fail the same way, and on GitLab naming the server in the settings overrides it.
+
+    What the change would break, question by question. Another path doing the same job: GitHub's adapter reads the same push address and moves in step through the shared reading; scripts/l5-tracker's pass and lookup name --repo and --host and never carry a push address, so they are unchanged; a configured suite_pass_command gets the address as git gave it and reads it itself, which the harness cannot change; and gh and glab read nicknames through the SSH settings for their own commands, gh through ssh -G with ssh.github.com mapped back to github.com and glab by reading the SSH settings files, which the harness follows. The places looked were the source directories, the architecture document, the tests, the README, templates/, .github/ and plugin/, and gh's and glab's published sources and issue trackers for how they read the same addresses.
+
+    Validation that could pass either way: each new test sits beside a control differing from it in one respect. The brief's case holds two different projects in the fake glab, the configured one and the pushed one, and asserts the status landed in the pushed one and not the configured one, which the old order fails. The nickname case has a fake SSH answer a real server for the nickname, beside a control answering the nickname as itself. The port-443 case reads the server from each adapter's declaration, so a missing mapping fails it. SSH not being asked sits beside the case that asks it, and an HTTPS address starting no SSH sits beside an SSH address that does.
+
+    A value that is absent, unwritable or unreadable: a question with no push address goes to the configured project, otherwise glab's, and on GitHub is refused as before. An address naming no project is refused before glab, in one line naming the commit, and no line prints the address, because a push address can carry a credential. SSH missing, failing or printing no server leaves the host as written; where the post then fails its line says why SSH gave no answer, and a pass that is posted says nothing about SSH. SSH runs inside the job's time limit, and if that passes the job answers as one that ran past it, as for any call it makes. The developer is told in the one line a run prints for a pass that was not recorded.
+
+    Written statements the change makes untrue: README.md's pass section, both its GitLab sentence on the order and its GitHub sentence on the server, and its prerequisites line naming the programs the adapters start; the suite_pass_command description in schemas/harness-config.schema.json, both its GitLab clause and its statement that the push address is never parsed by the harness; the GitLab host setting's description, since for a pass an empty host does not leave the server to glab; the GitLab adapter's module docstring on glab being all it starts, and _place's docstring; tracker_jobs's docstrings on the reading of a remote URL; launching's account of the lookups program_command serves; .harness/docs/ARCHITECTURE.md's launching.py and tracker_jobs.py entries, the GitHub adapter's account that it starts gh and nothing else and its tests paragraph's account that it starts no process but gh, the GitLab adapter's account that it calls only glab api, its pass paragraph's order and its tests paragraph; the adapter test modules' statements that an adapter starts no process but its tool; and tests/test_the_reference_script_publishes_and_finds_a_trusted_pass.py's statement that the host is the one the question or the URL names. .harness/stories/story-293.yaml states the old order, but it records that run and no stage may change it. The places looked were those the sweep covered, with .github/ and plugin/ beside them.
+
+    The questions that found nothing are a second implementation and whether the change is still right the second time through. For a second implementation the system was searched, orchestration/, scripts/ and hooks/, where the new code reuses the lookup of a program, launching.program_command, the bounded run, process_tree.run_bounded, the job's time frame, tracker_jobs.Job, and the reading of a push address, tracker_jobs.repository_of_url, writes the SSH reading once for both adapters, and gives SSH a start of its own as gh and glab each have while sharing the lookup and the bounded run rather than copying them; and the validation machinery was searched too, tests/conftest.py's fakes and helpers and the adapter and lookup test modules, where the fake SSH gets one home beside the fake gh and fake glab, and the a_program helper the gh and glab lookup tests each define identically moves to conftest when the SSH lookup tests become its third user. The change is still right the second time through because placement depends only on the question, the settings and SSH's answer, SSH is asked at most once per pass, and a completed run, a resumed one included, publishes once with nothing retrying it.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) In orchestration/gitlab_tracker.py, change _place's project order to the question's repo; otherwise, where the question carries remote_url, the project that address names, nested groups included, giving no place for an address that names no server or a path no project could have; otherwise the configured project; otherwise glab's resolution. Keep the server order, and rewrite _place's docstring, the module docstring's account of what the adapter starts, and the host setting's description so each says what the code does for every job, the pass included.
+  - (implementer) In orchestration/tracker_jobs.py, add the one reading both adapters use of the server an SSH push address names: for an address in an SSH form whose server is about to be used, ask SSH, inside the time the job has left, which server it would connect to for that host; use the host as written where SSH gives no answer, keeping why; never ask SSH about a host it could read as an option; never start SSH for an address in another form. Use it in github_tracker._repository, and in gitlab_tracker._place where neither the question nor the configuration names the server.
+  - (implementer) In each adapter, declare its provider's server for SSH over port 443 and the main server it stands for, ssh.github.com for GitHub and altssh.gitlab.com for GitLab, and have the reading answer the main server when SSH names the port-443 one.
+  - (implementer) In orchestration/launching.py, add the lookup of ssh through program_command, with a variable of its own naming a command started in its place on every system and guidance for a missing client, and update the docstrings that name the lookups program_command serves.
+  - (implementer) Where a pass's post fails after SSH gave no answer for its server, add why SSH gave none to the failure line, beside the tool's own words.
+  - (implementer) Adapt the existing GitLab placement case that expects the configured project to win over the push address, the-configuration-before-the-remote in tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py, to the new order, renaming it to say what it now holds; and where the new code reads SSH's error output, classify that read in tests/test_a_report_of_what_git_said_leads_with_its_reason.py as a read of a command that is not git.
+  - (implementer) Correct README.md's pass section and its prerequisites line on the programs the adapters start and the variables that name them, and the suite_pass_command description in schemas/harness-config.schema.json, including that the built-in adapters read the push address and that GitLab's pass follows it.
+  - (tester) In tests/conftest.py, add a fake SSH beside the fake gh and fake glab, with one home, named through the new variable so it is started on every system, answering a host as itself unless told which server that host connects to, recording each host it was asked about, and able to be told to fail; and name it in the environments fake_tracker and fake_glab hand back, so no adapter test reaches the machine's own SSH.
+  - (tester) Add tests for the brief's case asked as a completed run asks it, the refusal of an address naming no project, no line carrying a credential the address held, GitLab's server order with SSH not asked where a server is named, a nickname read through SSH on both adapters, each provider's port-443 server read from each adapter's declaration, SSH giving no answer with a post that fails and one that succeeds, a host SSH could read as an option, and the SSH lookup rule in tests/test_ssh_is_found_by_the_rule_gh_is_found_by.py, which takes the a_program helper from one home in tests/conftest.py that the gh and glab lookup tests then import too.
+  - (tester) Extend each adapter's test that it starts no process but its own tool with a pass carrying an SSH push address and one carrying an HTTPS address, so it holds that SSH starts for the first and not the second; update the statements in the adapter test modules that the change makes untrue; and keep the git-said scan's reasons for the shared reads true now that SSH is among the commands read.
+  - (documenter) In .harness/docs/ARCHITECTURE.md, update the launching.py and tracker_jobs.py entries, the GitHub adapter's account of what it starts and its tests paragraph, and the GitLab adapter's account of what it starts, its pass paragraph's project and server order and its tests paragraph, recording why the push address now decides the project, why the server order stays, and why nicknames are read through SSH as gh and glab read them.
+
+acceptance_criteria:
+  - On a GitLab target whose tracker block names one project, a pass asked the way a completed run asks it, carrying the push address and naming no project or server of its own, is posted in the project the push address names, nested groups included, where that project differs from the configured one, and no status is posted in the configured project.
+  - On GitLab, a pass question naming a project of its own is posted in that project whatever the configured project and the push address name, and one carrying neither a project nor a push address is posted in the configured project, otherwise in the project glab resolves from the target's remote.
+  - On GitLab, a pass whose push address names no GitLab project, whether it names no server, as a local or relative path does, or has a path no project could have, is refused before anything reaches glab, in one line naming the commit.
+  - No line either adapter's pass prints carries a credential the push address held, whether the pass is refused, fails or is posted.
+  - On GitLab, the server a pass is posted on is the question's own, otherwise the one the tracker block names, otherwise the one the push address names, and where the question or the tracker block names a server, SSH is not asked.
+  - For a push address reached over SSH, wherever the server comes from the address, on GitHub whenever the question names no repository and on GitLab where neither the question nor the tracker block names a server, the pass is posted on the server SSH says that address's host connects to, so a nickname from the SSH settings reaches the real server; an address reached any other way never starts SSH.
+  - Where SSH says the host connects to the provider's own server for SSH over port 443, as each adapter declares it, the pass is posted on the provider's main server.
+  - Where SSH cannot be started, exits non-zero or names no server, the address's host is used as written; a pass that then fails says why SSH gave no answer beside the tool's own words, and a pass that is posted says nothing about SSH.
+  - A host SSH could read as an option is never handed to SSH.
+  - SSH is found by the rule gh and glab are found by, with a variable of its own naming a command started in its place on every system, and is started through the bounded run with the time its job has left.
+  - Neither adapter starts any process but its own tool, and SSH for a pass whose server comes from an SSH push address.
+  - Every other job of either adapter, filing, query, fetch and item update, reads its project and server exactly as before.
+  - The README's account of the pass and of the programs the adapters start, the configuration schema's suite_pass_command description, the GitLab host setting's description, the docstrings of the GitLab adapter and of the shared tracker module, launching's account of the lookups program_command serves, and the architecture document's accounts of the adapters, the shared module, launching and the pass each describe where a pass goes and how its server is read as the code now does it.
+
+technical_plan:
+  implementation_steps:
+    - Add the lookup of ssh to orchestration/launching.py beside gh_command and glab_command.
+    - Write the shared reading of an SSH push address's server in orchestration/tracker_jobs.py, and declare each adapter's port-443 server and the main server it stands for.
+    - Change gitlab_tracker._place's project order and use the reading there and in github_tracker._repository, adding SSH's reason to the line of a post that fails.
+    - Adapt the GitLab placement case to the new order and classify any new read of SSH's error output, then run the GitLab and GitHub adapter test modules, tests/test_the_reference_script_publishes_and_finds_a_trusted_pass.py and the git-said scan.
+    - Correct the README, the schema's suite_pass_command description, the GitLab host setting's description and the docstrings.
+  likely_file_changes:
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: The project order, the refusal of an address naming no project, the server read through SSH, GitLab's port-443 server, and the docstrings and host setting description that state them.
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: The server read through SSH where it comes from the push address, GitHub's port-443 server, and SSH's reason in a failed post's line.
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: The one reading both adapters use of an SSH push address's server, inside the job's time, and its docstrings.
+    - file: orchestration/launching.py
+      stage: implementer
+      reason: The lookup of ssh through program_command with a variable of its own, and the docstrings naming the lookups it serves.
+    - file: README.md
+      stage: implementer
+      reason: The pass section's GitLab and GitHub sentences, and the prerequisites line on the programs the adapters start and the variables that name them.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The suite_pass_command description's GitLab clause and its statement that the push address is never parsed by the harness.
+    - file: tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: implementer
+      reason: The placement case the-configuration-before-the-remote adapted to the new order and renamed.
+      reverting_breaks_the_suite: That case expects the configured project to win over the push address; with _place changed the push address's project wins, so reverting the edit leaves the case failing against the new order.
+    - file: tests/test_a_report_of_what_git_said_leads_with_its_reason.py
+      stage: implementer
+      reason: Classifying the new read of SSH's error output as a read of a command that is not git, where the new code reads it.
+      reverting_breaks_the_suite: The scan fails on any read of a command's error output it finds unclassified, and the SSH start adds one, so reverting the classification leaves the scan failing.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The fake SSH, named by default in the environments the fake gh and fake glab hand back, and the a_program helper moved here.
+    - file: tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: The brief's case, the refusal, credentials, the server order, a nickname, the port-443 server, SSH giving no answer, a host SSH could read as an option, and the test that the adapter starts no process but glab extended to SSH.
+    - file: tests/test_the_github_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: The test that the adapter starts no process but gh extended to SSH, and the module statement it holds.
+    - file: tests/test_the_reference_script_publishes_and_finds_a_trusted_pass.py
+      stage: tester
+      reason: GitHub's nickname, port-443, no-answer and credential cases, and its statement on where the host comes from.
+    - file: tests/test_ssh_is_found_by_the_rule_gh_is_found_by.py
+      stage: tester
+      reason: New. ssh is found by the rule gh and glab are found by, answering to its own variable.
+    - file: tests/test_gh_is_found_by_the_rule_claude_code_is_found_by.py
+      stage: tester
+      reason: Takes the a_program helper from tests/conftest.py rather than defining its own.
+    - file: tests/test_glab_is_found_by_the_rule_gh_is_found_by.py
+      stage: tester
+      reason: Takes the a_program helper from tests/conftest.py rather than defining its own.
+    - file: tests/test_a_report_of_what_git_said_leads_with_its_reason.py
+      stage: tester
+      reason: The reasons given for the shared reads of an adapter tool's error output stay true now that SSH is among the commands read.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The launching.py and tracker_jobs.py entries, both adapters' accounts of what they start and of their tests, and the GitLab pass paragraph's project and server order, with the reasons for each decision.
+
+scope:
+  modify:
+    - orchestration/gitlab_tracker.py
+    - orchestration/github_tracker.py
+    - orchestration/tracker_jobs.py
+    - orchestration/launching.py
+    - README.md
+    - schemas/harness-config.schema.json
+    - tests/conftest.py
+    - tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+    - tests/test_the_github_adapter_keeps_its_jobs_promises_on_every_system.py
+    - tests/test_the_reference_script_publishes_and_finds_a_trusted_pass.py
+    - tests/test_a_report_of_what_git_said_leads_with_its_reason.py
+    - tests/test_ssh_is_found_by_the_rule_gh_is_found_by.py
+    - tests/test_gh_is_found_by_the_rule_claude_code_is_found_by.py
+    - tests/test_glab_is_found_by_the_rule_gh_is_found_by.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/suite_pass.py (the question a completed run hands over keeps carrying the push address exactly as git gave it and never a project or server of its own, which is what lets an adapter tell where the push landed)
+    - scripts/l5-tracker (CI's lookup and pass name the project and server with --repo and --host, which keep coming first in both adapters, and its usage says nothing about where a pass goes without them)
+    - orchestration/story_coordinator.py (the pass is still published once, after the push, and its line still names the remote and carries the job's own words)
+    - templates/config.yaml (its GitLab block says glab reads the host and project from the remote when they are left empty, which stays true of filing, and it says nothing about where a pass goes)
+    - tests/test_a_gitlab_pass_is_trusted_by_role_or_by_name.py (its passes carry no push address, so they keep going where the configured or remote-resolved project says, and every trust rule it asserts is untouched)
+    - tests/test_l5_tracker_answers_as_the_adapters_lookup_and_pass.py (it always names --repo, which keeps coming first, so what it asserts of CI's commands stands)
+    - tests/test_each_gitlab_setting_governs_what_the_adapter_does.py (its project and host scenarios observe filing, whose use of those settings this story leaves as it is)
+    - tests/test_a_passing_fresh_clone_is_published_for_the_pushed_tree.py (it holds that the question carries git's push address unchanged, which the new placement relies on)
+    - .harness/docs/model-accounts.md (nothing in it concerns trackers, passes or SSH)
+
+verification_requirements:
+  - Each behaviour the criteria name is held by a test that fails where that behaviour is broken, and the placement, refusal, nickname and port-443 tests each fail against the code this story starts from.
+  - The only existing assertion changed to fit the new code is the GitLab placement case that expected the configured project to win, now expecting the push address's project; no assertion is loosened, removed or skipped, and the extended tests that an adapter starts no process but its tool still fail for a start of any other program.
+  - No test asks the machine's own SSH; every adapter test that hands over an SSH push address gets the fake's answer.
+  - The tests that drive SSH run on Windows as on macOS and Linux.
+  - No line any pass prints carries the push address.
+
+constraints:
+  - The harness never reads, stores or prints a token, and no line prints a push address, which can carry one.
+  - SSH is only asked to print the settings it would use for a host and is never asked to connect.
+  - SSH is started through process_tree.run_bounded and found through launching.program_command, no module outside the platform layer asks which system it is on to do so, and the reading of an SSH address is written once, in tracker_jobs, for both adapters.
+  - No tracker setting is added.
+  - The question a completed run hands over is unchanged.
+  - Filing, query, fetch and item update read the configured project and server exactly as before.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-05 10:34:28
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 633
+brief_label: #633
