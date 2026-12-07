@@ -26,8 +26,10 @@ label of a scope rather than dropping the others.
   * **Query.** The dedupe answer reads the open briefs and the rejected closed
     ones rather than searching, attributes exactly the asked paths each
     carries, reads every page until one comes back short, and fails rather than
-    shortening where a page cannot be read. A fetch answers the issue's number,
-    its label and the brief recorded on it, by any form of reference.
+    shortening where a page cannot be read. A fetch answers the key that
+    names the issue when handed back, its label and the brief recorded on it:
+    the issue's number, by any form of reference, where it is in the project
+    a bare number names, and its address where it is in another project.
   * **Item.** A document replaces the story's earlier projection and keeps
     every marker; a status replaces every label in the status scope, moves
     nothing where no scope is set, and is refused where it is unknown or has no
@@ -664,7 +666,10 @@ def test_a_fetch_by_address_reads_the_issue_in_the_project_and_on_the_host_it_na
     """An address names its issue wherever it is: here a nested group's
     project, on the host the address names. The project the remote names
     holds an issue of the same number recording no brief, so an answer
-    carrying the brief was read from the project the address names."""
+    carrying the brief was read from the project the address names. That
+    project is not the one a bare number names, so the key answered is the
+    issue's address, which names it when handed back, and not its number,
+    which would name the other issue."""
     environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
     same_number = conftest.seed_glab_issue(ledger, description="written by a person")
     address = address_of(run(tracker.SYNC, an_entry(KEY), environment, tmp_path,
@@ -676,7 +681,7 @@ def test_a_fetch_by_address_reads_the_issue_in_the_project_and_on_the_host_it_na
     answer = run(tracker.QUERY, {"key": address}, environment, tmp_path)
 
     assert answer.returncode == 0, answer.stderr
-    assert json.loads(answer.stdout) == {"key": str(filed["iid"]),
+    assert json.loads(answer.stdout) == {"key": address,
                                          "label": f"#{filed['iid']}", "brief": A_BRIEF}
     (read,) = requests_since(ledger, count, conftest.GLAB_ISSUE_READ)
     assert read["host"] == conftest.GLAB_HOST

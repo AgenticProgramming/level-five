@@ -11,6 +11,10 @@ here, once, and both adapters use it:
   filed item are read back out of one;
 - **how each job's question is read**, with the words a malformed one is
   refused in;
+- **the key a fetch answers**: a key written as a number, or as `#` and a
+  number, is that number; an issue's address is its number where the issue
+  is in the project or repository a bare number resolves to, and its address
+  otherwise, so the key always names the issue when handed back;
 - **the routing** of a newly filed item's column, and the mapping of a story's
   moment to its column;
 - **the pass text** a passing suite run is recorded under, and the reading of
@@ -406,14 +410,60 @@ def read_query(question: bytes) -> Query:
 
 NO_ITEMS = '{"items":[]}'
 
+#: A key written as an issue's number, or as `#` and its number.
+_NUMBER = re.compile(r"^#?([0-9]+)$")
 
-def fetched(job: Job, key: str, number: str, body: str) -> str:
-    """The fetch question's answer: the item's number and the brief recorded on it."""
+
+def number_form(key: str) -> str | None:
+    """The number `key` is written as, where it is a number or `#` and a
+    number, and None where it is written any other way, such as an address.
+
+    A key in this form names an issue of the project or repository a bare
+    number resolves to, and nothing more is asked to know which."""
+    found = _NUMBER.match(key.strip())
+    return found.group(1) if found else None
+
+
+def uncompared(job: Job, key: str, home: str, why: str):
+    """Fail a fetch whose issue could not be compared with `home`, the project
+    or repository a bare number resolves to; `why` ends the failure."""
+    job.fail(f"whether the item {key} is in {home} could not be established, so no key "
+             f"is answered for it{why}")
+
+
+def fetched(job: Job, key: str, number: str, body: str, *, address: str,
+            is_home, home: str) -> str:
+    """The fetch question's answer: the key the item is recorded under, its
+    label and the brief recorded on it.
+
+    The key is the one that names the item when it is handed back to the same
+    adapter's item job, decided once here for every adapter:
+
+    - a key in `number_form` is answered `number`, and nothing more is asked;
+    - any other key, an issue's address, is answered `number` where `is_home`
+      establishes that the issue is in `home`, the project or repository a
+      bare number resolves to, and otherwise `address`, the issue's address as
+      the service answered it, never the key as typed;
+    - where `is_home` cannot establish which, it fails the fetch through
+      `uncompared`, and where the issue is elsewhere and the service answered
+      no address for it, the fetch fails here; either way no key is answered.
+
+    `is_home` is called only for a key not in number form, so a fetch by a
+    number makes no request beyond reading the issue. The label is always `#`
+    and the number.
+    """
     try:
         brief = recorded_payload(body, PAYLOAD_MARKER_PREFIX)
     except Exception:  # noqa: BLE001 - an undecodable payload is this answer's failure
         job.fail(f"the payload recorded against {key} could not be decoded")
-    answer = {"key": number, "label": f"#{number}"}
+    if number_form(key) is not None or is_home():
+        answered = number
+    elif address:
+        answered = address
+    else:
+        job.fail(f"the item {key} is not in {home}, and no address was answered for it, "
+                 "so no key names it")
+    answer = {"key": answered, "label": f"#{number}"}
     if brief is not None:
         answer["brief"] = brief
     return compact(answer)

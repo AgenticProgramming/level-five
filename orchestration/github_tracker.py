@@ -541,13 +541,49 @@ def _query_batch(job: _Job, batch: list[str], found: list) -> None:
         found.extend(page)
 
 
+#: The repository a bare number names, as a fetch's failure says it.
+HOME = "the repository a bare number names"
+
+
+def _at_home(job: _Job, key: str, url: str, number: str) -> bool:
+    """Whether the issue `key` named, whose address gh answered as `url`, is in
+    the repository gh resolves a bare number against.
+
+    That repository is asked of `gh browse --no-browser`, which prints its
+    address. gh resolves it as it resolves the bare number an issue command is
+    handed: `browse` takes the same `--repo` override, and `GH_REPO` with it,
+    and the same default repository of the clone, so whatever gh honours for a
+    bare number it honours here, where `gh repo view` takes no `--repo`. It is
+    one read more, asked again as every read is, and made only for a key that
+    is not a number. The issue's repository is its address less its
+    `/issues/<number>`, and the two are compared with case ignored, as GitHub
+    ignores it in an owner's and a repository's names.
+    """
+    read = job.read(["browse", "--no-browser"])
+    home = read.stdout.strip().rstrip("/") if read.returncode == 0 else ""
+    if not home:
+        tracker_jobs.uncompared(job, key, HOME,
+                                f"; that repository could not be read{_said(read)}")
+    tail = f"/issues/{number}"
+    if not url.casefold().endswith(tail):
+        tracker_jobs.uncompared(job, key, HOME,
+                                "; gh answered no address naming the issue's repository")
+    return url[:-len(tail)].casefold() == home.casefold()
+
+
 def _fetch(job: _Job, key: str) -> str:
-    result = job.read(["issue", "view", key, "--json", "body,number"])
+    """The brief recorded on the issue `key` names, under the key
+    `tracker_jobs.fetched` decides: the issue's number where it is in the
+    repository a bare number resolves to (`_at_home`), and its address, as gh
+    answers it, otherwise."""
+    result = job.read(["issue", "view", key, "--json", "body,number,url"])
     document = _json(result.stdout) if result.returncode == 0 else None
     if not isinstance(document, dict):
         job.fail(f"the item {key} could not be read, so its brief is not known{_said(result)}")
-    return tracker_jobs.fetched(job, key, str(document.get("number")),
-                                str(document.get("body") or ""))
+    number, url = str(document.get("number")), str(document.get("url") or "")
+    return tracker_jobs.fetched(job, key, number, str(document.get("body") or ""),
+                                address=url, is_home=lambda: _at_home(job, key, url, number),
+                                home=HOME)
 
 
 def _item_of(issue: dict, asked) -> dict:
