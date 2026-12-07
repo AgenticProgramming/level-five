@@ -171,8 +171,10 @@ test_command: {test_command}
 #   # How many issues one search for what is filed may return, and how many
 #   # path markers one search carries. A batch whose page fills is asked again
 #   # one path at a time; a single path whose page fills is reported as
-#   # nothing known rather than as a partial answer. The limit is refused
-#   # above 1000, the most results one GitHub search answers.
+#   # nothing known rather than as a partial answer. A filing's search for an
+#   # entry's key reads up to the same limit, and one whose page fills leaves
+#   # the entry pending rather than filing it. The limit is refused above
+#   # 1000, the most results one GitHub search answers.
 #   search_limit: 500
 #   search_batch: 20
 #   # How many times a read GitHub refused is asked, and how many seconds
@@ -193,7 +195,10 @@ test_command: {test_command}
 #   # The GitLab host, and the project: its full path, nested groups included
 #   # (group/subgroup/name), or its numeric id. Empty leaves each to glab,
 #   # which reads them from this repository's git remote, the host falling
-#   # back to GITLAB_HOST and then gitlab.com.
+#   # back to GITLAB_HOST and then gitlab.com. A GitLab served under a
+#   # sub-path, such as https://example.com/gitlab, is named by its server
+#   # alone (example.com): glab is told the sub-path through its own subfolder
+#   # setting, and the adapter asks GitLab where its web pages start.
 #   host: ""
 #   project: ""
 #   # The label every filed issue carries, and the prefix a brief's category
@@ -239,7 +244,13 @@ test_command: {test_command}
 #   dependency_link: relates_to
 #   # Whose recorded suite pass CI trusts: a member of the project, directly
 #   # or inherited, at this role or above, an access token's bot user by its
-#   # role included, and the accounts named, whatever their role.
+#   # role included, and the accounts named, whatever their role. A member
+#   # through a group shared with the project counts where GitLab lists them
+#   # to the account the lookup reads as: on GitLab 17.0 and later whenever
+#   # that account is itself a member of the project, as a project access
+#   # token's bot user always is, and otherwise only where the group is
+#   # public or that account belongs to it. Name one GitLab does not list in
+#   # trusted_accounts.
 #   trusted_minimum_role: maintainer
 #   trusted_accounts:
 #   # How many times a read GitLab refused is asked, and how many seconds

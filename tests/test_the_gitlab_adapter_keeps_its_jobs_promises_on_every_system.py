@@ -18,17 +18,23 @@ label of a scope rather than dropping the others.
     every choice.
   * **Sync.** One entry filed twice lands on one issue, also where the answer
     to the request that created the issue was lost; an issue carrying the key
-    anywhere but in its key marker is never landed on; an entry whose key finds
-    nothing lands on the issue one of its aliases finds and changes nothing on
-    it. A new issue carries every label it is filed with in the one request
+    anywhere but in its key marker is never landed on; where several issues
+    carry the key marker, the earliest filed is landed on; an entry whose key
+    finds nothing lands on the issue one of its aliases finds and changes
+    nothing on it; an entry whose blockers are not a list of issue references
+    is refused before glab is asked anything, whether its key is new, already
+    filed, or filed under an alias, with the refusal the outbox marks failed.
+    A new issue carries every label it is filed with in the one request
     that creates it; an issue found under its own key gains, in one edit, only
     the labels it lacks, none in a scope it already holds one in, and nothing
     is written where nothing is missing.
   * **Query.** The dedupe answer reads the open briefs and the rejected closed
     ones rather than searching, attributes exactly the asked paths each
     carries, reads every page until one comes back short, and fails rather than
-    shortening where a page cannot be read. A fetch answers the issue's number,
-    its label and the brief recorded on it, by any form of reference.
+    shortening where a page cannot be read. A fetch answers the key that
+    names the issue when handed back, its label and the brief recorded on it:
+    the issue's number, by any form of reference, where it is in the project
+    a bare number names, and its address where it is in another project.
   * **Item.** A document replaces the story's earlier projection and keeps
     every marker; a status replaces every label in the status scope, moves
     nothing where no scope is set, and is refused where it is unknown or has no
@@ -85,6 +91,7 @@ import suite_pass
 import tracker
 import tracker_jobs
 import test_inspection as producer
+import test_the_github_adapter_keeps_its_jobs_promises_on_every_system as github_promises
 from conftest import KILL_BOUND_SECONDS, LONGER_THAN_ANY_BOUND
 from test_filed_query import knows_nothing
 
@@ -396,6 +403,36 @@ def test_an_issue_carrying_the_key_anywhere_but_in_its_key_marker_is_never_lande
     assert conftest.glab_issue(ledger, seeded) == before
 
 
+def test_where_several_issues_carry_the_key_marker_the_earliest_filed_is_landed_on(tmp_path):
+    """The fake answers in the ascending order the adapter asks for, so this
+    guards the choice, now the rule both adapters share, rather than telling
+    the first issue answered from the earliest. A decoy filed before both is
+    answered too, so the choice is made among the issues carrying the
+    marker, not among every issue answered."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    decoy, earlier, later = conftest.seed_glab_issues(
+        ledger, [DECOYS["in-prose"], f"filed first\n\n{key_marker(KEY)}",
+                 f"filed again\n\n{key_marker(KEY)}"], labels=[DEFAULTS[LABEL]])
+    before = conftest.glab_issue(ledger, later)
+
+    landed = address_of(run(tracker.SYNC, an_entry(KEY), environment, tmp_path))
+
+    # The premise: the search answered all three.
+    searches = conftest.glab_requests(ledger, conftest.GLAB_ISSUE_SEARCH)
+    assert any({decoy, earlier, later} <= set(one.get("answered", [])) for one in searches), \
+        searches
+    assert landed == conftest.glab_issue_address(earlier)
+    assert len(conftest.glab_issues(ledger)) == 3
+    # The absence: the later issue is unchanged. The control: with the
+    # earlier issue's marker taken away, the same filing lands on the later
+    # one and changes it.
+    assert conftest.glab_issue(ledger, later) == before
+    change_issue(ledger, earlier, description="filed first, its marker since taken away")
+    assert address_of(run(tracker.SYNC, an_entry(KEY), environment,
+                          tmp_path)) == conftest.glab_issue_address(later)
+    assert conftest.glab_issue(ledger, later) != before
+
+
 def test_an_entry_whose_key_finds_nothing_lands_where_its_alias_is_filed_changing_nothing(
         tmp_path):
     """The entry carries a full classification, a status scope and a blocker,
@@ -426,6 +463,55 @@ def test_an_entry_whose_key_finds_nothing_lands_where_its_alias_is_filed_changin
     assert sorted(conftest.glab_issue(ledger, latest_iid(ledger))["labels"]) == sorted(
         every_label_filed(block, FULL_BRIEF))
     assert len(conftest.glab_ledger(ledger)["links"]) == 1
+
+
+def a_project_where_the_key_is(standing: str, tmp_path) -> tuple[dict, Path, str]:
+    """The fake holding an issue the entry waits on and, by `standing`,
+    nothing filed under the key or its alias, an issue carrying the key's own
+    marker, or one carrying the alias's; answered with the waited-on issue's
+    address."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    blocker = conftest.glab_issue_address(
+        conftest.seed_glab_issue(ledger, description="xyzzy: an issue the entry waits on"))
+    filed = {"filed": KEY, "under-an-alias": ALIAS}.get(standing)
+    if filed:
+        conftest.seed_glab_issue(ledger, description=f"filed earlier\n\n{key_marker(filed)}",
+                                 labels=[DEFAULTS[LABEL]])
+    return environment, ledger, blocker
+
+
+@pytest.mark.parametrize("standing", github_promises.STANDING)
+@pytest.mark.parametrize("malformed", sorted(github_promises.MALFORMED_BLOCKERS))
+def test_a_malformed_blockers_list_is_refused_before_glab_is_asked_anything(
+        malformed, standing, tmp_path):
+    environment, ledger, _blocker = a_project_where_the_key_is(standing, tmp_path)
+    count = len(conftest.glab_requests(ledger))
+
+    answer = run(tracker.SYNC, an_entry(KEY, aliases=[ALIAS],
+                                        blockers=github_promises.MALFORMED_BLOCKERS[malformed]),
+                 environment, tmp_path)
+
+    # Refused with the answer the outbox marks failed, not the transient one
+    # it leaves pending, and saying why.
+    assert answer.returncode not in (0, None, command_transport.TRANSIENT_EXIT_CODE), answer
+    assert answer.stderr.strip()
+    # The absence: glab was asked nothing at all; the control is the test
+    # below, in which the same entry with a well-formed list asks it.
+    assert requests_since(ledger, count) == []
+
+
+@pytest.mark.parametrize("standing", github_promises.STANDING)
+def test_the_same_entry_with_a_well_formed_blockers_list_is_filed_by_gitlab(standing, tmp_path):
+    environment, ledger, blocker = a_project_where_the_key_is(standing, tmp_path)
+    count = len(conftest.glab_requests(ledger))
+    links = len(conftest.glab_ledger(ledger)["links"])
+
+    address_of(run(tracker.SYNC, an_entry(KEY, aliases=[ALIAS], blockers=[blocker]),
+                   environment, tmp_path))
+
+    assert requests_since(ledger, count)
+    recorded = 1 if github_promises.RECORDS_ITS_DEPENDENCY[standing] else 0
+    assert len(conftest.glab_ledger(ledger)["links"]) == links + recorded
 
 
 # ===========================================================================
@@ -687,7 +773,10 @@ def test_a_fetch_by_address_reads_the_issue_in_the_project_and_on_the_host_it_na
     """An address names its issue wherever it is: here a nested group's
     project, on the host the address names. The project the remote names
     holds an issue of the same number recording no brief, so an answer
-    carrying the brief was read from the project the address names."""
+    carrying the brief was read from the project the address names. That
+    project is not the one a bare number names, so the key answered is the
+    issue's address, which names it when handed back, and not its number,
+    which would name the other issue."""
     environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
     same_number = conftest.seed_glab_issue(ledger, description="written by a person")
     address = address_of(run(tracker.SYNC, an_entry(KEY), environment, tmp_path,
@@ -699,7 +788,7 @@ def test_a_fetch_by_address_reads_the_issue_in_the_project_and_on_the_host_it_na
     answer = run(tracker.QUERY, {"key": address}, environment, tmp_path)
 
     assert answer.returncode == 0, answer.stderr
-    assert json.loads(answer.stdout) == {"key": str(filed["iid"]),
+    assert json.loads(answer.stdout) == {"key": address,
                                          "label": f"#{filed['iid']}", "brief": A_BRIEF}
     (read,) = requests_since(ledger, count, conftest.GLAB_ISSUE_READ)
     assert read["host"] == conftest.GLAB_HOST

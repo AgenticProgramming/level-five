@@ -26,8 +26,14 @@
 #
 #   The branch name carries the story id behind the configured branch_prefix.
 #   The story artifact under the configured stories_dir carries brief_key,
-#   which this deployment happens to spell as an issue number. The issue is
-#   asked for its state and closed when it is open.
+#   which the GitHub adapter's fetch spells as an issue number for a brief this
+#   repository holds, and as the issue's address for a brief planned from an
+#   issue in another repository. The issue a number names is asked for its
+#   state and closed when it is open. An address is reported as a key there is
+#   nothing this script knows how to close: closing an issue in another
+#   repository when a story merges is not something this deployment does, and
+#   an issue on the public mirror, for one, should stay open until the fix
+#   reaches it.
 #
 #   Both configured values are READ from .harness/config.yaml rather than
 #   restated here, which is the rule story-134 established for this target's
@@ -57,7 +63,8 @@
 #
 #   Nothing to close is quiet: a branch carrying no configured prefix, an
 #   artifact that is absent or carries no brief_key, a key this deployment
-#   cannot read as an issue number, and an issue already closed are each
+#   cannot read as an issue number (another repository's issue's address
+#   among them), and an issue already closed are each
 #   ordinary and exit 0 with one sentence on stderr saying which it was. Most
 #   merged pull requests on a repository are not a story's, and they must cost
 #   nothing and say nothing alarming.

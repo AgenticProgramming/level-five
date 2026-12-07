@@ -3945,6 +3945,12 @@ STATUS_CREATE_CALL = "status-create"
 #: The read of what an issue is blocked by, and the write adding a blocker.
 DEPENDENCY_READ_CALL = "dependency-read"
 DEPENDENCY_ADD_CALL = "dependency-add"
+#: The read of the address of the repository a bare number resolves against.
+REPOSITORY_READ_CALL = "browse"
+
+#: The address of the repository the fake stands for, which each issue's
+#: address begins with.
+TRACKER_REPOSITORY = "https://tracker.invalid"
 
 FAKE_GH = '''
 """A fake `gh`, standing in for GitHub and its project board. It reaches no
@@ -3959,12 +3965,21 @@ implementation:
                       its URL. A --label the repository does not hold is
                       refused before anything is filed, as gh does.
   issue list --search matches quoted terms joined by OR against each issue's
-                      body; an issue matches when it carries any of them.
+                      body; an issue matches when it carries any of them, and
+                      matches are answered in the order the fake holds them.
                       --limit is honoured, so a filled page is something the
-                      fake can produce. --jq answers the first URL or nothing.
+                      fake can produce. --json answers a JSON list of the
+                      fields asked for; --jq is refused, since the adapter
+                      reads a search's issues whole.
   issue view          one issue by URL or number: with --jq, the one field
                       asked for, bare; without, a JSON object of the fields
                       asked for (id, number, url, body, title, state).
+                      An issue of another repository is reached by its
+                      address alone, and a number reaches only the
+                      repository the fake stands for. An address is read as
+                      gh reads one: the repository's address, case ignored,
+                      then /issues/ and the number, whatever follows the
+                      number ignored; the url answered is the issue's own.
   issue edit          --body-file replaces the body (stdin where "-");
                       --add-label adds a label the repository holds, and
                       refuses one it does not, as gh does.
@@ -3985,6 +4000,8 @@ implementation:
                       cursor, and addBlockedBy; any other query is refused.
   api (statuses)      a commit's statuses read newest first, and one status
                       posted, created by POSTS_AS or the stub's account.
+  browse --no-browser the address of the repository the fake stands for,
+                      which every issue's address begins with.
 
 A label is held as GitHub holds one: its name is unique without regard to
 letter case, so a label named in any case is the one the repository holds,
@@ -3993,7 +4010,9 @@ spelled as the repository spells it.
 Every invocation is recorded before it is answered, under `attempts` (its
 name) and `invocations` (its name and its whole argv), so a call asked twice
 is told from one asked once, and what travelled on a command line is
-readable.
+readable. Every issue search it answers is recorded under `search_answers`,
+with the numbers of the issues it answered in the order it answered them, so
+which issues a search offered is readable too.
 """
 import json
 import os
@@ -4102,6 +4121,8 @@ def call_name(argv):
     }
     if argv[:1] == ["project"] and len(argv) > 1:
         return argv[1]
+    if argv[:1] == ["browse"]:
+        return "@BROWSE@"
     return named.get(tuple(argv[:2]), "something the stub does not do")
 
 
@@ -4132,15 +4153,28 @@ def the_body(argv):
     return flag(argv, "--body", "")
 
 
+ISSUE_ADDRESS = re.compile(r"^(?P<repository>.+)/issues/(?P<number>[0-9]+)(?:[/?#].*)?$")
+
+
+def addressed_at(issue):
+    return ((issue.get("repository") or state["repository"]).casefold(), issue["number"])
+
+
 def issue_by(reference):
     found = [issue for issue in issues
              if reference in (issue["url"], str(issue["number"]),
-                              "#%d" % issue["number"], "I_%d" % issue["number"])]
+                              "#%d" % issue["number"], node_of(issue))]
+    found += [issue for issue in state["issues_elsewhere"] if reference == node_of(issue)]
+    asked = ISSUE_ADDRESS.match(reference.strip())
+    if not found and asked is not None:
+        wanted = (asked.group("repository").casefold(), int(asked.group("number")))
+        found = [issue for issue in issues + state["issues_elsewhere"]
+                 if addressed_at(issue) == wanted]
     return found[0] if found else None
 
 
 def node_of(issue):
-    return "I_%d" % issue["number"]
+    return issue.get("node") or "I_%d" % issue["number"]
 
 
 def held_label(name):
@@ -4195,7 +4229,7 @@ if argv[:2] == ["issue", "create"]:
         "title": flag(argv, "--title", ""),
         "body": the_body(argv),
         "labels": [held_label(label) for label in named],
-        "url": "https://tracker.invalid/issues/%d" % number,
+        "url": "%s/issues/%d" % (state["repository"], number),
         "state": "OPEN",
         "stateReason": None,
     }
@@ -4287,17 +4321,21 @@ elif argv[:2] == ["issue", "list"]:
     terms = search_terms(argv)
     if len(terms) > 1 and told_to_fail("@BATCHED_SEARCH@"):
         refuse("the stub was told to fail at a batched search")
+    if "--jq" in argv:
+        refuse("the stub was asked for something it does not do: %s"
+               % " ".join(argv))
     fields = (flag(argv, "--json", "") or "").split(",")
     matched = [issue for issue in issues
                if any(term in issue["body"] for term in terms)]
     limit = flag(argv, "--limit")
     if limit is not None:
         matched = matched[:int(limit)]
-    if "--jq" in argv:
-        print(matched[0]["url"] if matched else "")
-    else:
-        print(json.dumps([{one: issue.get(one) for one in fields}
-                          for issue in matched]))
+    state.setdefault("search_answers", []).append(
+        {"search": flag(argv, "--search", "") or "",
+         "answered": [issue["number"] for issue in matched]})
+    save()
+    print(json.dumps([{one: issue.get(one) for one in fields}
+                      for issue in matched]))
 elif argv[:2] == ["api", "graphql"]:
     asked = variables(argv)
     if name == "@GRAPHQL@":
@@ -4370,6 +4408,13 @@ elif status_call(argv) is not None:
         held.append(status)
         save()
         print(json.dumps(status))
+elif argv[:1] == ["browse"]:
+    if told_to_fail("@BROWSE@"):
+        refuse("the stub was told to fail at browse")
+    if argv[1:] != ["--no-browser"]:
+        refuse("the stub was asked for something it does not do: %s"
+               % " ".join(argv))
+    print(state["repository"])
 elif argv[:1] == ["project"]:
     subcommand = argv[1]
     state["calls"].append({"command": subcommand, "argv": argv})
@@ -4444,6 +4489,7 @@ _FAKE_GH_NAMES = {
     "@STATUS_CREATE@": STATUS_CREATE_CALL,
     "@DEPENDENCY_READ@": DEPENDENCY_READ_CALL,
     "@DEPENDENCY_ADD@": DEPENDENCY_ADD_CALL,
+    "@BROWSE@": REPOSITORY_READ_CALL,
 }
 
 
@@ -4461,6 +4507,10 @@ def empty_tracker_state(projects: dict | None = None) -> dict:
     """What the fake holds before anything is asked of it."""
     return {
         "issues": [], "projects": projects or {},
+        # The address of the repository the fake stands for.
+        "repository": TRACKER_REPOSITORY,
+        # Issues of other repositories, each reached by its address alone.
+        "issues_elsewhere": [],
         # The labels the repository holds, by name in the order they were
         # made, and each one's colour and description by name.
         "labels": [], "label_details": {},
@@ -4473,6 +4523,10 @@ def empty_tracker_state(projects: dict | None = None) -> dict:
         "statuses": {}, "dependencies": {},
         # One entry per `issue list --search`, in order.
         "searches": [],
+        # One entry per `issue list --search` the fake answered, in order: the
+        # search, and the numbers of the issues it answered, in the order it
+        # answered them.
+        "search_answers": [],
         # One entry per invocation of any kind, in order: its name, and its
         # name with its whole argv.
         "attempts": [], "invocations": [],
@@ -4557,6 +4611,33 @@ def seed_label(ledger: Path, name: str, *, color: str, description: str) -> None
         state["labels"].append(name)
         state["label_details"][name] = {"color": color, "description": description}
     rewrite_tracker_ledger(ledger, give)
+
+
+def seed_tracker_issue_elsewhere(ledger: Path, repository: str, number: int, *,
+                                 body: str = "") -> str:
+    """Give the fake `gh` issue `number` of another repository, the one at the
+    address `repository`, carrying `body`, and answer the issue's address.
+
+    The fake reaches it by its address alone: a number reaches only the
+    repository the fake stands for, whatever that holds at the same number.
+    """
+    url = f"{repository}/issues/{number}"
+
+    def give(state: dict) -> None:
+        held = state["issues_elsewhere"]
+        held.append({"number": number, "repository": repository, "url": url,
+                     "node": f"I_elsewhere_{len(held) + 1}",
+                     "title": f"an issue of another repository, number {number}",
+                     "body": body, "labels": [], "state": "OPEN", "stateReason": None})
+
+    rewrite_tracker_ledger(ledger, give)
+    return url
+
+
+def tracker_issue_elsewhere(ledger: Path, url: str) -> dict:
+    """The issue of another repository the fake `gh` was given at `url`."""
+    (found,) = [one for one in tracker_ledger(ledger)["issues_elsewhere"] if one["url"] == url]
+    return found
 
 
 def tracker_label(ledger: Path, name: str) -> dict | None:
@@ -4832,6 +4913,9 @@ GLAB_STATUS_LIST = "status-list"
 #: The member list that includes inherited members, and the one that does not.
 GLAB_MEMBER_LIST = "member-list"
 GLAB_DIRECT_MEMBER_LIST = "direct-member-list"
+#: The read of the account glab is logged in as, whose web address tells
+#: where the GitLab serves its web pages.
+GLAB_USER_READ = "user-read"
 GLAB_UNANSWERED = "something-the-fake-glab-does-not-do"
 
 FAKE_GLAB = '''
@@ -4867,6 +4951,20 @@ answered.
                                            newest first; the newest per name
                                            unless all=true
   GET  projects/P/members(/all)            direct (and inherited) members
+  GET  user                                the account glab is logged in as,
+                                           POSTS_AS or the account, its web
+                                           address beneath the web root of
+                                           the GitLab on the host asked
+
+It stands for one GitLab at whatever host a request names, serving its pages
+beneath `root` ("" at the root of its server, a path such as /gitlab under a
+sub-path), so every web address it answers -- an issue's, a project's, the
+account's -- begins with the host and that root, while the API is asked for a
+project by its path alone. A project `servers` places on another server is
+held by another GitLab, at the root of that server: it is answered only to a
+request naming that server, which answers no other project, and its addresses
+carry that server. An issue the ledger gives a `web_url` of its own is
+answered with it, null included.
 """
 import json
 import os
@@ -4937,6 +5035,8 @@ def route(asked):
     path, _, query = asked["endpoint"].partition("?")
     parts = path.split("/")
     query = dict(parse_qsl(query, keep_blank_values=True))
+    if parts == ["user"]:
+        return ("@USER_READ@" if asked["method"] == "GET" else "@UNANSWERED@"), "", [], query
     if len(parts) < 2 or parts[0] != "projects" or not parts[1]:
         return "@UNANSWERED@", "", [], query
     rest = parts[2:]
@@ -4973,18 +5073,39 @@ def told(variable, call):
     return False
 
 
-def project_named(segment):
+def server_of(project):
+    return state["servers"].get(project, state["host"])
+
+
+def root_of(server):
+    return "" if server in state["servers"].values() else state["root"]
+
+
+def served(project, host):
+    asked = host or state["host"]
+    if project in state["servers"]:
+        return state["servers"][project] == asked
+    return asked not in state["servers"].values()
+
+
+def project_named(segment, host):
     if segment == ":id":
         return state["remote_project"]
     named = unquote(segment)
     for path, number in state["projects"].items():
-        if named in (path, str(number)):
+        if named in (path, str(number)) and served(path, host):
             return path
     return None
 
 
+def web_address(project):
+    server = server_of(project)
+    return "https://%s%s/%s" % (server, root_of(server), project)
+
+
 def address(issue):
-    return "@ADDRESS@" % (state["host"], issue["project"], issue["iid"])
+    server = server_of(issue["project"])
+    return "@ADDRESS@" % (server + root_of(server), issue["project"], issue["iid"])
 
 
 def shown(issue):
@@ -4992,7 +5113,8 @@ def shown(issue):
             "project_id": state["projects"][issue["project"]],
             "title": issue["title"], "description": issue["description"],
             "labels": list(issue["labels"]), "state": issue["state"],
-            "web_url": address(issue), "created_at": issue["created_at"]}
+            "web_url": issue["web_url"] if "web_url" in issue else address(issue),
+            "created_at": issue["created_at"]}
 
 
 def issue_at(project, iid):
@@ -5085,8 +5207,8 @@ for entry in (os.environ.get("@SLEEP@", "") or "").split(","):
 if told("@FAIL@", name):
     refuse("@TOLD_TO_REFUSE@ " + name)
 
-project = project_named(segment)
-if project is None:
+project = None if name == "@USER_READ@" else project_named(segment, asked["host"])
+if project is None and name != "@USER_READ@":
     refuse("404 Project Not Found")
 body = body or {}
 silent = name in (os.environ.get("@SILENT@", "") or "").split(",")
@@ -5097,9 +5219,14 @@ def answered(items):
     return items
 
 
-if name == "@PROJECT_READ@":
+if name == "@USER_READ@":
+    account = os.environ.get("@POSTS_AS@") or "@STUB_ACCOUNT@"
+    server = asked["host"] or state["host"]
+    answer = {"id": user_id(account), "username": account,
+              "web_url": "https://%s%s/%s" % (server, root_of(server), account)}
+elif name == "@PROJECT_READ@":
     answer = {"id": state["projects"][project], "path_with_namespace": project,
-              "web_url": "https://%s/%s" % (state["host"], project)}
+              "web_url": web_address(project)}
 elif name in ("@ISSUE_LIST@", "@ISSUE_SEARCH@"):
     held = [one for one in state["issues"] if one["project"] == project]
     wanted = query.get("state", "all")
@@ -5163,7 +5290,7 @@ elif name == "@LINK_LIST@":
     answered(answer)
 elif name == "@LINK_CREATE@":
     source = issue_at(project, rest[1])
-    target_project = project_named(str(body.get("target_project_id", "")))
+    target_project = project_named(str(body.get("target_project_id", "")), asked["host"])
     target = issue_at(target_project, body.get("target_issue_iid")) if target_project else None
     if source is None or target is None:
         refuse("404 Not found")
@@ -5251,6 +5378,7 @@ _FAKE_GLAB_NAMES = {
     "@STATUS_LIST@": GLAB_STATUS_LIST,
     "@MEMBER_LIST@": GLAB_MEMBER_LIST,
     "@DIRECT_MEMBER_LIST@": GLAB_DIRECT_MEMBER_LIST,
+    "@USER_READ@": GLAB_USER_READ,
     "@UNANSWERED@": GLAB_UNANSWERED,
 }
 
@@ -5265,12 +5393,23 @@ def fake_glab_text() -> str:
     return text
 
 
-def empty_glab_state(*, tier: str = GITLAB_FREE, projects: Sequence[str] = ()) -> dict:
+def empty_glab_state(*, tier: str = GITLAB_FREE, projects: Sequence[str] = (),
+                     root: str = "", servers: dict | None = None) -> dict:
     """What the fake `glab` holds before anything is asked of it: the project
-    the target's remote names and each of `projects`, and nothing in them."""
-    held = [GLAB_REMOTE_PROJECT, *(one for one in projects if one != GLAB_REMOTE_PROJECT)]
+    the target's remote names, each of `projects` and each project `servers`
+    places on another server, and nothing in them; its pages served beneath
+    `root`."""
+    servers = dict(servers or {})
+    held = [GLAB_REMOTE_PROJECT]
+    for one in [*projects, *servers]:
+        if one not in held:
+            held.append(one)
     return {
         "tier": tier, "host": GLAB_HOST, "remote_project": GLAB_REMOTE_PROJECT,
+        # The path the fake's GitLab serves its web pages beneath, "" at the
+        # root of its server, and each project another GitLab holds, by the
+        # server that GitLab is on.
+        "root": root, "servers": servers,
         "projects": {path: GLAB_FIRST_PROJECT_ID + index for index, path in enumerate(held)},
         "issues": [], "links": [], "statuses": [], "members": [],
         # Each user's id by name, given the first time the fake names one.
@@ -5283,20 +5422,25 @@ def empty_glab_state(*, tier: str = GITLAB_FREE, projects: Sequence[str] = ()) -
 
 
 def fake_glab(tmp_path: Path, *, tier: str = GITLAB_FREE, projects: Sequence[str] = (),
-              environ: dict | None = None) -> tuple[dict, Path]:
+              environ: dict | None = None, root: str = "",
+              servers: dict | None = None) -> tuple[dict, Path]:
     """The fake `glab` written under `tmp_path`, an environment naming it, and its ledger.
 
     The environment is `environ` (this process's where None) with the fake
     named in `launching.GLAB_COMMAND_VARIABLE` and the ledger in
     `GLAB_LEDGER_VARIABLE`, and the fake `ssh` named as `fake_ssh` names it,
     so a pass whose server comes from an SSH push address asks the fake.
+    `root` is the path its GitLab serves its web pages beneath, "" at the
+    root of its server; `servers` places a project on another server, held
+    by another GitLab at the root of that server.
     """
     directory = tmp_path / "fake-glab"
     directory.mkdir(parents=True, exist_ok=True)
     program = directory / "glab.py"
     program.write_text(fake_glab_text(), encoding="utf-8")
     ledger = tmp_path / "glab-ledger.json"
-    ledger.write_text(json.dumps(empty_glab_state(tier=tier, projects=projects)),
+    ledger.write_text(json.dumps(empty_glab_state(tier=tier, projects=projects, root=root,
+                                                  servers=servers)),
                       encoding="utf-8")
     environment, _ = fake_ssh(tmp_path, environ=environ)
     environment.update(fake_glab_overrides(program, ledger))
@@ -5353,9 +5497,11 @@ def glab_issue(ledger: Path, iid: int, project: str = GLAB_REMOTE_PROJECT) -> di
     return found
 
 
-def glab_issue_address(iid: int, project: str = GLAB_REMOTE_PROJECT) -> str:
-    """The address the fake `glab` gives an issue."""
-    return GLAB_ISSUE_ADDRESS % (GLAB_HOST, project, iid)
+def glab_issue_address(iid: int, project: str = GLAB_REMOTE_PROJECT, *,
+                       server: str = GLAB_HOST, root: str = "") -> str:
+    """The address the fake `glab` gives an issue: on its own server where
+    `server` is not named, beneath `root` where its GitLab is under a sub-path."""
+    return GLAB_ISSUE_ADDRESS % (server + root, project, iid)
 
 
 def seed_glab_issues(ledger: Path, descriptions: Sequence[str], *,

@@ -1,0 +1,165 @@
+story:
+  id: story-297
+  title: The GitHub adapter lands an entry only on an issue carrying its key marker as a line of its own, picks the earliest by the rule both adapters share, and refuses a malformed blockers list before anything is filed
+  description: |
+    When the harness files a brief on GitHub, it first looks for an issue it already filed for that brief, so a filing retried after a lost answer lands on the same issue instead of making a second one. Each brief's issue carries a hidden line naming the brief's key. GitHub's adapter searches for that line's words and takes whichever issue GitHub lists first, without checking that the issue really carries the hidden line. GitHub matches the words anywhere in an issue, including its title and comments, and lists matches by relevance rather than by age (measured against this repository's tracker while planning). So an issue that only quotes another brief's hidden line can have that brief landed on it, and the brief never gets an issue of its own. GitLab's adapter already accepts only an issue that carries the hidden line itself, and takes the earliest when several do. GitHub's adapter also checks the list of briefs an entry waits on only after it has created the issue and put it on the board. A malformed list then fails the filing in the way the harness treats as final, so the entry is marked failed while its issue sits on the tracker.
+
+    This story makes GitHub's adapter behave as GitLab's does. It lands an entry only on an issue carrying the hidden line itself. It picks the earliest of several by one rule, written in the module both adapters share and used by both. A search answer it cannot read in full makes it try again later rather than file. And it checks the waiting-on list before it touches the tracker. The same looseness lets GitHub's duplicate check report an issue that carries none of the hidden lines it was asked about, so that check gets the filter GitLab's already has. Tests hold each behaviour for GitHub, plus the GitLab behaviours nothing asserts today: taking the earliest issue, and refusing a malformed list before filing.
+
+    What it leaves alone stays correct as it is: the words GitHub is searched with, the order in which an entry's own key and its other keys are tried, the rule that landing under another key changes nothing on that issue, and how GitHub records that one issue blocks another.
+
+    This story is planned from the brief filed under 635.
+
+    **The key lookup.** `github_tracker._search_for_the_key` (orchestration/github_tracker.py:271-274) runs `gh issue list --search '"<marker>"' --state all --limit 1 --json url --jq '.[0].url // ""'`. It takes that URL without reading the issue's body. `gitlab_tracker._filed_under` (orchestration/gitlab_tracker.py:302-331) reads every page and keeps the issues for which `tracker_jobs.carries_key_marker` holds (orchestration/tracker_jobs.py:195-198). It then takes the lowest IID. That choice moves into one function in orchestration/tracker_jobs.py. `_filed_under` calls it, with its search and paging unchanged. GitHub's lookup asks the same search for up to `search_limit` issues, with each one's number, URL and body, and hands them to it. The lookup serves the entry's own key and each of its aliases.
+
+    **An answer it cannot read in full.** The old lookup read one result, so it never had to decide what a partial answer means. The new one has to.
+    - A page holding `search_limit` issues may have been cut short, so it is a failure to know. That is how a single path's full page already works in the dedupe search (`_query_batch`).
+    - An answer that is not a list of issues is a failure to know.
+    - So is an issue chosen under the key that names no URL. The old lookup would have read that as nothing filed, and filed again.
+
+    Each leaves the entry pending (the transient exit) with nothing written to the tracker.
+
+    **The order GitHub answers in.** The brief took gh's default to be newest first. That is not what GitHub does. Measured on 2026-12-04 against this repository, a search for one path marker answered issues 643, 626, 635, 634 and 631, in that order, and another answered 33, 201, 589, 593, 587, 34 and on. That is neither creation order nor update order; it is GitHub's best-match order. So the first issue answered is neither the earliest nor reliably the newest, and the earliest has to be chosen by number. The measurement is recorded where the lookup is declared, as `search_batch`'s declaration records its own.
+
+    **The blockers.** GitLab's sync reads `tracker_jobs.wanted_blockers(entry)` straight after reading the entry (gitlab_tracker.py:478). GitHub's reads it at github_tracker.py:489, after the create, the labels and the board writes. `wanted_blockers` raises `Failure(1, ...)` on a malformed list (tracker_jobs.py:370-378). The transport reads any non-zero exit other than the transient one as refused (command_transport.py:238-241), so the entry is marked failed. GitHub's sync moves the read to where GitLab's is. A malformed list is then refused before the tracker is asked anything, whether the entry's key is new, already filed, or filed under an alias. The `own_key` flag goes, since it is always true where it is read.
+
+    **The dedupe answer (folded in).** For a question asking paths, GitHub's `_query` reports every open or not-planned issue its search answers. It attributes the asked paths the issue's body carries, which is none where the search matched a marker in a comment or inside a longer path's marker. GitLab's `_query` reports only issues whose description carries an asked path's marker. GitHub's gets the same filter, reusing the attribution `tracker_jobs.filed_item` already makes. After the change, no issue carrying none of the asked markers is reported, and no issue carrying one is dropped. A question asking one item by its key is answered as before.
+
+    **The fake.** The suite's fake gh (`FAKE_GH`, tests/conftest.py) answers an issue search that asks for `--jq` with the first URL, and only the old lookup asked for that. The fake says it answers exactly the calls the adapter makes and refuses anything else. So that branch goes, and the fake refuses `--jq` on an issue search. The fake answers matches in the order its ledger holds them, which is the order they were filed unless a test plants them otherwise, so a test of the earliest choice plants the higher-numbered issue ahead of the lower. The fake keeps no record of what a search answered, where the fake glab keeps one and GitLab's decoy test rests its control on it. A GitHub decoy test that needs one may add it to the fake as a record of its own, because tests this story leaves alone read the fake's record of searches in the shape it has.
+
+    **What the change would break, by the planning questions.**
+
+    - *A second implementation.* GitHub's choice among the issues carrying the marker would have copied the lines in `gitlab_tracker._filed_under` that keep the carriers and take the lowest number. Instead, the rule is written once in tracker_jobs and both adapters call it. The marker test it uses, `tracker_jobs.carries_key_marker`, is already shared. The dedupe filter reuses `filed_item`'s attribution rather than adding a new check. In the machinery that validates the system:
+      - the new tests drive the suite's one fake gh and one fake glab, build markers with `tracker_jobs.marker_line`, and write no helper the suite already holds;
+      - the GitLab module's decoy table can't serve GitHub, because the fake gh answers a quoted phrase where the fake glab answers every term, so GitHub's decoys are inputs of its own module rather than a second helper;
+      - tests/test_what_both_tracker_adapters_need_is_written_once.py holds the new shared function against a copy in either adapter without any change to it.
+    - *Another path doing the same job.* GitLab's key lookup does the same job, and it moves in step through the shared rule. A configured sync command is held only to searching by the key before it creates (the command_transport docstring, and the template's `sync_command` contract). The harness defines no marker form for a command, so neither text changes. The dedupe search does a different job, but it trusts the search's over-match in the same way, and is folded in. I looked in the source directories, both architecture documents and tests/, and beyond them in README.md, .harness/config.yaml, plugin/ and the live tracker.
+    - *The second time through.* A filing retried after its issue was created finds that issue by the marker the adapter wrote, which `tracker_jobs.read_entry` puts on a line of its own. An issue the deleted script filed carries the marker the same way: its sync wrote `<!-- marker -->` on a line of its own after a blank line, and brief 635's own issue carries its marker alone on line 13. What does change on a retry is the blockers refusal. It now comes before the lookup, so an entry with a malformed list is refused even where its key or an alias is already filed, as GitLab's is. Before, a landing under an alias returned without reading the list.
+    - *Whether the validation can fail.* The fake gh answers matches oldest first. A test of the earliest choice that left that order alone would pass for an adapter that takes the first issue answered, so the test plants the later-filed issue first. The fake glab answers in the ascending order the adapter asks for, so GitLab's earliest test guards the move against regression rather than telling first from earliest. Every new GitHub test fails on the code before this story, and every absence sits beside a control:
+      - each decoy beside a record that the key search answered that decoy, as GitLab's decoy test has;
+      - the refused malformed list beside the same entry with a well-formed list, which is filed and has its dependency recorded.
+    - *A value absent or unreadable.* A search refused after its retries leaves the entry pending with gh's words, as it does now. A page that fills, an answer that is not a list, or a chosen issue that names no URL leaves the entry pending, says which, and writes nothing to the tracker. A malformed blockers list is refused, and the sweep's report names the entry as failed, with the refusal's words.
+    - *What written statement becomes untrue.* In .harness/docs/ARCHITECTURE.md:
+      - the GitLab section's "the GitHub adapter still checks it where it always did" (:3819);
+      - the list of what both adapters share (:3809), which lacks the new function;
+      - the GitHub adapter's section (:3756-3802), which says nothing of the marker line, the page, the order, where the blockers are read or the dedupe filter.
+
+      Outside it:
+      - orchestration/tracker_jobs.py's docstring list of what is shared;
+      - templates/config.yaml's `search_limit` comment, which bounds only the dedupe search;
+      - the fake gh's description of an issue search's `--jq`;
+      - the brief's own claim that gh lists newest first, which I measured otherwise; the measurement is recorded in the code.
+
+      I looked in the same places as for the question about another path.
+
+    **The sweep.** It searched the source directories, both architecture documents and tests/ for every text that states or consumes the rules this story changes, and beyond them README.md, .harness/config.yaml, plugin/ and the live tracker. Each file it found is in scope.modify, or in scope.do_not_modify with the reason it is left alone.
+  workflow: story-workflow
+
+tasks:
+  - Add one function to orchestration/tracker_jobs.py that takes the issues a search answered and returns the issue filed under a key, which is the lowest-numbered of the issues whose body carries the key's marker as a line of its own (by `carries_key_marker`), or none. Each adapter tells it which field holds an issue's body and which holds its number. Make `gitlab_tracker._filed_under` call it, with its search and paging unchanged, and add the function to the module docstring's list of what is shared.
+  - Replace `github_tracker._search_for_the_key` with a lookup that asks the same search for up to `search_limit` issues, with each one's number, URL and body; that leaves the entry pending, saying which case it hit, where the page fills, where the answer is not a list of issues, or where the chosen issue names no URL; and that otherwise answers the shared function's choice. Use it for the entry's own key and for each alias, and record the measured best-match order in its docstring.
+  - In `github_tracker._sync`, read `tracker_jobs.wanted_blockers` straight after the entry, before any gh call, and drop the `own_key` flag.
+  - In `github_tracker._query`, for a question asking paths, report only issues whose body carries the marker of at least one asked path, reusing the attribution `tracker_jobs.filed_item` makes. A question asking one item by its key is answered as before.
+  - Extend templates/config.yaml's `search_limit` comment to say the filing's search for an entry's key reads up to the same limit, and that a key search whose page fills leaves the entry pending.
+  - In tests/conftest.py, make the fake gh's issue search stop answering `--jq`, the form only the old lookup asked for, and bring its description in line. Where a decoy test needs to show that the search offered the decoy, the fake may record which issues each issue search answered, as the fake glab does, in a record of its own, leaving the record of searches it already keeps in the shape the tests reading it rely on.
+  - Add GitHub tests to tests/test_the_github_adapter_keeps_its_jobs_promises_on_every_system.py, each beside its control, and add each to the module docstring's list. They cover decoys for the entry's own key and for an alias; the earliest of several, with the later-filed issue answered first; a page that fills; an unreadable answer, and a chosen issue naming no URL; a malformed blockers list, on a new key, a key already filed and an alias; and a dedupe decoy.
+  - Add GitLab tests to tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py, each beside its control, showing that the earliest of several issues carrying the marker is landed on, and that a malformed blockers list is refused with nothing written.
+  - Update .harness/docs/ARCHITECTURE.md. In the GitHub adapter's section, describe the marker-line rule, the page and its failures, the measured order, the blockers read before anything is filed, the dedupe filter, and `search_limit` bounding the key search. In the GitLab section, correct the closing clause of its Filing paragraph, add the new function to the list of what both adapters share, and say that the earliest choice is the shared rule.
+
+acceptance_criteria:
+  - The GitHub adapter's sync lands an entry on an existing issue only where that issue's body carries the entry's key marker as a line of its own. An issue the key search answers that carries the key anywhere else is never landed on and is left unchanged, and the entry is filed as a new issue. "Anywhere else" covers prose, a longer key's marker, the marker not written as a comment, and a marker with more on its line.
+  - The same holds for each of an entry's aliases. An issue carrying an alias somewhere other than as its marker on a line of its own is never landed on.
+  - Where more than one issue carries the key's marker as a line of its own, each adapter lands on the one with the lowest number in its project. The rule is stated once, in orchestration/tracker_jobs.py, and both adapters' key lookups use it. A test shows the choice is made by number, not by the order the tracker answered in.
+  - The GitHub key search reads up to `search_limit` issues. Where its page fills, where its answer cannot be read as a list of issues, or where the issue it chooses names no URL, the entry is left pending, the adapter says which case it was, and nothing is written to the tracker.
+  - Both adapters refuse an entry whose blockers are not a list of issue references before anything is filed, with the terminal refusal the outbox marks failed rather than the transient answer it leaves pending, and nothing is written to the tracker. That holds whether the entry's key is new, already filed, or filed under an alias.
+  - GitHub's dedupe answer to a question asking paths reports an issue only where its body carries the path marker of at least one asked path, as GitLab's does. An issue the search answers for a marker it carries elsewhere is not reported. An issue carrying an asked marker is still reported, with that path attributed.
+  - The suite's fake gh answers the issue search the adapter now makes, and refuses the `--jq` form it no longer makes.
+  - Each change above to what the GitHub adapter does is held by a test that fails against the code before this story. The GitLab behaviours are held by tests that pass before and after it, so they guard the move of the shared rule. Every absence asserted sits beside a control showing the same check finding what it looks for.
+  - .harness/docs/ARCHITECTURE.md describes the GitHub key lookup, the shared choice rule, the blockers read before filing, the dedupe filter and the key search's page. Nothing in it still says the GitHub adapter checks the blockers where it always did.
+
+technical_plan:
+  implementation_steps:
+    - Write the shared rule in tracker_jobs and switch GitLab's `_filed_under` to it first, so GitLab's existing tests show that the move changes nothing.
+    - Write the GitHub lookup, its failures and its docstring, and use it for the entry's own key and for each alias.
+    - Move the blockers read in GitHub's `_sync` and drop `own_key`.
+    - Add the dedupe filter to GitHub's `_query` for a question asking paths.
+    - Extend the template's `search_limit` comment.
+  likely_file_changes:
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: The shared rule choosing the issue filed under a key, and its place in the docstring's list of what is shared.
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: The `_filed_under` lookup calls the shared rule, with its search and paging unchanged.
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: The key lookup and its failures, the measured order in its docstring, the blockers read first, `own_key` dropped, and the dedupe filter.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: The `search_limit` comment covers the key search and its full page.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The fake gh's issue search stops answering `--jq` and its description says so, and it may record what each search answered for the decoy controls.
+    - file: tests/test_the_github_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: The GitHub tests, their controls and the module docstring's list.
+    - file: tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: The earliest of several and the malformed blockers list, with their controls.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The GitHub and GitLab sections, as the tasks say.
+
+scope:
+  modify:
+    - orchestration/github_tracker.py
+    - orchestration/tracker_jobs.py
+    - orchestration/gitlab_tracker.py
+    - templates/config.yaml
+    - tests/conftest.py
+    - tests/test_the_github_adapter_keeps_its_jobs_promises_on_every_system.py
+    - tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/command_transport.py (its statement of the sync contract stays true for both adapters and is what a configured command is read against, namely searching by the key before creating, the aliases and the exit codes; the marker form is the built-in adapters' own, not an obligation on a command)
+    - orchestration/outbox.py (the new failures and the blockers refusal rely on how it marks a refused filing failed and leaves a transient one pending, and that stays as it is)
+    - orchestration/filed_query.py (it reads whatever items an adapter's dedupe answer carries, and an answer with fewer false items is read the same way)
+    - README.md (its line mapping the old script's `L5_QUERY_LIMIT` to `search_limit` stays true, and it says nothing about how a filing finds its issue)
+    - .harness/config.yaml (its tracker comment says the adapter searches by the entry's key first, which stays true, and it sets no `search_limit`)
+    - .harness/docs/model-accounts.md (it describes runtime adapters and accounts, and states nothing about a tracker's sync)
+    - tests/test_what_both_tracker_adapters_need_is_written_once.py (it already holds every function the shared module defines against a copy in either adapter, the new rule included, with controls that plant a copy)
+    - tests/test_each_github_setting_governs_what_the_adapter_does.py (its `search_limit` case shows the setting governing the dedupe search, which it still does)
+    - tests/test_every_adapter_failure_carries_what_gh_said.py (its sync case holds that a refused key search carries gh's words, which the new lookup keeps)
+    - tests/test_a_renamed_kind_keeps_its_filed_briefs.py (its assertions are the behaviour this story keeps, the keys searched in order and a landing under an alias writing nothing)
+    - tests/test_a_brief_waits_for_the_briefs_it_is_blocked_by.py (its assertions on how a blocker is recorded, retried and left alone on an alias landing are the behaviour this story keeps)
+
+verification_requirements:
+  - From the diff, confirm that GitHub's key search and dedupe searches ask GitHub the same search text and state as before, and that only how many results the key search reads, and which fields, changed.
+  - Confirm that `gitlab_tracker._filed_under` changed only in calling the shared rule, with the same endpoint, query and paging, and that no other GitLab path changed.
+  - Confirm that each new GitHub test fails against the code before this story, by reading what it asserts against the old lookup, the old order of `_sync` and the old `_query`, and that each absence a new test asserts sits beside a control.
+  - Confirm that no existing test had an assertion removed, skipped or loosened.
+  - Confirm that the measured best-match order is recorded where the GitHub lookup is declared.
+  - Confirm that each statement the description lists as made untrue has been corrected.
+
+constraints:
+  - GitHub's key search and dedupe searches ask the same search text and state as before. Only how many results the key search reads, and which fields, change.
+  - The key search stays a read that is asked again up to `read_attempts` times, and every write is still made exactly once.
+  - An entry's own key is searched first and then each alias in turn, stopping at the first that finds its issue. An entry landing under an alias writes nothing to that issue.
+  - How GitHub records a blocker is unchanged. It reads what the issue is already blocked by, then adds each blocker missing.
+  - The GitLab adapter's search, paging and every outcome are unchanged.
+  - The shared rule names no service. Each adapter tells it which field holds an issue's body and which holds its number.
+  - Every failure the change adds carries the end of what gh said, wherever gh said anything.
+  - A page that fills, an unreadable answer and an issue naming no URL leave the entry pending, and a malformed blockers list stays a terminal refusal.
+  - templates/config.yaml changes only in the `search_limit` comment.
+  - The new tests use the suite's existing fakes and helpers and write no second copy of one.
+  - The fake gh's record of the searches it was asked keeps its shape, because tests this story leaves alone read it.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-05 07:51:40
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 635
+brief_label: #635
