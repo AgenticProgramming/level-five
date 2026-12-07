@@ -316,19 +316,15 @@ def _filed_under(job: _Job, key: str, unknown: str) -> dict | None:
     else, so an issue is taken as filed under the key only where its
     description carries the marker exactly, and a search that over-matches
     never lands an entry on the wrong issue. Every page is read; where more
-    than one issue carries the marker, the earliest filed is the one.
+    than one issue carries the marker, the earliest filed is the one, by the
+    rule both adapters share (`tracker_jobs.issue_filed_under`).
     """
     issues, why = job.pages(f"projects/{job.project()}/issues",
                             {"search": key, "in": "description",
                              "order_by": "created_at", "sort": "asc"})
     if issues is None:
         job.fail(f"{unknown}{why}")
-    held = [one for one in issues if isinstance(one, dict)
-            and tracker_jobs.carries_key_marker(str(one.get("description") or ""), key)]
-    if not held:
-        return None
-    return min(held, key=lambda one: int(one["iid"]) if str(one.get("iid", "")).isdigit()
-               else 0)
+    return tracker_jobs.issue_filed_under(issues, key, body="description", number="iid")
 
 
 def _wanted_labels(job: _Job, entry: tracker_jobs.Entry) -> list[tuple[str, str]]:
