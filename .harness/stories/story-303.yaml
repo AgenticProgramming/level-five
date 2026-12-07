@@ -1,0 +1,169 @@
+story:
+  id: story-303
+  title: Re-running l5-init installs only what a repository truly lacks, and its starter configuration states no number it did not read from the harness
+  description: |
+    Running l5-init again in a repository that is already set up is meant to add only what is missing. But it counts a starter file as missing whenever no file of that name exists. A repository that replaced the starter standards with its own, as l5-init's own advice says to, gets the starter ones back on every re-run, and every stage is then handed "replace these starter standards" beside the repository's real ones. A repository that moved its standards folder gets the starters recreated in the old place. In a fresh clone, the folders git never keeps (the run and log folders, and any folder still empty) are made again and reported as installed, so a re-run there never says the repository is up to date. The starter configuration it writes has problems of its own. It types out numbers the harness declares in its code (defaults, limits, an exit code), with nothing tying the copies to the code, while its header says no number is written there. And two of its "left to fill in" notes describe a setting as "the starter's placeholder" or "the starter's list" even where the repository has no such setting at all.
+
+    After this story, a re-run installs only a file the repository's own configuration names and lacks: its list of brief kinds. Starter standards and the harness's folders come only with the first setup. The first setup writes its configuration last, so a setup that stops halfway leaves no configuration, and the next run starts it again rather than leaving it half done. Every number the starter configuration states that the harness declares is filled in from its declaration when l5-init writes the file, the way l5-init already fills the numbers in its list. A misspelled number name in the starter configuration is refused instead of being written into someone's file. The header then says truthfully which numbers are filled in, from where and when, and each "left to fill in" note reads true whether its setting is missing or still holds the starter's value.
+
+    It leaves alone what a first setup installs and every file a re-run already leaves alone. Values the starter configuration's own lines set, such as the starter's bound on an unattended wait, are the starter's choices rather than copies of anything the harness declares, so they stay as written. This story is planned from brief #641.
+
+    Decisions made in planning, which the developer approved:
+    - A re-run never installs a starter standard. Once a repository is set up, its standards are its own, whether it deleted a starter, replaced the starters or moved its standards folder. The cost, accepted: a starter standard a later harness ships reaches only repositories set up after it.
+    - A re-run makes no folder. Every folder the harness writes into is made by whatever writes there, so a re-run makes a folder only as the parent of a file it installs.
+    - The first setup writes its configuration last, because a re-run no longer completes a setup that stopped halfway.
+    - A number a constant declares is never typed into text a person reads. In the starter configuration, every such number is written as a figure that l5-init fills in from its declaration when it writes a repository's file, the cap's commented-out line included. That line takes the brief's "read from its declaration".
+
+    The re-run. Today target_init.initialize (orchestration/target_init.py:361) runs one install path for both cases. It makes each missing HARNESS_SUBDIRECTORIES entry (:404-409), installs each starter standard whose name is absent through _install (:420-421), and installs the list of brief kinds through install_brief_categories (:423). After this story the folders and the starter standards are installed only where no configuration exists yet, and install_brief_categories keeps running on every run. _standards_nothing_reads (:475-489) is removed: a starter standard is now installed only by a first setup, whose configuration is the starter's and reads its standards from where they land, so that message can no longer be printed. tests/test_a_test_copying_a_declared_value_fails_verification.py's starter_standard fixture already holds that the assembler reads a first setup's starter standards. Every folder the harness writes into is made by whatever writes there: atomic_write makes a file's parent (orchestration/atomic_write.py:177), agent_runner makes its log's (orchestration/agent_runner.py:531), and a missing stories folder is read as holding none (orchestration/story_ids.py:162-165). So a fresh clone that lacks them loses nothing.
+
+    The first setup. The configuration's text, with its figures filled in and the test command placed, is worked out before anything is created. The file is written after the folders, the starter standards and the list of brief kinds, so its existence means a setup finished. A setup that raised partway (a file it could not write) leaves no configuration, and the next run is a first setup again. Otherwise, what a first setup installs and prints is as before.
+
+    Numbers filled in from the harness. Today FIGURES (orchestration/target_init.py:167) resolves the names in braces in a mark's words each time l5-init prints its list. After this story, the same map and the same statement of a figure (_figure) also fill every figure the starter configuration writes, when l5-init writes a repository's configuration. Each figure is resolved for the configuration being written: a setting's name stands for what the harness resolves for that setting there (its default, where the starter leaves it unset), and any other name stands for a value the harness declares that is no setting's. templates/config.yaml then types none of the numbers the harness declares. That covers:
+    - the inspection's findings limit, spending allowance and severity floor, with the ends of the severity scale;
+    - the file cap, and the value that switches the inspection off;
+    - the bounds on syncing, sweeping, filed queries, item updates and suite passes;
+    - the mandate depth, and the unattended wait's bound when unset;
+    - the exit code a command reports a transient failure with, and the most results one GitHub search answers;
+    - the numeric settings of both tracker blocks.
+    The cap's commented-out line (templates/config.yaml:440, "# inspect_after_story_max_files: 60") becomes a figure too, so a new repository's copy shows the declared default. Figures for the inspection's bounds are reached through story_inspection, which gains readers beside allowance and MAX_COST_KEY, because only story_inspection and scripts/l5-inspect may import inspection (MAY_IMPORT_THE_INSPECTION in tests/test_inspection.py). The comment above max_pause_wait_seconds stops restating its own line's value ("eight hours here"). The starter configuration's literal braces stay literal:
+    - the test command's slot (TEST_COMMAND_SLOT), replaced by the command exactly as given;
+    - the test-selection command's substitution point, {test} (story_coordinator.TEST_SUBSTITUTION);
+    - the workflow token it names, {{tests_dir}}.
+    Any other braced name the harness resolves nothing for is refused, naming its line, on every run and before anything is installed. marks() already makes that check of a mark's figures (:218-223); now it covers the whole file. The rest of the reading of the starter configuration moves to the start of the run with it, so a harness whose starter configuration cannot be read installs nothing. A repository's copy is a snapshot: a later harness that changes a default leaves that copy's number as it was, while the list states the figures it resolves each time it runs, and the header says so.
+
+    The header and the notes. The rewritten header (templates/config.yaml:1-13) says four things:
+    - what a mark is;
+    - when a marked setting is listed: unset, or at the value the harness's own copy of this file gives it. The tracker is the exception, listed while no tracker is set up by a block or by the command keys, whatever its own line says;
+    - which numbers are filled in, from where and when;
+    - which braces are written as they stand.
+    The header is true in the harness's copy, where the figures are braced names, and in a repository's copy, where they are numbers. The test_command note (:88-89) and the allowed_tools note (:468-470) are reworded so they are also true of a repository with no such line. With no test command, the clean-clone and revert checks cannot run and stop the run (story_coordinator.configured_test_command, orchestration/story_coordinator.py:6587). With no list of grants, a stage is granted only its own output check (stage_allowed_tools, orchestration/story_coordinator.py:5153).
+
+    What the documents say. These now describe what l5-init does:
+    - target_init's module docstring and initialize's, and the FIGURES comment;
+    - scripts/l5-init's usage text;
+    - README.md's commands table (README.md:160) and its re-run paragraph (README.md:262);
+    - the architecture document's section "l5-init brings a repository up to date and says what it still has to fill in" (.harness/docs/ARCHITECTURE.md:4821-4833).
+
+    What the change would break, question by question.
+    - A second implementation. Filling numbers into the written file could have become a second resolution of the figures the list already resolves. The plan makes it use FIGURES and _figure, and each figure is read from its declaration or from the harness's own reading of its setting, never typed into target_init. The machinery that validates it was searched too: tests/conftest.py's initialise and harness_for_l5_init, and the l5-init test module's own helpers (set_up, snapshot, installed_standard, listing). Nothing there is duplicated, and the rewritten tests use those helpers.
+    - Another path doing the same job. The list and the written file are two paths stating the same figures, and they share one map and one statement of a figure. The marks' refusal of an unresolved figure and the new refusal are one check over the file. No other installer of starter standards or harness folders exists in the source directories, tests/, the architecture documents, README.md, plugin/ or the installed plugin copies under ~/.claude/plugins, which is where the planner looked.
+    - The second time through. Installing starter standards only at the first setup would leave a setup that stopped halfway half done for good, which is why the configuration is written last. A second re-run installs nothing. The figures are filled only when the configuration is written, so no re-run rewrites a number in a repository's file.
+    - Whether the validation can fail. Each new case plants the situation and keeps a control beside it. Replaced standards and a moved standards folder are set against a first setup of the same harness, which does install the starters. Emptied folders are set against the same re-run restoring a deleted list of brief kinds. A setup that stopped halfway is set against the run that completes it. Declarations are replaced by values nothing else carries. A misspelled figure is set against the shipped starter configuration, which raises nothing.
+    - An absent, unwritable or unreadable value. A configuration that cannot be read is reported with nothing installed, as before. A starter configuration that cannot be read (a mark it cannot read as one, or a braced name nothing resolves) is refused before anything is installed, naming the line, to the person running l5-init. A file that cannot be written raises naming it, as before, and on a first setup leaves no configuration behind.
+    - Written statements made untrue. target_init's docstrings and the FIGURES comment; scripts/l5-init's usage text; README.md:160 and :262; the architecture document's l5-init section; the starter configuration's header; the l5-init test module's docstring and its re-run tests; "verbatim but for one substitution" in tests/test_undeclared_config_keys.py:624 and tests/test_command_transport.py:959; tests/test_undeclared_config_keys.py's test_the_template_carries_no_substitution_placeholder_but_the_command (:637), whose name and docstring say the command's slot is the only placeholder left; and tests/test_the_starter_config_offers_every_declared_key.py's module docstring, its slot comment (:49) and test_l5_init_writes_what_the_template_offers (:196-203). The planner looked in the source directories, the architecture documents, tests/, README.md, plugin/ and the installed plugin copies.
+  workflow: story-workflow
+
+tasks:
+  - A re-run installs no starter standard and makes no harness folder. In target_init.initialize, install the folders and the starter standards only where the repository holds no configuration yet; a re-run makes a folder only as the parent of a file it installs. Keep installing the list of brief kinds on every run, and remove _standards_nothing_reads.
+  - A first setup writes its configuration last. Work the text out, with its figures filled in and the test command placed, before anything is created, and write the file after the folders, the starter standards and the list of brief kinds.
+  - Fill the starter configuration's numbers from the harness. Give FIGURES a figure for every number the starter configuration states that the harness declares, read from that declaration or from the harness's own reading of the setting, the inspection's bounds through new readers in story_inspection. Fill every figure through FIGURES and _figure when a repository's configuration is written.
+  - Read the whole starter configuration at the start of every run, before anything is installed. Refuse, naming its line, a braced name the harness resolves nothing for outside the literal braces, together with the marks' existing checks.
+  - Rewrite templates/config.yaml so every declared number is written as a figure, the cap's commented-out line included; drop the restatement of max_pause_wait_seconds's value; reword the test_command and allowed_tools notes to fit a missing setting; and rewrite the header as the description says.
+  - Update target_init's docstrings and the FIGURES comment, scripts/l5-init's usage text, and README.md's commands table and re-run paragraph.
+  - Update the architecture document's l5-init section to describe the re-run, the first setup's order, the filled-in numbers and the refusal.
+  - Add the new cases. Re-runs with a replaced standards folder, with a moved one, with the folders a fresh clone lacks, and with a starter standard only a later harness ships, each with its control. A first setup that stops halfway. Figures following their declarations. A misspelled figure refused. A test command with braces written as given.
+  - Rewrite the tests the change reverses to the new behaviour, and make true the test names and docstrings the description lists. The reversed tests are the re-run, refusal and moved-standards tests in the l5-init module, test_l5_init_writes_what_the_template_offers, and the first-setup comparison in tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py that compares the written configuration with the template with only the test command substituted.
+
+acceptance_criteria:
+  - In a repository already set up, l5-init installs no starter standard, whether the repository deleted one, replaced the starters with standards of its own, or reads its standards from another folder, and it prints nothing about any standards folder.
+  - In a repository already set up, l5-init creates none of the harness's folders that is missing and names none. With nothing else missing, it says the repository is up to date and leaves the disk as it found it.
+  - In a repository already set up, l5-init installs the list of brief kinds where the configuration names one and it is missing, names it, and leaves every file that existed before byte for byte as it was.
+  - A first setup installs what it installed before this story, namely the harness's folders, the configuration, each starter standard and the list of brief kinds, and names each.
+  - A first setup that stops before it finishes leaves no configuration, and the next run installs everything a first setup installs.
+  - Each number l5-init writes into a new repository's configuration in place of a figure is the value its declaration holds when l5-init runs, and the written file carries no figure left unfilled.
+  - The starter configuration types none of the numbers the harness declares; each is written as a figure, and no figure is written in a line the configuration reader reads as a setting.
+  - A starter configuration carrying a braced name the harness resolves nothing for, other than its literal braces, is refused on every run of l5-init, naming the line, before anything is installed.
+  - A test command is written into a new configuration exactly as given, braces included.
+  - Each "left to fill in" note in the starter configuration is true of a repository with no line for its setting, as well as of one whose setting holds the starter's value.
+  - The starter configuration's header is true in the harness's copy and in a repository's copy. It says which numbers are filled in, from where and when; which braces are written as they stand; and when a marked setting is listed, the tracker's exception included.
+  - scripts/l5-init's usage text, README.md and the architecture document describe what a first setup and a re-run each install.
+
+technical_plan:
+  likely_file_changes:
+    - file: orchestration/target_init.py
+      stage: implementer
+      reason: The re-run's rules, the first setup's order, filling figures when the configuration is written, reading the starter configuration at the start of every run, removing _standards_nothing_reads, and the docstrings and FIGURES comment that state them.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: Readers for the inspection's findings limit, severity floor and severity scale, beside allowance, so figures reach them without importing inspection.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: Figures for every declared number, the cap's commented-out line included, the header, and the test_command and allowed_tools notes.
+    - file: scripts/l5-init
+      stage: implementer
+      reason: The usage text describes what a first setup and a re-run each install.
+    - file: README.md
+      stage: implementer
+      reason: The commands table and the re-run paragraph.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The section on l5-init describes the re-run, the first setup's order, the filled-in numbers and the refusal.
+    - file: tests/test_l5_init_says_what_is_left_and_installs_what_is_missing.py
+      stage: tester
+      reason: The re-run cases rewritten and added, the setup that stops halfway, figures following their declarations, the misspelled figure, and the module docstring.
+    - file: tests/test_the_starter_config_offers_every_declared_key.py
+      stage: tester
+      reason: What a new repository is given offers what the template offers, without assuming the template is written unchanged; the module docstring and the slot comment made true.
+    - file: tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py
+      stage: tester
+      reason: The first-setup comparison compares the settings written rather than the template with one substitution.
+    - file: tests/test_undeclared_config_keys.py
+      stage: tester
+      reason: A docstring, and a test's name and docstring, made true now that the template carries figures beside the command's slot.
+    - file: tests/test_command_transport.py
+      stage: tester
+      reason: A docstring made true now that the template carries figures beside the command's slot.
+    - file: tests/test_harness_config.py
+      stage: tester
+      reason: A test command carrying braces is written into a new configuration as given.
+
+scope:
+  modify:
+    - orchestration/target_init.py
+    - orchestration/story_inspection.py
+    - templates/config.yaml
+    - scripts/l5-init
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/test_l5_init_says_what_is_left_and_installs_what_is_missing.py
+    - tests/test_the_starter_config_offers_every_declared_key.py
+    - tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py
+    - tests/test_undeclared_config_keys.py
+    - tests/test_command_transport.py
+    - tests/test_harness_config.py
+  do_not_modify:
+    - orchestration/context_assembler.py (it stays the one reader of a repository's standards folder: the re-run's rule is decided without reading that folder, and what every stage is handed from it does not change)
+    - orchestration/inspection.py (its bounds and defaults stay declared and resolved where they are, and only story_inspection and scripts/l5-inspect import it; figures reach its values through story_inspection)
+    - The modules declaring the other numbers the figures read, namely orchestration/command_transport.py, orchestration/outbox_sweep.py, orchestration/filed_query.py, orchestration/item_update.py, orchestration/suite_pass.py, orchestration/story_coordinator.py, orchestration/github_tracker.py, orchestration/gitlab_tracker.py, orchestration/adapters.py and orchestration/tracker.py (each declaration stays where it is and holds what it holds, and nothing about how the harness obeys it changes; a figure reads it there)
+    - schemas/harness-config.schema.json (the declared set of keys and each key's contract stay exactly as they are: this story adds no key and changes no setting's meaning, so the starter configuration still offers exactly what the schema declares)
+    - .harness/config.yaml (this repository's own settings stay exactly as they are; l5-init never writes this file, and this story changes no setting)
+    - tests/conftest.py (its initialise and harness_for_l5_init stay the suite's one way to run l5-init and to build a copy of the harness, and the rewritten tests use them as they are)
+
+verification_requirements:
+  - The suite passes, and the l5-init test module exercises each re-run case and the first setup that stops halfway, each with its control.
+  - A test shows each figure written into a new configuration follows its declaration. Replaced by a value nothing else carries, the written file carries the replacement.
+  - A test shows a braced name the harness resolves nothing for, planted outside any mark in a copy of the harness, refused on a run, naming its line, with nothing installed by a first setup.
+  - Reading templates/config.yaml shows no number the harness declares typed in it, the header and the two notes true as the criteria say, and no figure in a line the configuration reader reads as a setting.
+  - Each rewritten test still fails where the behaviour it now holds breaks, and no test of behaviour the change keeps was removed, skipped or loosened.
+
+constraints:
+  - l5-init never overwrites a file and never changes a setting in an existing configuration, and it asks nothing.
+  - target_init does not import inspection.
+  - Every figure is resolved through FIGURES and stated through _figure; no figure's value is typed into target_init or the starter configuration.
+  - In story_inspection, a change only exposes what a figure reads; no inspection behaviour changes.
+  - The configuration is written with Unix line endings on every system.
+  - A first setup's installed set, and the advice it prints after, are unchanged.
+
+gaps_left:
+  - When l5-init's list counts a marked setting as filled in, it compares the repository's raw value with the current starter's rather than asking how the harness reads that value. (Left on the developer's decision, on the ground that it waits on a decision the developer chose not to make in this plan: what filled in means is being settled in another plan being written now. Brief #637, already filed, carries it.)
+  - Every other text that types a number the harness declares, and the standing rule and check that hold every text, this starter configuration included, to stating such numbers only from their declarations. The other texts are the configuration schema's descriptions of its settings' defaults, this repository's own configuration comments, passages of the README and the architecture document, docstrings, and the commands and requests the code builds with a typed poll interval or page size. (A different part of the system: a harness-wide rule over every text a person reads rather than l5-init's install and its starter configuration. Carried by the brief filed during this planning under the slug declared-numbers-typed-into-text and the key 2e177d78387d88011c156cbc4b9ecdf78c6ebb0e53ec243f85ce4662e43b3a1d, which waits on brief #641 and has not reached the tracker yet.)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-07 10:29:42
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 641
+brief_label: #641
