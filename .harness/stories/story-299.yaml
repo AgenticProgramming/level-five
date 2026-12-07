@@ -1,0 +1,123 @@
+story:
+  id: story-299
+  title: A pass is placed from every push address git accepts, a push to a local path is refused, and a lookup says why ssh gave no answer
+  description: |
+    When a run finishes, the harness records on GitHub or GitLab that the whole suite passed on the commit it pushed, so CI can skip running it again. Since #633 that record goes to the project and server the push went to, worked out from the address the push used. Some addresses git accepts are read wrongly. An SSH address with a slash after the colon (git@gitlab.example.com:/group/project.git, the form git's own documentation shows) is read as naming no server, so the record is refused, on GitLab and on GitHub alike. A file:// address that names a host (file://localhost/srv/repo.git), which git treats as a folder on this machine, is read as a project on a server called localhost and sent there, by both adapters. When ssh cannot say which server an address stands for, an address naming GitHub's or GitLab's SSH-over-port-443 server is used as written, though that server has no API and each adapter already declares the real server it stands for. And when looking a record up fails after ssh gave no answer, the failure does not say so, though a failed post does. Planning found more of the same kind: a slash after .git makes the project name end in .git; an IPv6 address written in brackets is read into a nonsense project, or refused; a URL with an empty port is refused; and an address that hands the push to a helper program (gcrypt::git@github.com:org/repo.git) can be read into a nonsense repository.
+
+    This story makes the one shared reading of a push address read it the way git does. Where git would reach a server, the record goes to that server and to the repository git would ask it for. Where git would write to a folder on this machine — a path, a drive path such as C:/repo, or a file:// address whatever host it names — or would hand the push to a helper program, the record is refused before anything is started. A provider's port-443 server always counts as the main server it stands for, however the server was read. And a lookup that fails after ssh gave no answer says why, as a failed post does.
+
+    It leaves alone the order #633 set for choosing the project and the server, and an address in a URL scheme git passes to a helper program by its scheme (such as persistent-https://…), which is still read as the URL it is, as gh and glab read it.
+
+    This story was planned from the brief filed under 655.
+
+    Where the change is. orchestration/tracker_jobs.py holds the one reading both adapters use: _url_parts and repository_of_url (an address's host and repository path), server_of_url (the server, through ssh -G for an address git reaches over SSH, with each adapter's SSH_PORT_443_SERVERS), the Server clause saying why ssh gave no answer, and no_pass (a lookup's failure). github_tracker._repository and _lookup, and gitlab_tracker._place and _lookup, call them.
+
+    What git does with each form, checked in planning with git 2.54 on macOS and a stand-in for ssh recording what git handed it. git@host:/group/project.git: ssh to git@host, asking for /group/project.git. git@[2001:db8::1]:group/project.git: ssh to git@2001:db8::1, the brackets removed. ssh://git@host:/group/project.git, an empty port: ssh to git@host. git@host:group/project.git/: asks for group/project.git/. file://localhost/srv/repo.git: the local folder /srv/repo.git. gcrypt::…: handed to the helper program git-remote-gcrypt. C:/srv/group/project.git: on macOS, ssh to a server named C; on Windows, a folder. The brief chose to refuse a drive path on every system: a one-letter server reached that way is not a real setup, and on Windows it is a folder.
+
+    Decisions approved with this plan. The further misreadings planning found are folded in, being the same reading in the same functions. A drive path is a letter, a colon, then a slash or a backslash, on every system, as the brief words it; a letter and a colon alone is not enough, so a one-letter SSH nickname with no slash after it (g:group/project.git) still reads as SSH on macOS and Linux. The port-443 mapping applies to every server the reading answers, an HTTPS address's host included, since a push that landed on the port-443 name landed on the main server. An address naming a helper program, <helper>::<address>, is refused outright, git's own https::<url> included: what follows the :: need not be an address at all, and https::<url> is only a roundabout spelling of <url>, which is read as usual. A bracketed host is handed to ssh without its brackets, as git hands it; used as written, it keeps them, as a URL writes it; whatever ssh answers is used as ssh answers it, as story-295 already does for any host. Where ssh gave no answer and a port-443 server written in the address was answered as its main server, a failure's clause names the server used rather than saying the host was used as written. The lookup's clause goes on both of its failure lines, statuses that could not be read and statuses read with no trusted pass, as the post carries it whatever its failure.
+
+    What the sweep found. The rule changed is how a push address is read into a server and a repository, and what a failure says when ssh gave no answer. It is stated or consumed by the three modules and their docstrings; README.md's optional-ssh requirement line ("Without one, the host is read as written") and its "Configuring the publish" paragraph ("where ssh gives no answer the host is used as written, and a pass that then fails says why"); the suite_pass_command description in schemas/harness-config.schema.json; .harness/docs/ARCHITECTURE.md's section "A pass goes where the push landed, and an SSH push address's server is read through ssh" ("The mapping applies to ssh's answer only; a host used as written is used exactly as written", "A post that then fails ends its line with that clause", and the file:// sentence) and its GitHub adapter entry ("A failed post's line ends with why ssh gave no answer"); and the adapter test modules, whose docstrings say only a failed post says why. All of those are modified. orchestration/suite_pass.py, scripts/l5-tracker, orchestration/git_remote.py, two test modules and .github/test-durations.json consume the address or name its tests and stay as they are, each with its reason under do_not_modify.
+
+    What the change would break, question by question. Another path doing the same job: GitHub's _repository takes the same shared reading as GitLab's _place, so it has the file://localhost misreading the brief names only for GitLab, and both adapters' _lookup drop the clause; the shared change fixes both adapters, and the tests hold both. Where I looked for another path: the places the sweep covered, plus the configured-command path (a target's own suite_pass_command is handed the address to read itself), scripts/l5-tracker (CI's questions never carry an address) and orchestration/suite_pass.py (hands the address over unread). A value absent or unreadable: with ssh giving no answer, a port-443 server written in the address went to a host with no API, and a lookup failing then did not say why; both are fixed. Written statements made untrue: the README's two sentences, the schema description, the architecture paragraphs and the module and test docstrings listed above; where I looked: the places the sweep covered plus README.md, .github/, plugin/ and .harness/scripts/.
+
+    The questions about a second implementation, about being right the second time through, and about whether the validation can fail found nothing. For a second implementation, no module reads a push address but tracker_jobs: searched in the system (orchestration/, scripts/, hooks/, templates/, prompts/, schemas/, workflows/, plugin/, .harness/scripts/, .github/) and in the machinery that validates it (tests/conftest.py's fakes for gh, glab and ssh, and every other test helper). The reading is a pure function of the address and one ssh -G; a completed run publishes once and nothing retries it; a lookup decides its place once per job. Each case is driven through an adapter's job against fakes that record where a status went and what was started, so a wrong reading puts the status elsewhere or starts something.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) Make the shared reading in orchestration/tracker_jobs.py (_url_parts, repository_of_url) follow git's reading of every syntax its documentation lists for a remote: the scp-like form with or without a slash after the colon; a host in brackets in the scp-like and URL forms; a URL with an empty port; a path ending in a slash. And read as naming no server, so that both adapters refuse before anything starts, a path on this machine, a drive path (a letter, a colon, then a slash or backslash) on every system, a file:// address whatever host it names and however its scheme is capitalised, and an address of the form <helper>::<address>.
+  - (implementer) In server_of_url, hand ssh a bracketed host without its brackets, as git does; keep the guard that never hands ssh a host it could read as an option, applied to what ssh would be handed; answer a server the adapter's port-443 declaration names as the main server it stands for, whichever way the server was read — ssh's answer, or the host as written for an address not reached over SSH or one ssh gave no answer for; and where ssh gave no answer, word the kept clause so it names the server actually used.
+  - (implementer) Carry the clause into a lookup's failure: no_pass takes the clause and ends both of its failure lines with it; GitHub's _lookup keeps the Server that _repository answered, and GitLab's hands over Place.ssh_said.
+  - (implementer) Correct each statement the change makes untrue outside the architecture document: README.md (the optional-ssh requirement line and "Configuring the publish"), the suite_pass_command description in schemas/harness-config.schema.json, and the docstrings and comments of tracker_jobs, github_tracker and gitlab_tracker that say how an address is read, when the port-443 mapping applies, or which failure says why ssh gave no answer.
+  - (tester) Write the tests. For each adapter, through its pass and lookup jobs against the suite's fakes: a pass pushed to an address with a slash after the colon is posted exactly where one pushed to the same address without it is; a file:// address naming a host, and a drive path, are refused in one line before gh, glab or ssh starts; a port-443 server written in the address, with ssh giving no answer in each way the fake ssh can, is posted on the main server the adapter's declaration names, and a failure's clause names that server; a lookup whose server came from an address ssh gave no answer for says why in its failure, and says nothing about ssh where ssh answered or the question named its repository; a trailing slash, a bracketed host (ssh asked about the host inside the brackets), an empty port and the helper form are each read or refused as the criteria say. The breadth of git's syntaxes may be held in-process against repository_of_url where a run per syntax through an adapter would only repeat it. Correct the adapter test modules' docstrings the change makes untrue.
+  - (documenter) Update .harness/docs/ARCHITECTURE.md: the section "A pass goes where the push landed, and an SSH push address's server is read through ssh" (its paragraphs on the project, on nicknames, on the port-443 server, on ssh giving no answer, and on the tests), the GitHub adapter's "gh, and ssh only to read a push address's server" entry, and any module-index entry the change makes untrue.
+
+acceptance_criteria:
+  - A push address written in any syntax git's documentation lists for a remote, where git would reach a server, is read as the host the address names and the repository path git would ask that server for, with no slash at its start or end and no final .git; so a pass pushed to an scp-like address whose path begins with a slash is posted exactly where one pushed to the same address without the slash is, on both adapters.
+  - Where git would reach no server — a path on this machine, a drive path (a letter, a colon and then a slash or a backslash) on every system, or a file:// address whatever host it names and however its scheme is capitalised — or where the address hands the push to a helper program (<helper>::<address>), each adapter refuses the pass in one line naming the commit and not the address, before gh, glab or ssh is started.
+  - A host written in brackets is read whole, in the scp-like form and in the URL form, so the repository path is the one git would ask for; where ssh is asked about it, it is asked about the host as git hands it, without the brackets; and a host ssh could read as an option is never handed to ssh, bracketed or not.
+  - Whichever way the server is read from a push address — ssh's answer, or the host as written because the address is not one git reaches over SSH, or because ssh could not be started, exited non-zero or printed no server — a server the adapter's own port-443 declaration names is answered as the main server that declaration says it stands for, on both adapters; and where that followed ssh giving no answer, the clause a failure carries names the server used and does not say the host was used as written.
+  - A lookup whose server came from a push address ssh gave no answer for, and which finds no trusted pass, ends its failure with why ssh gave no answer, as a failed post does, on both adapters, whether the commits' statuses could not be read or were read and held no trusted pass; a lookup where ssh answered, or whose question named its repository or its server, says nothing about ssh, and nor does a lookup that finds a pass.
+  - Every text that states how a push address is read, when the port-443 mapping applies, or which failure says why ssh gave no answer — README.md, the suite_pass_command description in the configuration schema, the architecture document, and the three modules' own docstrings and comments — states the behaviour as built.
+  - Each behaviour the criteria above change is held by a test that would fail against the code before this story's change.
+
+technical_plan:
+  implementation_steps:
+    - Read the address in git's order: the helper form, then a drive path, then a URL (file naming no server, the SSH schemes reached over SSH, any other scheme as written; a bracketed host; a port that may be empty; user information), then a local path (no colon, or a slash before the first colon), then the scp-like form (a bracketed host; a path with or without a slash after the colon). urllib.parse.urlsplit may serve the URL form, as gitlab_tracker._pushed_to already uses it.
+    - In repository_of_url, strip the path's slashes at both ends before the final .git.
+    - In server_of_url, apply the port-443 mapping once, to whatever server is about to be answered, and word the no-answer clause by the server that is answered.
+    - Hand the clause to no_pass from both lookups, and correct the docstrings, the README sentences and the schema description.
+  likely_file_changes:
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: The shared reading of a push address, server_of_url's ssh host, port-443 mapping and clause, and no_pass carrying the clause; their docstrings and comments.
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: _lookup keeps the server's clause and hands it to no_pass; the module docstring's sentence on ssh giving no answer.
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: _lookup hands Place.ssh_said to no_pass; the docstrings stating how a push address is read or which failure says why ssh gave no answer.
+    - file: README.md
+      stage: implementer
+      reason: The optional-ssh requirement line and the "Configuring the publish" sentence on ssh giving no answer.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The suite_pass_command description's clause on ssh giving no answer and the refusal of an address naming no project.
+    - file: tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: GitLab's pass and lookup cases for each behaviour the criteria change, and the module docstring.
+    - file: tests/test_the_reference_script_publishes_and_finds_a_trusted_pass.py
+      stage: tester
+      reason: GitHub's pass and lookup cases for each behaviour the criteria change, and the module docstring.
+    - file: tests/test_a_push_address_is_read_the_way_git_reads_it.py
+      stage: tester
+      reason: git's documented syntaxes held in-process against the shared reading, if the tester holds the breadth there rather than through the adapters.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The section on where a pass goes and how an SSH push address's server is read, and the GitHub adapter's entry on which failure says why ssh gave no answer.
+
+scope:
+  modify:
+    - orchestration/tracker_jobs.py
+    - orchestration/github_tracker.py
+    - orchestration/gitlab_tracker.py
+    - README.md
+    - schemas/harness-config.schema.json
+    - .harness/docs/ARCHITECTURE.md
+    - tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+    - tests/test_the_reference_script_publishes_and_finds_a_trusted_pass.py
+    - tests/test_the_github_adapter_keeps_its_jobs_promises_on_every_system.py
+    - tests/conftest.py
+    - tests/test_a_push_address_is_read_the_way_git_reads_it.py
+  do_not_modify:
+    - orchestration/suite_pass.py (a completed run hands the tracker the push address exactly as git gave it and never reads it, so the reading stays the adapters' alone)
+    - scripts/l5-tracker (CI's lookup and pass always name their repository, so what CI asks carries no push address and stays as it is)
+    - orchestration/git_remote.py (push_address stays the one asker of where a push lands and hands back git's answer unchanged)
+    - tests/test_a_passing_fresh_clone_is_published_for_the_pushed_tree.py (it holds that a run hands over the push address exactly as git gave it, which this story keeps)
+    - tests/test_a_gitlab_address_under_a_sub_path_names_its_issue.py (it holds that an HTTPS push address on a GitLab under a sub-path is read beneath its web root, which this story keeps)
+    - .github/test-durations.json (it records a Windows CI run's timings, and a new test needs no entry, because a test it names no time for counts as the average)
+
+verification_requirements:
+  - Confirm each acceptance criterion from the diff and from the tests' results.
+  - Confirm each new test case fails against the story's base revision of orchestration/tracker_jobs.py, github_tracker.py and gitlab_tracker.py, by reasoning from the diff or by running it there.
+  - Confirm the project order and the server order in gitlab_tracker._place are unchanged, by comparing it with its base revision.
+  - Confirm no module but tracker_jobs reads a push address's host or path, GitLab's web-root reading of an HTTPS address's path apart.
+  - Confirm the README, schema and architecture changes describe the code as built.
+
+constraints:
+  - The reading of a push address stays in orchestration/tracker_jobs.py, written once; neither adapter reads an address's host or path any other way, and GitLab's reading of an HTTPS address's path beneath its web root (_pushed_to) still starts from the path the shared reading answers.
+  - The project order and the server order story-295 set stay as they are: the question's repository, then the project the push address names, then the configured project, then the one glab resolves from the target's remote; the question's host, then the configured host, then the server the push address reaches.
+  - ssh is only ever asked to print its settings (-G), only for an address git reaches over SSH where the order leaves the server to the push address, at most once per job and inside the time the job has left; a GitHub pass or lookup naming its repository asks ssh nothing.
+  - No line a pass or a lookup prints carries the push address or any credential it holds.
+  - A pass that is posted, and a lookup that finds a pass, say nothing about ssh.
+  - The same address is read the same way on macOS, Linux and Windows, and nothing outside the platform layer asks which system it is on.
+  - Tests take each adapter's port-443 servers from its SSH_PORT_443_SERVERS, and the ways ssh can give no answer from tests/conftest.py, rather than typing them.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-07 09:22:28
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 655
+brief_label: #655

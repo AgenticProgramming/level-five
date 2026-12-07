@@ -19,18 +19,33 @@ What it holds:
     the question names or the push URL it carries names, on the host the
     question names or else the server the push URL reaches, with a text
     naming the tree and the runner's version, and makes that write once;
+  * a push URL is read the way git reads it: a pass pushed to a form git
+    reads as asking the same server for the same repository — a slash after
+    the colon or at the end, an empty port — is posted, and found by a
+    lookup, where one pushed to the plain scp-like form is; a host in
+    brackets is read whole; and a URL with which git would reach no server —
+    a file:// URL whatever host it names, a drive path, or a push handed to a
+    helper program — is refused in one line before gh or ssh is started;
   * the server a push URL git reaches over SSH reaches is the one ssh says
-    its host connects to, so a nickname from the SSH settings reaches the
-    real server, GitHub's server for SSH over port 443 reads as the main
-    server it stands for, a host ssh could read as an option is never handed
-    to it, and a question naming its repository asks ssh nothing; where ssh
-    gives no answer the host is used as written, and only a failed post says
-    why; and no line a pass prints carries a credential the URL held;
+    its host connects to, asked about as git hands it, without brackets, so a
+    nickname from the SSH settings reaches the real server, a host ssh could
+    read as an option is never handed to it, bracketed or not, and a question
+    naming its repository asks ssh nothing; GitHub's server for SSH over port
+    443 reads as the main server it stands for however it was read — ssh's
+    answer, an HTTPS URL's host, or the host as written where ssh gives no
+    answer; where ssh gives no answer the host is otherwise used as written,
+    and a failed post says why, naming the server used; and no line a pass
+    prints carries a credential the URL held;
   * the lookup job reports a pass for exactly such a record, and no pass for a
     record differing from it in one trust condition — the repository, the
     context, the state, the creator, the tree or the version — nor for
     statuses that could not be read, which it asks for again as many times as
     the adapter's `read_attempts` setting says, whatever that is set to;
+  * a lookup whose server came from a push URL ssh gave no answer for, and
+    which finds no pass, says why, as a failed post does, whether the
+    statuses could not be read or held no trusted pass; one where ssh
+    answered, whose question names its repository, or which finds a pass
+    says nothing about ssh;
   * both jobs take the context and the text's shape from one declaration each;
   * this repository's configuration reaches its pass job through the adapter.
 
@@ -49,8 +64,12 @@ no repository sits beside the same question naming one, which makes the call;
 "an account nobody named is not trusted" sits beside the same record once the
 settings name it; "nothing is found under another context" sits beside the
 lookup under that context, which finds it; "ssh was not asked" sits beside
-the same pass asking it; and "nothing printed carries ssh's reason" sits
-beside the failed post whose line the same scan finds it in.
+the same pass asking it; "nothing printed carries ssh's reason" sits beside
+the failed post whose line the same scan finds it in; "a URL naming no server
+reached neither gh nor ssh" sits beside the same question pushed to a
+repository, which reaches both; and "a lookup says nothing about ssh" sits
+beside the same lookup on a server ssh gave no answer for, whose failure the
+same scan finds it in.
 """
 from __future__ import annotations
 
@@ -449,6 +468,192 @@ def test_no_line_a_pass_prints_carries_a_credential_its_push_url_held(case, tmp_
 
 
 # --------------------------------------------------------------------------
+# A push URL read the way git reads it
+# --------------------------------------------------------------------------
+
+#: The forms a push URL reaching the nickname for the fixture's repository is
+#: written in, keyed as `tests/conftest.py` keys them: the plain one, and
+#: those whose path git reads as the plain form's though it is written
+#: otherwise.
+REACHING = conftest.push_addresses_reaching(NICKNAME, REPOSITORY)
+
+
+@pytest.mark.parametrize("form", conftest.PUSH_FORMS_READ_AS_THE_PLAIN_ONE)
+def test_a_pass_pushed_to_any_form_git_reads_as_the_same_repository_is_posted_and_found_where_the_plain_form_is(
+        form, tmp_path):
+    """git asks the same server for the same repository whichever of these
+    forms the URL is written in, so the pass is posted where the same pass
+    pushed to the plain scp-like form is — the same call, on the server ssh
+    named for the same host, which is asked about each time — and a lookup
+    asked with the form finds the pass, reading on that server."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    connects = conftest.ssh_connects({NICKNAME: ANOTHER_HOST})
+
+    plain = publish(environment, repo=None, remote_url=REACHING[conftest.PLAIN_PUSH_FORM],
+                    extra=connects)
+    written = publish(environment, repo=None, remote_url=REACHING[form], extra=connects)
+
+    assert plain.returncode == 0, plain.stderr
+    assert written.returncode == 0, written.stderr
+    first, second = status_calls(ledger)
+    assert second["argv"] == first["argv"], (first, second)
+    assert posted_on(ledger) == [ANOTHER_HOST, ANOTHER_HOST]
+    assert len(statuses(ledger)) == 2
+    assert conftest.ssh_hosts_asked(environment) == [NICKNAME, NICKNAME]
+
+    found = look_up(environment, repo=None, remote_url=REACHING[form], extra=connects)
+
+    assert found_a_pass(found), found.stderr
+    assert status_calls(ledger)[-1]["host"] == ANOTHER_HOST
+
+
+#: Each form of a push URL with which git would reach no server, ending in the
+#: fixture's repository as a URL reaching a server would.
+NO_SERVER = conftest.push_addresses_naming_no_server(REPOSITORY)
+
+
+@pytest.mark.parametrize("form", sorted(NO_SERVER))
+def test_a_pass_pushed_where_git_would_reach_no_server_is_refused_in_one_line_before_anything_starts(
+        form, tmp_path):
+    """A folder on this machine, whatever host a file:// URL names and however
+    its scheme is written, a drive path on every system, and a push handed to
+    a helper program are refused rather than posted on a server named by
+    part of the address, in one line naming the commit and not the URL,
+    before gh or ssh is started. A drive path with a slash after its colon
+    is in the list because a slash after the colon is read: without the
+    drive path read first, it would be a server named by its letter. The
+    control is the same question pushed to a repository, which reaches both."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    address = NO_SERVER[form]
+
+    refused = publish(environment, repo=None, remote_url=address)
+
+    assert refused.returncode not in (0, None), refused
+    (line,) = conftest.lines_printed(refused)
+    assert COMMIT in line
+    assert address not in line
+    assert conftest.tracker_attempts(ledger) == []
+    assert conftest.ssh_starts(environment) == []
+
+    posted = publish(environment, repo=None, remote_url=NICKNAMED)
+    assert posted.returncode == 0, posted.stderr
+    assert conftest.tracker_attempts(ledger) == [conftest.STATUS_CREATE_CALL]
+    assert conftest.ssh_hosts_asked(environment) == [NICKNAME]
+
+
+#: Each form of a push URL writing a host in brackets, for the fixture's
+#: repository.
+BRACKETED = conftest.push_addresses_in_brackets(conftest.BRACKETED_HOST, REPOSITORY)
+
+
+@pytest.mark.parametrize("form", sorted(BRACKETED))
+def test_a_host_written_in_brackets_is_read_whole_and_handed_to_ssh_without_them(
+        form, tmp_path):
+    """The colons inside the brackets are the host's, so the repository is
+    the one git asks for, and ssh is asked about the host as git hands it,
+    without the brackets; the status is posted on the server ssh names."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+
+    posted = publish(environment, repo=None, remote_url=BRACKETED[form],
+                     extra=conftest.ssh_connects({conftest.BRACKETED_HOST: ANOTHER_HOST}))
+
+    assert posted.returncode == 0, posted.stderr
+    assert len(statuses(ledger)) == 1
+    assert posted_on(ledger) == [ANOTHER_HOST]
+    assert conftest.ssh_hosts_asked(environment) == [conftest.BRACKETED_HOST]
+
+
+@pytest.mark.parametrize("form", sorted(BRACKETED))
+def test_a_host_in_brackets_ssh_could_read_as_an_option_is_never_handed_to_ssh(
+        form, tmp_path):
+    """What git would hand ssh is the host without its brackets, which here
+    begins with -, so ssh is never started. The control is the same form with
+    a host that is not an option, which ssh is asked about without its
+    brackets."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+
+    publish(environment, repo=None,
+            remote_url=conftest.push_addresses_in_brackets(OPTION_HOST, REPOSITORY)[form])
+
+    assert conftest.ssh_starts(environment) == []
+    publish(environment, repo=None,
+            remote_url=conftest.push_addresses_in_brackets(NICKNAME, REPOSITORY)[form])
+    assert conftest.ssh_hosts_asked(environment) == [NICKNAME]
+
+
+def test_githubs_server_for_ssh_over_port_443_in_an_https_url_is_read_as_the_main_server(
+        tmp_path):
+    """Read from the adapter's own declaration: a push that landed on the
+    port-443 name landed on the main server, so a pass pushed to it over HTTPS
+    is posted where a question naming the main server posts, and ssh is asked
+    nothing. The control for that absence is the same server in an scp-like
+    URL, which ssh is asked about."""
+    declared = github_tracker.SSH_PORT_443_SERVERS
+    assert declared, "the GitHub adapter declares no server for SSH over port 443"
+    for port_443, main in declared.items():
+        environment, ledger = conftest.fake_tracker(tmp_path / port_443)
+
+        over_https = publish(environment, repo=None,
+                             remote_url=f"https://{port_443}/{REPOSITORY}.git")
+        named = publish(environment, host=main)
+
+        assert over_https.returncode == 0, over_https.stderr
+        assert named.returncode == 0, named.stderr
+        written, by_name = posted_on(ledger)
+        assert written == by_name, (port_443, posted_on(ledger))
+        assert len(statuses(ledger)) == 2
+        assert conftest.ssh_starts(environment) == []
+        over_ssh = publish(environment, repo=None, remote_url=f"git@{port_443}:{REPOSITORY}.git")
+        assert over_ssh.returncode == 0, over_ssh.stderr
+        assert conftest.ssh_hosts_asked(environment) == [port_443]
+
+
+@pytest.mark.parametrize("how", conftest.SSH_NO_ANSWER)
+def test_where_ssh_gives_no_answer_githubs_port_443_server_is_read_as_the_main_server_and_a_failure_names_it(
+        how, tmp_path):
+    """The port-443 server written in the URL, and ssh giving no answer for
+    it: the pass is posted where a question naming the main server posts. The
+    same pass failing says why ssh gave no answer, naming the server it was
+    asked about, the main server used, standing as a name of its own, and
+    ssh's own words where there are any. Its clause is not the one a host
+    used as written carries: that one is the clause the same failure carries
+    for the nickname, with the port-443 server put in its place."""
+    declared = github_tracker.SSH_PORT_443_SERVERS
+    assert declared, "the GitHub adapter declares no server for SSH over port 443"
+    silenced, words = conftest.ssh_giving_no_answer(how, tmp_path)
+    refusing = {conftest.TRACKER_FAIL_VARIABLE: conftest.STATUS_CREATE_CALL}
+    for port_443, main in declared.items():
+        environment, ledger = conftest.fake_tracker(tmp_path / port_443)
+        addresses = conftest.push_addresses_over_port_443(port_443, REPOSITORY)
+        for address in addresses:
+            posted = publish(environment, repo=None, remote_url=address, extra=silenced)
+            assert posted.returncode == 0, (address, posted.stderr)
+        named = publish(environment, host=main)
+        assert named.returncode == 0, named.stderr
+        *written, by_name = posted_on(ledger)
+        assert written == [by_name] * len(addresses), (port_443, posted_on(ledger))
+
+        failed = publish(environment, repo=None, remote_url=addresses[0],
+                         extra={**silenced, **refusing})
+
+        assert failed.returncode not in (0, None), failed
+        (line,) = conftest.lines_printed(failed)
+        assert COMMIT in line
+        assert conftest.STATUS_CREATE_CALL in line
+        assert port_443 in line, line
+        assert conftest.names_host_alone(line, main), line
+        assert words is None or words in line, line
+        assert addresses[0] not in line
+
+        as_written = publish(environment, repo=None,
+                             remote_url=REACHING[conftest.PLAIN_PUSH_FORM],
+                             extra={**silenced, **refusing})
+        (ordinary,) = conftest.lines_printed(as_written)
+        assert NICKNAME in ordinary, ordinary
+        assert line != ordinary.replace(NICKNAME, port_443), line
+
+
+# --------------------------------------------------------------------------
 # The lookup job: what it trusts
 # --------------------------------------------------------------------------
 
@@ -665,6 +870,86 @@ def test_the_lookup_asks_every_commit_it_is_handed(tmp_path):
     assert found_a_pass(behind_an_unread_one), behind_an_unread_one.stderr
 
     assert not found_a_pass(look_up(environment, commits=[ANOTHER_COMMIT]))
+
+
+# --------------------------------------------------------------------------
+# The lookup job: what it says about ssh
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("unread", [
+    pytest.param(True, id="statuses-that-could-not-be-read"),
+    pytest.param(False, id="statuses-holding-no-pass"),
+])
+@pytest.mark.parametrize("how", conftest.SSH_NO_ANSWER)
+def test_a_lookup_finding_no_pass_on_a_server_ssh_gave_no_answer_for_says_why(
+        how, unread, tmp_path):
+    """A lookup whose server came from a push URL ssh gave no answer for
+    ends its failure with why, naming the host ssh was asked about and ssh's
+    own words where there are any, after the lookup's own words, as a failed
+    post does; whether the statuses could not be read or were read and held
+    no trusted pass. Where ssh answered, and where the question names its
+    repository, the same failure says nothing about ssh; the failure above is
+    both absences' control."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    silenced, words = conftest.ssh_giving_no_answer(how, tmp_path)
+    about_ssh = [NICKNAME, *([words] if words else [])]
+    reads = refusing_reads() if unread else {}
+
+    missed = look_up(environment, repo=None, remote_url=NICKNAMED,
+                     extra={**silenced, **reads})
+
+    assert not found_a_pass(missed), missed.stdout
+    (line,) = conftest.lines_printed(missed)
+    assert TREE in line
+    assert all(one in line for one in about_ssh), line
+    # The lookup's own words come first: gh's refusal where the statuses
+    # could not be read, the tree where they held no pass.
+    own = line.rindex(conftest.STATUS_READ_CALL if unread else TREE)
+    assert own < min(line.index(one) for one in about_ssh), line
+    assert NICKNAMED not in line
+    assert status_calls(ledger)[-1]["host"] == NICKNAME
+
+    answered = look_up(environment, repo=None, remote_url=NICKNAMED,
+                       extra={**conftest.ssh_connects({NICKNAME: ANOTHER_HOST}), **reads})
+
+    assert not found_a_pass(answered), answered.stdout
+    (plain,) = conftest.lines_printed(answered)
+    assert TREE in plain
+    assert [one for one in about_ssh if one in plain] == [], plain
+
+    started = len(conftest.ssh_starts(environment))
+    named = look_up(environment, remote_url=NICKNAMED, extra={**silenced, **reads})
+
+    assert not found_a_pass(named), named.stdout
+    (plain,) = conftest.lines_printed(named)
+    assert TREE in plain
+    assert [one for one in about_ssh if one in plain] == [], plain
+    assert len(conftest.ssh_starts(environment)) == started
+
+
+@pytest.mark.parametrize("how", conftest.SSH_NO_ANSWER)
+def test_a_lookup_that_finds_a_pass_says_nothing_about_ssh(how, tmp_path):
+    """A pass found on the host a push URL ssh gave no answer for names, used
+    as written, is answered with nothing about ssh. The control is the same
+    lookup asked about another tree, which finds none and says why."""
+    environment, ledger = a_trusted_record(tmp_path)
+    silenced, words = conftest.ssh_giving_no_answer(how, tmp_path)
+    about_ssh = [NICKNAME, *([words] if words else [])]
+
+    found = look_up(environment, repo=None, remote_url=NICKNAMED, extra=silenced)
+
+    assert found_a_pass(found), found.stderr
+    assert status_calls(ledger)[-1]["host"] == NICKNAME
+    assert [line for line in conftest.lines_printed(found)
+            if any(one in line for one in about_ssh)] == []
+
+    missed = look_up(environment, repo=None, remote_url=NICKNAMED, tree=ANOTHER_TREE,
+                     extra=silenced)
+
+    assert not found_a_pass(missed), missed.stdout
+    (line,) = conftest.lines_printed(missed)
+    assert all(one in line for one in about_ssh), line
 
 
 # --------------------------------------------------------------------------

@@ -22,14 +22,17 @@ here, once, and both adapters use it:
   moment to its column;
 - **the pass text** a passing suite run is recorded under, and the reading of
   it back;
-- **the reading of a remote URL** into the host and path it names, and of
-  the server a push address reaches: for an address git reaches over SSH,
-  the server ssh says it would connect to for that host, as gh and glab read
-  the same addresses, with each adapter's own server for SSH over port 443
-  read as its main server. `run_ssh` is the one place ssh is started, found
-  by `launching.ssh_command` and run through `process_tree.run_bounded`
-  inside the time the job has left, and only ever asked to print the
-  settings it would use, never to connect;
+- **the reading of a remote URL** into the host and the repository path it
+  names, the way git reads it, an address with which git would reach no
+  server — a path on this machine, a drive path, a `file://` address, or one
+  handing the push to a helper program — read as naming none; and of the
+  server a push address reaches: for an address git reaches over SSH, the
+  server ssh says it would connect to for that host, as gh and glab read the
+  same addresses, and each adapter's own server for SSH over port 443 read
+  as its main server however the server was read. `run_ssh` is the one place
+  ssh is started, found by `launching.ssh_command` and run through
+  `process_tree.run_bounded` inside the time the job has left, and only ever
+  asked to print the settings it would use, never to connect;
 - **the frame a job runs in**: its bound, a read asked again up to
   `read_attempts` times and a write made once, the failure vocabulary — exit
   75 for a sync, so the entry stays pending, and 1 for every other job — and
@@ -600,42 +603,144 @@ def moment_column(job: Job, status: str, key: str) -> str:
 
 # --- pass and lookup -----------------------------------------------------
 
-#: A remote URL with a scheme, `scheme://[user@]host[:port]/path`, and the
-#: scp-like form git reaches over SSH, `[user@]host:path`.
-_SCHEME_FORM = re.compile(
-    r"^([A-Za-z][A-Za-z0-9+.-]*)://(?:[^@/]+@)?([^/:]+)(?::[0-9]+)?/(.+)$")
-_SCP_FORM = re.compile(r"^(?:[^@/:]+@)?([^/:]+):([^/].*)$")
+#: An address that hands the push to a helper program, `<helper>::<address>`,
+#: the helper's name written as git reads one.
+_HELPER_FORM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+.-]*::")
+
+#: A drive path, a letter, a colon and then a slash or a backslash, which is
+#: a folder on Windows and is read as one on every system.
+_DRIVE_FORM = re.compile(r"^[A-Za-z]:[/\\]")
+
+#: An address with a scheme, `scheme://` and what follows it, the scheme
+#: written as git reads one.
+_URL_FORM = re.compile(r"^([A-Za-z0-9][A-Za-z0-9+.-]*)://(.*)$", re.DOTALL)
+
+#: A port as git reads one after a host: digits, or none at all.
+_PORT = re.compile(r"[0-9]*")
 
 #: The schemes git reaches a remote over SSH by.
 SSH_SCHEMES = ("ssh", "git+ssh", "ssh+git")
 
+#: The scheme of an address naming a folder on this machine, whatever host
+#: it names.
+FILE_SCHEME = "file"
+
+#: The highest port git reads as one; a larger number is kept in the host.
+_HIGHEST_PORT = 65535
+
+
+def _is_port(written: str) -> bool:
+    """Whether `written`, what follows a host's colon, is a port as git reads
+    one: digits no higher than `_HIGHEST_PORT`, or nothing, which git drops."""
+    return bool(_PORT.fullmatch(written)) and (not written or int(written) <= _HIGHEST_PORT)
+
+
+def _bracket_end(text: str, start: int) -> int:
+    """Where the host beginning at `start` in `text` ends, read as git reads
+    it: at its closing bracket where it is written in brackets, so the colons
+    inside the brackets are not read as ending it, and otherwise at `start`."""
+    if text[start:start + 1] == "[":
+        close = text.find("]", start + 1)
+        if close >= 0:
+            return close
+    return start
+
+
+def _url_host_and_path(rest: str) -> tuple[str, str]:
+    """The host and path of an address with a scheme, `rest` being what
+    follows `scheme://`; ("", "") where it names no host, or no path.
+
+    The host ends at the first slash after it, a slash inside brackets apart.
+    User information, everything before the last @ ahead of the host, is not
+    the host. A port is dropped, an empty one included, and a host followed
+    by anything git would not read as a port names no host."""
+    first_slash = rest.find("/")
+    start = rest.rfind("@", 0, first_slash if first_slash >= 0 else len(rest)) + 1
+    slash = rest.find("/", _bracket_end(rest, start))
+    if slash < 0:
+        return "", ""
+    written, path = rest[start:slash], rest[slash:]
+    end = _bracket_end(written, 0)
+    if end:
+        host, after = written[:end + 1], written[end + 1:]
+    else:
+        host, colon, port = written.partition(":")
+        after = colon + port
+    if after and not (after.startswith(":") and _is_port(after[1:])):
+        return "", ""
+    return host, path
+
+
+def _scp_host_and_path(url: str) -> tuple[str, str]:
+    """The host and path of the scp-like form, `[user@]host:path`, read as
+    git reads it: the path follows the first colon after the host, which is
+    after its closing bracket where the host is written in brackets, so the
+    path may begin with a slash or not; the host is what precedes that colon
+    without the user information before its last @. ("", "") where no colon
+    follows a bracketed host, as git finds no path there."""
+    bracketed = url.find("@[")
+    start = bracketed + 1 if bracketed >= 0 else 0
+    end = _bracket_end(url, start)
+    colon = url.find(":", end)
+    if colon < 0:
+        return "", ""
+    written = url[:colon]
+    host = written[start:] if end != start else written.rpartition("@")[2]
+    return host, url[colon + 1:]
+
 
 def _url_parts(url: str) -> tuple[str, str, bool]:
     """The host and path a remote URL names, and whether git reaches it over
-    SSH; ("", "", False) where it names no host."""
+    SSH; ("", "", False) where git would reach no server with it.
+
+    It is read in git's order. An address handing the push to a helper
+    program (`<helper>::<address>`) names no server, because what follows the
+    :: need not be an address at all. A drive path names none, on every
+    system. A URL names the host it carries, except a `file://` one, whatever
+    host it names and however its scheme is written, which git reads as a
+    folder on this machine; git reaches it over SSH where its scheme is one of
+    `SSH_SCHEMES`. An address with no colon, or with a slash before its first
+    colon, is a path on this machine. Anything else is the scp-like form, git
+    reaches it over SSH, and its path may begin with a slash or not. A host
+    written in brackets is answered with them, as the address writes it.
+    """
     url = url.strip()
-    found = _SCHEME_FORM.match(url)
+    if not url or _HELPER_FORM.match(url) or _DRIVE_FORM.match(url):
+        return "", "", False
+    found = _URL_FORM.match(url)
     if found:
-        return found.group(2), found.group(3), found.group(1).lower() in SSH_SCHEMES
-    found = _SCP_FORM.match(url)
-    if found:
-        return found.group(1), found.group(2), True
-    return "", "", False
+        scheme = found.group(1).lower()
+        if scheme == FILE_SCHEME:
+            return "", "", False
+        host, path = _url_host_and_path(found.group(2))
+        if not host:
+            return "", "", False
+        return host, path, scheme in SSH_SCHEMES
+    colon, slash = url.find(":"), url.find("/")
+    if colon < 0 or 0 <= slash < colon:
+        return "", "", False
+    host, path = _scp_host_and_path(url)
+    if not host:
+        return "", "", False
+    return host, path, True
 
 
 def repository_of_url(url: str) -> tuple[str, str]:
-    """The host and repository path a remote URL names, as written, or ("", "")
-    where it names no host, as a local or relative path does.
+    """The host and repository path a remote URL names, or ("", "") where git
+    would reach no server with it, as with a path on this machine, a drive
+    path, a `file://` address or one handing the push to a helper program.
 
-    The host is the one the address carries. Where the server a push landed
-    on is about to be used, `server_of_url` reads it instead, through SSH for
-    an address git reaches over SSH.
+    The host is the one the address carries, in brackets where it is written
+    in them. The repository path is the path git would ask that server for,
+    with no slash at its start or end and no final .git. Where the server a
+    push landed on is about to be used, `server_of_url` reads it instead,
+    through ssh for an address git reaches over SSH.
     """
     host, path, _ = _url_parts(url)
     if not host:
         return "", ""
-    path = re.sub(r"\.git$", "", path)
-    return host, re.sub(r"/$", "", path)
+    path = re.sub(r"\.git$", "", path.strip("/"))
+    return host, path.strip("/")
 
 
 # --- the server an SSH push address reaches ------------------------------
@@ -647,18 +752,19 @@ SSH_SERVER_OPTION = "hostname"
 @dataclass(frozen=True)
 class Server:
     """The server a pass is posted on or looked for on, and, where it came
-    from a push address git reaches over SSH and SSH either gave no answer
+    from a push address git reaches over SSH and ssh either gave no answer
     for its host or was not asked because the host begins with - and could
-    be read as an option, why: a clause a failure of the job carries beside
-    the tool's own words; empty where SSH answered, or where the server did
-    not come from an address git reaches over SSH."""
+    be read as an option, why, naming the server used instead: a clause a
+    failed post or a lookup that finds no pass carries beside the tool's own
+    words; empty where ssh answered, or where the server did not come from an
+    address git reaches over SSH."""
 
     host: str
     unanswered: str = ""
 
     @property
     def said(self) -> str:
-        """Why SSH gave no answer for the host, or was not asked, as a clause
+        """Why ssh gave no answer for the host, or was not asked, as a clause
         a failure ends with, or ""."""
         return f"; {self.unanswered}" if self.unanswered else ""
 
@@ -693,51 +799,117 @@ def _printed_server(printed: str) -> str:
     return ""
 
 
+def _main_server(server: str, port_443: dict[str, str]) -> str:
+    """The main server `server` stands for where `port_443`, an adapter's
+    declaration of its provider's server for SSH over port 443, names it,
+    and `server` itself otherwise."""
+    for port_443_server, main_server in port_443.items():
+        if server.casefold() == port_443_server.casefold():
+            return main_server
+    return server
+
+
+def _bracketed(host: str) -> tuple[str, str] | None:
+    """A host written in brackets split as git splits it: the text inside
+    the brackets, cut at its first colon where what follows is a non-empty
+    port as `_is_port` reads one (`[name:port]`), and that port, "" where the
+    brackets hold none. None where `host` is not written in brackets."""
+    end = _bracket_end(host, 0)
+    if not end:
+        return None
+    unbracketed = host[1:end] + host[end + 1:]
+    name, colon, port = unbracketed.partition(":")
+    if colon and port and _is_port(port):
+        return name, port
+    return unbracketed, ""
+
+
+def _ssh_host(host: str) -> str:
+    """The host as git hands it to ssh: without the brackets it is written
+    in, and without a port written inside them (`[host:port]`), which git
+    hands ssh apart from the host."""
+    split = _bracketed(host)
+    return split[0] if split else host
+
+
+def _host_used(host: str) -> str:
+    """The host used where ssh gave no answer for `host`, or was not asked:
+    one writing a port inside its brackets (`[host:port]`) without that port
+    and those brackets, as an address writing its port outside its host is
+    used without the port; any other host exactly as written, so a host in
+    brackets with no port inside them keeps its brackets."""
+    split = _bracketed(host)
+    return split[0] if split and split[1] else host
+
+
+def _unanswered(host: str, port_443: dict[str, str], why: str, reason: str = "") -> Server:
+    """The server used where ssh gave no answer for `host`, or was not asked:
+    the host `_host_used` answers — the host as written, a port written
+    inside its brackets dropped with them — or the main server it stands for
+    where `port_443` names it. The clause a failure carries is `why`, the
+    server used, and then `reason`, what ssh itself said, where there is any."""
+    used_host = _host_used(host)
+    server = _main_server(used_host, port_443)
+    used = (f"{used_host} was used as written" if server == used_host
+            else f"{server} was used, the server {used_host} stands for over port 443")
+    return Server(server, f"{why}, so {used}{reason}")
+
+
 def server_of_url(job: Job, url: str, port_443: dict[str, str]) -> Server:
     """The server a push address reaches, read the way gh and glab read it.
 
-    For an address git reaches over SSH — `[user@]host:path`, or an `ssh://`
-    one — ssh is asked which server it would connect to for the address's
-    host, as `ssh -G` prints it, so a nickname from the developer's SSH
-    settings reads as the real server. It is only asked to print its
-    settings, never to connect, and is started inside the time the job has
-    left; where that passes, the job answers as one that ran past its bound.
-    `port_443` is the adapter's declaration of its provider's server for SSH
-    over port 443 and the main server it stands for, and where ssh names the
-    first, the second is answered.
+    For an address git reaches over SSH — `[user@]host:path`, with or without
+    a slash after the colon, or an `ssh://` one — ssh is asked which server
+    it would connect to for the address's host, as git hands it the host, as
+    `ssh -G` prints it, so a nickname from the developer's SSH settings reads
+    as the real server. It is only asked to print its settings, never to
+    connect, and is started inside the time the job has left; where that
+    passes, the job answers as one that ran past its bound.
 
     An address reached any other way starts nothing and its host is answered
     as written. So is one whose host ssh could read as an option, which is
     never handed to it, and one ssh gives no answer for — it cannot be
-    started, exits non-zero or prints no server — and each of those keeps
-    why, without the address, which can carry a credential.
+    started, exits non-zero or prints no server — except that, for those two,
+    a host writing a port inside its brackets (`git@[host:port]:path`) is
+    used without the port and the brackets, as `ssh://git@host:port/path`
+    is, while a host in brackets with no port inside them keeps its
+    brackets. Each of those two keeps why, naming the server used, without
+    the address, which can carry a credential. An address naming no server
+    answers an empty host.
+
+    `port_443` is the adapter's declaration of its provider's server for SSH
+    over port 443 and the main server it stands for. Whichever way the server
+    was read — ssh's answer, or the host used as written — where it is the
+    first, the second is answered, because a push that landed on the port-443
+    name landed on the main server.
     """
     host, _, over_ssh = _url_parts(url)
-    if not host or not over_ssh:
-        return Server(host)
-    if host.startswith("-"):
-        return Server(host, f"ssh was not asked which server {host} stands for, because "
-                            "it begins with - and would be read as an option, so it was "
-                            "used as written")
+    if not host:
+        return Server("")
+    if not over_ssh:
+        return Server(_main_server(host, port_443))
+    asked = _ssh_host(host)
+    if asked.startswith("-"):
+        return _unanswered(host, port_443, f"ssh was not asked which server {asked} stands "
+                                           "for, because it begins with - and would be "
+                                           "read as an option")
     left = job.deadline - job.clock.monotonic()
     if left <= 0:
         raise Expired()
-    answer = run_ssh(["-G", host], timeout=left, cwd=job.cwd, env=job.env)
+    answer = run_ssh(["-G", asked], timeout=left, cwd=job.cwd, env=job.env)
     if answer.timed_out:
         raise Expired()
-    unanswered = (f"ssh gave no answer for which server {host} stands for, so it was "
-                  "used as written")
+    unanswered = f"ssh gave no answer for which server {asked} stands for"
     if answer.returncode is None:
-        return Server(host, f"{unanswered}{said(answer)}")
+        return _unanswered(host, port_443, unanswered, said(answer))
     if answer.returncode != 0:
-        return Server(host, f"{unanswered}: ssh exited {answer.returncode}{said(answer)}")
+        return _unanswered(host, port_443, unanswered,
+                           f": ssh exited {answer.returncode}{said(answer)}")
     server = _printed_server(answer.stdout)
     if not server:
-        return Server(host, f"{unanswered}: ssh printed no {SSH_SERVER_OPTION}")
-    for port_443_server, main_server in port_443.items():
-        if server.casefold() == port_443_server.casefold():
-            return Server(main_server)
-    return Server(server)
+        return _unanswered(host, port_443, unanswered,
+                           f": ssh printed no {SSH_SERVER_OPTION}")
+    return Server(_main_server(server, port_443))
 
 
 def pass_text(tree: str, runner: str) -> str:
@@ -804,8 +976,12 @@ def found_pass(commit: str, creator, description, created_at, url) -> str:
                     "created_at": created_at, "url": url})
 
 
-def no_pass(job: Job, tree: str, repo: str, unread: list[tuple[str, str]]):
-    """Fail the lookup: no trusted pass, naming each commit whose statuses could not be read."""
+def no_pass(job: Job, tree: str, repo: str, unread: list[tuple[str, str]],
+            ssh_said: str = ""):
+    """Fail the lookup: no trusted pass, naming each commit whose statuses
+    could not be read. `ssh_said` is the clause saying why ssh gave no answer
+    for the server looked on (`Server.said`), or "", and ends the failure
+    either way, as it ends a failed post."""
     if unread:
         # Each unread commit carries the tail of what the tool said when its
         # read was refused, so the failure says why and not only which.
@@ -813,5 +989,6 @@ def no_pass(job: Job, tree: str, repo: str, unread: list[tuple[str, str]]):
                         if said_there)
         job.fail(f"no trusted pass names tree {tree} in {repo}; the statuses of "
                  f"{' '.join(commit for commit, _ in unread)} could not be read, "
-                 f"which is no pass either{words}")
-    job.fail(f"no trusted pass names tree {tree} on the commits asked about in {repo}")
+                 f"which is no pass either{words}{ssh_said}")
+    job.fail(f"no trusted pass names tree {tree} on the commits asked about in {repo}"
+             f"{ssh_said}")
