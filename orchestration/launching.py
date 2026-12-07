@@ -16,14 +16,18 @@ runs its Bash tool and its hook commands through on Windows — with paths
 written with forward slashes. `shell_word` and `shell_path` are that quoting.
 
 **Claude Code is found here**, and so are the GitHub and GitLab CLIs, `gh`
-and `glab`, by the same rule. On macOS and Linux Claude Code is the bare name
+and `glab`, and the OpenSSH client `ssh`, which the tracker adapters ask which
+server a push address's host stands for, by the same rule. On macOS and Linux
+Claude Code is the bare name
 `claude`, looked up on PATH by the system exactly as it always was. On Windows it is a
 `claude.exe` found on PATH and never in the current directory; where only a
 batch-file launcher such as a `claude.cmd` is found, the harness refuses
 before starting anything, because Windows runs a batch file through `cmd.exe`
 and the planning session puts a brief's text on the command line.
 `CLAUDE_COMMAND_VARIABLE` names a command started in place of `claude` on
-every system, held to the same refusal on Windows.
+every system, held to the same refusal on Windows, and `GH_COMMAND_VARIABLE`,
+`GLAB_COMMAND_VARIABLE` and `SSH_COMMAND_VARIABLE` do the same for `gh`,
+`glab` and `ssh`.
 
 **What children inherit is built here.** A git command sent to a remote gets
 `GIT_TERMINAL_PROMPT=0` through its environment — and on Windows
@@ -87,6 +91,19 @@ GLAB_GUIDANCE = (
     "glab auth login (with --hostname for a self-managed GitLab) or set "
     "GITLAB_TOKEN, or name the command to start in its place with "
     f"{GLAB_COMMAND_VARIABLE}."
+)
+
+#: The variable naming a command started in place of `ssh`, on every system.
+SSH_COMMAND_VARIABLE = "L5_SSH_COMMAND"
+
+#: The OpenSSH client's program name.
+SSH = "ssh"
+
+#: How to make an SSH client available to the harness.
+SSH_GUIDANCE = (
+    "Install an OpenSSH client (on Windows, the OpenSSH Client that Windows "
+    "ships as an optional feature puts ssh.exe on PATH), or name the command "
+    f"to start in its place with {SSH_COMMAND_VARIABLE}."
 )
 
 #: What every git command sent to a remote is started with, on every system:
@@ -249,8 +266,9 @@ def program_command(
 ) -> list[str]:
     """The words that start `program`, before its arguments.
 
-    The one lookup `claude_command`, `gh_command` and `glab_command` make, so
-    every program the harness starts on a target's behalf is found by one rule.
+    The one lookup `claude_command`, `gh_command`, `glab_command` and
+    `ssh_command` make, so every program the harness starts on a target's
+    behalf is found by one rule.
     `variable`, where it is set, names the command on every system, split by
     the system's own rules. Otherwise, on POSIX, it is the bare program name,
     found on PATH when it is started. On Windows it is a program found on
@@ -349,6 +367,26 @@ def glab_command(
     batch-file launcher refused, naming what was found.
     """
     return program_command(GLAB, GLAB_COMMAND_VARIABLE, guidance=GLAB_GUIDANCE,
+                           system=system, environ=environ)
+
+
+def ssh_command(
+    *,
+    system: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> list[str]:
+    """The words that start the OpenSSH client, before its arguments.
+
+    Found by the rule `gh_command` is found by: `SSH_COMMAND_VARIABLE` names
+    a command started in its place on every system, which is how the suite
+    starts a fake SSH and how someone whose SSH settings live in a file of
+    their own points the harness at it; otherwise the bare `ssh` on macOS and
+    Linux, and on Windows an `ssh.exe` on PATH alone — the OpenSSH client
+    Windows ships — a batch-file launcher refused, naming what was found. The
+    tracker adapters start it only to ask which server a push address's host
+    stands for.
+    """
+    return program_command(SSH, SSH_COMMAND_VARIABLE, guidance=SSH_GUIDANCE,
                            system=system, environ=environ)
 
 

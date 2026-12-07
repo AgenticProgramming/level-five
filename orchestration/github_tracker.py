@@ -3,7 +3,14 @@
 It files a brief as an issue, answers what is filed and fetches one brief,
 publishes a planned story onto an item and moves its Status, records a passing
 suite run as a commit status and looks one up. It reaches GitHub only through
-`gh`, started through `run_gh`, the one seam a test replaces. It writes the
+`gh`, started through `run_gh`, the one seam a test replaces. The one other
+program it starts is ssh, through `tracker_jobs.run_ssh`, and only where a
+pass's server comes from a push address git reaches over SSH: ssh is asked
+which server that address's host stands for, as gh itself asks it, so a
+nickname from the developer's SSH settings reaches the real server, and
+`SSH_PORT_443_SERVERS` reads GitHub's server for SSH over port 443 as
+github.com. Where ssh gives no answer the host is used as written, and a
+pass that then fails says why beside gh's own words. It writes the
 markers the issues have always carried (`l5-sync-key: `, `l5-path: `,
 `l5-payload: `, and the `l5-story-begin`/`l5-story-end` regions), so an issue
 filed by an earlier command and one filed by this adapter are one body of issues.
@@ -60,6 +67,15 @@ from tracker_jobs import (  # noqa: F401
 from tracker_jobs import ToolResult as GhResult  # what one gh call answered
 
 NAME = "github"
+
+#: GitHub's own server, which gh reaches without being named a host.
+GITHUB_SERVER = "github.com"
+
+#: GitHub's server for SSH over port 443, and the main server it stands for,
+#: a setup GitHub documents ("Using SSH over the HTTPS port"). gh reads the
+#: first as the second for its own commands, and so does the reading of a
+#: push address's server.
+SSH_PORT_443_SERVERS = {"ssh.github.com": GITHUB_SERVER}
 
 CATEGORY_LABEL_COLOR = "ededed"
 #: The most labels the filing's read of the repository's labels asks for; a
@@ -721,22 +737,34 @@ def _item(job: _Job, question: bytes) -> None:
 # pass and lookup
 # ==========================================================================
 
-def _repository(question: dict) -> tuple[str, str] | None:
-    repo, host = _text(question.get("repo")), _text(question.get("host"))
-    if not repo:
-        url = _text(question.get("remote_url"))
-        if not url:
-            return None
-        host, repo = repository_of_url(url)
-        if not repo:
-            return None
-    if repo.count("/") != 1 or repo.startswith("/") or repo.endswith("/"):
+def _is_repository(repo: str) -> bool:
+    """Whether `repo` can name a GitHub repository: an owner and a name."""
+    return repo.count("/") == 1 and not repo.startswith("/") and not repo.endswith("/")
+
+
+def _repository(job: _Job, question: dict) -> tuple[tracker_jobs.Server, str] | None:
+    """The server and the repository a pass is posted in or looked for in.
+
+    The question's `repo` on its `host`; otherwise the repository its push
+    address names, on the server that address reaches, read through SSH for
+    an address git reaches over SSH. None where neither names a repository,
+    decided before SSH is asked anything.
+    """
+    repo = _text(question.get("repo"))
+    if repo:
+        return ((tracker_jobs.Server(_text(question.get("host"))), repo)
+                if _is_repository(repo) else None)
+    url = _text(question.get("remote_url"))
+    if not url:
         return None
-    return host, repo
+    _, repo = repository_of_url(url)
+    if not repo or not _is_repository(repo):
+        return None
+    return tracker_jobs.server_of_url(job, url, SSH_PORT_443_SERVERS), repo
 
 
 def _api(host: str, args: list[str]) -> list[str]:
-    if host and host != "github.com":
+    if host and host != GITHUB_SERVER:
         return ["api", "--hostname", host, *args]
     return ["api", *args]
 
@@ -744,16 +772,17 @@ def _api(host: str, args: list[str]) -> list[str]:
 def _pass(job: _Job, question: bytes) -> None:
     asked = tracker_jobs.read_pass_question(job, question)
     commit, tree, runner = asked.commit, asked.tree, asked.runner
-    where = _repository(asked.document)
+    where = _repository(job, asked.document)
     if where is None:
         job.fail("the question names no repository a status could be posted in, so no "
                  f"pass was recorded on {commit}")
-    host, repo = where
-    posted = job.gh(_api(host, ["--method", "POST", f"repos/{repo}/statuses/{commit}",
-                                "-f", "state=success", "-f", f"context={PASS_CONTEXT}",
-                                "-f", f"description={pass_text(tree, runner)}"]))
+    server, repo = where
+    posted = job.gh(_api(server.host, ["--method", "POST", f"repos/{repo}/statuses/{commit}",
+                                       "-f", "state=success", "-f", f"context={PASS_CONTEXT}",
+                                       "-f", f"description={pass_text(tree, runner)}"]))
     if posted.returncode != 0:
-        job.fail(f"the pass could not be posted on {commit} in {repo}{_said(posted)}")
+        job.fail(f"the pass could not be posted on {commit} in {repo}{_said(posted)}"
+                 f"{server.said}")
 
 
 def _statuses(text: str) -> list | None:
@@ -775,10 +804,10 @@ def _statuses(text: str) -> list | None:
 def _lookup(job: _Job, question: bytes) -> str:
     asked = tracker_jobs.read_lookup_question(job, question)
     tree, prefix = asked.tree, asked.prefix
-    where = _repository(asked.document)
+    where = _repository(job, asked.document)
     if where is None:
         job.fail("the question names no repository to look for a pass in")
-    host, repo = where
+    host, repo = where[0].host, where[1]
     owner = repo.split("/")[0]
     trusted = {owner, "github-actions[bot]", *job.settings["trusted_accounts"]}
     unread: list[tuple[str, str]] = []

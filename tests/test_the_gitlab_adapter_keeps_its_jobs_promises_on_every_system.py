@@ -1,10 +1,11 @@
 """The GitLab adapter keeps the promises its jobs make, on every system.
 
 Each case drives the adapter in this process against the suite's one fake
-`glab` (conftest's), so nothing here needs bash, jq or a network, and each runs
-alike on Windows, macOS and Linux. What a case holds is read from the fake's
-own record of what it was asked and what it now holds, never from the
-adapter's account of what it did. The fake answers as GitLab does where a
+`glab` (conftest's), and the suite's one fake `ssh` beside it, so nothing here
+needs bash, jq, a network or the machine's own SSH settings, and each runs
+alike on Windows, macOS and Linux. What a case holds is read from the fakes'
+own records of what they were asked and what they now hold, never from the
+adapter's account of what it did. The fake `glab` answers as GitLab does where a
 wrong design would differ: its search reads every term as AND and matches a
 term anywhere, so it answers issues that merely mention a key; its pages hold
 at most what GitLab's do; and on the Free tier, its default, it keeps every
@@ -38,15 +39,27 @@ label of a scope rather than dropping the others.
     every marker; a status replaces every label in the status scope, moves
     nothing where no scope is set, and is refused where it is unknown or has no
     column; the document is written before the status.
-  * **Pass.** A success status named for the pass is posted on the commit in
-    the project and on the host the question names, with the text GitHub's
-    pass carries.
+  * **Pass.** A success status named for the pass is posted on the commit,
+    with the text GitHub's pass carries. A pass asked as a completed run asks
+    it lands in the project its push address names rather than the project
+    the tracker block names; the question's own project comes first, and the
+    configured project, then glab's, serve a question with no push address.
+    A push address naming no GitLab project is refused before anything is
+    started, in one line naming the commit, and no line a pass prints carries
+    a credential the address held. The server is the question's, else the
+    configured one, else the one the push address reaches, and only the last
+    asks ssh: a nickname reaches the server ssh names, GitLab's server for SSH
+    over port 443 reads as the main server it stands for, a host ssh could
+    read as an option is never handed to it, and where ssh gives no answer the
+    host is used as written and only a failed post says why.
   * **The seam.** Every glab call goes through the one bounded run with the
-    time its job has left, and nothing but glab is started; a job past its
-    bound answers as a command killed at it; a refused read is asked again up
-    to the configured attempts and a refused write is made once; a failure
-    carries a bounded tail of what glab said; an absent glab fails each job
-    with guidance; and no issue body travels on glab's command line.
+    time its job has left, and so does ssh; nothing but glab is started, and
+    ssh only for a pass whose server comes from an SSH push address; a job
+    past its bound answers as a command killed at it, ssh's wait included; a
+    refused read is asked again up to the configured attempts and a refused
+    write is made once; a failure carries a bounded tail of what glab said; an
+    absent glab fails each job with guidance; and no issue body travels on
+    glab's command line.
 
 Every absence asserted here sits beside its control, named where it stands.
 """
@@ -74,6 +87,7 @@ import outbox
 import outbox_sweep
 import process_tree
 import schema_validator
+import suite_pass
 import tracker
 import tracker_jobs
 import test_inspection as producer
@@ -122,6 +136,15 @@ ANOTHER_HOST = "gitlab.elsewhere.invalid"
 COMMIT = "c0ffee" * 6 + "c0ff"
 TREE = "7ee5" * 10
 RUNNER = "xyzzy-runner 9.8.7"
+#: A nickname a developer's SSH settings give a server, the server it stands
+#: for, and a push address naming the nickname.
+NICKNAME = "xyzzy-gitlab-work"
+REAL_SERVER = "gitlab.real.xyzzy.invalid"
+NICKNAMED = f"git@{NICKNAME}:{NESTED}.git"
+#: A credential a push address can carry, and a host ssh would read as one of
+#: its options.
+SECRET = "xyzzy-a-token-no-line-may-carry"
+OPTION_HOST = "-oProxyCommand=xyzzy-never-run"
 PATH_A, PATH_B, PATH_C, PATH_Z = ("xyzzy-src/a.py", "xyzzy-src/b.py",
                                   "xyzzy-src/c.py", "xyzzy-src/z.py")
 
@@ -942,8 +965,11 @@ PLACES = [
     pytest.param({"remote_url": f"git@{A_HOST}:{NESTED}.git"}, {}, NESTED, A_HOST,
                  id="read-off-an-ssh-remote"),
     pytest.param({"remote_url": f"git@{ANOTHER_HOST}:{ANOTHER_PROJECT}.git"},
-                 {PROJECT: NESTED, HOST: A_HOST}, NESTED, A_HOST,
-                 id="the-configuration-before-the-remote"),
+                 {PROJECT: NESTED, HOST: A_HOST}, ANOTHER_PROJECT, A_HOST,
+                 id="the-pushed-project-before-the-configured-one-on-the-configured-host"),
+    pytest.param({"repo": NESTED, "remote_url": f"git@{ANOTHER_HOST}:{ANOTHER_PROJECT}.git"},
+                 {PROJECT: conftest.GLAB_REMOTE_PROJECT, HOST: A_HOST}, NESTED, A_HOST,
+                 id="the-questions-project-before-the-pushed-and-the-configured-ones"),
     pytest.param({}, {}, conftest.GLAB_REMOTE_PROJECT, "", id="as-glab-reads-the-remote"),
 ]
 
@@ -964,6 +990,307 @@ def test_a_pass_posts_a_success_status_naming_the_tree_in_the_project_on_the_hos
     assert status["description"] == github_tracker.pass_text(TREE, RUNNER)
     (request,) = conftest.glab_requests(ledger, conftest.GLAB_STATUS_CREATE)
     assert request["host"] == host
+
+
+def a_pass(**question) -> dict:
+    """A pass question for this module's commit, carrying `question` besides."""
+    return {"commit": COMMIT, "tree": TREE, "runner_version": RUNNER, **question}
+
+
+def posted_in(ledger: Path) -> list[str]:
+    """The project each status the fake holds was posted in, in order."""
+    return [one["project"] for one in conftest.glab_ledger(ledger)["statuses"]]
+
+
+def posted_on(ledger: Path) -> list[str]:
+    """The host each status post the fake was asked for named, in order."""
+    return [one["host"] for one in conftest.glab_requests(ledger, conftest.GLAB_STATUS_CREATE)]
+
+
+lines_said = conftest.lines_printed
+
+
+#: The remote a completed run pushed to, in the repository it pushed from.
+REMOTE = "xyzzy-origin"
+
+
+def a_completed_runs_question(tmp_path: Path, push_address: str) -> dict:
+    """The question a completed run hands the tracker for the commit it pushed.
+
+    Built by `suite_pass.decide`, the coordinator's own builder of it, in a
+    repository this test makes whose remote is pushed to at `push_address`,
+    beside a clean-clone record of a whole-suite pass on exactly its files.
+    """
+    root = tmp_path / "pushed-from"
+    root.mkdir()
+    (root / "xyzzy.txt").write_text("the files the suite passed on\n", encoding="utf-8")
+    conftest.init_repository(root)
+    subprocess.run(["git", "remote", "add", REMOTE, push_address], cwd=root, check=True)
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                            capture_output=True, text=True).stdout.strip()
+    tree = suite_pass.tree_of(root, commit)
+    config: dict = {}
+    record = tmp_path / "clean-clone-record.json"
+    record.write_text(json.dumps({
+        "ran": True, "exit_code": 0, "scope": [], "tree": tree, "runner_version": RUNNER,
+        "fingerprint": suite_pass.fingerprint(root, tree, target_root=root, config=config),
+    }), encoding="utf-8")
+    decision = suite_pass.decide(record, root, config, story_id=STORY, remote=REMOTE,
+                                 commit=commit)
+    assert decision.question is not None, decision.reason
+    return decision.question
+
+
+PUSHED_TO = [
+    pytest.param(f"git@{A_HOST}:{NESTED}.git", id="scp-like"),
+    pytest.param(f"ssh://git@{A_HOST}/{NESTED}.git", id="ssh-url"),
+    pytest.param(f"https://{A_HOST}/{NESTED}.git", id="https"),
+]
+
+
+@pytest.mark.parametrize("push_address", PUSHED_TO)
+def test_a_completed_runs_pass_lands_in_the_project_its_push_landed_in_not_the_configured_one(
+        push_address, tmp_path):
+    """The brief's case. The tracker block names the project issues are filed
+    in and the push went to another, nested groups and all; the pass a
+    completed run hands over, carrying the push address and naming no project
+    or server of its own, is posted where the push landed. The control
+    differs in one respect: the same question without its push address is
+    posted in the configured project, so the check that nothing was posted
+    there is one that sees a status there when one is."""
+    filing_project = ANOTHER_PROJECT
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED, filing_project])
+    question = a_completed_runs_question(tmp_path, push_address)
+    assert question["remote_url"] == push_address
+    carrier, problem = tracker.carrier(conftest.gitlab_block(**{PROJECT: filing_project}),
+                                       tracker.PASS)
+    assert not problem, problem
+
+    posted = carrier.run(json.dumps(question).encode("utf-8"), 60.0, cwd=str(tmp_path),
+                         env=environment)
+
+    assert posted.returncode == 0, posted.stderr
+    statuses = conftest.glab_ledger(ledger)["statuses"]
+    assert [(one["project"], one["sha"]) for one in statuses] == [(NESTED, question["commit"])]
+    assert filing_project not in posted_in(ledger)
+    assert posted_on(ledger) == [A_HOST]
+
+    without_it = {name: value for name, value in question.items() if name != "remote_url"}
+    carrier.run(json.dumps(without_it).encode("utf-8"), 60.0, cwd=str(tmp_path),
+                env=environment)
+    assert posted_in(ledger) == [NESTED, filing_project]
+
+
+NO_PROJECT = [
+    pytest.param("/srv/git/xyzzy-group/xyzzy-project.git", id="a-local-path"),
+    pytest.param("../xyzzy-project", id="a-relative-path"),
+    pytest.param("file:///srv/git/xyzzy-group/xyzzy-project.git", id="a-file-url"),
+    pytest.param(f"git@{A_HOST}:xyzzy-project.git", id="no-namespace-over-ssh"),
+    pytest.param(f"https://{A_HOST}/xyzzy-project.git", id="no-namespace-over-https"),
+    pytest.param(f"https://{A_HOST}/xyzzy-group//xyzzy-project.git", id="an-empty-segment"),
+]
+
+
+@pytest.mark.parametrize("address", NO_PROJECT)
+def test_a_pass_pushed_to_no_gitlab_project_is_refused_in_one_line_before_anything_starts(
+        address, tmp_path):
+    """A push to something that is not a GitLab project — a folder on this
+    machine, or a path no project could have — is refused rather than sent to
+    the configured project, where the commit cannot be, and before glab or ssh
+    is started. The control is the same question pushed to a project, under
+    the same block, which reaches both."""
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED, ANOTHER_PROJECT])
+    block = {PROJECT: ANOTHER_PROJECT}
+
+    refused = run(tracker.PASS, a_pass(remote_url=address), environment, tmp_path,
+                  block=block)
+
+    assert refused.returncode not in (0, None), refused
+    (line,) = lines_said(refused)
+    assert COMMIT in line
+    assert address not in line
+    assert conftest.glab_requests(ledger) == []
+    assert conftest.ssh_starts(environment) == []
+
+    posted = run(tracker.PASS, a_pass(remote_url=f"git@{A_HOST}:{NESTED}.git"),
+                 environment, tmp_path, block=block)
+    assert posted.returncode == 0, posted.stderr
+    assert posted_in(ledger) == [NESTED]
+    assert conftest.ssh_hosts_asked(environment) == [A_HOST]
+
+
+#: For each way a pass can end, a push address carrying a credential, what
+#: the environment carries besides, and whether the pass is posted.
+CREDENTIALED = {
+    "refused": (f"https://oauth2:{SECRET}@{A_HOST}/xyzzy-project.git", {}, False),
+    "failed": (f"https://oauth2:{SECRET}@{A_HOST}/{NESTED}.git",
+               {conftest.GLAB_FAIL_VARIABLE: conftest.GLAB_STATUS_CREATE}, False),
+    "posted": (f"https://oauth2:{SECRET}@{A_HOST}/{NESTED}.git", {}, True),
+    "failed-after-ssh-gave-no-answer": (
+        f"ssh://git:{SECRET}@{NICKNAME}/{NESTED}.git",
+        {conftest.GLAB_FAIL_VARIABLE: conftest.GLAB_STATUS_CREATE,
+         **conftest.ssh_fails(conftest.SSH_REFUSAL)}, False),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CREDENTIALED))
+def test_no_line_a_pass_prints_carries_a_credential_its_push_address_held(case, tmp_path):
+    """Whether the pass is refused, fails or is posted, nothing it prints
+    carries the credential or the address. The control for the scan: a pass
+    that was not posted says so in a line the same scan reads the commit in,
+    and a posted one landed in the project the address names, so the address
+    was read."""
+    address, extra, posts = CREDENTIALED[case]
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+
+    answer = run(tracker.PASS, a_pass(remote_url=address), environment, tmp_path,
+                 extra=extra)
+
+    assert (answer.returncode == 0) is posts, answer
+    said = lines_said(answer)
+    assert [line for line in said if SECRET in line or address in line] == []
+    if posts:
+        assert posted_in(ledger) == [NESTED]
+    else:
+        assert [line for line in said if COMMIT in line], said
+    assert [word for request in conftest.glab_requests(ledger)
+            for word in request["argv"] if SECRET in word] == []
+
+
+#: The push address names a nickname whose server ssh is told; each case
+#: names, or does not, a server of its own, and says where the pass is posted
+#: and which hosts ssh is asked about.
+SERVER_ORDER = [
+    pytest.param({"host": A_HOST}, {HOST: ANOTHER_HOST}, A_HOST, [],
+                 id="the-questions-server"),
+    pytest.param({}, {HOST: ANOTHER_HOST}, ANOTHER_HOST, [], id="the-configured-server"),
+    pytest.param({}, {}, REAL_SERVER, [NICKNAME], id="the-server-the-push-address-reaches"),
+]
+
+
+@pytest.mark.parametrize("question, block, server, asked", SERVER_ORDER)
+def test_a_pass_is_posted_on_the_questions_server_else_the_configured_else_the_pushed_one(
+        question, block, server, asked, tmp_path):
+    """A server named by the question or the tracker block wins over the one
+    the push address reaches, and ssh is then not asked; the last case, with
+    neither naming one, is the control showing the same fake asked."""
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+
+    posted = run(tracker.PASS, a_pass(remote_url=NICKNAMED, **question), environment,
+                 tmp_path, block=block, extra=conftest.ssh_connects({NICKNAME: REAL_SERVER}))
+
+    assert posted.returncode == 0, posted.stderr
+    assert posted_in(ledger) == [NESTED]
+    assert posted_on(ledger) == [server]
+    assert conftest.ssh_hosts_asked(environment) == asked
+
+
+NICKNAMED_FORMS = [
+    pytest.param(NICKNAMED, id="scp-like"),
+    pytest.param(f"ssh://git@{NICKNAME}/{NESTED}.git", id="ssh-url"),
+    pytest.param(f"ssh://git@{NICKNAME}:2222/{NESTED}.git", id="ssh-url-with-a-port"),
+]
+
+
+@pytest.mark.parametrize("address", NICKNAMED_FORMS)
+@pytest.mark.parametrize("servers, server", [
+    pytest.param({NICKNAME: REAL_SERVER}, REAL_SERVER, id="ssh-names-the-real-server"),
+    pytest.param({}, NICKNAME, id="ssh-answers-the-nickname-as-itself"),
+])
+def test_a_nickname_from_the_ssh_settings_reaches_the_server_ssh_says_it_connects_to(
+        address, servers, server, tmp_path):
+    """Read as gh and glab read the same address: ssh is asked once which
+    server the host stands for, and the pass is posted there. The control
+    differs in what ssh answers: a host no setting names answers as itself."""
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+
+    posted = run(tracker.PASS, a_pass(remote_url=address), environment, tmp_path,
+                 extra=conftest.ssh_connects(servers))
+
+    assert posted.returncode == 0, posted.stderr
+    assert posted_in(ledger) == [NESTED]
+    assert posted_on(ledger) == [server]
+    assert conftest.ssh_hosts_asked(environment) == [NICKNAME]
+
+
+def test_gitlabs_server_for_ssh_over_port_443_is_read_as_the_main_server_it_stands_for(
+        tmp_path):
+    """Read from the adapter's own declaration: where ssh says a host connects
+    to the port-443 server, and where the address names that server itself,
+    the pass is posted on the server a pass naming the main server is."""
+    declared = gitlab_tracker.SSH_PORT_443_SERVERS
+    assert declared, "the GitLab adapter declares no server for SSH over port 443"
+    for port_443, main in declared.items():
+        environment, ledger = conftest.fake_glab(tmp_path / port_443, projects=[NESTED])
+        for question, extra in [
+                (a_pass(remote_url=NICKNAMED), conftest.ssh_connects({NICKNAME: port_443})),
+                (a_pass(remote_url=f"ssh://git@{port_443}:443/{NESTED}.git"), {}),
+                (a_pass(repo=NESTED, host=main), {})]:
+            posted = run(tracker.PASS, question, environment, tmp_path, extra=extra)
+            assert posted.returncode == 0, (question, posted.stderr)
+        through_ssh, written, named = posted_on(ledger)
+        assert through_ssh == written == named, (port_443, posted_on(ledger))
+        assert through_ssh != port_443
+
+
+@pytest.mark.parametrize("how", conftest.SSH_NO_ANSWER)
+def test_where_ssh_gives_no_answer_the_host_is_used_as_written_and_only_a_failure_says_why(
+        how, tmp_path):
+    """A pass posted on the host as written says nothing about ssh; the same
+    pass failing says why ssh gave no answer, naming the host it was asked
+    about, beside glab's own words, which is the control showing the scan of
+    the posted pass's output finds it where it is said. Where ssh did answer,
+    the same failure carries glab's words and nothing about ssh, and the
+    failure above is that absence's control."""
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+    silenced, words = conftest.ssh_giving_no_answer(how, tmp_path)
+    refusing = {conftest.GLAB_FAIL_VARIABLE: conftest.GLAB_STATUS_CREATE}
+    about_ssh = [NICKNAME, *([words] if words else [])]
+
+    posted = run(tracker.PASS, a_pass(remote_url=NICKNAMED), environment, tmp_path,
+                 extra=silenced)
+
+    assert posted.returncode == 0, posted.stderr
+    assert posted_in(ledger) == [NESTED]
+    assert posted_on(ledger) == [NICKNAME]
+    assert [line for line in lines_said(posted)
+            if any(one in line for one in about_ssh)] == []
+
+    failed = run(tracker.PASS, a_pass(remote_url=NICKNAMED), environment, tmp_path,
+                 extra={**silenced, **refusing})
+
+    assert failed.returncode not in (0, None), failed
+    (line,) = lines_said(failed)
+    assert COMMIT in line
+    assert conftest.GLAB_TOLD_TO_REFUSE in line
+    assert all(one in line for one in about_ssh), line
+    assert NICKNAMED not in line
+
+    answered = run(tracker.PASS, a_pass(remote_url=NICKNAMED), environment, tmp_path,
+                   extra={**conftest.ssh_connects({NICKNAME: REAL_SERVER}), **refusing})
+
+    assert answered.returncode not in (0, None), answered
+    (plain,) = lines_said(answered)
+    assert conftest.GLAB_TOLD_TO_REFUSE in plain
+    assert NICKNAME not in plain
+
+
+ADDRESS_FORMS = ["git@{host}:{project}.git", "ssh://git@{host}/{project}.git"]
+
+
+@pytest.mark.parametrize("form", ADDRESS_FORMS)
+def test_a_host_ssh_could_read_as_an_option_is_never_handed_to_ssh(form, tmp_path):
+    """The control is the same address with a host that is not an option,
+    which ssh is asked about."""
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+
+    run(tracker.PASS, a_pass(remote_url=form.format(host=OPTION_HOST, project=NESTED)),
+        environment, tmp_path)
+
+    assert conftest.ssh_starts(environment) == []
+    run(tracker.PASS, a_pass(remote_url=form.format(host=NICKNAME, project=NESTED)),
+        environment, tmp_path)
+    assert conftest.ssh_hosts_asked(environment) == [NICKNAME]
 
 
 # ===========================================================================
@@ -1003,7 +1330,63 @@ def test_every_glab_call_goes_through_the_bounded_run_with_the_time_its_job_has_
     assert timeouts == sorted(timeouts, reverse=True), timeouts
 
 
-def test_the_adapter_starts_no_process_but_glab_for_any_job(tmp_path, monkeypatch):
+def test_ssh_is_started_through_the_bounded_run_with_the_time_its_job_has_left(
+        tmp_path, monkeypatch):
+    """A pass whose server comes from an SSH push address starts ssh, as its
+    own variable names it, through the one bounded run, before glab and with
+    no less of the job's time than glab is given after it."""
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+    bound = 60.0
+    real = process_tree.run_bounded
+    asked: list[tuple[list[str], float]] = []
+
+    def recording(argv, timeout, **rest):
+        asked.append(([str(word) for word in argv], timeout))
+        return real(argv, timeout, **rest)
+
+    monkeypatch.setattr(process_tree, "run_bounded", recording)
+
+    posted = run(tracker.PASS, a_pass(remote_url=NICKNAMED), environment, tmp_path,
+                 extra=conftest.ssh_connects({NICKNAME: REAL_SERVER}), timeout=bound)
+
+    assert posted.returncode == 0, posted.stderr
+    assert posted_on(ledger) == [REAL_SERVER]
+    ssh_words = launching.ssh_command(environ=environment)
+    glab_words = launching.glab_command(environ=environment)
+    (ssh_argv, ssh_timeout), (glab_argv, glab_timeout) = asked
+    assert ssh_argv[:len(ssh_words)] == ssh_words, ssh_argv
+    assert NICKNAME in ssh_argv[len(ssh_words):], ssh_argv
+    assert glab_argv[:len(glab_words)] == glab_words, glab_argv
+    assert 0 < glab_timeout <= ssh_timeout <= bound, (ssh_timeout, glab_timeout)
+
+
+def test_a_pass_whose_ssh_is_held_past_its_bound_comes_back_stopped_at_it(tmp_path):
+    """The fake ssh sleeps far longer than the job's bound; the pass answers as
+    a command killed at its bound answers, and the bound passed while ssh was
+    asked, so glab was never reached. The control is the same pass with
+    nothing asleep, which reaches glab and answers with an exit status."""
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+
+    stopped = run(tracker.PASS, a_pass(remote_url=NICKNAMED), environment, tmp_path,
+                  extra=conftest.ssh_sleeps(LONGER_THAN_ANY_BOUND), timeout=KILL_BOUND_SECONDS)
+
+    assert stopped.timed_out is True, stopped
+    assert stopped.returncode is None, stopped
+    assert conftest.glab_requests(ledger) == []
+
+    unheld = run(tracker.PASS, a_pass(remote_url=NICKNAMED), environment, tmp_path)
+    assert unheld.timed_out is False, unheld
+    assert unheld.returncode == 0, unheld.stderr
+    assert conftest.glab_requests(ledger, conftest.GLAB_STATUS_CREATE)
+
+
+def test_the_adapter_starts_no_process_but_glab_for_any_job_and_ssh_for_an_ssh_push(
+        tmp_path, monkeypatch):
+    """Every job starts glab and nothing else, except a pass whose server comes
+    from a push address git reaches over SSH, which starts ssh once beside it.
+    A pass pushed over HTTPS starts no ssh, and the pass pushed over SSH, under
+    the same recorder and the same filter, is the control showing it would be
+    seen; a start of anything else, made under the same recorder, is reported."""
     environment, ledger = conftest.fake_glab(tmp_path)
     conftest.seed_glab_member(ledger, "xyzzy-maintainer",
                               DEFAULTS[setting("trusted_minimum_role")])
@@ -1017,32 +1400,51 @@ def test_the_adapter_starts_no_process_but_glab_for_any_job(tmp_path, monkeypatc
             super().__init__(args, *rest, **given)
 
     monkeypatch.setattr(subprocess, "Popen", Recording)
+    glab_words = launching.glab_command(environ=environment)
+    ssh_words = launching.ssh_command(environ=environment)
+
+    def ssh_starts(starts):
+        return [argv for argv in starts if argv[:len(ssh_words)] == ssh_words]
+
+    def neither(starts):
+        return [argv for argv in starts if argv[:len(glab_words)] != glab_words
+                and argv[:len(ssh_words)] != ssh_words]
+
     block = {STATUS_SCOPE: A_SCOPE}
     address = address_of(run(tracker.SYNC, an_entry(KEY), environment, tmp_path,
                              block=block))
+    assert ssh_starts(started) == []
     poster = {conftest.GLAB_POSTS_AS_VARIABLE: "xyzzy-maintainer"}
-    for job, question, extra in [
-            (tracker.QUERY, {"paths": A_BRIEF["paths"]}, None),
-            (tracker.QUERY, {"key": address}, None),
-            (tracker.ITEM, {"key": address, "story_id": STORY, "document": "a document",
-                            "status": item_update.PLANNED}, None),
-            (tracker.PASS, {"commit": COMMIT, "tree": TREE}, poster),
-            (tracker.LOOKUP, {"tree": TREE, "commits": [COMMIT]}, None)]:
+    pushed_over_ssh = f"git@{A_HOST}:{conftest.GLAB_REMOTE_PROJECT}.git"
+    pushed_over_https = f"https://{A_HOST}/{conftest.GLAB_REMOTE_PROJECT}.git"
+    ssh_started_by: list[tuple[str, int]] = []
+    for name, job, question, extra in [
+            ("dedupe", tracker.QUERY, {"paths": A_BRIEF["paths"]}, None),
+            ("fetch", tracker.QUERY, {"key": address}, None),
+            ("item", tracker.ITEM, {"key": address, "story_id": STORY,
+                                    "document": "a document",
+                                    "status": item_update.PLANNED}, None),
+            ("pass", tracker.PASS, {"commit": COMMIT, "tree": TREE}, poster),
+            ("pass-pushed-over-ssh", tracker.PASS,
+             {"commit": COMMIT, "tree": TREE, "remote_url": pushed_over_ssh}, poster),
+            ("pass-pushed-over-https", tracker.PASS,
+             {"commit": COMMIT, "tree": TREE, "remote_url": pushed_over_https}, poster),
+            ("lookup", tracker.LOOKUP, {"tree": TREE, "commits": [COMMIT]}, None)]:
+        before = len(started)
         answer = run(job, question, environment, tmp_path, block=block, extra=extra)
-        assert answer.returncode == 0, (job, answer.stderr)
+        assert answer.returncode == 0, (name, answer.stderr)
+        ssh_started_by.append((name, len(ssh_starts(started[before:]))))
 
-    words = launching.glab_command(environ=environment)
-
-    def not_glab(starts):
-        return [argv for argv in starts if argv[:len(words)] != words]
-
+    assert ssh_started_by == [(name, 1 if name == "pass-pushed-over-ssh" else 0)
+                              for name, _ in ssh_started_by]
     assert started
-    assert not_glab(started) == []
-    assert len(started) == len(conftest.glab_requests(ledger))
+    assert neither(started) == []
+    assert len(started) - len(ssh_starts(started)) == len(conftest.glab_requests(ledger))
+    assert conftest.ssh_hosts_asked(environment) == [A_HOST]
     # The control: a start of something else, made under the same recorder,
     # is reported by the same filter.
     subprocess.run([sys.executable, "-c", "pass"], check=True)
-    assert not_glab(started) == [[sys.executable, "-c", "pass"]]
+    assert neither(started) == [[sys.executable, "-c", "pass"]]
 
 
 #: One question for each job, and the first glab call it makes under a block

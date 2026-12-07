@@ -183,6 +183,20 @@ def interpreter_command(script: Path, *arguments: str) -> str:
     return command_words.join([sys.executable, str(script), *arguments])
 
 
+def a_program(directory: Path, name: str) -> Path:
+    """An empty file named `name` in `directory`, standing in for a program.
+
+    For the tests of how a program the harness starts is found, which drive
+    what only Windows does on every system by naming the system to the lookup:
+    the lookup reads only whether a file of that name is there, so an empty
+    one is a program to it.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    program = directory / name
+    program.write_bytes(b"")
+    return program
+
+
 def fake_claude_environment(script: Path, environ=None) -> dict:
     """An environment in which the harness starts `script` as Claude Code.
 
@@ -3635,6 +3649,235 @@ def text_outside_sections_marked(text: str, mark: str,
 
 
 # ---------------------------------------------------------------------------
+# The fake ssh: an `ssh` the suite writes, standing in for the OpenSSH client
+#
+# One home for it, beside the fake `gh` and the fake `glab`, and started the
+# same way: both tracker adapters ask ssh which server a push address's host
+# stands for, and `launching.ssh_command` starts whatever
+# `launching.SSH_COMMAND_VARIABLE` names in its place on every system, so the
+# fake is named there, through the interpreter running the suite. The
+# environments `fake_tracker` and `fake_glab` hand back name it, so no adapter
+# test asks the machine's own ssh, whose answer depends on the settings of
+# whoever runs the suite.
+#
+# It answers a host as itself — what ssh answers for a host no setting names —
+# unless a test tells it the server that host connects to, and it records every
+# start, so a test reads which hosts it was asked about, and whether it was
+# started at all, from the fake's own record.
+# ---------------------------------------------------------------------------
+
+#: Where the fake keeps every start it was made: one JSON file.
+SSH_LEDGER_VARIABLE = "L5_FAKE_SSH_LEDGER"
+
+#: How a test tells the fake which server a host connects to: entries of a
+#: host, `SSH_SERVER_SEPARATOR` and the server, joined by `SSH_ENTRY_SEPARATOR`.
+#: A host named in none answers as itself.
+SSH_SERVERS_VARIABLE = "L5_FAKE_SSH_SERVERS"
+SSH_SERVER_SEPARATOR = "="
+SSH_ENTRY_SEPARATOR = ","
+
+#: Set, the fake writes its value on stderr and exits `SSH_ERROR_EXIT`: an ssh
+#: that could not read its settings.
+SSH_FAIL_VARIABLE = "L5_FAKE_SSH_FAILS_SAYING"
+
+#: Set, the fake prints every setting but the server and exits zero.
+SSH_NO_SERVER_VARIABLE = "L5_FAKE_SSH_NAMES_NO_SERVER"
+
+#: A number of seconds the fake sleeps after recording its start and before
+#: answering: an ssh that has stopped answering, for a job's bound to be
+#: reached on.
+SSH_SLEEP_VARIABLE = "L5_FAKE_SSH_SLEEPS"
+
+#: The option `ssh -G` prints the server it would connect to under, and the
+#: status ssh exits with when an error occurred: facts about OpenSSH the fake
+#: holds, from its manual page, and no value the harness declares, so a
+#: harness reading another option is caught rather than agreed with.
+SSH_PRINTS_THE_SERVER_AS = "hostname"
+SSH_ERROR_EXIT = 255
+
+#: What the fake prints as the user a host is reached as.
+SSH_FAKE_USER = "xyzzy-fake-ssh-user"
+
+FAKE_SSH = '''
+"""A fake `ssh`, standing in for the OpenSSH client. It connects to nothing.
+
+It answers a start carrying `-G` before its last word, HOST -- print the
+settings ssh would use to reach HOST, and exit -- and refuses any start
+without `-G`, which is every way of asking ssh to connect. Every start is
+recorded before it is answered, under `asked`, with its whole argv and the
+host it asked about (null where it asked without `-G`).
+
+It prints the settings one per line, as `ssh -G` does: the host as asked, the
+user, the server it would connect to under SERVER_OPTION, the port and two
+more. The server is the host itself unless SERVERS names another for it. Told
+to FAIL, it writes that on stderr and exits ERROR_EXIT; told NO_SERVER, it
+prints every setting but the server; told to SLEEP, it waits that many seconds
+after recording its start.
+"""
+import json
+import os
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+argv = sys.argv[1:]
+ledger = os.environ["@LEDGER@"]
+with open(ledger, encoding="utf-8") as handle:
+    state = json.load(handle)
+host = argv[-1] if len(argv) >= 2 and "-G" in argv[:-1] else None
+state["asked"].append({"argv": argv, "host": host})
+with open(ledger, "w", encoding="utf-8") as handle:
+    json.dump(state, handle)
+if host is None:
+    sys.stderr.write("ssh: the fake answers ssh -G HOST alone, not %s\\n" % " ".join(argv))
+    sys.exit(@ERROR_EXIT@)
+seconds = os.environ.get("@SLEEP@")
+if seconds:
+    import time
+    time.sleep(float(seconds))
+failing = os.environ.get("@FAIL@")
+if failing:
+    sys.stderr.write("ssh: " + failing + "\\n")
+    sys.exit(@ERROR_EXIT@)
+servers = {}
+for entry in (os.environ.get("@SERVERS@") or "").split("@ENTRY@"):
+    named, _, server = entry.partition("@PAIR@")
+    if named and server:
+        servers[named] = server
+print("host " + host)
+print("user @USER@")
+if not os.environ.get("@NO_SERVER@"):
+    print("@SERVER_OPTION@ " + servers.get(host, host))
+print("port 22")
+print("hostbasedauthentication no")
+print("addressfamily any")
+'''
+
+#: Each placeholder in `FAKE_SSH` and the value written in its place.
+_FAKE_SSH_NAMES = {
+    "@LEDGER@": SSH_LEDGER_VARIABLE,
+    "@SERVERS@": SSH_SERVERS_VARIABLE,
+    "@ENTRY@": SSH_ENTRY_SEPARATOR,
+    "@PAIR@": SSH_SERVER_SEPARATOR,
+    "@FAIL@": SSH_FAIL_VARIABLE,
+    "@NO_SERVER@": SSH_NO_SERVER_VARIABLE,
+    "@SLEEP@": SSH_SLEEP_VARIABLE,
+    "@SERVER_OPTION@": SSH_PRINTS_THE_SERVER_AS,
+    "@ERROR_EXIT@": str(SSH_ERROR_EXIT),
+    "@USER@": SSH_FAKE_USER,
+}
+
+
+def fake_ssh_text() -> str:
+    """The fake `ssh`'s program, every placeholder written in."""
+    text = FAKE_SSH
+    for placeholder, value in _FAKE_SSH_NAMES.items():
+        text = text.replace(placeholder, value)
+    left = re.findall(r"@[A-Z_]+@", text)
+    assert not left, f"placeholders the fake ssh was not given a value for: {left}"
+    return text
+
+
+def fake_ssh(tmp_path: Path, *, environ: dict | None = None) -> tuple[dict, Path]:
+    """The fake `ssh` written under `tmp_path`, an environment naming it, and its ledger.
+
+    The environment is `environ` (this process's where None) with the fake
+    named in `launching.SSH_COMMAND_VARIABLE` and the ledger in
+    `SSH_LEDGER_VARIABLE`. A ledger already under `tmp_path` is kept, so a
+    test that writes the fake `gh` and the fake `glab` into one directory
+    reads one record of every ssh start either adapter made.
+    """
+    directory = tmp_path / "fake-ssh"
+    directory.mkdir(parents=True, exist_ok=True)
+    program = directory / "ssh.py"
+    program.write_text(fake_ssh_text(), encoding="utf-8")
+    ledger = tmp_path / "ssh-ledger.json"
+    if not ledger.is_file():
+        ledger.write_text(json.dumps({"asked": []}), encoding="utf-8")
+    environment = dict(os.environ if environ is None else environ)
+    environment.update(fake_ssh_overrides(program, ledger))
+    return environment, ledger
+
+
+def fake_ssh_overrides(program: Path, ledger: Path) -> dict:
+    """What `fake_ssh` puts into the environment it hands back."""
+    return {launching.SSH_COMMAND_VARIABLE: interpreter_command(program),
+            SSH_LEDGER_VARIABLE: str(ledger)}
+
+
+#: The names a process driving the fake `ssh` needs in its environment.
+FAKE_SSH_ENVIRONMENT = tuple(fake_ssh_overrides(Path("ssh.py"), Path("ledger")))
+
+
+def ssh_connects(servers: dict[str, str]) -> dict:
+    """What an environment carries for the fake `ssh` to answer each host in
+    `servers` with the server it names, as an SSH setting naming a `HostName`
+    for that host would."""
+    return {SSH_SERVERS_VARIABLE: SSH_ENTRY_SEPARATOR.join(
+        f"{host}{SSH_SERVER_SEPARATOR}{server}" for host, server in servers.items())}
+
+
+def ssh_fails(saying: str) -> dict:
+    """What an environment carries for the fake `ssh` to fail, saying `saying`."""
+    return {SSH_FAIL_VARIABLE: saying}
+
+
+def ssh_names_no_server() -> dict:
+    """What an environment carries for the fake `ssh` to print no server."""
+    return {SSH_NO_SERVER_VARIABLE: "1"}
+
+
+def ssh_sleeps(seconds: float) -> dict:
+    """What an environment carries for the fake `ssh` to sleep `seconds`
+    before answering."""
+    return {SSH_SLEEP_VARIABLE: str(seconds)}
+
+
+def ssh_starts(environment: dict) -> list[dict]:
+    """Every start of the fake `ssh` the environment names, in order: each its
+    argv and the host it asked about, None where it asked in another shape.
+
+    The environment must name the fake and its ledger must be there, so a
+    test whose environment does not reach the fake fails here rather than
+    reading no starts.
+    """
+    assert SSH_LEDGER_VARIABLE in environment, (
+        f"the environment names no fake ssh ledger under {SSH_LEDGER_VARIABLE}")
+    ledger = Path(environment[SSH_LEDGER_VARIABLE])
+    assert ledger.is_file(), f"the fake ssh's ledger is not at {ledger}"
+    return json.loads(ledger.read_text(encoding="utf-8"))["asked"]
+
+
+def ssh_hosts_asked(environment: dict) -> list[str | None]:
+    """The host each start of the fake `ssh` asked about, in order."""
+    return [one["host"] for one in ssh_starts(environment)]
+
+
+#: Each way ssh can give no answer for a host: it cannot be started, it exits
+#: non-zero, or it prints no server. `ssh_giving_no_answer` makes each.
+SSH_NO_ANSWER = ("cannot-be-started", "exits-non-zero", "names-no-server")
+
+#: What the fake ssh says when it is told to fail, and a program name no
+#: machine has, standing for an ssh that is not installed.
+SSH_REFUSAL = "xyzzy: the fake ssh could not read its settings"
+MISSING_SSH = "no-ssh-was-ever-installed-here"
+
+
+def ssh_giving_no_answer(how: str, directory: Path) -> tuple[dict, str | None]:
+    """What an environment carries for ssh to give no answer the way `how`,
+    one of `SSH_NO_ANSWER`, names, and the words of ssh's own a failure that
+    follows carries, where there are any: the fake's refusal, or the name of
+    the program that is not there. An ssh that cannot be started is named
+    under `directory`, where nothing is."""
+    if how == "cannot-be-started":
+        missing = directory / MISSING_SSH
+        return {launching.SSH_COMMAND_VARIABLE: command_words.join([str(missing)])}, MISSING_SSH
+    if how == "exits-non-zero":
+        return ssh_fails(SSH_REFUSAL), SSH_REFUSAL
+    assert how == "names-no-server", how
+    return ssh_names_no_server(), None
+
+
+# ---------------------------------------------------------------------------
 # The fake tracker: a `gh` the suite writes, standing in for GitHub
 #
 # One home for it. The GitHub adapter reaches GitHub only by starting gh, and
@@ -4299,7 +4542,8 @@ def fake_tracker(tmp_path: Path, *, projects: dict | None = None,
     `projects` is the boards the fake starts with, keyed `<owner>/<number>`.
     The environment is `environ` (this process's where None) with the fake
     named in `launching.GH_COMMAND_VARIABLE` and the ledger in
-    `TRACKER_LEDGER_VARIABLE`.
+    `TRACKER_LEDGER_VARIABLE`, and the fake `ssh` named as `fake_ssh` names
+    it, so a pass whose server comes from an SSH push address asks the fake.
     """
     directory = tmp_path / "fake-gh"
     directory.mkdir(parents=True, exist_ok=True)
@@ -4307,20 +4551,22 @@ def fake_tracker(tmp_path: Path, *, projects: dict | None = None,
     program.write_text(fake_gh_text(), encoding="utf-8")
     ledger = tmp_path / "tracker-ledger.json"
     ledger.write_text(json.dumps(empty_tracker_state(projects)), encoding="utf-8")
-    environment = dict(os.environ if environ is None else environ)
+    environment, _ = fake_ssh(tmp_path, environ=environ)
     environment.update(fake_tracker_overrides(program, ledger))
     return environment, ledger
 
 
 def fake_tracker_overrides(program: Path, ledger: Path) -> dict:
-    """What `fake_tracker` puts into the environment it hands back."""
+    """What `fake_tracker` puts into the environment it hands back for the fake `gh`."""
     return {launching.GH_COMMAND_VARIABLE: interpreter_command(program),
             TRACKER_LEDGER_VARIABLE: str(ledger)}
 
 
 #: The names a process driving the fake needs in its environment, for a test
-#: that sets them into its own process rather than handing an environment over.
-FAKE_TRACKER_ENVIRONMENT = tuple(fake_tracker_overrides(Path("gh.py"), Path("ledger")))
+#: that sets them into its own process rather than handing an environment over:
+#: the fake `gh`'s and the fake `ssh`'s.
+FAKE_TRACKER_ENVIRONMENT = (*fake_tracker_overrides(Path("gh.py"), Path("ledger")),
+                            *FAKE_SSH_ENVIRONMENT)
 
 
 @contextlib.contextmanager
@@ -4329,8 +4575,8 @@ def tracker_environment(environment: dict, names: Sequence[str] | None = None):
 
     For a job the harness itself runs in this process through the tracker
     seam, which hands the adapter this process's environment. `names` are the
-    names set, the fake `gh`'s where None; the fake `glab`'s are
-    `FAKE_GLAB_ENVIRONMENT`.
+    names set, the fake `gh`'s and the fake `ssh`'s where None; the fake
+    `glab`'s and the fake `ssh`'s are `FAKE_GLAB_ENVIRONMENT`.
     """
     names = FAKE_TRACKER_ENVIRONMENT if names is None else tuple(names)
     previous = {name: os.environ.get(name) for name in names}
@@ -4566,6 +4812,11 @@ def run_gitlab_job(job: str, question, settings: dict, environment: dict, *,
     """One job of the GitLab adapter, run in this process against the fake `glab`."""
     return run_adapter_job(_gitlab_adapter(), job, question, settings, environment,
                            timeout=timeout, cwd=cwd)
+
+
+def lines_printed(answer: TrackerRun) -> list[str]:
+    """Every line an adapter job printed, on either stream."""
+    return [line for line in (answer.stdout + answer.stderr).splitlines() if line.strip()]
 
 
 # ---------------------------------------------------------------------------
@@ -5177,9 +5428,11 @@ def fake_glab(tmp_path: Path, *, tier: str = GITLAB_FREE, projects: Sequence[str
 
     The environment is `environ` (this process's where None) with the fake
     named in `launching.GLAB_COMMAND_VARIABLE` and the ledger in
-    `GLAB_LEDGER_VARIABLE`. `root` is the path its GitLab serves its web
-    pages beneath, "" at the root of its server; `servers` places a project
-    on another server, held by another GitLab at the root of that server.
+    `GLAB_LEDGER_VARIABLE`, and the fake `ssh` named as `fake_ssh` names it,
+    so a pass whose server comes from an SSH push address asks the fake.
+    `root` is the path its GitLab serves its web pages beneath, "" at the
+    root of its server; `servers` places a project on another server, held
+    by another GitLab at the root of that server.
     """
     directory = tmp_path / "fake-glab"
     directory.mkdir(parents=True, exist_ok=True)
@@ -5189,19 +5442,21 @@ def fake_glab(tmp_path: Path, *, tier: str = GITLAB_FREE, projects: Sequence[str
     ledger.write_text(json.dumps(empty_glab_state(tier=tier, projects=projects, root=root,
                                                   servers=servers)),
                       encoding="utf-8")
-    environment = dict(os.environ if environ is None else environ)
+    environment, _ = fake_ssh(tmp_path, environ=environ)
     environment.update(fake_glab_overrides(program, ledger))
     return environment, ledger
 
 
 def fake_glab_overrides(program: Path, ledger: Path) -> dict:
-    """What `fake_glab` puts into the environment it hands back."""
+    """What `fake_glab` puts into the environment it hands back for the fake `glab`."""
     return {launching.GLAB_COMMAND_VARIABLE: interpreter_command(program),
             GLAB_LEDGER_VARIABLE: str(ledger)}
 
 
-#: The names a process driving the fake `glab` needs in its environment.
-FAKE_GLAB_ENVIRONMENT = tuple(fake_glab_overrides(Path("glab.py"), Path("ledger")))
+#: The names a process driving the fake `glab` needs in its environment: the
+#: fake `glab`'s and the fake `ssh`'s.
+FAKE_GLAB_ENVIRONMENT = (*fake_glab_overrides(Path("glab.py"), Path("ledger")),
+                         *FAKE_SSH_ENVIRONMENT)
 
 
 def glab_environment(environment: dict):

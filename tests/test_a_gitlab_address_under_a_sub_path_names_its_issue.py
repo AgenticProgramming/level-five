@@ -223,6 +223,29 @@ def test_under_a_sub_path_a_pass_is_posted_in_the_project_its_push_address_names
     assert len(root_reads(ledger, 0)) == reads
 
 
+def test_under_a_sub_path_a_pass_pushed_over_https_goes_past_the_configured_project(tmp_path):
+    """Story-295 puts the push address ahead of the configured project, and
+    story-296 reads an HTTPS one beneath the web root; together, a pass pushed
+    to a sub-path GitLab lands in the pushed project, not in the configured
+    one and not in a project whose path begins with the sub-path. The control
+    is the same configuration with the question naming no push address,
+    whose pass goes to the configured project."""
+    environment, ledger = under_a_sub_path(tmp_path)
+
+    posted = on_gitlab(tracker.PASS, a_pass(remote_url=https_push(HOME)), environment,
+                       tmp_path, block={PROJECT: OTHER_PROJECT})
+
+    assert posted.returncode == 0, posted.stderr
+    assert the_status(ledger)["project"] == HOME
+
+    control = tmp_path / "control"
+    environment, ledger = under_a_sub_path(control)
+    posted = on_gitlab(tracker.PASS, a_pass(), environment, control,
+                       block={PROJECT: OTHER_PROJECT})
+    assert posted.returncode == 0, posted.stderr
+    assert the_status(ledger)["project"] == OTHER_PROJECT
+
+
 # ===========================================================================
 # At the root of its server
 # ===========================================================================
