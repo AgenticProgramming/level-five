@@ -3716,9 +3716,12 @@ implementation:
                       its URL. A --label the repository does not hold is
                       refused before anything is filed, as gh does.
   issue list --search matches quoted terms joined by OR against each issue's
-                      body; an issue matches when it carries any of them.
+                      body; an issue matches when it carries any of them, and
+                      matches are answered in the order the fake holds them.
                       --limit is honoured, so a filled page is something the
-                      fake can produce. --jq answers the first URL or nothing.
+                      fake can produce. --json answers a JSON list of the
+                      fields asked for; --jq is refused, since the adapter
+                      reads a search's issues whole.
   issue view          one issue by URL or number: with --jq, the one field
                       asked for, bare; without, a JSON object of the fields
                       asked for (id, number, url, body, title, state).
@@ -3750,7 +3753,9 @@ spelled as the repository spells it.
 Every invocation is recorded before it is answered, under `attempts` (its
 name) and `invocations` (its name and its whole argv), so a call asked twice
 is told from one asked once, and what travelled on a command line is
-readable.
+readable. Every issue search it answers is recorded under `search_answers`,
+with the numbers of the issues it answered in the order it answered them, so
+which issues a search offered is readable too.
 """
 import json
 import os
@@ -4044,17 +4049,21 @@ elif argv[:2] == ["issue", "list"]:
     terms = search_terms(argv)
     if len(terms) > 1 and told_to_fail("@BATCHED_SEARCH@"):
         refuse("the stub was told to fail at a batched search")
+    if "--jq" in argv:
+        refuse("the stub was asked for something it does not do: %s"
+               % " ".join(argv))
     fields = (flag(argv, "--json", "") or "").split(",")
     matched = [issue for issue in issues
                if any(term in issue["body"] for term in terms)]
     limit = flag(argv, "--limit")
     if limit is not None:
         matched = matched[:int(limit)]
-    if "--jq" in argv:
-        print(matched[0]["url"] if matched else "")
-    else:
-        print(json.dumps([{one: issue.get(one) for one in fields}
-                          for issue in matched]))
+    state.setdefault("search_answers", []).append(
+        {"search": flag(argv, "--search", "") or "",
+         "answered": [issue["number"] for issue in matched]})
+    save()
+    print(json.dumps([{one: issue.get(one) for one in fields}
+                      for issue in matched]))
 elif argv[:2] == ["api", "graphql"]:
     asked = variables(argv)
     if name == "@GRAPHQL@":
@@ -4230,6 +4239,10 @@ def empty_tracker_state(projects: dict | None = None) -> dict:
         "statuses": {}, "dependencies": {},
         # One entry per `issue list --search`, in order.
         "searches": [],
+        # One entry per `issue list --search` the fake answered, in order: the
+        # search, and the numbers of the issues it answered, in the order it
+        # answered them.
+        "search_answers": [],
         # One entry per invocation of any kind, in order: its name, and its
         # name with its whole argv.
         "attempts": [], "invocations": [],

@@ -9,7 +9,8 @@ markers the issues have always carried (`l5-sync-key: `, `l5-path: `,
 filed by an earlier command and one filed by this adapter are one body of issues.
 
 What every tracker adapter's jobs share — the markers and the composing and
-reading of a filed body, the reading of each job's question, the routing of a
+reading of a filed body, the choice of the issue filed under a key among those
+a search answered, the reading of each job's question, the routing of a
 new item's column, the mapping of a moment to its column, the projection
 region, the pass text, the reading of a remote URL, the frame a job runs in
 and the settings both adapters declare alike — is `tracker_jobs`, which the
@@ -268,10 +269,54 @@ class _Job(tracker_jobs.Job):
 # sync
 # ==========================================================================
 
-def _search_for_the_key(job: _Job, marker: str) -> tuple[bool, str, GhResult]:
+def _filed_under(job: _Job, key: str, marker: str, searched: str) -> str:
+    """The URL of the issue filed under `key`, or "" where none is.
+
+    GitHub is searched for `marker`, the key's marker, as a quoted phrase, in
+    issues of every state, and up to `search_limit` issues are read with each
+    one's number, URL and body. The sync composes `marker` beside the key it
+    chooses, so its own key and each alias are searched under the one key
+    marker it writes. GitHub matches the phrase anywhere in an issue —
+    its title, its comments, prose quoting the marker, a longer key's marker —
+    so the issue filed under the key is chosen by the rule both adapters
+    share, `tracker_jobs.issue_filed_under`: the lowest-numbered issue whose
+    body carries the key's marker as a line of its own. The lowest number is
+    taken rather than the first issue answered, because GitHub answers a
+    search in its best-match order, which is neither the order issues were
+    filed in nor the order they were updated in: measured on 2026-12-04
+    against this repository, a search for one path marker answered issues
+    643, 626, 635, 634 and 631, in that order, and another answered 33, 201,
+    589, 593, 587, 34 and on.
+
+    `searched` names the search in each failure, which leaves the entry
+    pending with nothing written to the tracker: a search refused after its
+    attempts, a page holding `search_limit` issues, which may have been cut
+    short and may lack the earliest issue carrying the marker, an answer
+    that is not a list of issues, and an issue chosen under the key that
+    names no URL, which would otherwise read as nothing filed.
+    """
+    limit = int(job.settings["search_limit"])
     result = job.read(["issue", "list", "--search", f'"{marker}"', "--state", "all",
-                       "--limit", "1", "--json", "url", "--jq", '.[0].url // ""'])
-    return result.returncode == 0, result.stdout.strip(), result
+                       "--limit", str(limit), "--json", "number,url,body"])
+    if result.returncode != 0:
+        job.fail(f"{searched} failed, so nothing was created{_said(result)}")
+    page = _json(result.stdout)
+    if not isinstance(page, list) or not all(isinstance(one, dict) for one in page):
+        job.fail(f"{searched} answered something that is not a list of issues, so whether "
+                 "an issue is filed under it is not known and nothing was created"
+                 f"{tracker_jobs.said_or_printed(result)}")
+    if len(page) >= limit:
+        job.fail(f"{searched} filled its page of {limit} and may be truncated, so whether "
+                 "an issue is filed under it is not known and nothing was created"
+                 f"{_said(result)}")
+    issue = tracker_jobs.issue_filed_under(page, key, body="body", number="number")
+    if issue is None:
+        return ""
+    url = str(issue.get("url") or "").strip()
+    if not url:
+        job.fail(f"{searched} chose issue {issue.get('number')}, which carries its marker "
+                 f"but named no URL, so nothing was created{_said(result)}")
+    return url
 
 
 def _set_board_field(job: _Job, field_name: str, value: str) -> None:
@@ -398,24 +443,23 @@ def _sync(job: _Job, question: bytes) -> str:
     job.fail_code = TRANSIENT
     settings = job.settings
     entry = tracker_jobs.read_entry(job, question)
+    # A malformed blockers list is refused here, before the tracker is asked
+    # anything, with the terminal refusal rather than the transient answer.
+    wanted = tracker_jobs.wanted_blockers(entry)
     key, title, body = entry.key, entry.title, entry.body
     category, severity, confidence, effort, workflow, area = (
         entry.classification[name] for name in tracker_jobs.CLASSIFICATION)
     status_option = entry.column
 
-    ok, existing, result = _search_for_the_key(job, f"{KEY_MARKER_PREFIX}{key}")
-    if not ok:
-        job.fail(f"the search for {key} failed, so nothing was created{_said(result)}")
-    own_key = True
+    existing = _filed_under(job, key, f"{KEY_MARKER_PREFIX}{key}", f"the search for {key}")
     if existing:
         url = existing
     else:
         landed_on = ""
         for alias in entry.aliases:
-            ok, landed_on, result = _search_for_the_key(job, f"{KEY_MARKER_PREFIX}{alias}")
-            if not ok:
-                job.fail(f"the search for {alias}, a key {key} may already be filed "
-                         f"under, failed, so nothing was created{_said(result)}")
+            landed_on = _filed_under(job, alias, f"{KEY_MARKER_PREFIX}{alias}",
+                                     f"the search for {alias}, a key {key} may already "
+                                     "be filed under,")
             if landed_on:
                 break
         if landed_on:
@@ -486,8 +530,7 @@ def _sync(job: _Job, question: bytes) -> str:
                             ("workflow_field", workflow), ("area_field", area)):
             _set_board_field(job, settings[name], value)
 
-    wanted = tracker_jobs.wanted_blockers(entry)
-    if wanted and own_key:
+    if wanted:
         _record_blockers(job, url, wanted)
     return url
 
@@ -575,6 +618,11 @@ def _query(job: _Job, question: bytes) -> str:
         if issue.get("state") == "OPEN" or issue.get("stateReason") == "NOT_PLANNED":
             wanted.setdefault(str(issue.get("url") or ""), issue)
     items = [_item_of(wanted[url], asked.asked) for url in sorted(wanted)]
+    # The search matches a marker anywhere in an issue, its comments and a
+    # longer path's marker among them, so an issue is reported only where its
+    # body carries the marker of an asked path, which is an asked path the
+    # item is attributed.
+    items = [item for item in items if any(item["paths"])]
     return tracker_jobs.items_answer(items)
 
 
