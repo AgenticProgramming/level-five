@@ -1,8 +1,9 @@
 """The GitHub adapter keeps the promises its jobs make, on every system.
 
 Each case drives the adapter in this process against the suite's one fake
-`gh` (conftest's fake tracker), so nothing here needs bash, jq or a network,
-and each runs on Windows, macOS and Linux alike.
+`gh` (conftest's fake tracker), and the suite's one fake `ssh` beside it, so
+nothing here needs bash, jq, a network or the machine's own SSH settings, and
+each runs on Windows, macOS and Linux alike.
 
   * **No body travels on gh's command line.** A brief longer than the
     command line Windows accepts is filed by the sync job and has a story
@@ -26,7 +27,9 @@ and each runs on Windows, macOS and Linux alike.
     laid out exactly as the script wrote one, so a copy of the script would
     find and decode it.
 
-  * **The adapter starts no process but gh**, for any of its jobs.
+  * **The adapter starts no process but gh**, for any of its jobs, and ssh
+    once for a pass whose server comes from a push address git reaches over
+    SSH; a pass pushed over HTTPS starts no ssh.
 
 Every setting is named through `test_filed_query.setting`, which resolves it
 against the adapter's own declaration, and every value a setting is given
@@ -41,8 +44,10 @@ here is this module's own. Every absence asserted here sits beside a control:
     cleared, which the same filing does write;
   * "no second issue was created for the script's key" sits beside a filing
     under a key the script never filed, which does create one;
-  * "no start was anything but gh" sits beside a start of something else made
-    under the same recorder, which the same filter reports.
+  * "no start was anything but gh or ssh" sits beside a start of something
+    else made under the same recorder, which the same filter reports;
+  * "the HTTPS pass started no ssh" sits beside the pass pushed over SSH,
+    whose ssh start the same recorder and filter see.
 """
 from __future__ import annotations
 
@@ -425,10 +430,11 @@ def test_the_body_the_adapter_writes_is_laid_out_as_the_script_wrote_and_read_on
 
 
 # ---------------------------------------------------------------------------
-# The adapter starts no process but gh
+# The adapter starts no process but gh, and ssh for a pass pushed over SSH
 # ---------------------------------------------------------------------------
 
-def test_the_adapter_starts_no_process_but_gh_for_any_job(tmp_path, monkeypatch):
+def test_the_adapter_starts_no_process_but_gh_for_any_job_and_ssh_for_an_ssh_push(
+        tmp_path, monkeypatch):
     environment, ledger = conftest.fake_tracker(tmp_path, projects=a_board())
     started: list[list[str]] = []
     starting = subprocess.Popen
@@ -440,29 +446,51 @@ def test_the_adapter_starts_no_process_but_gh_for_any_job(tmp_path, monkeypatch)
             super().__init__(args, *rest, **given)
 
     monkeypatch.setattr(subprocess, "Popen", Recording)
+    gh_words = launching.gh_command(environ=environment)
+    ssh_words = launching.ssh_command(environ=environment)
+
+    def ssh_starts(starts):
+        return [argv for argv in starts if argv[:len(ssh_words)] == ssh_words]
+
+    def neither(starts):
+        return [argv for argv in starts if argv[:len(gh_words)] != gh_words
+                and argv[:len(ssh_words)] != ssh_words]
+
     board = {**BOARD_BLOCK, PLANNED_COLUMN: ELSEWHERE}
     url = reference(run(tracker.SYNC, an_entry(A_KEY, A_PAYLOAD), environment, tmp_path,
                         block=board))
+    assert ssh_starts(started) == []
     trusted = {conftest.TRACKER_POSTS_AS_VARIABLE: AN_OWNER}
-    for job, question, extra in [
-            (tracker.QUERY, {"paths": A_PAYLOAD["paths"]}, None),
-            (tracker.QUERY, {"key": url}, None),
-            (tracker.ITEM, {"key": url, "story_id": STORY_ID,
-                            "document": "a document", "status": item_update.PLANNED}, None),
-            (tracker.PASS, {"commit": COMMIT, "tree": TREE, "repo": REPOSITORY}, trusted),
-            (tracker.LOOKUP, {"tree": TREE, "repo": REPOSITORY, "commits": [COMMIT]}, None)]:
+    server = "github.com"
+    ssh_started_by: list[tuple[str, int]] = []
+    for name, job, question, extra in [
+            ("dedupe", tracker.QUERY, {"paths": A_PAYLOAD["paths"]}, None),
+            ("fetch", tracker.QUERY, {"key": url}, None),
+            ("item", tracker.ITEM, {"key": url, "story_id": STORY_ID,
+                                    "document": "a document",
+                                    "status": item_update.PLANNED}, None),
+            ("pass", tracker.PASS, {"commit": COMMIT, "tree": TREE, "repo": REPOSITORY},
+             trusted),
+            ("pass-pushed-over-ssh", tracker.PASS,
+             {"commit": COMMIT, "tree": TREE,
+              "remote_url": f"git@{server}:{REPOSITORY}.git"}, trusted),
+            ("pass-pushed-over-https", tracker.PASS,
+             {"commit": COMMIT, "tree": TREE,
+              "remote_url": f"https://{server}/{REPOSITORY}.git"}, trusted),
+            ("lookup", tracker.LOOKUP, {"tree": TREE, "repo": REPOSITORY,
+                                        "commits": [COMMIT]}, None)]:
+        before = len(started)
         answer = run(job, question, environment, tmp_path, block=board, extra=extra)
-        assert answer.returncode == 0, (job, answer.stderr)
+        assert answer.returncode == 0, (name, answer.stderr)
+        ssh_started_by.append((name, len(ssh_starts(started[before:]))))
 
-    words = launching.gh_command(environ=environment)
-
-    def not_gh(starts):
-        return [argv for argv in starts if argv[:len(words)] != words]
-
+    assert ssh_started_by == [(name, 1 if name == "pass-pushed-over-ssh" else 0)
+                              for name, _ in ssh_started_by]
     assert started
-    assert not_gh(started) == []
-    assert len(started) == len(conftest.tracker_invocations(ledger))
+    assert neither(started) == []
+    assert len(started) - len(ssh_starts(started)) == len(conftest.tracker_invocations(ledger))
+    assert conftest.ssh_hosts_asked(environment) == [server]
     # The control: a start of something else, made under the same recorder,
     # is reported by the same filter.
     subprocess.run([sys.executable, "-c", "pass"], check=True)
-    assert not_gh(started) == [[sys.executable, "-c", "pass"]]
+    assert neither(started) == [[sys.executable, "-c", "pass"]]

@@ -429,7 +429,9 @@ NOT_GIT = {
         "gh call: the command is gh, not git",
     ("orchestration/tracker_jobs.py", "said", "result.stderr"):
         "the bounded tail of what a tracker adapter's tool said, which every "
-        "failure of an adapter job carries: the command is gh or glab, not git",
+        "failure of an adapter job carries, or of what ssh said when asked "
+        "which server a push address's host stands for, which a failed pass "
+        "carries beside the tool's: the command is gh, glab or ssh, not git",
     ("orchestration/tracker_jobs.py", "said_or_printed", "result.stderr"):
         "whether a tracker adapter's tool said anything on its error stream, "
         "before falling back to what it printed, for a failure to carry: the "
@@ -437,6 +439,12 @@ NOT_GIT = {
     ("orchestration/gitlab_tracker.py", "run_glab", "run.stderr"):
         "glab's error output, decoded and handed back whole in the answer to one "
         "glab call: the command is glab, not git",
+    # story-295: the one start of ssh, asked which server a push address's
+    # host stands for.
+    ("orchestration/tracker_jobs.py", "run_ssh", "run.stderr"):
+        "ssh's error output, decoded and handed back whole in the answer to one "
+        "ssh -G call, for a failed pass to say why ssh gave no answer: the "
+        "command is ssh, not git",
     ("orchestration/github_tracker.py", "_sync", "created.stderr"):
         "gh's answer to an issue create, searched for the new issue's address "
         "beside its standard output: the command is gh, not git",

@@ -8,16 +8,24 @@ GitHub adapter, `orchestration/github_tracker.py`, answers both: its `pass` job
 puts one commit status on the commit it is handed, and its `lookup` job says
 whether a status naming a given tree can be trusted. This module runs both jobs
 in this process, against the suite's fake tracker — the `gh` that
-`tests/conftest.py` writes, which answers status reads and writes — and reaches
-no network.
+`tests/conftest.py` writes, which answers status reads and writes, and the
+`ssh` written beside it — and reaches no network and none of the machine's own
+SSH settings.
 
 What it holds:
 
   * the pass job posts one status on the commit it is handed, in the success
     state and under the pass context the adapter declares, in the repository
     the question names or the push URL it carries names, on the host the
-    question or the URL names, with a text naming the tree and the runner's
-    version, and makes that write once;
+    question names or else the server the push URL reaches, with a text
+    naming the tree and the runner's version, and makes that write once;
+  * the server a push URL git reaches over SSH reaches is the one ssh says
+    its host connects to, so a nickname from the SSH settings reaches the
+    real server, GitHub's server for SSH over port 443 reads as the main
+    server it stands for, a host ssh could read as an option is never handed
+    to it, and a question naming its repository asks ssh nothing; where ssh
+    gives no answer the host is used as written, and only a failed post says
+    why; and no line a pass prints carries a credential the URL held;
   * the lookup job reports a pass for exactly such a record, and no pass for a
     record differing from it in one trust condition — the repository, the
     context, the state, the creator, the tree or the version — nor for
@@ -39,8 +47,10 @@ lookup; "the write was made once" sits beside the refused read, which the same
 ledger shows asked again; "no call reached the tracker" for a question naming
 no repository sits beside the same question naming one, which makes the call;
 "an account nobody named is not trusted" sits beside the same record once the
-settings name it; and "nothing is found under another context" sits beside the
-lookup under that context, which finds it.
+settings name it; "nothing is found under another context" sits beside the
+lookup under that context, which finds it; "ssh was not asked" sits beside
+the same pass asking it; and "nothing printed carries ssh's reason" sits
+beside the failed post whose line the same scan finds it in.
 """
 from __future__ import annotations
 
@@ -89,6 +99,14 @@ ACTIONS_BOT = "github-actions[bot]"
 
 #: A host other than GitHub's own, for a repository on another server.
 ANOTHER_HOST = "git.example.invalid"
+
+#: A nickname a developer's SSH settings give a server, a push URL naming it,
+#: a credential a push URL can carry, and a host ssh would read as one of its
+#: options.
+NICKNAME = "github-xyzzy-work"
+NICKNAMED = f"git@{NICKNAME}:{REPOSITORY}.git"
+SECRET = "xyzzy-a-token-no-line-may-carry"
+OPTION_HOST = "-oProxyCommand=xyzzy-never-run"
 
 
 def drive(job: str, question: dict, environment: dict, *,
@@ -192,7 +210,9 @@ def test_the_pass_job_puts_one_passing_status_on_the_commit_it_is_handed(tmp_pat
 def test_the_status_goes_in_the_repository_the_push_landed_on(url, host, tmp_path):
     """The harness hands the push URL of the remote its push landed on rather
     than a repository name, so that URL is what decides where the status goes:
-    the repository it names, on the host it names."""
+    the repository it names, on the server it reaches, which for a URL git
+    reaches over SSH is the one ssh says its host connects to, and the fake
+    ssh answers a host no setting names as itself."""
     environment, ledger = conftest.fake_tracker(tmp_path)
 
     posted = publish(environment, repo=None, remote_url=url,
@@ -259,6 +279,173 @@ def test_a_refused_post_is_reported_and_not_made_again(tmp_path):
     assert refused.stderr.strip()
     assert conftest.tracker_attempts(ledger) == [conftest.STATUS_CREATE_CALL]
     assert statuses(ledger) == []
+
+
+# --------------------------------------------------------------------------
+# The server a push URL reaches, read through ssh
+# --------------------------------------------------------------------------
+
+
+def posted_on(ledger: Path) -> list[str]:
+    """The host each status post the fake was asked for named, in order."""
+    return [call["host"] for call in status_calls(ledger)]
+
+
+@pytest.mark.parametrize("address", [
+    pytest.param(NICKNAMED, id="scp-like"),
+    pytest.param(f"ssh://git@{NICKNAME}/{REPOSITORY}.git", id="ssh-url"),
+])
+@pytest.mark.parametrize("servers, host", [
+    pytest.param({NICKNAME: ANOTHER_HOST}, ANOTHER_HOST, id="ssh-names-the-real-server"),
+    pytest.param({}, NICKNAME, id="ssh-answers-the-nickname-as-itself"),
+])
+def test_a_nickname_from_the_ssh_settings_reaches_the_server_ssh_says_it_connects_to(
+        address, servers, host, tmp_path):
+    """Read as gh itself reads the same URL: ssh is asked once which server
+    the host stands for, and the status is posted there. The control differs
+    in what ssh answers: a host no setting names answers as itself."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+
+    posted = publish(environment, repo=None, remote_url=address,
+                     extra=conftest.ssh_connects(servers))
+
+    assert posted.returncode == 0, posted.stderr
+    assert len(statuses(ledger)) == 1
+    assert posted_on(ledger) == [host]
+    assert conftest.ssh_hosts_asked(environment) == [NICKNAME]
+
+
+def test_githubs_server_for_ssh_over_port_443_is_read_as_the_main_server_it_stands_for(
+        tmp_path):
+    """Read from the adapter's own declaration: where ssh says a host connects
+    to the port-443 server, and where the URL names that server itself, the
+    status is posted on the server a question naming the main server posts on."""
+    declared = github_tracker.SSH_PORT_443_SERVERS
+    assert declared, "the GitHub adapter declares no server for SSH over port 443"
+    for port_443, main in declared.items():
+        environment, ledger = conftest.fake_tracker(tmp_path / port_443)
+        for question, extra in [
+                ({"repo": None, "remote_url": NICKNAMED},
+                 conftest.ssh_connects({NICKNAME: port_443})),
+                ({"repo": None, "remote_url": f"ssh://git@{port_443}:443/{REPOSITORY}.git"},
+                 {}),
+                ({"host": main}, {})]:
+            posted = publish(environment, extra=extra, **question)
+            assert posted.returncode == 0, (question, posted.stderr)
+        through_ssh, written, named = posted_on(ledger)
+        assert through_ssh == written == named, (port_443, posted_on(ledger))
+        assert through_ssh != port_443
+
+
+def test_a_pass_naming_its_repository_asks_ssh_nothing_whatever_its_push_url(tmp_path):
+    """The push URL decides the server only where the question names no
+    repository. The control is the same question naming none, which asks ssh
+    about the URL's host and posts on the server it names."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    connects = conftest.ssh_connects({NICKNAME: ANOTHER_HOST})
+
+    named = publish(environment, remote_url=NICKNAMED, extra=connects)
+
+    assert named.returncode == 0, named.stderr
+    assert conftest.ssh_starts(environment) == []
+    pushed = publish(environment, repo=None, remote_url=NICKNAMED, extra=connects)
+    assert pushed.returncode == 0, pushed.stderr
+    assert conftest.ssh_hosts_asked(environment) == [NICKNAME]
+    assert posted_on(ledger)[-1] == ANOTHER_HOST
+
+
+@pytest.mark.parametrize("how", conftest.SSH_NO_ANSWER)
+def test_where_ssh_gives_no_answer_the_host_is_used_as_written_and_only_a_failure_says_why(
+        how, tmp_path):
+    """A pass posted on the host as written says nothing about ssh; the same
+    pass failing says why ssh gave no answer, naming the host it was asked
+    about, beside gh's own words, which is the control showing the scan of
+    the posted pass's output finds it where it is said. Where ssh did answer,
+    the same failure carries gh's words and nothing about ssh, and the failure
+    above is that absence's control."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    silenced, words = conftest.ssh_giving_no_answer(how, tmp_path)
+    refusing = {conftest.TRACKER_FAIL_VARIABLE: conftest.STATUS_CREATE_CALL}
+    about_ssh = [NICKNAME, *([words] if words else [])]
+
+    posted = publish(environment, repo=None, remote_url=NICKNAMED, extra=silenced)
+
+    assert posted.returncode == 0, posted.stderr
+    assert len(statuses(ledger)) == 1
+    assert posted_on(ledger) == [NICKNAME]
+    assert [line for line in conftest.lines_printed(posted)
+            if any(one in line for one in about_ssh)] == []
+
+    failed = publish(environment, repo=None, remote_url=NICKNAMED,
+                     extra={**silenced, **refusing})
+
+    assert failed.returncode not in (0, None), failed
+    (line,) = conftest.lines_printed(failed)
+    assert COMMIT in line
+    # gh's own words: the fake names the call it was told to refuse.
+    assert conftest.STATUS_CREATE_CALL in line
+    assert all(one in line for one in about_ssh), line
+    assert NICKNAMED not in line
+
+    answered = publish(environment, repo=None, remote_url=NICKNAMED,
+                       extra={**conftest.ssh_connects({NICKNAME: ANOTHER_HOST}), **refusing})
+
+    assert answered.returncode not in (0, None), answered
+    (plain,) = conftest.lines_printed(answered)
+    assert conftest.STATUS_CREATE_CALL in plain
+    assert NICKNAME not in plain
+
+
+@pytest.mark.parametrize("form", ["git@{host}:{repository}.git",
+                                  "ssh://git@{host}/{repository}.git"])
+def test_a_host_ssh_could_read_as_an_option_is_never_handed_to_ssh(form, tmp_path):
+    """The control is the same URL with a host that is not an option, which
+    ssh is asked about."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+
+    publish(environment, repo=None,
+            remote_url=form.format(host=OPTION_HOST, repository=REPOSITORY))
+
+    assert conftest.ssh_starts(environment) == []
+    publish(environment, repo=None,
+            remote_url=form.format(host=NICKNAME, repository=REPOSITORY))
+    assert conftest.ssh_hosts_asked(environment) == [NICKNAME]
+
+
+#: For each way a pass can end, a push URL carrying a credential, what the
+#: environment carries besides, and whether the pass is posted.
+CREDENTIALED = {
+    "refused": (f"https://x-access-token:{SECRET}@github.com/xyzzy-no-owner.git", {}, False),
+    "failed": (f"https://x-access-token:{SECRET}@github.com/{REPOSITORY}.git",
+               {conftest.TRACKER_FAIL_VARIABLE: conftest.STATUS_CREATE_CALL}, False),
+    "posted": (f"https://x-access-token:{SECRET}@github.com/{REPOSITORY}.git", {}, True),
+    "failed-after-ssh-gave-no-answer": (
+        f"ssh://git:{SECRET}@{NICKNAME}/{REPOSITORY}.git",
+        {conftest.TRACKER_FAIL_VARIABLE: conftest.STATUS_CREATE_CALL,
+         **conftest.ssh_fails(conftest.SSH_REFUSAL)}, False),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CREDENTIALED))
+def test_no_line_a_pass_prints_carries_a_credential_its_push_url_held(case, tmp_path):
+    """Whether the pass is refused, fails or is posted, nothing it prints
+    carries the credential or the URL. The control for the scan: a pass that
+    was not posted says so in a line the same scan reads the commit in, and a
+    posted one landed in the repository the URL names, so the URL was read."""
+    address, extra, posts = CREDENTIALED[case]
+    environment, ledger = conftest.fake_tracker(tmp_path)
+
+    answer = publish(environment, repo=None, remote_url=address, extra=extra)
+
+    assert (answer.returncode == 0) is posts, answer
+    said = conftest.lines_printed(answer)
+    assert [line for line in said if SECRET in line or address in line] == []
+    if posts:
+        assert len(statuses(ledger)) == 1
+    else:
+        assert [line for line in said if COMMIT in line], said
+    assert [word for argv in conftest.tracker_invocations(ledger) for word in argv
+            if SECRET in word] == []
 
 
 # --------------------------------------------------------------------------

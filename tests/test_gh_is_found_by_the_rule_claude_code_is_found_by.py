@@ -11,22 +11,14 @@ lookup, with empty files standing in for programs.
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 import command_words
 import launching
+from conftest import a_program
 from operating_system import POSIX, WINDOWS
 
 EXE = launching.PROGRAM_SUFFIXES[0]
-
-
-def a_program(directory: Path, name: str) -> Path:
-    directory.mkdir(parents=True, exist_ok=True)
-    program = directory / name
-    program.write_bytes(b"")
-    return program
 
 
 @pytest.mark.parametrize("system", [POSIX, WINDOWS])

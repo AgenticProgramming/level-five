@@ -10,10 +10,17 @@ to its column, the projection region, the pass text, the reading of a remote
 URL and the frame a job runs in — is `tracker_jobs`. What is here is what is
 about GitLab.
 
-**glab, and nothing else.** Every call goes through `run_glab`, the adapter's
-one service seam, which starts the words `launching.glab_command` answers —
-glab found by the rule gh is found by — through `process_tree.run_bounded`
-with the time the job has left. It calls only `glab api`, naming the method,
+**glab, and ssh only to read a push address's server.** Every call goes
+through `run_glab`, the adapter's one service seam, which starts the words
+`launching.glab_command` answers — glab found by the rule gh is found by —
+through `process_tree.run_bounded` with the time the job has left. The one
+other program it starts is ssh, through `tracker_jobs.run_ssh`, and only for
+a pass or lookup whose server comes from a push address git reaches over SSH,
+where neither the question nor the configuration names a host: ssh is asked
+which server that address's host stands for, never to connect, so a nickname
+from the developer's SSH settings reaches the real server, and
+`SSH_PORT_443_SERVERS` reads gitlab.com's server for SSH over port 443 as
+gitlab.com. It calls only `glab api`, naming the method,
 the host where one is known (`--hostname`) and a body on stdin (`--input -`),
 never on the command line. It reads a listing page by page itself, by `page`
 and `per_page`, until a page comes back short, rather than through
@@ -33,6 +40,12 @@ a blocker is linked from its own side as blocking the new issue; with the
 default, `relates_to`, it is linked as related, a "Blocked by" line naming it is
 written into the description, and the filing says on stderr that the
 dependency was recorded only weakly.
+
+**A pass goes where the push landed.** A pass a completed run hands over
+carries the push address and names no project, and is posted in the project
+that address names, whatever project the tracker block names for filing; a
+push address naming no GitLab project, such as a local path, is refused
+before anything is started. `_place` holds the whole order.
 
 **A pass is trusted by role or by name.** A recorded pass is trusted where
 its author is named in `trusted_accounts` or is a member of the project,
@@ -80,6 +93,12 @@ IS_BLOCKED_BY = "is_blocked_by"
 #: What opens the description line naming a blocker under `relates_to`.
 BLOCKED_BY = "Blocked by"
 
+#: gitlab.com's server for SSH over port 443, and the main server it stands
+#: for, a setup GitLab documents ("Alternative SSH connections"). Where ssh
+#: says a push address's host connects to the first, a pass is posted on the
+#: second.
+SSH_PORT_443_SERVERS = {"altssh.gitlab.com": "gitlab.com"}
+
 #: How many items one page of a listing asks for: the most GitLab answers.
 PAGE_SIZE = 100
 
@@ -97,12 +116,19 @@ def _scope_setting(part: str) -> adapters.Setting:
 
 SETTINGS: tuple[adapters.Setting, ...] = (
     adapters.Setting("host", _T, "",
-                     "The GitLab host; empty leaves it to glab: the target's remote, "
-                     "GITLAB_HOST, else gitlab.com."),
+                     "The GitLab host a job is asked on, unless the job names its own: a "
+                     "pass or lookup question's host, or an issue named by its full "
+                     "address, which is asked on the host that address names. Empty "
+                     "leaves it to glab for filing, query, fetch and item update: the "
+                     "target's remote, GITLAB_HOST, else gitlab.com. For a pass or lookup carrying a push address, empty "
+                     "means the server that address reaches, read through ssh for an "
+                     "address reached over SSH."),
     adapters.Setting("project", _T, "",
                      "The project, by full path such as group/subgroup/name or by numeric "
                      "id; empty means the project the target's git remote names, as glab "
-                     "resolves it."),
+                     "resolves it. A pass or lookup question that names no project of its "
+                     "own but carries a push address goes to the project that address "
+                     "names, nested groups included, whatever this names."),
     *tracker_jobs.FILING_SETTINGS,
     adapters.Setting("rejected_label", _T, "l5-rejected",
                      "The label a brief closed because nobody wants it carries, so dedupe "
@@ -632,38 +658,66 @@ def _item(job: _Job, question: bytes) -> None:
 @dataclass(frozen=True)
 class Place:
     """Where a pass is posted or looked for: the host (empty for glab's own),
-    the project's segment of an API path and the project as a reader names it."""
+    the project's segment of an API path and the project as a reader names it;
+    and, where the host came from a push address ssh gave no answer for, why,
+    as a clause a failure ends with."""
 
     host: str
     project: str
     named: str
+    ssh_said: str = ""
+
+
+def _is_project_path(path: str) -> bool:
+    """Whether `path` can be a GitLab project's full path: a namespace and a
+    name, nested groups included, as a push address names one."""
+    parts = path.split("/")
+    return len(parts) >= 2 and all(parts)
 
 
 def _is_project(project: str) -> bool:
     """Whether `project` can name a GitLab project: a numeric id, or a full
     path of a namespace and a name, nested groups included."""
-    if project.isdigit():
-        return True
-    parts = project.split("/")
-    return len(parts) >= 2 and all(parts)
+    return project.isdigit() or _is_project_path(project)
 
 
 def _place(job: _Job, question: dict) -> Place | None:
-    """The project the question names — its repo, else the configured project,
-    else the path its remote URL names — on the host it names — its host, else
-    the configured host, else the remote URL's host. Where nothing names a
-    project, the project glab resolves from the target's git remote."""
+    """Where a pass is posted, or looked for, as the question and the
+    configuration say.
+
+    The project is the question's `repo`; otherwise, where the question
+    carries a push address, the project that address names, nested groups
+    included, so a pass a completed run hands over lands in the project the
+    push landed in; otherwise the configured project; otherwise the project
+    glab resolves from the target's git remote. A push address that names no
+    server, as a local or relative path does, or whose path no project could
+    have, gives no place, and neither does a `repo` no project could have —
+    each decided before anything is started.
+
+    The host is the question's `host`, else the configured host, else the
+    server the push address reaches, read through ssh for an address git
+    reaches over SSH (`tracker_jobs.server_of_url`), with `SSH_PORT_443_SERVERS`
+    read as gitlab.com; ssh is asked nothing where the question or the
+    configuration names a host. Empty leaves the host to glab.
+    """
     url = tracker_jobs.text(question.get("remote_url"))
-    url_host, url_path = tracker_jobs.repository_of_url(url) if url else ("", "")
-    project = (tracker_jobs.text(question.get("repo")) or job.settings["project"].strip()
-               or url_path)
-    host = tracker_jobs.text(question.get("host")) or job.host or url_host
-    if not project:
-        job.host = host
-        return Place(host, job.project(), "the project the target's git remote names")
-    if not _is_project(project):
+    project = tracker_jobs.text(question.get("repo"))
+    if not project and url:
+        url_host, project = tracker_jobs.repository_of_url(url)
+        if not url_host or not _is_project_path(project):
+            return None
+    elif not project:
+        project = job.settings["project"].strip()
+    if project and not _is_project(project):
         return None
-    return Place(host, _segment(project), project)
+    server = tracker_jobs.Server(tracker_jobs.text(question.get("host")) or job.host)
+    if not server.host and url:
+        server = tracker_jobs.server_of_url(job, url, SSH_PORT_443_SERVERS)
+    if not project:
+        job.host = server.host
+        return Place(server.host, job.project(), "the project the target's git remote names",
+                     server.said)
+    return Place(server.host, _segment(project), project, server.said)
 
 
 def _pass(job: _Job, question: bytes) -> None:
@@ -678,7 +732,7 @@ def _pass(job: _Job, question: bytes) -> None:
                        host=place.host)
     if posted.returncode != 0:
         job.fail(f"the pass could not be posted on {asked.commit} in {place.named}"
-                 f"{said(posted)}")
+                 f"{said(posted)}{place.ssh_said}")
 
 
 def _trusted(job: _Job, place: Place, author: dict, known: dict) -> bool:

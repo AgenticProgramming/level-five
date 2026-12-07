@@ -15,7 +15,14 @@ here, once, and both adapters use it:
   moment to its column;
 - **the pass text** a passing suite run is recorded under, and the reading of
   it back;
-- **the reading of a remote URL** into the host and path it names;
+- **the reading of a remote URL** into the host and path it names, and of
+  the server a push address reaches: for an address git reaches over SSH,
+  the server ssh says it would connect to for that host, as gh and glab read
+  the same addresses, with each adapter's own server for SSH over port 443
+  read as its main server. `run_ssh` is the one place ssh is started, found
+  by `launching.ssh_command` and run through `process_tree.run_bounded`
+  inside the time the job has left, and only ever asked to print the
+  settings it would use, never to connect;
 - **the frame a job runs in**: its bound, a read asked again up to
   `read_attempts` times and a write made once, the failure vocabulary — exit
   75 for a sync, so the entry stays pending, and 1 for every other job — and
@@ -36,6 +43,8 @@ import time
 from dataclasses import dataclass
 
 import adapters
+import launching
+import process_tree
 import tracker
 
 #: The markers an item's body carries; sync writes them and query reads them.
@@ -509,21 +518,144 @@ def moment_column(job: Job, status: str, key: str) -> str:
 
 # --- pass and lookup -----------------------------------------------------
 
-_URL_FORMS = (
-    re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]+@)?([^/:]+)(?::[0-9]+)?/(.+)$"),
-    re.compile(r"^(?:[^@/:]+@)?([^/:]+):([^/].*)$"),
-)
+#: A remote URL with a scheme, `scheme://[user@]host[:port]/path`, and the
+#: scp-like form git reaches over SSH, `[user@]host:path`.
+_SCHEME_FORM = re.compile(
+    r"^([A-Za-z][A-Za-z0-9+.-]*)://(?:[^@/]+@)?([^/:]+)(?::[0-9]+)?/(.+)$")
+_SCP_FORM = re.compile(r"^(?:[^@/:]+@)?([^/:]+):([^/].*)$")
+
+#: The schemes git reaches a remote over SSH by.
+SSH_SCHEMES = ("ssh", "git+ssh", "ssh+git")
+
+
+def _url_parts(url: str) -> tuple[str, str, bool]:
+    """The host and path a remote URL names, and whether git reaches it over
+    SSH; ("", "", False) where it names no host."""
+    url = url.strip()
+    found = _SCHEME_FORM.match(url)
+    if found:
+        return found.group(2), found.group(3), found.group(1).lower() in SSH_SCHEMES
+    found = _SCP_FORM.match(url)
+    if found:
+        return found.group(1), found.group(2), True
+    return "", "", False
 
 
 def repository_of_url(url: str) -> tuple[str, str]:
-    """The host and repository path a remote URL names, or ("", "") where it names no host."""
-    for form in _URL_FORMS:
-        found = form.match(url.strip())
-        if found:
-            host, path = found.group(1), found.group(2)
-            path = re.sub(r"\.git$", "", path)
-            return host, re.sub(r"/$", "", path)
-    return "", ""
+    """The host and repository path a remote URL names, as written, or ("", "")
+    where it names no host, as a local or relative path does.
+
+    The host is the one the address carries. Where the server a push landed
+    on is about to be used, `server_of_url` reads it instead, through SSH for
+    an address git reaches over SSH.
+    """
+    host, path, _ = _url_parts(url)
+    if not host:
+        return "", ""
+    path = re.sub(r"\.git$", "", path)
+    return host, re.sub(r"/$", "", path)
+
+
+# --- the server an SSH push address reaches ------------------------------
+
+#: The option `ssh -G` prints the server it would connect to under.
+SSH_SERVER_OPTION = "hostname"
+
+
+@dataclass(frozen=True)
+class Server:
+    """The server a pass is posted on or looked for on, and, where it came
+    from a push address git reaches over SSH and SSH either gave no answer
+    for its host or was not asked because the host begins with - and could
+    be read as an option, why: a clause a failure of the job carries beside
+    the tool's own words; empty where SSH answered, or where the server did
+    not come from an address git reaches over SSH."""
+
+    host: str
+    unanswered: str = ""
+
+    @property
+    def said(self) -> str:
+        """Why SSH gave no answer for the host, or was not asked, as a clause
+        a failure ends with, or ""."""
+        return f"; {self.unanswered}" if self.unanswered else ""
+
+
+def run_ssh(args: list[str], *, timeout: float, cwd=None, env=None) -> ToolResult:
+    """Run ssh once with `args` under `timeout`. Every ssh start goes through here.
+
+    The words are the ones `launching.ssh_command` answers, found by the rule
+    gh and glab are found by, started through `process_tree.run_bounded`, the
+    one bounded run, with an empty stdin, so ssh reads nothing of the
+    harness's own.
+    """
+    try:
+        argv = list(launching.ssh_command(environ=env if env is not None else os.environ))
+        argv += list(args)
+        run = process_tree.run_bounded(argv, timeout, input=b"", cwd=cwd, env=env)
+    except launching.ProgramUnavailable as error:
+        return ToolResult(None, "", f"ssh could not be started: {error}", False)
+    except OSError as error:
+        return ToolResult(None, "", f"ssh could not be started: {error}. "
+                          f"{launching.SSH_GUIDANCE}", False)
+    return ToolResult(run.returncode, process_tree.decoded(run.stdout),
+                      process_tree.decoded(run.stderr), run.timed_out)
+
+
+def _printed_server(printed: str) -> str:
+    """The server `ssh -G` printed, or "" where it printed none."""
+    for line in printed.split("\n"):
+        words = line.strip().split(None, 1)
+        if len(words) == 2 and words[0].lower() == SSH_SERVER_OPTION:
+            return words[1].strip()
+    return ""
+
+
+def server_of_url(job: Job, url: str, port_443: dict[str, str]) -> Server:
+    """The server a push address reaches, read the way gh and glab read it.
+
+    For an address git reaches over SSH — `[user@]host:path`, or an `ssh://`
+    one — ssh is asked which server it would connect to for the address's
+    host, as `ssh -G` prints it, so a nickname from the developer's SSH
+    settings reads as the real server. It is only asked to print its
+    settings, never to connect, and is started inside the time the job has
+    left; where that passes, the job answers as one that ran past its bound.
+    `port_443` is the adapter's declaration of its provider's server for SSH
+    over port 443 and the main server it stands for, and where ssh names the
+    first, the second is answered.
+
+    An address reached any other way starts nothing and its host is answered
+    as written. So is one whose host ssh could read as an option, which is
+    never handed to it, and one ssh gives no answer for — it cannot be
+    started, exits non-zero or prints no server — and each of those keeps
+    why, without the address, which can carry a credential.
+    """
+    host, _, over_ssh = _url_parts(url)
+    if not host or not over_ssh:
+        return Server(host)
+    if host.startswith("-"):
+        return Server(host, f"ssh was not asked which server {host} stands for, because "
+                            "it begins with - and would be read as an option, so it was "
+                            "used as written")
+    left = job.deadline - job.clock.monotonic()
+    if left <= 0:
+        raise Expired()
+    answer = run_ssh(["-G", host], timeout=left, cwd=job.cwd, env=job.env)
+    if answer.timed_out:
+        raise Expired()
+    unanswered = (f"ssh gave no answer for which server {host} stands for, so it was "
+                  "used as written")
+    if answer.returncode is None:
+        return Server(host, f"{unanswered}{said(answer)}")
+    if answer.returncode != 0:
+        return Server(host, f"{unanswered}: ssh exited {answer.returncode}{said(answer)}")
+    server = _printed_server(answer.stdout)
+    if not server:
+        return Server(host, f"{unanswered}: ssh printed no {SSH_SERVER_OPTION}")
+    for port_443_server, main_server in port_443.items():
+        if server.casefold() == port_443_server.casefold():
+            return Server(main_server)
+    return Server(server)
 
 
 def pass_text(tree: str, runner: str) -> str:
