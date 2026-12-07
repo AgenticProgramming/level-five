@@ -1,0 +1,283 @@
+story:
+  id: story-301
+  title: l5-init asks which tracker a repository uses, and the chosen adapter writes its own settings, says what its tracker still needs, and closes a merged story's brief
+  description: |
+    Setting a repository up for the harness never asks which issue tracker it uses. Yet the starter configuration it writes carries both built-in trackers' settings, commented out, line by line. That is a second copy of what each tracker's code already declares, and nothing keeps the two in step. Once a tracker is set up, nothing tells the developer what that tracker still needs. On GitHub that is a board automation that moves a closed brief's card to Done, and two automations that push cards around while a pull request is open. Nothing closes a brief when its story merges, apart from two files this repository keeps for itself, which another repository has had to copy by hand. Even those close too early when a story merges into another story's branch, and close only one brief when a merge carries several stories. Separately, l5-init's list of settings still to fill in counts a setting as filled in whenever anything is written there. That includes values the harness cannot use: an empty test command, a list written on one line, an inspection cap written as a word. The harness itself reads a list written on one line letter by letter. And the list reports "no tracker is set up" for a tracker block that the harness actually refuses, which stops every harness command.
+
+    This story makes the tracker a question l5-init asks. The answers are the trackers the harness ships, the repository's own commands, or none for now. --tracker answers it without a terminal. The chosen tracker writes its own settings block from what it declares, and supplies its own list of what is still to set up. l5-init prints that list and, on later runs, checks it against the live tracker. Closing a merged story's brief becomes a job each tracker carries out, asked through l5-tracker close. It is given the commits before and after a push to the default branch and closes the brief of every story whose plan that push brought there. So a merge into another story's branch closes nothing, and a merge carrying several stories closes each one's brief. Closing is on by default. A repository that chose GitHub gets a ready-made workflow that asks it, and one setting turns closing off. This repository moves to that workflow and its own two files go. l5-init's list counts a setting as filled in only where the harness can use what is written, and otherwise names what the harness reads. Every harness command that reads a list setting refuses one written on a single line, before it starts, naming the setting.
+
+    It deliberately leaves alone that the harness never moves an item to Done itself. Closing the brief is the harness's last act, and the tracker's own automation moves the card. Filing stays opt-in: answering none writes and files nothing. It never switches a repository from one tracker to another. Briefs already filed stay where they were filed, so a switch stays a deliberate edit of the configuration.
+
+    This story is planned from the brief filed under 631, and folds in the brief filed under 637. It is planned beside the brief filed under 641 (story-303), which edits orchestration/target_init.py and templates/config.yaml too, and beside the briefs filed under 655, 656 and 657, which edit both tracker adapters and orchestration/tracker_jobs.py.
+
+    Decisions made in planning, which the developer approved:
+    - Closing merged briefs is on by default, overriding the brief's opt-in. close_merged_briefs reads yes unless written no, which installs nothing and closes nothing: a durable off switch, where a deleted workflow would come back on the next re-run. This repository writes nothing, so this run never changes its configuration.
+    - A merge's stories are the plans a push to the default branch brings there, not the merged branch's name. That works for stacked merges, merges carrying several stories and every merge style; a push made without a pull request closes too.
+    - Only a brief in the repository itself is closed. A brief recorded as an issue's address names an issue elsewhere and stays open: this repository's rule today, made the trackers' rule.
+    - "My own commands" writes nothing, because every starter configuration already carries the four command keys commented out with their contracts.
+    - Two recorded decisions are reversed. "Glue that assumes a tracker never goes under templates/" (ARCHITECTURE.md's Decisions and constraints) gives way to GitHub's own offering, installed only where a repository chose GitHub. "Nothing checks a GitLab setup ahead of first use" is reversed for l5-init's report only, and nothing is refused because of it.
+    - The live check runs on every l5-init run that finds a usable tracker already set up, at a terminal or not. A check it could not make is one line, never a failure.
+    - A list setting written as one value on its line is refused before any work, folded in at the developer's word.
+
+    The question. orchestration/target_init.py asks before it writes anything, where the configuration writes no tracker block and none of sync_command, filed_query_command, item_update_command or suite_pass_command, for any system. It asks only where plan_run_offer.can_prompt finds a terminal on stdin, and reads the answer with plan_mandate.menu_choice. The answers are each name tracker.shipped() gives, then the repository's own commands, then none for now. scripts/l5-init takes --tracker <answer> with the same words and refuses any other. With no terminal and no option, and at the end of input, the answer is none, and the output says so and how to choose. An interrupt exits plan_approval.INTERRUPTED_EXIT_CODE with nothing written. Where a tracker is already written, nothing is asked: --tracker naming what is set up is a no-op that says so, and any other answer is refused before anything is written, saying what to edit, because items already filed stay on the old tracker. The repository's own commands and none write nothing; the first names each command key's line to fill in.
+
+    The block. orchestration/adapters.py composes an adapter's block from its declaration, generically. It writes adapter: <name>, then every Setting in declared order with its description as comments above it, at its default, each written so harness_config.config_from_text reads it back as that default: text through harness_config.written_value, empty text as "", a list as its - items or nothing. Above the block goes the adapter's own summary: what it needs to run (gh or glab logged in), and for GitLab that columns are scoped labels. target_init writes the block beneath a marker line in the starter configuration's tracker section, or appends the marker and the block to a configuration that has no marker, leaving every other byte as it was, with Unix line endings. Every sentence the starter configuration's two commented blocks carried about a setting (search_limit's paging and cap, field-name matching, GitLab's host and trusted_minimum_role notes, among them) moves into that setting's description or the summary. templates/config.yaml then carries no adapter's settings. It keeps the generic explanation of the tracker block, the refusal of a block beside a command key, the four command keys with their contracts, and a commented tracker: / adapter: shape that keeps "The tracker" mark tied to a tracker line.
+
+    Closing is on unless turned off. orchestration/tracker_jobs.py declares close_merged_briefs once, a text setting with the choices yes and no and the default yes, its description saying what each does, and both adapters place it in their declarations as they place the other shared settings.
+
+    The setup job. orchestration/tracker.py adds a setup job to JOBS, and tracker_jobs.JOB_NAMES adds it too. Its question says whether to check the live tracker. Its answer, whose shape tracker_jobs declares, is one JSON document listing what is still to set up (what, why, where) and the checks the adapter could not make (what, why). A bound for it is declared beside the job.
+    - github_tracker lists from its settings: no board (empty project), each empty *_field, empty routing columns or empty deferring_categories while routing is on, and the columns a story's item moves to, which must match the board's Status options exactly as spelled. From the repository's files, it lists a copied .github/workflows/close-brief-on-merge.yml or .harness/scripts/close-brief.sh, saying the workflow now does their job.
+    - Live, it reuses its own board reads (_Job.read_the_project, option_id_for, field_id_for, same_field_name). It reports every configured column the Status field has no option for, with the options the board has, and every configured classification field the board lacks.
+    - It reads the board's automations through projectV2 { workflows { nodes { name enabled } } }. It reports "Item closed" off, saying where to turn it on (the project's ⋯ menu, then Workflows) and that its Status must be Done, which the API does not show. It reports "Pull request linked to issue" or "Pull request merged" on, saying they drive a card's Status from its linked pull request and fight the harness's moves. It says it cannot change any automation.
+    - Those names and API facts are declared beside the reading with the date they were read. On 2026-12-07 this repository's board listed Auto-add sub-issues to project, Auto-add to project, Auto-close issue, Item added to project, Item closed, Pull request linked to issue and Pull request merged. GitHub's GraphQL schema gave ProjectV2Workflow only createdAt, enabled, fullDatabaseId, id, name, number, project and updatedAt, and deleteProjectV2Workflow as its only workflow mutation.
+    - Where the workflow is installed, it reports a missing L5_HARNESS_REPOSITORY Actions variable unless the repository is itself the harness. It also reports, from gh repo view, a configured base branch that is not the repository's default branch, with the workflow's guard to edit.
+    - gitlab_tracker lists from its settings: no status labels (empty status_scope), empty routing columns or deferring categories while routing is on, and each empty *_scope. Live, where status_scope is set, it reports every configured column whose <scope>::<column> label has no list on any of the project's boards (projects/:id/boards).
+    - A live check never writes to the tracker.
+
+    l5-init prints it. On the run that writes the configuration, the chosen adapter's list comes from its settings alone. On every run that finds a usable adapter already set up, the list is checked live. Under command keys, l5-init says the harness has no list for such a tracker. A setup job that fails, cannot start or passes its bound is one line, and l5-init still exits 0.
+
+    The workflow is installed by default. The GitHub adapter declares the workflow it offers: its template, templates/github/close-merged-briefs.yml, and the path it installs to, .github/workflows/l5-close-merged-briefs.yml. On every run, l5-init installs it where the configured or just-chosen adapter offers one, close_merged_briefs reads yes and nothing is at that path. It names the file and says what the workflow needs: the L5_HARNESS_REPOSITORY variable unless the repository is the harness, and the L5_HARNESS_TOKEN secret for a private harness. It never overwrites the file and installs nothing where the setting reads no.
+
+    The list counts a setting as filled in only where the harness can use it (folded from 637). left_unfilled judges each marked setting by the harness's own reading of it, never by comparing raw text.
+    - test_command is read through story_coordinator.configured_test_command, so test_command: with nothing after it stays listed.
+    - The cap is read through story_inspection.max_files. Empty or a word stays listed, naming its problem, while 0, the deliberate off, leaves the list.
+    - source_dirs: with nothing beneath it stays listed.
+    - A list setting written as one value stays listed as unusable, through the reading of declared kinds the refusal below uses.
+    - allowed_tools stays listed while every grant in it is a read-only grant some starter configuration has offered. That set only grows and the starter's own list is drawn from it, so an earlier starter's list stays listed after a later starter changes it.
+    - A tracker block or command keys the seam refuses are listed with each problem tracker.problems names, and with the fact that every harness command refuses the configuration until it is corrected.
+    How the list words a setting absent altogether is left to 641.
+
+    A list setting written on one line is refused. orchestration/harness_config.py reads the kinds schemas/harness-config.schema.json declares, and names the problem of a setting declared as a list whose loaded value is one text (today allowed_tools, architecture_docs and source_dirs), saying to write each entry on its own - line beneath it. A setting written with nothing after it reads as an empty list and is not this problem, so documented empty values stay as they are. l5-run's pre-flight in story_coordinator (beside the undeclared-key refusal), l5-plan on its new and its resume path, and l5-inspect refuse it before any work, each beside where it already refuses a tracker problem. l5-init's list reports the same problem.
+
+    The close job. orchestration/tracker.py adds a close job, carried only by an adapter, as lookup is. Its question carries one brief key.
+    - Where close_merged_briefs reads no, it closes nothing and says closing is switched off.
+    - Otherwise a key in tracker_jobs.number_form names an issue in the repository. Its state is read (a read, asked again), and it is closed where open (one write) or left alone where already closed.
+    - Any other key names an issue elsewhere and is left open.
+    - A refused close or an unreadable state fails the job with the tool's words.
+    The answer says which happened, and nothing else is written on the issue: no comment, no closing keyword, no edit. GitHub uses gh issue view <n> --json state, then gh issue close <n>. GitLab reads projects/:id/issues/<iid>, then puts {"state_event": "close"} on stdin.
+
+    Which stories a push brought, and l5-tracker close. A new orchestration/brief_close.py takes the commits before and after a push. Through git_process, it finds the story artifacts the configured stories_dir holds at the later commit and not at the earlier one, and reads each artifact's key through the story parser and brief_key.key_of at the later commit. It asks the close job for each under item_update_timeout_seconds or its default, and prints one line per story named through brief_key.story_name.
+    - It exits 0 for a story recording no key, closing switched off, an earlier commit of all zeros (a branch's first push), a brief elsewhere and a brief already closed.
+    - It exits non-zero, after attempting every other story in the range, for a refused close, an unreadable state, an artifact that cannot be read as a story, and a commit git cannot read.
+    scripts/l5-tracker close --before <commit> --after <commit> hands over to it, refusing first, as lookup and pass do, a configuration naming no adapter or carrying a tracker problem. Nothing writes a link from a pull request to a brief, for close-brief.sh's reason: a linked pull request drives the card's Status and fights the harness's moves.
+
+    The workflow, and this repository. The template runs on push, its job guarded to github.event.repository.default_branch. It checks the repository out at the pushed commit with full history. It checks the harness out into a subdirectory from vars.L5_HARNESS_REPOSITORY, or the repository itself where that is unset, with secrets.L5_HARNESS_TOKEN where set and the job's token otherwise. Where that checkout holds no harness entry point, it fails with a sentence naming the variable. Otherwise it runs l5-tracker close with github.event.before and after handed through env:. It asks for contents: read and issues: write and nothing more, and names no stack token, so tests/test_no_target_stack_in_harness_source.py holds it unchanged. This repository gets the same file byte for byte, its old .github/workflows/close-brief-on-merge.yml and .harness/scripts/close-brief.sh are deleted, and its .harness/config.yaml is not touched.
+
+    Every text the sweep found stating or consuming these rules is in scope.modify, or in do_not_modify with the reason it stays correct.
+
+    What the change would break, question by question.
+
+    A second implementation. The template's two commented blocks were one, and they go: the block is composed from each adapter's declaration. The setup checks reuse each adapter's own board reads and field matching. The close replaces close-brief.sh's state read and close, and keys are read through the story parser rather than its column-zero grep. The question reuses the harness's one terminal check, menu reader and interrupt status. The list-setting check is one reading of the schema's kinds, shared by the refusal and l5-init's list. The read-only grant set is new, a record of history nothing else holds. Searched: orchestration/, scripts/, templates/ and hooks/, and, in the machinery that validates the system, tests/conftest.py (the fake gh, fake glab and fake ssh, initialise, run_at_a_terminal and harness_for_l5_init) and the tracker, configuration and l5-init test modules. Every new fake answer joins the fakes' one home.
+
+    Another path doing the same job. This repository's close glue is replaced and deleted. GitLab moves in step with GitHub for the block, the setup list, the close and the off switch. Each command that reads a list setting refuses through the one reading. The configured-command route is the "my own commands" answer and is otherwise unchanged. level-five-mobile's copied close files are in another repository, named by GitHub's setup list wherever l5-init runs (see gaps_left). Looked in the sweep's places plus README.md, .github/, plugin/ (nothing there), schemas/ and the installed copies the brief names.
+
+    The second time through. A run finding a tracker written asks nothing; a repeated --tracker, a block already written, a workflow already installed and a brief already closed each change nothing; the off switch keeps the workflow from coming back; an interrupted question writes nothing. This story's own resumes are safe because the run leaves this repository's configuration alone.
+
+    Whether the validation can fail. Answers are compared with tracker.shipped(), block round trips with each adapter's declared() and defaults(), and the close with the fake's ledger. The template scan has a planted control, the setup tests drive fakes in each wrong state, the workflow assertions have controls on copies, and the refusal sits beside the empty-list control.
+
+    Absent, unwritable or unreadable values. No terminal or the end of input means none, said; an interrupt writes nothing; an unreadable configuration is refused, and an unwritable file raises, as today; a missing marker means appending at the end; a live check that gh or glab cannot make, and a board without the Status field or a named automation, are reported as not checked; an unset close_merged_briefs reads yes; the close cases are as listed above.
+
+    Written statements made untrue: the starter configuration's tracker section; target_init's docstring; the usage of scripts/l5-init and scripts/l5-tracker; README.md's Scripts table, Your tracker, Setting up GitLab, Moving from the tracker script, Layout and CI sections; in ARCHITECTURE.md, the "Init, the starter configuration and this repository" paragraph, the search_limit reference to the template, every close-brief passage including the section "A merge on this repository closes the brief its story was planned from", the l5-init, Scripts and pre-flight passages, the .harness/scripts/ bullet, GitLab's "Nothing checks the setup ahead of first use" and the Decisions and constraints entry on glue under templates/; item_update_timeout_seconds' description; and tests/test_baseline_honesty.py's entry for the merge-glue module. Looked in the same places as above.
+  workflow: story-workflow
+
+tasks:
+  - Implementer. Build the question and --tracker in orchestration/target_init.py and scripts/l5-init, as the description's paragraph "The question" states.
+  - Implementer. Compose an adapter's block from its declaration in orchestration/adapters.py, give each tracker adapter its summary, carry every sentence of the starter configuration's two adapter blocks into the setting descriptions or the summary, and write the block at the marker or the end, as the paragraph "The block" states.
+  - Implementer. Rewrite templates/config.yaml's tracker section as the paragraph "The block" states, saying that l5-init asks which tracker the repository uses.
+  - Implementer. Declare close_merged_briefs once in orchestration/tracker_jobs.py and place it in both adapters' declarations.
+  - Implementer. Add the setup job, its answer's shape and its bound in orchestration/tracker.py and orchestration/tracker_jobs.py, and answer it in orchestration/github_tracker.py and orchestration/gitlab_tracker.py, as the paragraph "The setup job" states.
+  - Implementer. Print the setup list from orchestration/target_init.py as the paragraph "l5-init prints it" states.
+  - Implementer. Judge each marked setting by the harness's own reading of it in orchestration/target_init.py, as the paragraph on the list counting a setting as filled in states.
+  - Implementer. Read the declared kinds and name the problem of a list setting written as one value in orchestration/harness_config.py, and refuse it in story_coordinator's pre-flight, scripts/l5-plan on both paths and scripts/l5-inspect, as the paragraph "A list setting written on one line is refused" states.
+  - Implementer. Add the close job in orchestration/tracker.py, orchestration/tracker_jobs.py and both adapters, as the paragraph "The close job" states.
+  - Implementer. Add orchestration/brief_close.py and l5-tracker close in scripts/l5-tracker, as the paragraph on which stories a push brought states.
+  - Implementer. Add templates/github/close-merged-briefs.yml, declare it on the GitHub adapter, install it from orchestration/target_init.py by default, add this repository's copy at .github/workflows/l5-close-merged-briefs.yml, and delete .github/workflows/close-brief-on-merge.yml and .harness/scripts/close-brief.sh, as the paragraphs "The workflow is installed by default" and "The workflow, and this repository" state.
+  - Implementer. Say in schemas/harness-config.schema.json and the starter configuration that item_update_timeout_seconds also bounds closing a merged story's brief, and make target_init's docstring and the usage of scripts/l5-init and scripts/l5-tracker say what the code now does.
+  - Implementer. In README.md, describe the question, --tracker, the block an adapter writes, the setup list, closing by default and close_merged_briefs, the workflow's variable and secret, l5-tracker close with a GitLab CI job running it on pushes to the default branch (CI_COMMIT_BEFORE_SHA, CI_COMMIT_SHA), and the refusal of a list setting written as one value, and make true every README statement the description lists as made untrue.
+  - Tester. In tests/conftest.py, teach the fake gh the board's automations (each state settable), the Actions variables, the default branch and an issue close, and the fake glab the project's boards and an issue close, each recorded in its ledger; make initialise hand l5-init no terminal unless a test gives it one.
+  - Tester. Add tests/test_l5_init_asks_which_tracker_and_the_adapter_writes_its_block.py, covering the question's answers against tracker.shipped(); --tracker writing each shipped adapter's block at the marker and at the end, read back as its declared defaults with every other byte unchanged; the no-ops and refusals beside an existing block or command key; no terminal, end of input, interrupt and an unknown --tracker; the repository's own commands; and a scan, with a planted control, that the starter configuration writes no setting a shipped adapter declares.
+  - Tester. Add tests/test_an_adapter_says_what_its_tracker_still_needs.py, covering against the fake gh and the fake glab each item the paragraph "The setup job" names, a read the fake refuses reported as not checked, l5-init printing the list from settings on the run that writes the configuration and live on a later run, and one line with exit zero where the job cannot answer.
+  - Tester. Rewrite tests/test_a_merge_closes_the_brief.py onto the new close. Cover each close-job outcome for both adapters; brief_close's outcomes, among them a range adding no plan (a merge into a story branch) and one adding two (a merge carrying several stories); the template's trigger, guard, permissions, harness checkout and env: hand-over, each with a control over a copy; and this repository's copy being what l5-init installs. Each surviving property of the old module is asserted of its new form; the tests of close-brief.sh's own text (its column-zero grep, gh flags and dry-run mode) go with it. Update tests/test_baseline_honesty.py's entry.
+  - Tester. Add tests/test_a_list_setting_written_as_one_value_is_refused.py, covering each list setting the schema declares, read from the schema, refused before any work by l5-run, by l5-plan on both paths and by l5-inspect, naming the setting, beside the control of the same setting written with nothing after it.
+  - Tester. In tests/test_l5_init_says_what_is_left_and_installs_what_is_missing.py, add each case of the 637 rule the description lists, and rewrite test_a_filled_in_setting_drops_off_the_list_and_no_other_does to fill each setting with a value its reader can use.
+  - Tester. In tests/test_filed_query.py, rewrite the two tests holding the starter configuration's commented adapter blocks to the new behaviour, their property moving to the block l5-init writes, and add setup and close cases to FAILURES_OF_EVERY_OTHER_JOB.
+  - Documenter. In .harness/docs/ARCHITECTURE.md, add a section on the question, the block an adapter writes, the setup list, closing a merged story's brief by default and the refusal of a list setting written as one value, correct every passage the description lists as made untrue, and record the two reversed decisions as reversed and why.
+
+acceptance_criteria:
+  - At a terminal, where the configuration writes no tracker block and no command key for any system, l5-init asks which tracker the repository uses before it writes anything, offering each adapter the harness ships, the repository's own commands and none for now, and nothing else. An adapter added to or removed from what the harness ships changes the answers with no change to l5-init.
+  - --tracker answers the question without a terminal, and a value naming none of the answers is refused, listing them, with nothing written.
+  - With no terminal and no --tracker, nothing is written for a tracker, and the output says no tracker is set up and how to choose one. The end of input at the question is answered as none, and an interrupt at the question exits with the status the harness's other interrupted prompts use, with nothing written.
+  - Choosing an adapter writes that adapter's block, composed from its declaration with every setting at its default and what it does, beneath the configuration's marker or with a marker at the end of a configuration that has none, with every other byte unchanged. The configuration read back through the harness's reader and tracker seam names that adapter with no problem, carrying every setting it declares at its declared default.
+  - Choosing the repository's own commands writes nothing and names the line of each of the four command keys to fill in, and choosing none writes nothing.
+  - Where the configuration writes a tracker block or any command key, for any system, l5-init asks nothing. --tracker naming what is already set up changes nothing and says so, and --tracker naming anything else is refused with nothing written, saying what to edit and that items already filed stay on the tracker they were filed on.
+  - The starter configuration writes no setting any shipped adapter declares, commented or not, still offers the tracker block's shape, and keeps the four command keys with their contracts. Everything its removed blocks told a reader about a setting is said in what that adapter writes.
+  - Each shipped adapter answers a setup job naming what its tracker still needs from its settings, each with what goes wrong until it is done and where to do it, and, when asked to check live, what it can read from the tracker. A condition it could not read is reported as not checked, never as met.
+  - GitHub's setup list names, while each holds, no board; each empty classification field; empty routing columns or deferring categories while routing is on; every configured column the board's Status field has no option for, exactly as spelled, with the options the board has; "Item closed" off, with where to turn it on and that its Status must be Done, which GitHub does not show; "Pull request linked to issue" or "Pull request merged" on, with why; that the adapter cannot change a board automation; the copied close-brief files where the repository holds them; an unset L5_HARNESS_REPOSITORY variable where the workflow is installed in a repository that is not the harness; and a configured base branch that is not the repository's default branch, with the guard to edit.
+  - GitLab's setup list names, while each holds, no status scope; empty routing columns or deferring categories while routing is on; each empty classification scope; and every configured column whose status label has no list on any of the project's boards.
+  - On the run that writes the configuration, l5-init prints the chosen adapter's list from its settings alone. On every run that finds a usable adapter already set up, with or without a terminal, it prints the list checked against the live tracker. A setup job that fails, cannot start or passes its bound is said in one line and l5-init still exits zero, and a live check writes nothing to the tracker.
+  - A marked setting leaves l5-init's list only where the harness can use the value written there. An empty test_command:, an inspection cap its reader refuses (named with its problem), a source_dirs: with nothing beneath it and a list setting written as one value on its line each stay listed. A repository still holding the read-only allowed_tools list an earlier starter configuration gave it stays listed after a later starter changes that list, and leaves the list once it grants something of its own. A setting holding a usable value of the repository's own leaves the list.
+  - A tracker block or command keys the harness refuses are listed with each problem the tracker seam names and the fact that every harness command refuses the configuration until it is corrected, never as no tracker being set up.
+  - A setting the configuration schema declares as a list, written as one value on its line, is refused before any work by l5-run, by l5-plan on both its new and its resume path and by l5-inspect, naming the setting and saying how to write it. The same setting written with nothing after it is not refused.
+  - Each shipped adapter answers a close job for one brief key. Where close_merged_briefs reads no it closes nothing and says so, an unset setting reading yes. Otherwise a key naming an issue in the repository closes it where open and leaves it where already closed, and a key naming an issue elsewhere leaves it open and says so. A refused close and an unreadable state fail the job with the tool's words, and the close writes nothing else on the issue.
+  - l5-tracker close --before <commit> --after <commit> closes the brief of every story whose artifact the later commit's stories directory holds and the earlier one's does not, read through the harness's story parser, so a range adding two plans closes both briefs and a range adding none closes nothing, each story's outcome one line naming the story. It exits zero where every story recorded no brief, had closing switched off, named a brief elsewhere, had its brief closed or found it already closed, and where the earlier commit names nothing. It exits non-zero on a refused close, an unreadable state, an artifact that cannot be read as a story, or a commit git cannot read, after every other story was attempted.
+  - l5-tracker close is refused before anything is asked where the configuration names no adapter or carries a tracker problem, and each close is held to the item-update bound or its default.
+  - The workflow GitHub's adapter offers runs on a push to the repository's default branch and nothing else, so a story merged into another story's branch runs nothing. It checks out the repository with the history the push's earlier commit needs, and the harness from the repository its variable names or the repository itself where none is named, failing with a sentence naming the variable where that holds no harness. It hands the push's commits to l5-tracker close through the environment, never interpolated into a command, and asks for no permission beyond reading contents and writing issues.
+  - Wherever the repository's tracker is GitHub and close_merged_briefs reads yes, l5-init installs that workflow, on the first run and on every later one, where nothing is at its path, naming the file and saying what the workflow needs. It never overwrites an existing file, and installs nothing where the setting reads no or the tracker offers no workflow.
+  - This repository holds the workflow exactly as l5-init installs it, its configuration is unchanged, and .github/workflows/close-brief-on-merge.yml and .harness/scripts/close-brief.sh no longer exist.
+  - The README and the architecture document describe the question, --tracker, the block an adapter writes, the setup lists, closing by default and its off switch, l5-tracker close, the workflow and the refusal of a list setting written as one value. Neither says any longer that the starter configuration lists each adapter's settings, that nothing checks a GitLab setup ahead of use, or that tracker glue never goes under templates/.
+
+technical_plan:
+  likely_file_changes:
+    - file: orchestration/target_init.py
+      stage: implementer
+      reason: The question, the block's place, the setup list's printing, the workflow's default install and the 637 rule.
+    - file: scripts/l5-init
+      stage: implementer
+      reason: --tracker and the usage.
+    - file: orchestration/adapters.py
+      stage: implementer
+      reason: The block composed from a declaration, and an adapter's summary.
+    - file: orchestration/tracker.py
+      stage: implementer
+      reason: The setup and close jobs.
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: Job names, close_merged_briefs, the setup answer's shape, the close question and outcomes.
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: Summary and descriptions, setup, close, the offered workflow.
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: Summary and descriptions, setup, close.
+    - file: orchestration/harness_config.py
+      stage: implementer
+      reason: The declared kinds and the list-setting problem.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The pre-flight's list-setting refusal.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: The list-setting refusal on both paths.
+    - file: scripts/l5-inspect
+      stage: implementer
+      reason: The list-setting refusal.
+    - file: orchestration/brief_close.py
+      stage: implementer
+      reason: New. Which stories a push brought, and closing each one's brief.
+    - file: scripts/l5-tracker
+      stage: implementer
+      reason: The close subcommand.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: The tracker section, and item_update_timeout_seconds' comment.
+    - file: templates/github/close-merged-briefs.yml
+      stage: implementer
+      reason: New. The workflow the GitHub adapter offers.
+    - file: .github/workflows/l5-close-merged-briefs.yml
+      stage: implementer
+      reason: New. This repository's copy of it.
+    - file: .github/workflows/close-brief-on-merge.yml
+      stage: implementer
+      reason: Deleted.
+    - file: .harness/scripts/close-brief.sh
+      stage: implementer
+      reason: Deleted.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: item_update_timeout_seconds also bounds a close.
+    - file: README.md
+      stage: implementer
+      reason: The new behaviour, and the statements made untrue.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The fakes' new answers, and initialise with no terminal.
+    - file: tests/test_l5_init_asks_which_tracker_and_the_adapter_writes_its_block.py
+      stage: tester
+      reason: New.
+    - file: tests/test_an_adapter_says_what_its_tracker_still_needs.py
+      stage: tester
+      reason: New.
+    - file: tests/test_a_merge_closes_the_brief.py
+      stage: tester
+      reason: Rewritten onto the close job.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: The rewritten module's entry.
+    - file: tests/test_a_list_setting_written_as_one_value_is_refused.py
+      stage: tester
+      reason: New.
+    - file: tests/test_l5_init_says_what_is_left_and_installs_what_is_missing.py
+      stage: tester
+      reason: The 637 cases and the rewritten filled-in test.
+    - file: tests/test_filed_query.py
+      stage: tester
+      reason: The template-block tests rewritten, and the setup and close cases.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The new section, the corrections and the reversed decisions.
+
+scope:
+  modify:
+    - orchestration/target_init.py
+    - orchestration/adapters.py
+    - orchestration/tracker.py
+    - orchestration/tracker_jobs.py
+    - orchestration/github_tracker.py
+    - orchestration/gitlab_tracker.py
+    - orchestration/harness_config.py
+    - orchestration/story_coordinator.py
+    - orchestration/brief_close.py
+    - scripts/l5-init
+    - scripts/l5-tracker
+    - scripts/l5-plan
+    - scripts/l5-inspect
+    - templates/config.yaml
+    - templates/github/close-merged-briefs.yml
+    - .github/workflows/l5-close-merged-briefs.yml
+    - .github/workflows/close-brief-on-merge.yml
+    - .harness/scripts/close-brief.sh
+    - schemas/harness-config.schema.json
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - .harness/config.yaml (this run's code is the installed harness, which does not yet declare anything this story adds, so any change to this repository's tracker block made during the run would make l5-run refuse to resume it; the default closes merged briefs here with no line written)
+    - orchestration/command_transport.py, orchestration/filed_query.py, orchestration/item_update.py, orchestration/suite_pass.py and orchestration/outbox_sweep.py (how the existing sync, query, item and pass jobs are asked and how their answers are read must stay exactly as it is)
+    - orchestration/story_inspection.py and orchestration/inspection.py (l5-init's list asks their readings of the cap and the source folders, so what they read and refuse must stay as it is; a list setting written as one value is refused before they read it)
+    - orchestration/plan_mandate.py, orchestration/plan_run_offer.py and orchestration/plan_approval.py (the terminal check, the menu reader and the interrupt status are reused as they are, so the planning approval they serve is unchanged)
+    - .github/workflows/tests.yml and .github/workflows/windows.yml (CI's suite runs, and their pass lookup and record through l5-tracker, are unaffected by closing a merged story's brief)
+    - schemas/fetched-brief.schema.json, schemas/filed-items.schema.json and schemas/outbox-entry.schema.json (the contracts a configured tracker command keeps stay as they are, because no job's answer to a command changes)
+    - .harness/docs/model-accounts.md (a design not yet built that says nothing about trackers, l5-init or configuration reading, so its planned sections stay as written)
+
+verification_requirements:
+  - Confirm each acceptance criterion against the code and the tests that hold it.
+  - Confirm that the question's answers are compared with what the harness ships, and each block round trip with that adapter's declaration, never with typed names or defaults.
+  - Confirm that the refusal of a list setting written as one value is shown for each list setting the schema declares, read from the schema, beside the empty-list control.
+  - Confirm that the setup and close tests run against the suite's fake gh and fake glab and assert on what the fake holds and recorded, that no test reaches a real gh, glab or network, and that none can wait on the question.
+  - From the diff, confirm that every sentence the starter configuration's two adapter blocks carried about a setting is said in the block or summary that adapter writes.
+  - Confirm that the tests whose subject was close-brief.sh's own text are gone with it, that each property of theirs that survives is asserted of the close job, brief_close or the workflow template, and that no assertion of behaviour this story keeps was loosened.
+  - Confirm that the suite passes.
+
+constraints:
+  - l5-init names no tracker. The answers, the block, the setup list and the workflow all come from what the shipped or configured adapter declares.
+  - l5-init never changes or removes a setting and never overwrites a file. It adds a block only where none is written.
+  - Each adapter's setting names, kinds and defaults stay stated once, in its declaration.
+  - The sync, query, item, pass and lookup jobs answer exactly as before.
+  - The pre-flight's only change is the refusal of a list setting written as one value, beside the undeclared-key refusal. configured_test_command reads the test command exactly as before.
+  - Git is started through git_process, and every tracker call goes through its adapter's one seam, with reads asked again and writes made once.
+  - It works on macOS, Linux and Windows. The question is asked at a Windows console as at a POSIX terminal, and every file l5-init writes has Unix line endings.
+  - Tests read every declared value from its declaration.
+
+gaps_left:
+  - level-five-mobile's hand-copied .github/workflows/close-brief-on-merge.yml and .harness/scripts/close-brief.sh keep running beside the workflow until they are deleted there. (Left as a different part of the system: another repository, whose files no stage of this run can change. GitHub's setup list names them wherever l5-init runs there. No brief filed in this tracker, because the deletion is made in that repository.)
+  - Which starter files a re-run of l5-init reinstalls, and how its list words a setting the configuration lacks entirely. (Left as a different part of the system: l5-init's install path and the marks' wording, by the developer's decision to keep it a story of its own. Carried by the brief filed under 641, planned as story-303 beside this one.)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-07 10:08:36
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 631
+brief_label: #631
