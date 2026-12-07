@@ -1,0 +1,135 @@
+story:
+  id: story-300
+  title: A brief fetched by its address is keyed, quoted and refused as its tracker names it, and the README says what the GitLab token must reach
+  description: |
+    When you plan a story from a GitHub or GitLab issue, you can name the issue by its web address. The harness then records an identifier for it: the bare issue number when the issue lives in the project the harness files into, and the full address when it lives anywhere else. That identifier is what the harness later uses to update the issue as the work moves, and what this repository's merge-time script uses to close it. It goes wrong at some edges. If a GitHub repository has been renamed or moved and the clone still points at the old name, the harness compares the old name with the new one, decides the issue lives elsewhere and records the full address, so the merge never closes it. On a GitLab served under a sub-path such as /gitlab, an address that writes the sub-path in different capitals is refused as not belonging to that GitLab. An address carrying a password or token (https://user:token@host/...) has that secret printed whenever a step fails, in the harness's own message and in the tool's, and on GitLab the secret is even handed to glab as part of the server's name. And the README never says that the GitLab token must be allowed to look up its own account, which the harness does whenever it is handed an address.
+
+    This story makes an issue at home keep its number whatever name the clone uses for its repository: where the two names differ, the harness asks GitHub what the home repository is called now before deciding. A GitLab address is read beneath its sub-path whatever the capitals. An address carrying a password or token is read as the same address without it, and the secret is removed from every address in anything either tracker integration prints, its own words and the tools' alike, in the one place both integrations share. The README gains the sentence about the GitLab token.
+
+    It leaves alone the rule itself, the number for an issue at home and the address for one elsewhere, and the merge-time script's closing of numeric identifiers only, which is what keeps an issue in another repository open. Server names keep reaching glab exactly as they were written, on every path.
+
+    This story is planned from the brief filed under 657.
+
+    What gh does was checked on 2026-12-07 with gh 2.95.0, in a scratch clone whose remote names facebookincubator/create-react-app, which GitHub has since moved to react/create-react-app. `gh browse --no-browser` printed the remote's spelling, while `gh issue view 1 --json url` and `gh repo view https://github.com/facebookincubator/create-react-app --json url` answered the current name. GH_REPO is honoured by browse and not by `gh repo view` given no repository, which is why browse stays the question of which repository a bare number resolves against. gh read https://x:y@github.com/cli/cli/issues/1 as cli/cli #1, ignoring the user information, so the GitHub adapter's reading of an address needs no change; but for a malformed address it said `invalid issue format: "https://x:y@github.com/cli/cli/issues/abc"`, credentials included, and the adapter quotes gh's words in its failure.
+
+    GitHub, in orchestration/github_tracker.py's `_at_home`: browse still names the repository a bare number resolves against. Where the issue's repository and that spelling agree, case ignored, nothing more is read. Where they differ, the adapter reads `gh repo view <browse's answer> --json url` for that repository's current address and compares again. That read is asked again on refusal like every read, and a refusal after its retries, or an answer naming no address, fails the fetch through `tracker_jobs.uncompared` with no key. So the extra read is paid only for an address whose repository differs by name: an issue genuinely elsewhere, or a home under a former name.
+
+    GitLab, in orchestration/gitlab_tracker.py: `_Job.beneath_root` matches the sub-path with case ignored, as the host and username comparisons beside it do, a default the developer approved with the plan because an address whose sub-path differs only in capitals can name nothing else on that server and GitLab's API finds a project path in any capitals. `_ADDRESS` reads an issue address's server after any user information, as `tracker_jobs.repository_of_url` reads a push address's host, so glab is handed the server alone and the sub-path read is held for that server.
+
+    Both adapters, in orchestration/tracker_jobs.py: one function removes `user[:password]@` from every address written with a scheme in a text. It is applied in `tail`, before a tool's words are cut, so a cut landing inside an address leaves no part of a secret, and in `run`, to every line a job prints on stderr on every way a job ends: answered, failed, raised or past its bound. Every message of both adapters, and of l5-tracker, passes through those two places, and what a job answers on stdout is untouched. `gitlab_tracker._pushed_to` stops rebuilding its push address without user information and hands it as given, so the removal exists once.
+
+    README.md, "Setting up GitLab", step 1: jobs handed an issue's address (fetching a brief by it, publishing onto or moving an issue named that way, a brief waiting on one) and a completed run's pass pushed over HTTPS ask GitLab about the account glab is logged in as (GET user), on every GitLab, so the token glab uses must be allowed to read its own account, which a token with the api scope is. Step 7's CI job names --repo, so its token is never asked this, and step 7 stays as it is.
+
+    What the change could break, asked before the tasks were written:
+
+    - A second implementation. Searched in the system and in the validation machinery. The system already holds one removal of user information, `_pushed_to`'s rebuild of its push address; a removal for everything the adapters print would be a second, so `_pushed_to`'s goes and the shared one in tracker_jobs is the only one. GitHub's rename check extends `_at_home` rather than adding another reading of the home repository. The suite's fake gh and fake glab in tests/conftest.py are extended rather than copied, and the new cases reuse `conftest.lines_printed` and the planted user information in tests/test_a_gitlab_address_under_a_sub_path_names_its_issue.py (`USER`, `SECRET`, `CREDENTIALS`, `user_information_in`) rather than writing them again.
+    - Another path doing the same job. GitLab decides "at home" by project id and GitLab's own addresses (`_Job.holds`), which a renamed or moved project already passes, so GitHub's comparison is the one that moves to match it. Both adapters print through `tracker_jobs.run` and quote tools through `tracker_jobs.tail`, so one removal covers both. The configured-command route carries a target's own program's words, none of which the harness composes, and stays as it is. Looked in the source directories, both architecture documents, tests/, README.md, templates/config.yaml, plugin/skills/file-a-brief/SKILL.md, the brief fetch in scripts/l5-plan and orchestration/brief_fetch.py, and this repository's merge-time close, .harness/scripts/close-brief.sh and .github/workflows/close-brief-on-merge.yml.
+    - The second time through. The current-name read is a read like any other, asked again up to read_attempts, made per fetch and held nowhere between jobs. GitLab's sub-path is held per server within a job, and with user information gone from the server an address with and without it share one read. The removal applies to every line on every ending, so a retried filing's later failure is covered as its first was.
+    - Whether the tests can fail. Each new case is red on today's code: the former-name case answers the address, the capitals case is refused as not beneath, the user-information cases print the secret and hand glab a server carrying it, and the cut case leaves a fragment of the secret. Each sits beside a control showing the check sees what it looks for: an issue genuinely elsewhere still answered its address, an address outside the sub-path in any capitals still refused, the address still quoted without its secret.
+    - An absent or unreadable value. A refused or empty current-name read fails the fetch, saying that whether the issue is in that repository could not be established, with gh's words; l5-plan refuses the fetch, and l5-run and l5-status fall back to the key as typed, as for any failed fetch. A refused sub-path read fails as it does now.
+    - Statements made untrue. The docstrings of `_at_home`, the GitLab module's sub-path paragraph, `beneath_root`, `where` and `_pushed_to`, and tracker_jobs' module docstring, `tail` and `run`; in .harness/docs/ARCHITECTURE.md, the GitHub fetch passage under story-248 ("compares it, case ignored"), the passage "An address is read beneath its GitLab's web root", the pass-trust passage's sentence that only the push-address failure drops user information, the roles passage, the tests passage and the module-list entries for the three modules; the fake gh's docstring and the docstrings of the two test modules the cases join. Looked in the places listed under another path.
+  workflow: story-workflow
+
+tasks:
+  - In orchestration/tracker_jobs.py, add one function that removes user information from every address written with a scheme in a text, apply it in tail before the cut and in run to every stderr line on every way a job ends, and say so in the module docstring's account of the frame a job runs in and in the docstrings of tail and run.
+  - In orchestration/gitlab_tracker.py, stop _pushed_to building its own address without user information, read an issue address's server after any user information, match the sub-path in _Job.beneath_root with case ignored, and update the module docstring's sub-path paragraph and the docstrings of beneath_root, where and _pushed_to.
+  - In orchestration/github_tracker.py's _at_home, where the issue's repository differs from browse's answer, read that repository's current address with gh repo view <answer> --json url and compare again, failing through tracker_jobs.uncompared where it cannot be read, and update the docstring.
+  - Make the suite's fake gh answer gh repo view <address> --json url for the repository it stands for, case ignored, and refuse any other repository as gh does, which the GitHub change above needs for the existing cases fetching an issue in another repository.
+  - Add the sentence on the account read and the token to README.md's "Setting up GitLab", step 1.
+  - Write the former-name, capitals, issue-address user-information and shared-removal cases described in the acceptance criteria, each beside its control, extending the suite's fake gh for a former address browse can print, a refused current-name read and gh repeating a malformed address with its user information.
+  - Bring the .harness/docs/ARCHITECTURE.md passages named in the description in line with the code as built.
+
+acceptance_criteria:
+  - On GitHub, a brief fetched by the address of an issue in the repository a bare number resolves to is answered that issue's number, whether gh names that repository by its current name or by a name GitHub has since replaced, and that number handed back to the item job publishes onto that issue and moves it.
+  - On GitHub, where gh's name for that repository differs from the issue's repository and GitHub's current name for it differs too, the issue is answered its address, as GitHub answers it.
+  - On GitHub, where the read of that repository's current name is refused after its retries, or answers no address, the fetch fails saying that whether the issue is in that repository could not be established, and answers no key.
+  - On GitHub, a fetch by address whose issue's repository matches gh's name for that repository, case ignored, makes no read beyond those it made before this story, and a fetch by a number or # and a number makes only the one read it made before.
+  - On GitLab, an address whose path begins with the sub-path in other capitals is read beneath it in the fetch, the item job's publish and moves, a filing's blocker and a pass's HTTPS push address, acting on what it names and not on the decoy; an address beneath no sub-path in any capitals still fails naming the address before anything is written.
+  - On GitLab, an issue address carrying user information, a user name and password or a token as the user name, is read as the issue the same address without it names, in the fetch, the item job and a filing's blocker, and no argument handed to glab carries the user information.
+  - No line either adapter prints on stderr carries user information from an address, whether the address is a key, a blocker, a push address or one in the words the tool said, and whether the job is answered, fails, raises or runs past its bound; a line that quoted such an address still names it, without the user information.
+  - A tool's words cut to their bounded tail carry no part of an address's user information, even where the cut falls inside it.
+  - Text carrying no user information is printed as before, including an address without it, the scp-like form git@host:path, and an address with an @ after its host in its path, query or fragment.
+  - What every job of either adapter answers on stdout is unchanged by the removal.
+  - The removal is written once and shared by both adapters, and gitlab_tracker._pushed_to builds no address without user information of its own.
+  - README.md's "Setting up GitLab" says that jobs handed an issue's address, and a pass pushed over HTTPS, ask GitLab about the account glab is logged in as on every GitLab, so the token glab uses must be allowed to read its own account, and that a token with the api scope is.
+  - The docstrings and .harness/docs/ARCHITECTURE.md passages named in the description describe the behaviour as built.
+
+technical_plan:
+  likely_file_changes:
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: The one removal of user information from what a job prints, applied in tail and in run, and the docstrings stating it.
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: The sub-path matched with case ignored, an issue address's server read after any user information, _pushed_to's own removal dropped, and the docstrings stating them.
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: The read of the home repository's current address where gh's name for it differs from the issue's repository, and _at_home's docstring.
+    - file: README.md
+      stage: implementer
+      reason: Setting up GitLab, step 1, on the account read and what the token must be allowed.
+    - file: tests/conftest.py
+      stage: implementer
+      reason: The fake gh answers gh repo view for the repository it stands for, a read the change adds and the fake refuses today as something it does not do.
+      reverting_breaks_the_suite: Reverted, the fake refuses the read the change adds for every fetch of an issue whose repository differs from gh's name for the home repository, so every existing case fetching a GitHub issue in another repository fails, such as the case in tests/test_a_fetched_key_names_its_issue_when_handed_back.py that publishes onto an issue in another repository.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The fake gh can print a former address of its repository from browse and resolve it through repo view, be told to refuse repo view, and repeat a malformed address with its user information as gh does, with its docstring saying so.
+    - file: tests/test_a_fetched_key_names_its_issue_when_handed_back.py
+      stage: tester
+      reason: The former-name cases on GitHub, the refused current-name read, the read made only where the names differ, and the docstring's account of them.
+    - file: tests/test_a_gitlab_address_under_a_sub_path_names_its_issue.py
+      stage: tester
+      reason: The capitals cases for every job that reads an address, the issue-address user-information cases for the fetch, the item job and a blocker, and the docstring's account of them.
+    - file: tests/test_no_tracker_job_prints_the_user_information_an_address_carries.py
+      stage: tester
+      reason: New, on both adapters no line a job prints carries an address's user information on every way a job ends, a tool's words cut inside an address included, with text carrying none printed as before and stdout untouched.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The passages on GitHub's home comparison, the sub-path reading, what a failure prints, the GitLab roles and token, the tests, and the module-list entries for the three modules.
+
+scope:
+  modify:
+    - orchestration/tracker_jobs.py
+    - orchestration/gitlab_tracker.py
+    - orchestration/github_tracker.py
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/conftest.py
+    - tests/test_a_fetched_key_names_its_issue_when_handed_back.py
+    - tests/test_a_gitlab_address_under_a_sub_path_names_its_issue.py
+    - tests/test_no_tracker_job_prints_the_user_information_an_address_carries.py
+  do_not_modify:
+    - tracker_jobs.fetched and tracker_jobs.number_form in orchestration/tracker_jobs.py (the rule they hold, a number at home and the issue's address as the service answers it elsewhere, never the key as typed, is what every recorded brief_key and the merge-time close rely on; this story changes how being at home is established, not the rule)
+    - tracker_jobs.repository_of_url, _url_parts and server_of_url in orchestration/tracker_jobs.py (how a push address's host, path and server are read, which brief 655 is open on; this story changes what a failure prints, not how a push address is read)
+    - gitlab_tracker._Job.holds and _Job.project_answer in orchestration/gitlab_tracker.py (GitLab's at-home comparison by project id and GitLab's own addresses, which a renamed project already passes and which reads no typed address)
+    - .harness/scripts/close-brief.sh and .github/workflows/close-brief-on-merge.yml (they close a recorded key only where it is digits alone, which keeps an issue in another repository open; a home issue keeping its number is what lets them close it)
+    - templates/config.yaml (its GitLab block names the software the adapter needs and each setting at its default; what a token must be allowed to do is the README checklist's to say)
+    - schemas/fetched-brief.schema.json and the brief_key description in schemas/story.schema.json (the contract that an answered key names its item when handed back, and that a recorded key is opaque, hold unchanged)
+    - orchestration/brief_fetch.py and scripts/l5-plan (they quote a typed key only back to the terminal that typed it when a fetch is refused, and record the key the tracker answers, which carries no user information)
+    - the configured-command route, run_command in orchestration/tracker.py, orchestration/command_transport.py, orchestration/filed_query.py and orchestration/item_update.py (they carry whatever answered a job, a target's own command or an adapter whose words already pass through the shared removal, and report it verbatim so a target can read what its own program said)
+    - plugin/skills/file-a-brief/SKILL.md (its account of the key a blocker names, the issue's address or on GitLab its number for an issue in the same project, stays true; this story changes how such an address is read and quoted, not which keys a blocker may name)
+    - the existing tests that a pass never prints its push address's credential, test_no_line_a_pass_prints_carries_a_credential_its_push_address_held in tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py and in tests/test_the_reference_script_publishes_and_finds_a_trusted_pass.py, and test_a_pass_whose_push_address_carries_user_information_fails_without_printing_it in tests/test_a_gitlab_address_under_a_sub_path_names_its_issue.py (they hold that a pass never prints its push address's credential, and passing unedited is what shows the removal moved into the shared place without loosening it)
+
+verification_requirements:
+  - Each new case fails on the code before this story's change and passes after it, beside a control that passes on both.
+  - The existing credential tests named in scope.do_not_modify are unedited and pass.
+  - From the diff, the removal touches only what a job prints on stderr, is written once in orchestration/tracker_jobs.py, and gitlab_tracker._pushed_to no longer rebuilds its address; no recorded key or label changes form.
+  - The README sentence sits in "Setting up GitLab", step 1, and states the account read, that it happens on every GitLab, and the api scope.
+  - The docstrings and .harness/docs/ARCHITECTURE.md passages named in the description say what the code now does.
+
+constraints:
+  - No recorded key is rewritten, the label stays # and the number, and the key rule in tracker_jobs.fetched is unchanged.
+  - The server read from an address reaches glab as written, apart from the user information removed; its capitals are not changed.
+  - The GitHub adapter's new call is a read, asked again as every read is, and the harness reads no token.
+  - Standard library only, and the change behaves the same on macOS, Linux and Windows.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-07 09:25:23
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 657
+brief_label: #657
