@@ -20,7 +20,11 @@ where neither the question nor the configuration names a host: ssh is asked
 which server that address's host stands for, never to connect, so a nickname
 from the developer's SSH settings reaches the real server, and
 `SSH_PORT_443_SERVERS` reads gitlab.com's server for SSH over port 443 as
-gitlab.com. It calls only `glab api`, naming the method,
+gitlab.com, whether ssh named it or the address did. Where ssh gives no
+answer the address's host is used as written, or gitlab.com where it is
+that port-443 server, and a pass that then fails, or a lookup that then
+finds no pass, says why beside glab's own words. It calls only `glab api`,
+naming the method,
 the host where one is known (`--hostname`) and a body on stdin (`--input -`),
 never on the command line. It reads a listing page by page itself, by `page`
 and `per_page`, until a page comes back short, rather than through
@@ -44,7 +48,9 @@ dependency was recorded only weakly.
 **A pass goes where the push landed.** A pass a completed run hands over
 carries the push address and names no project, and is posted in the project
 that address names, whatever project the tracker block names for filing; a
-push address naming no GitLab project, such as a local path, is refused
+push address naming no GitLab project — a path on this machine, a drive
+path, a `file://` address whatever host it names, or one handing the push to
+a helper program, with none of which git would reach a server — is refused
 before anything is started. `_place` holds the whole order.
 
 **A fetched issue is named by its number at home and by its address
@@ -134,9 +140,9 @@ IS_BLOCKED_BY = "is_blocked_by"
 BLOCKED_BY = "Blocked by"
 
 #: gitlab.com's server for SSH over port 443, and the main server it stands
-#: for, a setup GitLab documents ("Alternative SSH connections"). Where ssh
-#: says a push address's host connects to the first, a pass is posted on the
-#: second.
+#: for, a setup GitLab documents ("Alternative SSH connections"). Whichever
+#: way a push address's server is read — ssh's answer, or the host as the
+#: address writes it — where it is the first, a pass is posted on the second.
 SSH_PORT_443_SERVERS = {"altssh.gitlab.com": "gitlab.com"}
 
 #: How many items one page of a listing asks for: the most GitLab answers.
@@ -830,7 +836,8 @@ class Place:
     """Where a pass is posted or looked for: the host (empty for glab's own),
     the project's segment of an API path and the project as a reader names it;
     and, where the host came from a push address ssh gave no answer for, why,
-    as a clause a failure ends with."""
+    naming the host used, as a clause a failed post and a lookup that finds no
+    pass end with."""
 
     host: str
     project: str
@@ -876,16 +883,19 @@ def _place(job: _Job, question: dict) -> Place | None:
     glab resolves from the target's git remote. An HTTPS push address's path
     is read beneath the web root of the GitLab on its host (`_pushed_to`),
     which is read for it then and only then, so a GitLab under a sub-path is
-    read past it; an SSH one's path is the project's as it is. A push address
-    that names no server, as a local or relative path does, or whose path no
+    read past it; an SSH one's path is the project's as it is, a slash after
+    the colon or not. A push address with which git would reach no server —
+    a local or relative path, a drive path, a `file://` address whatever host
+    it names, or one handing the push to a helper program — or whose path no
     project could have, gives no place, and neither does a `repo` no project
     could have — each decided before anything is started.
 
     The host is the question's `host`, else the configured host, else the
     server the push address reaches, read through ssh for an address git
     reaches over SSH (`tracker_jobs.server_of_url`), with `SSH_PORT_443_SERVERS`
-    read as gitlab.com; ssh is asked nothing where the question or the
-    configuration names a host. Empty leaves the host to glab.
+    read as gitlab.com however that server was read; ssh is asked nothing
+    where the question or the configuration names a host. Empty leaves the
+    host to glab.
     """
     url = tracker_jobs.text(question.get("remote_url"))
     project = tracker_jobs.text(question.get("repo"))
@@ -995,7 +1005,7 @@ def _lookup(job: _Job, question: bytes) -> str:
                 return tracker_jobs.found_pass(
                     commit, author.get("username"), status.get("description"),
                     status.get("created_at"), status.get("target_url"))
-    tracker_jobs.no_pass(job, asked.tree, place.named, unread)
+    tracker_jobs.no_pass(job, asked.tree, place.named, unread, place.ssh_said)
 
 
 # ==========================================================================

@@ -9,8 +9,13 @@ pass's server comes from a push address git reaches over SSH: ssh is asked
 which server that address's host stands for, as gh itself asks it, so a
 nickname from the developer's SSH settings reaches the real server, and
 `SSH_PORT_443_SERVERS` reads GitHub's server for SSH over port 443 as
-github.com. Where ssh gives no answer the host is used as written, and a
-pass that then fails says why beside gh's own words. It writes the
+github.com, whether ssh named it or the address did. Where ssh gives no
+answer the host is used as written, or github.com where the host is that
+port-443 server, and a pass that then fails, or a lookup that then finds no
+pass, says why beside gh's own words. A push address with which git would
+reach no server — a path on this machine, a drive path, a `file://` address
+or one handing the push to a helper program — names no repository, and is
+refused before anything is started. It writes the
 markers the issues have always carried (`l5-sync-key: `, `l5-path: `,
 `l5-payload: `, and the `l5-story-begin`/`l5-story-end` regions), so an issue
 filed by an earlier command and one filed by this adapter are one body of issues.
@@ -74,7 +79,7 @@ GITHUB_SERVER = "github.com"
 #: GitHub's server for SSH over port 443, and the main server it stands for,
 #: a setup GitHub documents ("Using SSH over the HTTPS port"). gh reads the
 #: first as the second for its own commands, and so does the reading of a
-#: push address's server.
+#: push address's server, whichever way that server was read.
 SSH_PORT_443_SERVERS = {"ssh.github.com": GITHUB_SERVER}
 
 CATEGORY_LABEL_COLOR = "ededed"
@@ -768,9 +773,11 @@ def _repository(job: _Job, question: dict) -> tuple[tracker_jobs.Server, str] | 
     """The server and the repository a pass is posted in or looked for in.
 
     The question's `repo` on its `host`; otherwise the repository its push
-    address names, on the server that address reaches, read through SSH for
-    an address git reaches over SSH. None where neither names a repository,
-    decided before SSH is asked anything.
+    address names, on the server that address reaches, read through ssh for
+    an address git reaches over SSH, with `SSH_PORT_443_SERVERS` read as
+    github.com however that server was read. None where neither names a
+    repository, as a push address with which git would reach no server
+    names none, decided before ssh is asked anything.
     """
     repo = _text(question.get("repo"))
     if repo:
@@ -829,7 +836,8 @@ def _lookup(job: _Job, question: bytes) -> str:
     where = _repository(job, asked.document)
     if where is None:
         job.fail("the question names no repository to look for a pass in")
-    host, repo = where[0].host, where[1]
+    server, repo = where
+    host = server.host
     owner = repo.split("/")[0]
     trusted = {owner, "github-actions[bot]", *job.settings["trusted_accounts"]}
     unread: list[tuple[str, str]] = []
@@ -853,7 +861,7 @@ def _lookup(job: _Job, question: bytes) -> str:
                 return tracker_jobs.found_pass(
                     commit, creator.get("login"), status.get("description"),
                     status.get("created_at"), status.get("url"))
-    tracker_jobs.no_pass(job, tree, repo, unread)
+    tracker_jobs.no_pass(job, tree, repo, unread, server.said)
 
 
 # ==========================================================================
