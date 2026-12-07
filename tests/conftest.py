@@ -3878,6 +3878,102 @@ def ssh_giving_no_answer(how: str, directory: Path) -> tuple[dict, str | None]:
 
 
 # ---------------------------------------------------------------------------
+# Push addresses: the forms git writes a remote's address in
+#
+# One home for them. Both tracker adapters read a push address through one
+# shared reading, the module whose subject is that reading drives it in this
+# process, and each adapter's own module drives the same forms through its
+# pass and lookup jobs; written here once, the three read the same syntaxes.
+# Each form is keyed by a name saying how it is written, which a test hands
+# pytest as the case's id. What each should read as is the test's to say.
+# ---------------------------------------------------------------------------
+
+#: An IPv6 address from the range set aside for documentation, which git's
+#: addresses write in brackets.
+BRACKETED_HOST = "2001:db8::1"
+
+#: A port other than SSH's own, for a form that writes one.
+A_PORT = "2222"
+
+
+def push_addresses_reaching(host: str, path: str) -> dict[str, str]:
+    """Each form of a push address with which git reaches `host` over SSH and
+    asks it for the repository `path`: the scp-like form, with and without a
+    slash after the colon and ending in a slash; and the `ssh://` form, as it
+    is, with an empty port, with a port, and ending in a slash."""
+    return {
+        PLAIN_PUSH_FORM: f"git@{host}:{path}.git",
+        "scp-like-with-a-slash-after-the-colon": f"git@{host}:/{path}.git",
+        "scp-like-ending-in-a-slash": f"git@{host}:{path}.git/",
+        "ssh-url": f"ssh://git@{host}/{path}.git",
+        "ssh-url-with-an-empty-port": f"ssh://git@{host}:/{path}.git",
+        "ssh-url-with-a-port": f"ssh://git@{host}:{A_PORT}/{path}.git",
+        "ssh-url-ending-in-a-slash": f"ssh://git@{host}/{path}.git/",
+    }
+
+
+#: The plain form among those `push_addresses_reaching` answers, the scp-like
+#: one, which both adapter modules hold the forms below to.
+PLAIN_PUSH_FORM = "scp-like"
+
+#: The forms `push_addresses_reaching` answers whose path git reads as the
+#: plain form's though it is written otherwise: a slash after the colon, a
+#: slash at the end, or an empty port. Both adapter modules drive each through
+#: their pass and lookup jobs, held to the plain form.
+PUSH_FORMS_READ_AS_THE_PLAIN_ONE = (
+    "scp-like-with-a-slash-after-the-colon",
+    "scp-like-ending-in-a-slash",
+    "ssh-url-with-an-empty-port",
+    "ssh-url-ending-in-a-slash",
+)
+
+#: The port a provider's server for SSH over port 443 takes, where an address
+#: writes it.
+SSH_OVER_HTTPS_PORT = "443"
+
+
+def push_addresses_over_port_443(server: str, path: str) -> list[str]:
+    """The push addresses naming `server`, a provider's server for SSH over
+    port 443, for the repository `path`: the scp-like form first, then the
+    `ssh://` form writing the port, as GitLab documents it. Both adapter
+    modules drive them, with ssh giving no answer for the server."""
+    return [f"git@{server}:{path}.git",
+            f"ssh://git@{server}:{SSH_OVER_HTTPS_PORT}/{path}.git"]
+
+
+def push_addresses_in_brackets(host: str, path: str) -> dict[str, str]:
+    """Each form of a push address writing `host` in brackets, asking for the
+    repository `path`: the scp-like form, and the `ssh://` form without and
+    with a port."""
+    return {
+        "scp-like": f"git@[{host}]:{path}.git",
+        "ssh-url": f"ssh://git@[{host}]/{path}.git",
+        "ssh-url-with-a-port": f"ssh://git@[{host}]:{A_PORT}/{path}.git",
+    }
+
+
+def push_addresses_naming_no_server(path: str) -> dict[str, str]:
+    """Each form of a push address with which git would reach no server, each
+    ending in `path` as an address reaching a server would: a `file://`
+    address naming a host, written in small letters and in capitals; a drive
+    path, a slash after its colon and a backslash; and an address handing the
+    push to a helper program."""
+    return {
+        "a-file-url-naming-localhost": f"file://localhost/{path}.git",
+        "a-file-url-in-capitals-naming-a-host": f"FILE://xyzzy-files.invalid/{path}.git",
+        "a-drive-path-with-a-slash": f"C:/{path}.git",
+        "a-drive-path-with-a-backslash": f"C:\\{path}.git",
+        "a-helper-program": f"gcrypt::git@xyzzy-helper.invalid:{path}.git",
+    }
+
+
+def names_host_alone(line: str, host: str) -> bool:
+    """Whether `line` names `host` as a host of its own, rather than only as
+    the end of a longer name — `example.com` inside `ssh.example.com`."""
+    return re.search(rf"(?<![\w.-]){re.escape(host)}(?![\w-])", line) is not None
+
+
+# ---------------------------------------------------------------------------
 # The fake tracker: a `gh` the suite writes, standing in for GitHub
 #
 # One home for it. The GitHub adapter reaches GitHub only by starting gh, and
