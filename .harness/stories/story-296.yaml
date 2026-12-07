@@ -1,0 +1,219 @@
+story:
+  id: story-296
+  title: A fetched brief is recorded under a key that names its issue wherever it is, and a GitLab under a sub-path, on gitlab.com Free or with shared-group maintainers works as the README says
+  description: |
+    When a story is planned from an issue, the harness records which issue it came from. It uses that record to post the finished plan onto the issue and to move the issue across the board as the story is planned, run and completed. It records the issue's number alone, and a bare number always means an issue in the project the harness is set up for. So a story planned from an issue in any other project posts its plan onto, and moves, whichever issue in the set-up project happens to have the same number. Where no such issue exists, the step fails. Three ordinary GitLab setups also fall outside what works:
+    - On a GitLab served under a sub-path, such as https://example.com/gitlab, every issue address is misread, so every step handed one fails.
+    - The README's CI recipe asks for a project access token, which gitlab.com offers only on its paid plans.
+    - The README does not say whether a maintainer who holds their role through a group shared with the project is trusted.
+
+    This story records an issue in the set-up project by its number, as now, and an issue anywhere else by its web address, which the adapters read back to that same issue. GitHub and GitLab decide this by one rule, written once. Where the harness cannot tell which project an issue is in, it refuses rather than guesses. The GitLab adapter reads an address under a sub-path by asking that GitLab where its web pages start. The README names the token that works on gitlab.com's free plan. It says how to point glab at a GitLab under a sub-path, on a developer's machine and in CI. And it says when GitLab lets the harness see a maintainer who belongs through a shared group.
+
+    It leaves alone what is already right:
+    - An issue in the set-up project keeps its number as its key, so every key already recorded, and this repository's closing of a brief when its story merges, carry on as before.
+    - The short label a brief is shown by stays # and its number.
+    - The order in which the harness chooses the project and server a test pass is posted in is unchanged.
+    - A GitLab at the root of its server reads every address exactly as it does today.
+
+    This story was planned from the brief filed under 634, and folds in the brief filed under 640.
+
+    Decisions made in planning, which the developer approved:
+    - Refuse rather than guess. Where an adapter cannot establish which project an issue is in, because a read it needs is refused, the fetch fails and says so. It never answers a number it has not shown names that issue.
+    - The sub-path is learned from GitLab, not configured. This costs one extra read in a job that is handed an address, on every GitLab including root-hosted ones. In exchange, there is no setting a person would have to keep in step with glab's. The read is never made for a number.
+    - Shared-group maintainers get documentation only. GitLab 17.0 and later already list them to a reading account that is a project member, and a project access token's account always is.
+    - close-brief.sh keeps closing only this repository's own briefs. A brief planned from another repository's issue will carry that issue's address. The script already says it has nothing it knows how to close for such a key, and its header will say so. Before this story it would have closed the same-numbered issue here. Closing an issue in another repository when a story merges is not something this deployment does; an issue on the public mirror, for one, should not close until the fix reaches it.
+    - The story planned from #633 changes the order in which _place chooses a pass's project and server. This story changes only how a push address is read under a sub-path, and leaves the order alone. Whichever of the two merges second has a small merge in that function and in the GitLab parts of the README and the architecture document.
+
+    The key a fetch answers. orchestration/tracker_jobs.py states the rule once, and both adapters use it:
+    - A key written as a number, or as # and a number, is answered that number, with nothing more asked. Recognising that form moves into tracker_jobs from gitlab_tracker's _NUMBER, and GitLab's where takes it from there.
+    - Any other key (an issue's address) is answered the issue's number where the adapter establishes that the issue is in the project, or on GitHub the repository, that a bare number resolves to. Otherwise it is answered the issue's address as the service answers it (GitLab's web_url, GitHub's url), never the text as typed.
+    - Where the adapter cannot establish which, or the issue is elsewhere and the service answers no address for it, the fetch fails saying so and answers no key.
+    - Unchanged: the label stays # and the number, and the dedupe answer's key stays the issue's address.
+
+    How each adapter establishes membership:
+    - GitLab compares what GitLab answers about the issue (its project and its server) with what it answers about the project a bare number resolves to. That project is the configured one, or the one glab resolves from the target's remote, and it is read at most once per job.
+    - GitHub compares the repository named by the address gh answers for the issue with the repository gh resolves a bare number against, resolved as gh resolves the bare number an issue command is handed, so that whatever gh honours there it honours here. That costs one more read through gh, asked again as every read is.
+    - Neither reads anything more for a key in number form.
+
+    An address under a sub-path. The GitLab adapter reads an address against the web root of the GitLab on the address's server.
+    - Where the root comes from: that GitLab's own answer about the account glab is logged in as. That account's web address is the root followed by its username. It is read at most once per server in a job, and only in a job that reads an address. The path beneath the root is the project's path.
+    - Who uses this reading: where, which serves the fetch, the item job and the recording of a blocker; and _place, where a pass's project is read from an HTTPS push address. A push address over SSH carries no web root and is read as today.
+    - Failures: an address that is not beneath its server's root fails the job and names the address. A refused read of the root fails the job and says so. Either way the job fails before anything is written.
+    - Unchanged: the server handed to glab is still the address's server alone, glab reaching the sub-path through its own setting; the harness neither configures the sub-path nor reads glab's settings; and _place's order of project and server stays as it is.
+
+    Whom the lookup trusts. No code changes. _trusted already asks GitLab's members/all, which counts a member through a group shared with the project wherever GitLab lists them to the account doing the reading. Four places say when that is and what follows otherwise: the module docstring, _trusted's docstring, the README and the starter configuration.
+
+    What the README says, and the facts it rests on, as GitLab's and glab's documentation stated them on 2026-12-05:
+    - Tokens on gitlab.com. Project access tokens need Premium or Ultimate (a trial allows one), and group access tokens do too; self-managed GitLab offers both on every tier (https://docs.gitlab.com/user/project/settings/project_access_tokens/, https://docs.gitlab.com/user/group/settings/group_access_tokens/). CI's job token is not documented for creating commit statuses or reading members (https://docs.gitlab.com/ci/jobs/ci_job_token/). So the README tells a gitlab.com Free target to use a personal access token with the api scope, from an account that is a member of the project at Developer or above; says that account's passes are trusted where its role reaches trusted_minimum_role or it is named in trusted_accounts; and keeps the project access token for paid plans and self-managed GitLab.
+    - Shared groups. GitLab lists members of a group shared with the project where that group is public, the reading account belongs to it, or the reading account is itself a member of the project, which has been the default since GitLab 17.0 (https://docs.gitlab.com/api/project_members/). So with a project access token, whose account is a project member, such a maintainer is trusted on 17.0 and later. Otherwise, or on earlier versions where the group is private, their passes are not trusted and CI runs the suite, unless they are named in trusted_accounts.
+    - Sub-paths. glab reaches a GitLab under a sub-path through its subfolder setting (GITLAB_SUBFOLDER in the environment). glab auth login --hostname example.com/gitlab records it by splitting the server from the sub-path, and it applies to glab's HTTP operations only. Earlier glab versions take the path in api_host instead (https://docs.gitlab.com/cli/configuration/, https://gitlab.com/gitlab-org/cli/-/merge_requests/2888, https://gitlab.com/gitlab-org/cli/-/work_items/8506). So the README tells a sub-path target to log glab in that way, to name the server alone as host, and to give the CI job GITLAB_SUBFOLDER beside the variables it already sets.
+
+    The sweep. These state or consume the rules this story changes, and each lands in scope: orchestration/tracker_jobs.py, orchestration/gitlab_tracker.py and orchestration/github_tracker.py; schemas/fetched-brief.schema.json; README.md and templates/config.yaml; .harness/scripts/close-brief.sh, its header comment only; .harness/docs/ARCHITECTURE.md; the fakes in tests/conftest.py; the GitLab adapter test modules; and the two new test modules. Each text the sweep found that stays correct is in do_not_modify with the reason it stays correct.
+
+    What the change would break, question by question.
+
+    A second implementation. The rule could easily end up written twice, once per adapter, and the number form is spelled today only in the GitLab adapter, while GitHub leaves it to gh. The plan writes the rule and the number form once, in tracker_jobs, and the reading of an address under a sub-path once, in gitlab_tracker, used by where and _place alike; tests/test_what_both_tracker_adapters_need_is_written_once.py holds against a copy of the shared module's code in either adapter. In the machinery that validates the system, the fakes in tests/conftest.py are extended in their one home rather than written a second time: the fake glab answers the logged-in account and can model a sub-path, and the fake gh answers the repository it stands for and holds a second repository's issues. The new tests take the adapter test modules' helpers rather than copying them.
+
+    Another path doing the same job.
+    - GitHub's fetch moves in step with GitLab's through the shared rule.
+    - A configured filed-query command answers the same question. The schema now states, for it, the contract the adapters keep: the key it answers must name the item when handed back to the same tracker's item update.
+    - GitLab's _place reads a push address into a project, which is the same reading on a sub-path, so it moves in step. _record_blockers reads blockers through where, so it does too.
+    - The keys a fetch answers flow to brief_key.record, story_lookup and own_brief, which hold and compare them without reading them.
+    - Keys also flow to this repository's .harness/scripts/close-brief.sh, which closes only a key made of digits. Before this story it would have closed the same-numbered issue here for a brief planned from another repository's issue. After it, it says it has nothing it knows how to close.
+    - scripts/l5-tracker names --repo and --host and reads no address, so its lookup and pass are unchanged. On a sub-path GitLab its CI job needs glab told the sub-path, which the README now says.
+    I looked in the source directories, tests/, .harness/docs/ and .harness/standards/; beyond them in README.md, plugin/, templates/, .harness/scripts/ and .github/workflows/; in the open briefs on the tracker, where #633's story changes the pass's project order in the same function and #635's story changes GitHub's filing step and the fake gh's issue search; and in GitLab's and glab's published documentation, for how addresses, sub-paths and memberships are formed.
+
+    Whether the validation can fail.
+    - The fetch driven through to the publish and the moves fails under the code before this story, which publishes onto the same-numbered issue in the set-up project.
+    - The same-project cases fail if the key became the address.
+    - The number-form case fails if a read is added.
+    - Every sub-path case fails under the reading before this story, which asks GitLab for a project with the sub-path in front of its name.
+    - The root-hosted control, a project whose first group is named like a sub-path, fails if the reading strips a root that is not there.
+    - Each refused read sits beside the case it refuses.
+
+    A value that is absent, unwritable or unreadable.
+    - The read that establishes membership fails after its retries: the fetch fails, saying the issue's project could not be compared, and answers no key. l5-plan refuses the fetch, and l5-run and l5-status fall back to the key as typed, as for any failed fetch.
+    - An issue elsewhere has no address: the fetch fails the same way.
+    - The read of a GitLab's root fails: the job fails, saying the address could not be read, and writes nothing. A filing waiting on a blocker stays pending with that reason. A publish, a move or a pass reports it in the run's line for that step.
+    - An address is not beneath its server's root: the job fails, naming the address.
+
+    Written statements the change makes untrue: the fetched-brief schema's key description; the GitHub fetch passage in .harness/docs/ARCHITECTURE.md's story-248 section; that document's GitLab section, in its accounts of where an address is read, how a pass's push address is read and whom the lookup trusts, and its tests paragraph; gitlab_tracker's module docstring and the docstrings of where, _place and _trusted; tracker_jobs.fetched's docstring; the README's GitLab setup steps, its CI paragraph's "masked project access token", and its account of which passes are trusted; templates/config.yaml's host and trusted_minimum_role comments; close-brief.sh's header account of how brief_key is spelt; and the GitLab adapter test module's docstring on what a fetch answers. I looked in the same places as for another path above.
+
+    The question that found nothing is whether the change is still right the second time through: reads are asked again, as every read is; the root and the bare-number project are read at most once per job and held nowhere between jobs; a resumed run uses the key it recorded; l5-run and l5-status put a typed key through the same rule and get the same answer each time; and a key already recorded is never rewritten.
+  workflow: story-workflow
+
+tasks:
+  - Implementer. In orchestration/tracker_jobs.py, take the recognition of a key written as a number, or as # and a number, into one place, and state the fetch rule once for both adapters. A number form is answered its number with nothing asked. Any other key is answered the issue's number where the adapter establishes the issue is in the project or repository a bare number resolves to, and otherwise the issue's address as the service answers it. Where neither can be established, or an issue elsewhere has no address, the fetch fails saying which and answers no key. The label stays # and the number. Rewrite fetched's docstring to say so.
+  - Implementer. In orchestration/gitlab_tracker.py, have _fetch establish membership by comparing what GitLab answers about the issue's project and server with what it answers about the project a bare number resolves to, reading that project at most once per job and only for a key that is not a number form. Make where take the number form from tracker_jobs.
+  - Implementer. In orchestration/gitlab_tracker.py, write one reading of an address against the web root of the GitLab on the address's server. Learn the root from that GitLab's answer about the account glab is logged in as, at most once per server in a job and only in a job that reads an address. Use the reading in where, and in _place where a pass's project is read from an HTTPS push address, reading an SSH push address's path as today. Fail the job naming the address where it is not beneath the root, and fail saying so where the root cannot be read, in both cases before any write. Leave the server handed to glab, and _place's order of project and server, as they are.
+  - Implementer. In orchestration/gitlab_tracker.py, make the module docstring and the docstrings of where, _place and _trusted say what the code does, namely how an address under a sub-path is read, and when a member through a group shared with the project is listed to the reading account and so trusted.
+  - Implementer. In orchestration/github_tracker.py, have _fetch establish membership by comparing the repository named by the address gh answers for the issue with the repository gh resolves a bare number against, resolved as gh resolves the bare number an issue command is handed, and read it through gh only for a key that is not a number form.
+  - Implementer. In schemas/fetched-brief.schema.json, rewrite the key description. For any command, the key it answers must name the item when handed back to the same tracker's item update. The built-in adapters answer the issue's number where it is in the project or repository a bare number resolves to, and its address otherwise.
+  - Implementer. In README.md, name the token a target on gitlab.com's free plan uses for CI; say how glab is told a sub-path on a developer's machine and in the CI job, and that host names the server alone; say when a maintainer whose role comes through a group shared with the project is trusted and what follows otherwise; and stop calling GITLAB_TOKEN a project access token where it may be another kind. Hold every claim to the facts the description records.
+  - Implementer. In templates/config.yaml, extend the GitLab block's host comment (a GitLab under a sub-path is named by its server, glab being told the sub-path) and its trusted_minimum_role comment (members through a shared group, as GitLab lists them).
+  - Implementer. In .harness/scripts/close-brief.sh, correct the header's account of how brief_key is spelt. A brief this repository holds is an issue number, and one planned from another repository's issue is that issue's address, which the script reports it has nothing it knows how to close. Its behaviour is unchanged.
+  - Implementer. In tests/conftest.py, teach the fake glab to answer the account it is logged in as, on a GitLab at the root of its server, and the fake gh to answer the repository it stands for, so the existing cases reach the reads the change adds. Adapt the existing cases whose expected key or recorded reads the deliberate change alters, among them the GitLab adapter module's fetch of an issue in a nested project, which now answers that issue's address.
+  - Tester. In tests/conftest.py, extend the fake glab so it can stand for a GitLab under a sub-path, whose addresses carry the sub-path and whose logged-in account's address says so. Extend the fake gh so it holds a second repository whose issues are reached only by their address, while a number reaches only its own repository.
+  - Tester. Add tests/test_a_fetched_key_names_its_issue_when_handed_back.py covering, for both adapters, a fetch of an issue in another project or repository driven through to the publish and every move, with the same-numbered issue in the set-up project untouched; the same-project controls in every typed form; one key for an issue elsewhere whatever form its address was written in; no extra request for a number form; a refused membership read failing the fetch, beside its control; and an issue elsewhere with no address failing the fetch.
+  - Tester. Add tests/test_a_gitlab_address_under_a_sub_path_names_its_issue.py covering, on a sub-path instance, the fetch, the publish and moves, and a blocker recorded by an address; the address the sync itself returned, handed to the item job; a pass whose project is read from an HTTPS push address, and the SSH control; the root-hosted control, a project whose first group is named like a sub-path; a refused root read failing the job with no write; an address outside the root failing; and the root read made at most once per server, and never for a number.
+  - Tester. Update the statements in the adapter test modules that the change makes untrue, starting with the GitLab adapter module's account of what a fetch answers.
+  - Documenter. In .harness/docs/ARCHITECTURE.md, update story-248's account of what the GitHub adapter's fetch answers. In the GitLab section, record the key rule and why an issue in the set-up project keeps its number; the reading of an address under a sub-path, why the root is learned from GitLab and what it costs; that a pass's HTTPS push address is read that way; and when the lookup sees a member through a shared group. Add the new test modules to the tests paragraph.
+
+acceptance_criteria:
+  - On GitLab, a brief fetched by the address of an issue in a project other than the one a bare number resolves to, on the same server or another, is answered a key that, handed back to the adapter's item job, publishes the story onto that issue and moves it. It touches no issue in the project a bare number resolves to, including one carrying the same number.
+  - On GitHub, a brief fetched by the address of an issue in a repository other than the one gh resolves a bare number against is answered a key that, handed back to the adapter's item job, publishes onto and moves that issue. It touches no issue of the same number in that repository.
+  - On either adapter, an issue in the project or repository a bare number resolves to is answered its number as its key, whether it was asked for by its number, by # and its number, or by its address.
+  - On either adapter, an issue elsewhere is answered one key however its address was written, and that key is the address the service answers for the issue rather than the text as typed.
+  - On either adapter, a fetch asked by a number or by # and a number makes no request to the service beyond those it makes today.
+  - On either adapter, a fetch fails saying so, and answers no key, where the adapter cannot establish whether the issue is in the project or repository a bare number resolves to because a read it needs is refused after its retries. The same holds for an issue elsewhere for which the service answers no address.
+  - Every fetch answer's label is # and the issue's number, and the dedupe answer's key is the issue's address, as before.
+  - On a GitLab served under a sub-path, the fetch, the item job's publish and moves, and the recording of a blocker each act on the issue an address under that sub-path names, and on no other. This includes the address the sync job itself returned when it filed an issue.
+  - On a GitLab served under a sub-path, a pass whose project is read from an HTTPS push address under that sub-path is posted in the project that address names. A pass whose project is read from an SSH push address is posted in the project its path names.
+  - On a GitLab at the root of its server, every job reads every address as naming the project and issue it named before this story, including an address whose project's first group bears a name another instance might use as a sub-path.
+  - Where the read that tells the adapter where a GitLab's web pages start is refused after its retries, the job fails saying so and makes no write. Where an address is not beneath the root its server's GitLab answers, the job fails naming the address and makes no write.
+  - That read is made at most once per server in a job, and only in a job that reads an address. Nothing about a sub-path is configured in the harness.
+  - The README tells a target on gitlab.com's free plan which token to use for CI. It tells a target on a GitLab under a sub-path how glab is told the sub-path on a developer's machine and in the CI job, and to name the server alone as the host. It says when the lookup trusts a maintainer whose role comes through a group shared with the project, and what happens otherwise. Each claim agrees with the facts the description records.
+  - The fetched-brief schema's key description, the GitLab adapter's and the shared module's docstrings, the starter configuration's comments, close-brief.sh's header and .harness/docs/ARCHITECTURE.md each describe the key, the reading of an address under a sub-path and the trust rule as the code does them.
+
+technical_plan:
+  likely_file_changes:
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: The number form and the fetch rule, written once for both adapters, and the docstring of fetched.
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: Membership through the project a bare number resolves to, the reading of an address under a sub-path in where and _place, and the docstrings stating them and the trust rule.
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: Membership through the repository gh resolves a bare number against.
+    - file: schemas/fetched-brief.schema.json
+      stage: implementer
+      reason: The key description.
+    - file: README.md
+      stage: implementer
+      reason: The token for gitlab.com Free, the setup for a GitLab under a sub-path, and when a shared-group maintainer is trusted.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: The GitLab block's host and trusted_minimum_role comments.
+    - file: .harness/scripts/close-brief.sh
+      stage: implementer
+      reason: Its header's account of how brief_key is spelt, with its behaviour unchanged.
+    - file: tests/conftest.py
+      stage: implementer
+      reason: The fake glab answers the account glab is logged in as, and the fake gh answers the repository a bare number resolves against, reads the change adds and each fake refuses today as a call it does not model.
+      reverting_breaks_the_suite: Reverted, each fake refuses the read the change adds, so every existing case that hands the GitLab adapter an address fails, and so does every case that fetches a GitHub issue by its address, such as the fetched-brief module's case of an issue in the target's own repository.
+    - file: tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: implementer
+      reason: Its fetch of an issue in a nested project, which is not the project a bare number resolves to, now answers that issue's address rather than its number.
+      reverting_breaks_the_suite: Reverted, that case expects the issue's number as its key, while the change answers the issue's address for an issue outside the project a bare number resolves to, so the case fails.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The fake glab can stand for a GitLab under a sub-path, and the fake gh holds a second repository whose issues a number does not reach.
+    - file: tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: Its docstring's account of what a fetch answers, and any other statement there the change makes untrue.
+    - file: tests/test_a_fetched_key_names_its_issue_when_handed_back.py
+      stage: tester
+      reason: New, the key rule for both adapters driven through to the publish and the moves.
+    - file: tests/test_a_gitlab_address_under_a_sub_path_names_its_issue.py
+      stage: tester
+      reason: New, every job that reads an address under a sub-path, with the root-hosted and refusal controls.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The key rule, the reading of an address under a sub-path, when the lookup sees a member through a shared group, and the new test modules.
+
+scope:
+  modify:
+    - orchestration/tracker_jobs.py
+    - orchestration/gitlab_tracker.py
+    - orchestration/github_tracker.py
+    - schemas/fetched-brief.schema.json
+    - README.md
+    - templates/config.yaml
+    - .harness/scripts/close-brief.sh
+    - .harness/docs/ARCHITECTURE.md
+    - tests/conftest.py
+    - tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+    - tests/test_a_gitlab_dependency_is_a_blocking_link_or_reported_as_weak.py
+    - tests/test_each_gitlab_setting_governs_what_the_adapter_does.py
+    - tests/test_a_fetched_key_names_its_issue_when_handed_back.py
+    - tests/test_a_gitlab_address_under_a_sub_path_names_its_issue.py
+  do_not_modify:
+    - orchestration/brief_fetch.py (it hands on the key it is answered without reading it, which is right for a number and an address alike, and it must go on reading no key)
+    - orchestration/brief_key.py (it records the key exactly as answered and refuses to overwrite one already recorded, which keeps every key recorded before this story as it was)
+    - orchestration/story_lookup.py (it compares the typed and canonical keys with each story's recorded key for equality, which is right for a number and an address alike)
+    - orchestration/own_brief.py (it records whatever the fetch answers for the address its own brief landed under, so it gets the right key through the fetch with no change of its own)
+    - orchestration/suite_pass.py (it hands the pass the push address and no repository, and reading that address stays the adapter's job)
+    - scripts/l5-tracker (its usage text says whom the lookup trusts without claiming anything about groups, and it names --repo and --host and reads no address)
+    - schemas/harness-config.schema.json (its filed_query_command and item_update_command descriptions describe the key without stating its form, which stays stated once, in the fetched-brief schema)
+    - plugin/skills/file-a-brief/SKILL.md (its account of the key a blocker names stays true, that key being the issue's address, or on GitLab its number for an issue in the same project)
+    - .github/workflows/ (this repository's CI is on GitHub and reads no GitLab address, and the merge-time close it starts is close-brief.sh, whose behaviour is kept)
+    - .harness/docs/model-accounts.md (it says nothing about tracker keys, addresses or trust)
+    - the GitLab host setting's description in orchestration/gitlab_tracker.py (it stays true, because a GitLab under a sub-path is named by its server alone)
+    - tests/test_a_fetched_brief_names_its_canonical_key_and_label.py (its case of an issue in the target's own repository, resolved from its address and answered its number, is exactly what this story keeps)
+
+verification_requirements:
+  - Confirm each acceptance criterion against the code and the tests that hold it.
+  - From the diff, confirm that the drive through to the publish and the moves, and the sub-path cases, would fail under the base code's behaviour.
+  - Confirm that the number form, the fetch rule and the reading of an address under a sub-path each have one spelling, and that no adapter holds a copy of the shared module's code.
+  - Confirm that every adapted existing case asserts the new key or requests exactly, and that no assertion of behaviour this story keeps was loosened.
+  - Confirm that the README's claims about tokens, shared groups and glab's sub-path setting match the facts the description records.
+  - Confirm that the suite passes.
+
+constraints:
+  - An issue in the project or repository a bare number resolves to keeps its number as its key, and a key already recorded on a story is never rewritten.
+  - The display label stays # and the number, and the dedupe answer's key stays the issue's address.
+  - The order in which a pass's project and server are chosen is unchanged. Only how a push address's path is read under a sub-path changes.
+  - The server handed to glab is unchanged. The harness learns a sub-path from GitLab, and reads neither glab's settings nor a setting of its own for it.
+  - The GitLab adapter calls only glab api. The GitHub adapter's new call is a read, asked again as every read is. The harness reads no token.
+  - On a GitLab at the root of its server, every job acts on the same issues and projects as before.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-05 10:42:52
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 634
+brief_label: #634

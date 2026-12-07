@@ -34,10 +34,42 @@ default, `relates_to`, it is linked as related, a "Blocked by" line naming it is
 written into the description, and the filing says on stderr that the
 dependency was recorded only weakly.
 
+**A fetched issue is named by its number at home and by its address
+elsewhere.** A fetch answers the key `tracker_jobs.fetched` decides: a number,
+or `#` and a number, is answered that number, with no read beyond those a
+fetch by number has always made; an address is answered the issue's number
+where the issue is in the project a bare number resolves to, and the issue's
+`web_url` otherwise, so the key names the same issue when it is handed back to
+the item job. Which it is, is
+established by comparing what GitLab answers about the issue — its project's
+id, and its address, which carries its server — with what GitLab answers about
+the project a bare number resolves to, the configured one or the one glab
+resolves from the target's remote, read at most once a job and only for an
+address. Where that cannot be read, the fetch fails rather than guesses.
+
+**An address is read beneath its GitLab's web root.** On a GitLab served
+under a sub-path, such as https://example.com/gitlab, every page's path begins
+with the sub-path, and the project is the path after it. Where that root is,
+is learned from GitLab itself rather than configured: its answer about the
+account glab is logged in as (`GET user`) carries that account's web address,
+which is the root followed by its username. It is read at most once per server
+in a job, and only in a job that reads an address — an issue's address in a
+fetch, an item job or a filing's blocker, or a pass's HTTPS push address — so
+such a job costs one more read on every GitLab, root-hosted ones included, and
+no setting has to be kept in step with glab's. A push address over SSH carries
+no web root, and its path is read as it is. The server handed to glab is
+still the address's server alone: glab reaches a sub-path through its own
+setting, which the harness neither configures nor reads. An address that is
+not beneath its server's root, or a root that cannot be read, fails the job
+before anything is written.
+
 **A pass is trusted by role or by name.** A recorded pass is trusted where
 its author is named in `trusted_accounts` or is a member of the project,
 directly or inherited, at `trusted_minimum_role` or above; a project or group
-access token posts as a bot user who is a member at the token's role.
+access token posts as a bot user who is a member at the token's role. A member
+whose role comes through a group shared with the project is counted where
+GitLab lists them to the account the lookup reads as, which `_trusted` says
+when; where GitLab does not, their passes are trusted only by name.
 
 A refused read is asked again and a refused write is not. Each job answers as
 a command would: an exit status and what it printed, and a job that runs past
@@ -50,7 +82,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 import adapters
 import launching
@@ -189,22 +221,53 @@ class Where:
         return f"projects/{self.project}/issues/{self.iid}"
 
 
-_NUMBER = re.compile(r"^#?([0-9]+)$")
+#: An issue's address: its server, and its path from the first `/` to the
+#: issue's number, the web root of a GitLab under a sub-path included.
 _ADDRESS = re.compile(
-    r"^https?://([^/]+)/(.+?)(?:/-)?/(?:issues|work_items)/([0-9]+)/?(?:[?#].*)?$")
+    r"^https?://([^/?#]+)(/.+?(?:/-)?/(?:issues|work_items)/[0-9]+)/?(?:[?#].*)?$")
+
+#: The path of an issue beneath its GitLab's web root: the project's full
+#: path and the issue's number in it.
+_ISSUE_PATH = re.compile(r"^/(.+?)(?:/-)?/(?:issues|work_items)/([0-9]+)$")
+
+#: A push address whose path is a web address's, and so carries the web root.
+_WEB_ADDRESS = re.compile(r"^https?://")
 
 #: How an issue reference is written, for a failure naming one that is not.
 REFERENCE_FORMS = "a number, # and a number, or an issue's address"
 
+#: The project a bare number names, as a fetch's failure says it.
+HOME = "the project a bare number names"
+
+
+def _web_root(account) -> str | None:
+    """The path a GitLab serves its web pages beneath, "" at the root of its
+    server, read off its answer about the account glab is logged in as: that
+    account's web address is the root followed by its username. None where
+    the answer does not say."""
+    if not isinstance(account, dict):
+        return None
+    address, username = account.get("web_url"), account.get("username")
+    if not (isinstance(address, str) and isinstance(username, str) and username):
+        return None
+    path = urlsplit(address.strip()).path.rstrip("/")
+    tail = f"/{username}"
+    if not path.casefold().endswith(tail.casefold()):
+        return None
+    return path[:-len(tail)]
+
 
 class _Job(tracker_jobs.Job):
-    """One job's state, and the project it is about once it is known."""
+    """One job's state, the project it is about once it is known, and the web
+    root of each GitLab it has read an address on."""
 
     def __init__(self, settings: dict, timeout: float, cwd, env):
         # The clock is this module's, read when the job starts.
         super().__init__(settings, timeout, cwd, env, clock=time)
         self.host = settings["host"].strip()
         self._project = ""
+        self._project_answer: dict | None = None
+        self._roots: dict[str, str] = {}
 
     def service(self, args: list[str], *, input: bytes | None, timeout: float) -> GlabResult:
         return run_glab(args, input=input, timeout=timeout, cwd=self.cwd, env=self.env)
@@ -246,8 +309,79 @@ class _Job(tracker_jobs.Job):
             self.fail("the project the target's git remote names could not be read, so "
                       f"nothing was asked of it{said(read)}; name it in the tracker "
                       "block's project setting where glab cannot tell it from the remote")
+        self._project_answer = document
         self._project = _segment(str(found))
         return self._project
+
+    def project_answer(self, key: str) -> dict:
+        """What GitLab answers about the project a bare number resolves to —
+        the configured one, or the one glab resolves from the target's git
+        remote — read at most once in the job; where it cannot be read, the
+        fetch of `key` fails, saying so."""
+        if self._project_answer is None:
+            configured = self.settings["project"].strip()
+            read = self.get(f"projects/{_segment(configured)}" if configured
+                            else "projects/:id")
+            document = parsed(read.stdout) if read.returncode == 0 else None
+            if not isinstance(document, dict) or str(document.get("id") or "") == "":
+                tracker_jobs.uncompared(self, key, HOME,
+                                        f"; that project could not be read{said(read)}")
+            self._project_answer = document
+            if not self._project:
+                self._project = _segment(str(document["id"]))
+        return self._project_answer
+
+    def holds(self, issue: dict, key: str) -> bool:
+        """Whether `issue`, as GitLab answered it for `key`, is in the project
+        a bare number resolves to: the same project by the id GitLab gives it,
+        and on the same GitLab, its address beneath that project's address.
+        Ids are numbered per GitLab, so the address tells two GitLabs apart."""
+        project = self.project_answer(key)
+        issue_project = str(issue.get("project_id") or "")
+        if not issue_project:
+            tracker_jobs.uncompared(self, key, HOME,
+                                    "; GitLab answered no project for the issue")
+        if issue_project != str(project.get("id")):
+            return False
+        here = str(project.get("web_url") or "").rstrip("/")
+        there = str(issue.get("web_url") or "")
+        if not here or not there:
+            tracker_jobs.uncompared(self, key, HOME, "; GitLab answered no address for the "
+                                    "issue or for that project, so their servers could not "
+                                    "be compared")
+        return there.casefold().startswith(f"{here.casefold()}/")
+
+    def web_root(self, server: str, address: str) -> str:
+        """The path the GitLab on `server` serves its web pages beneath, ""
+        at the root of its server, read from that GitLab's answer about the
+        account glab is logged in as, at most once per server in the job;
+        where it cannot be read, the job fails before anything is written."""
+        held = self._roots.get(server.casefold())
+        if held is not None:
+            return held
+        read = self.get("user", host=server)
+        root = _web_root(parsed(read.stdout) if read.returncode == 0 else None)
+        if root is None:
+            self.fail(f"the address {address} could not be read, because where the GitLab "
+                      f"on {server} serves its web pages could not be read from its answer "
+                      f"about the account glab is logged in as, so nothing was written"
+                      f"{said(read)}")
+        self._roots[server.casefold()] = root
+        return root
+
+    def beneath_root(self, address: str, server: str, path: str) -> str:
+        """The part of `path`, the path `address` names on `server`, beneath
+        the web root of the GitLab there, starting with `/`; the whole of it
+        on a GitLab at the root of its server. Where it is not beneath that
+        root, the job fails naming the address before anything is written."""
+        root = self.web_root(server, address)
+        if not root:
+            return path
+        if path.startswith(f"{root}/"):
+            return path[len(root):]
+        self.fail(f"the address {address} is not beneath {root}, where the GitLab on "
+                  f"{server} serves its web pages, so it names nothing there and nothing "
+                  "was written")
 
     def pages(self, endpoint: str, query: dict, *,
               host: str | None = None) -> tuple[list | None, str]:
@@ -267,17 +401,29 @@ class _Job(tracker_jobs.Job):
             page += 1
 
     def where(self, reference: str) -> Where | None:
-        """Where the issue `reference` names is: a number, or `#` and a
-        number, is an issue of this project; an address names its issue
-        wherever it is."""
+        """Where the issue `reference` names is, or None where it names none.
+
+        A number, or `#` and a number (`tracker_jobs.number_form`), is an
+        issue of the project a bare number resolves to, and no web root is
+        read for it. An address names its issue wherever it is: its path is
+        read beneath the web root of the GitLab on its server (`beneath_root`), so
+        on a GitLab under a sub-path such as https://example.com/gitlab the
+        project is the path after the sub-path, and on one at the root of its
+        server it is the whole path, as it always was. The server handed to
+        glab is the address's server alone; glab reaches a sub-path through
+        its own setting."""
         reference = reference.strip()
-        found = _NUMBER.match(reference)
-        if found:
-            return Where(self.host, self.project(), found.group(1))
+        number = tracker_jobs.number_form(reference)
+        if number is not None:
+            return Where(self.host, self.project(), number)
         found = _ADDRESS.match(reference)
-        if found:
-            return Where(found.group(1), _segment(found.group(2)), found.group(3))
-        return None
+        if not found:
+            return None
+        server = found.group(1)
+        issue = _ISSUE_PATH.match(self.beneath_root(reference, server, found.group(2)))
+        if not issue:
+            return None
+        return Where(server, _segment(issue.group(1)), issue.group(2))
 
     def issue(self, where: Where, unknown: str) -> dict:
         """The issue at `where`, or the job's failure, `unknown` saying what it costs."""
@@ -400,8 +546,10 @@ def _with_blocked_by(description: str, lines: list[str]) -> str | None:
     return "\n".join(rows[:at] + added + rows[at:])
 
 
-def _record_blockers(job: _Job, issue: dict, address: str, blockers: list[str]) -> None:
-    """Record each blocker on the issue, reading what it is linked to first."""
+def _record_blockers(job: _Job, issue: dict, address: str, blockers: list[str],
+                     places: dict) -> None:
+    """Record each blocker on the issue, reading what it is linked to first;
+    `places` holds where each blocker is, read before anything was written."""
     from command_transport import WEAK_DEPENDENCY_PREFIX
 
     this_project, this_iid = str(issue.get("project_id") or ""), str(issue.get("iid") or "")
@@ -416,7 +564,7 @@ def _record_blockers(job: _Job, issue: dict, address: str, blockers: list[str]) 
     lines: list[str] = []
     weak: list[str] = []
     for reference in blockers:
-        where = job.where(reference)
+        where = places[reference]
         if where is None:
             job.fail(f"the issue is filed at {address} but {reference} is not an issue "
                      f"reference ({REFERENCE_FORMS}), so it was not recorded as a blocker")
@@ -481,13 +629,18 @@ def _sync(job: _Job, question: bytes) -> str:
                                   "be filed under, failed, so nothing was created")
             if landed is not None:
                 return _address(job, landed, f"the issue filed under {alias}")
+    # Where each blocker is, an address's web root among it, is read before
+    # anything is written, so an address that cannot be read fails the
+    # filing with nothing written and the entry pending.
+    places = {reference: job.where(reference) for reference in blockers or ()}
+    if issue is None:
         issue = _create(job, entry)
         address = _address(job, issue, "the issue was created but")
     else:
         address = _address(job, issue, f"the issue filed under {entry.key}")
         _add_missing_labels(job, entry, issue, address)
     if blockers:
-        _record_blockers(job, issue, address, blockers)
+        _record_blockers(job, issue, address, blockers, places)
     return address
 
 
@@ -554,7 +707,9 @@ def _fetch(job: _Job, key: str) -> str:
                  "brief is not known")
     issue = job.issue(where, f"the item {key} could not be read, so its brief is not known")
     return tracker_jobs.fetched(job, key, str(issue.get("iid")),
-                                str(issue.get("description") or ""))
+                                str(issue.get("description") or ""),
+                                address=str(issue.get("web_url") or ""),
+                                is_home=lambda: job.holds(issue, key), home=HOME)
 
 
 def _query(job: _Job, question: bytes) -> str:
@@ -644,15 +799,33 @@ def _is_project(project: str) -> bool:
     return len(parts) >= 2 and all(parts)
 
 
+def _pushed_to(job: _Job, url: str, host: str, path: str) -> str:
+    """The project a push address names. Over HTTPS its path is a web
+    address's, read beneath the web root of the GitLab on its host as `where`
+    reads an issue's address, so a GitLab under a sub-path is read past it;
+    over SSH it carries no web root, and its path is the project's as it is.
+    A failure names the HTTPS address without any user information it
+    carries, so a user name, password or token kept there is never printed."""
+    if not path or not _WEB_ADDRESS.match(url):
+        return path
+    parts = urlsplit(url)
+    named = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}"
+    return job.beneath_root(named, host, f"/{path}")[1:]
+
+
 def _place(job: _Job, question: dict) -> Place | None:
     """The project the question names — its repo, else the configured project,
     else the path its remote URL names — on the host it names — its host, else
     the configured host, else the remote URL's host. Where nothing names a
-    project, the project glab resolves from the target's git remote."""
+    project, the project glab resolves from the target's git remote.
+
+    The remote URL's path is read only where it is the project, and an HTTPS
+    one is read beneath the web root of the GitLab on its host (`_pushed_to`),
+    which is read for it then and only then."""
     url = tracker_jobs.text(question.get("remote_url"))
     url_host, url_path = tracker_jobs.repository_of_url(url) if url else ("", "")
     project = (tracker_jobs.text(question.get("repo")) or job.settings["project"].strip()
-               or url_path)
+               or _pushed_to(job, url, url_host, url_path))
     host = tracker_jobs.text(question.get("host")) or job.host or url_host
     if not project:
         job.host = host
@@ -686,6 +859,17 @@ def _trusted(job: _Job, place: Place, author: dict, known: dict) -> bool:
     asked of the member list filtered by the author, which answers empty for a
     non-member rather than failing; a list that cannot be read leaves the
     author untrusted, said.
+
+    That list, `members/all`, also counts a member whose role comes through a
+    group shared with the project, wherever GitLab lists such a member to the
+    account doing the reading: where the shared group is public, where that
+    account belongs to it, or where that account is itself a member of the
+    project, which GitLab has done by default since 17.0. A project access
+    token's account is always a member of the project, so read with one, such
+    a maintainer is trusted on GitLab 17.0 and later. Otherwise, and on an
+    earlier version where the group is private, GitLab does not list them, so
+    their passes are not trusted, and CI runs the suite, unless they are named
+    in `trusted_accounts`.
     """
     username = str(author.get("username") or "")
     if username and username in job.settings["trusted_accounts"]:
