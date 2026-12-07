@@ -23,12 +23,25 @@ adapter's account of it.
     address in any form, and that number handed back publishes onto it.
   * **One key elsewhere.** An issue elsewhere is answered the address the
     service answers for it, however its address was typed.
+  * **A repository renamed or moved.** On GitHub, where gh names the
+    repository a bare number resolves against by a name GitHub has since
+    replaced, as it does in a clone made before the rename, an issue there is
+    still answered its number, whether its address was typed under the
+    current name or the former one, and that number handed back publishes
+    onto it and moves it; an issue of another repository is still answered
+    its address.
   * **Nothing more asked of a number.** A fetch by a number, or by `#` and a
-    number, makes exactly the requests it made before this story.
+    number, makes exactly the requests it made before this story. On
+    GitHub, a fetch by address whose issue's repository is the one gh names,
+    case ignored, makes the reads it made before and no other: GitHub is
+    asked for that repository's current address only where the two differ.
   * **Refusing rather than guessing.** Where the read that establishes where
     the issue is gets refused after its retries, or the issue is elsewhere
     and the service answers no address for it, the fetch fails saying so and
-    answers no key.
+    answers no key. On GitHub the same holds where the read of the current
+    address of the repository gh names is refused after its retries or
+    answers nothing, whether the issue is elsewhere or at home under a
+    former name.
 
 Every label answered is `#` and the issue's number. Every absence asserted
 here sits beside its control, named where it stands.
@@ -550,3 +563,145 @@ def test_on_github_an_issue_elsewhere_gh_answers_no_address_for_fails_the_fetch(
     assert refused.stdout.strip() == ""
     assert github_tracker.HOME in refused.stderr, refused.stderr
     assert address in refused.stderr, refused.stderr
+
+
+# ---------------------------------------------------------------------------
+# GitHub: a repository renamed or moved since the clone was made
+# ---------------------------------------------------------------------------
+
+#: The address the repository a bare number resolves against had before
+#: GitHub renamed or moved it, which the clone's remote still names. It shares
+#: no leading part with the current address beyond the scheme, so a
+#: comparison that took one for the beginning of the other sees no match.
+FORMER_ADDRESS = "https://xyzzy-former.invalid/xyzzy-former-owner/xyzzy-former-name"
+
+#: How a fetch is handed the address of an issue of that repository: as gh
+#: answers it, under the current name, or under the name GitHub replaced.
+UNDER_EITHER_NAME = {
+    "under-the-current-name": lambda url: url,
+    "under-the-former-name": lambda url: url.replace(conftest.TRACKER_REPOSITORY,
+                                                     FORMER_ADDRESS, 1),
+}
+
+
+@pytest.mark.parametrize("form", list(UNDER_EITHER_NAME))
+def test_on_github_an_issue_of_a_renamed_repository_a_number_resolves_against_keeps_its_number(
+        form, tmp_path):
+    """gh names the repository a bare number resolves against by a name
+    GitHub has since replaced, as it does in a clone made before the rename,
+    and answers the issue's address under the current one. Another repository
+    holds an issue of the same number, which handing the number back must
+    not reach."""
+    environment, ledger, url, number = github_with_a_brief(tmp_path)
+    conftest.rename_tracker_repository(ledger, FORMER_ADDRESS)
+    elsewhere = conftest.seed_tracker_issue_elsewhere(ledger, OTHER_REPOSITORY, number,
+                                                      body=A_PERSONS_TEXT)
+    elsewhere_before = conftest.tracker_issue_elsewhere(ledger, elsewhere)
+    typed = UNDER_EITHER_NAME[form](url)
+
+    fetched = on_github(tracker.QUERY, {"key": typed}, environment, tmp_path)
+
+    assert fetched.returncode == 0, fetched.stderr
+    answer = json.loads(fetched.stdout)
+    assert answer == {"key": str(number), "label": f"#{number}", "brief": GITHUB_BRIEF}
+    hand_back_to_github(answer["key"], environment, tmp_path)
+    (here,) = issues_here(ledger)
+    assert carries_the_story(here["body"]), here["body"]
+    (item,) = board_items(ledger)
+    assert item["url"] == url
+    assert item[gh_column_key(A_STATUS_FIELD)] == column_of(LAST)
+    assert conftest.tracker_issue_elsewhere(ledger, elsewhere) == elsewhere_before
+
+    # The control for the number being answered because the issue is where a
+    # bare number resolves: an issue of another repository, fetched while gh
+    # names that repository by the same former name, is answered its address,
+    # as GitHub answers it.
+    there = on_github(tracker.QUERY, {"key": elsewhere}, environment, tmp_path)
+    assert there.returncode == 0, there.stderr
+    assert json.loads(there.stdout) == {"key": elsewhere, "label": f"#{number}"}
+
+    # The control for the issue elsewhere being left as it was: its own
+    # address handed back does publish onto it, and the same comparison sees
+    # that.
+    hand_back_to_github(elsewhere, environment, tmp_path, statuses=())
+    assert conftest.tracker_issue_elsewhere(ledger, elsewhere) != elsewhere_before
+
+
+#: Each way a repository's current address can go unanswered: the read
+#: refused every time it is asked, and the read answering nothing.
+UNREAD_CURRENT_NAME = {
+    "refused": {conftest.TRACKER_FAIL_VARIABLE: conftest.REPOSITORY_ADDRESS_READ_CALL},
+    "answering-nothing": {conftest.TRACKER_EMPTY_VARIABLE:
+                          conftest.REPOSITORY_ADDRESS_READ_CALL},
+}
+
+#: Where the fetched issue is, each a case where gh's name for the repository
+#: a bare number resolves against differs from the issue's repository: in
+#: another repository, or where a bare number resolves while gh names that
+#: repository by a former name.
+DIFFERING_NAMES = ["elsewhere", "at-home-under-a-former-name"]
+
+
+@pytest.mark.parametrize("where", DIFFERING_NAMES)
+@pytest.mark.parametrize("how", list(UNREAD_CURRENT_NAME))
+def test_on_github_a_fetch_whose_repositorys_current_name_cannot_be_read_answers_no_key(
+        how, where, tmp_path):
+    if where == "elsewhere":
+        environment, ledger, address, _number = github_with_a_brief_elsewhere(tmp_path)
+    else:
+        environment, ledger, address, _number = github_with_a_brief(tmp_path)
+        conftest.rename_tracker_repository(ledger, FORMER_ADDRESS)
+    before = len(conftest.tracker_attempts(ledger))
+
+    refused = on_github(tracker.QUERY, {"key": address}, environment, tmp_path,
+                        extra=UNREAD_CURRENT_NAME[how])
+
+    assert refused.returncode not in (0, None), refused
+    assert refused.stdout.strip() == ""
+    assert github_tracker.HOME in refused.stderr, refused.stderr
+    assert address in refused.stderr, refused.stderr
+    if how == "refused":
+        attempts = int(conftest.tracker_settings()[GITHUB_READ_ATTEMPTS])
+        assert conftest.tracker_attempts(ledger)[before:].count(
+            conftest.REPOSITORY_ADDRESS_READ_CALL) == attempts
+
+    # The control for "no key": the same fetch, that read answered, answers one.
+    answered = on_github(tracker.QUERY, {"key": address}, environment, tmp_path)
+    assert answered.returncode == 0, answered.stderr
+    assert json.loads(answered.stdout)["key"]
+
+
+#: What gh can print for the repository a bare number resolves against when
+#: its name and the issue's repository agree, case ignored: its current
+#: address, and the address of a rename that changed only its capitals.
+NAMED_ALIKE = {
+    "as-gh-answers-the-issue": None,
+    "in-other-capitals": conftest.TRACKER_REPOSITORY.swapcase(),
+}
+
+
+@pytest.mark.parametrize("printed", list(NAMED_ALIKE))
+def test_on_github_a_fetch_naming_the_repository_as_gh_names_it_makes_no_read_beyond_its_own(
+        printed, tmp_path):
+    environment, ledger, url, number = github_with_a_brief(tmp_path)
+    if NAMED_ALIKE[printed] is not None:
+        assert NAMED_ALIKE[printed] != conftest.TRACKER_REPOSITORY
+        conftest.rename_tracker_repository(ledger, NAMED_ALIKE[printed])
+    before = len(conftest.tracker_attempts(ledger))
+
+    fetched = on_github(tracker.QUERY, {"key": url}, environment, tmp_path)
+
+    assert fetched.returncode == 0, fetched.stderr
+    assert json.loads(fetched.stdout)["key"] == str(number)
+    assert conftest.tracker_attempts(ledger)[before:] == [conftest.ISSUE_VIEW_CALL,
+                                                          conftest.REPOSITORY_READ_CALL]
+
+    # The control for "no read beyond": the same fetch, gh naming that
+    # repository by a former name that differs by more than its capitals,
+    # asks GitHub for the repository's current address, and the same record
+    # shows that read.
+    conftest.rename_tracker_repository(ledger, FORMER_ADDRESS)
+    before = len(conftest.tracker_attempts(ledger))
+    renamed = on_github(tracker.QUERY, {"key": url}, environment, tmp_path)
+    assert renamed.returncode == 0, renamed.stderr
+    assert conftest.REPOSITORY_ADDRESS_READ_CALL in conftest.tracker_attempts(ledger)[before:]

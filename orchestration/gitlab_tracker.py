@@ -75,12 +75,20 @@ which is the root followed by its username. It is read at most once per server
 in a job, and only in a job that reads an address — an issue's address in a
 fetch, an item job or a filing's blocker, or a pass's HTTPS push address — so
 such a job costs one more read on every GitLab, root-hosted ones included, and
-no setting has to be kept in step with glab's. A push address over SSH carries
-no web root, and its path is read as it is. The server handed to glab is
-still the address's server alone: glab reaches a sub-path through its own
-setting, which the harness neither configures nor reads. An address that is
-not beneath its server's root, or a root that cannot be read, fails the job
-before anything is written.
+no setting has to be kept in step with glab's. The root is matched with case
+ignored, as the server and the username it is read beside are, so an address
+writing the sub-path in other capitals is read beneath it: it can name nothing
+else on that server, and GitLab finds a project's path in any capitals. A push
+address over SSH carries no web root, and its path is read as it is. The
+server handed to glab is still the address's server alone, written as the
+address writes it: glab reaches a sub-path through its own setting, which the
+harness neither configures nor reads. An issue's address is read after any
+user information it carries, a user name and password or a token, so it names
+the issue the same address without it names, glab is handed none of it, and
+the two share one read of the root; what a job prints never carries it,
+because `tracker_jobs` removes it from every line a job prints on stderr. An
+address that is not beneath its server's root, or a root that cannot be read,
+fails the job before anything is written.
 
 **A pass is trusted by role or by name.** A recorded pass is trusted where
 its author is named in `trusted_accounts` or is a member of the project,
@@ -253,10 +261,14 @@ class Where:
         return f"projects/{self.project}/issues/{self.iid}"
 
 
-#: An issue's address: its server, and its path from the first `/` to the
-#: issue's number, the web root of a GitLab under a sub-path included.
+#: An issue's address: its server, read after any user information the
+#: address carries up to the last `@` before its path, as
+#: `tracker_jobs.repository_of_url` reads a push address's host, and its path
+#: from the first `/` to the issue's number, the web root of a GitLab under a
+#: sub-path included.
 _ADDRESS = re.compile(
-    r"^https?://([^/?#]+)(/.+?(?:/-)?/(?:issues|work_items)/[0-9]+)/?(?:[?#].*)?$")
+    r"^https?://(?:[^/?#]*@)?([^/?#@]+)"
+    r"(/.+?(?:/-)?/(?:issues|work_items)/[0-9]+)/?(?:[?#].*)?$")
 
 #: The path of an issue beneath its GitLab's web root: the project's full
 #: path and the issue's number in it.
@@ -404,12 +416,16 @@ class _Job(tracker_jobs.Job):
     def beneath_root(self, address: str, server: str, path: str) -> str:
         """The part of `path`, the path `address` names on `server`, beneath
         the web root of the GitLab there, starting with `/`; the whole of it
-        on a GitLab at the root of its server. Where it is not beneath that
-        root, the job fails naming the address before anything is written."""
+        on a GitLab at the root of its server. The root is matched with case
+        ignored, as the server and the username it is read beside are: a
+        path whose sub-path differs from the root only in capitals can name
+        nothing else on that server, and GitLab finds a project's path in any
+        capitals. Where it is not beneath that root, the job fails naming the
+        address before anything is written."""
         root = self.web_root(server, address)
         if not root:
             return path
-        if path.startswith(f"{root}/"):
+        if path[:len(root) + 1].casefold() == f"{root}/".casefold():
             return path[len(root):]
         self.fail(f"the address {address} is not beneath {root}, where the GitLab on "
                   f"{server} serves its web pages, so it names nothing there and nothing "
@@ -442,8 +458,11 @@ class _Job(tracker_jobs.Job):
         on a GitLab under a sub-path such as https://example.com/gitlab the
         project is the path after the sub-path, and on one at the root of its
         server it is the whole path, as it always was. The server handed to
-        glab is the address's server alone; glab reaches a sub-path through
-        its own setting."""
+        glab is the address's server alone, read after any user information
+        the address carries and written as the address writes it, so an
+        address carrying a user name and password, or a token, names the
+        issue the same address without it names, and glab is handed none of
+        it; glab reaches a sub-path through its own setting."""
         reference = reference.strip()
         number = tracker_jobs.number_form(reference)
         if number is not None:
@@ -844,13 +863,13 @@ def _pushed_to(job: _Job, url: str, host: str, path: str) -> str:
     address's, read beneath the web root of the GitLab on its host as `where`
     reads an issue's address, so a GitLab under a sub-path is read past it;
     over SSH it carries no web root, and its path is the project's as it is.
-    A failure names the HTTPS address without any user information it
-    carries, so a user name, password or token kept there is never printed."""
+    A failure names the HTTPS address as it was handed over; a user name,
+    password or token kept there is never printed, because
+    `tracker_jobs.run` removes the user information from every line a job
+    prints on stderr."""
     if not path or not _WEB_ADDRESS.match(url):
         return path
-    parts = urlsplit(url)
-    named = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}"
-    return job.beneath_root(named, host, f"/{path}")[1:]
+    return job.beneath_root(url, host, f"/{path}")[1:]
 
 
 def _place(job: _Job, question: dict) -> Place | None:

@@ -36,7 +36,17 @@ here, once, and both adapters use it:
 - **the frame a job runs in**: its bound, a read asked again up to
   `read_attempts` times and a write made once, the failure vocabulary — exit
   75 for a sync, so the entry stays pending, and 1 for every other job — and
-  the bounded tail of what the service's tool said.
+  the bounded tail of what the service's tool said;
+- **what a job prints on stderr carries no user information**: the user name,
+  password or token an address written with a scheme carries before its host
+  (`https://user:token@host/...`) is removed (`without_user_information`)
+  from a tool's words before they are cut to their tail, so a cut falling
+  inside an address leaves no part of a secret, and from every line a job
+  prints on stderr however the job ends — answered, failed, raised or past
+  its bound — so neither an adapter's own words nor the tool's quoted in them
+  print it. The address itself is still named, without it. This is the one
+  place either adapter removes it, and what a job answers on stdout is left
+  as it is.
 
 A setting both adapters declare with one name, kind, default and meaning is
 declared here once, and each adapter puts it in its own declaration. What a
@@ -151,9 +161,31 @@ class Expired(Exception):
     """The job's bound passed."""
 
 
+#: The user information an address written with a scheme carries: everything
+#: after its `://` up to the last `@` before its path, query or fragment
+#: begins. A character no address may hold unencoded — white space, a
+#: quotation mark, an angle bracket, a backtick and the like — ends it, and so
+#: do the square brackets, which may stand around a host and never in user
+#: information, so an `@` beyond the address, in the text around it, is not
+#: read as one. An `@` after the host, in the path, query or fragment, follows
+#: a `/`, `?` or `#` and is left alone, as is the scp-like `user@host:path`,
+#: which carries no `://`.
+_USER_INFORMATION = re.compile(r"://(?:[^/?#@\s\"<>`\[\]{}|\\^]*@)+")
+
+
+def without_user_information(text: str) -> str:
+    """`text` with the user information removed from every address in it
+    written with a scheme, so `https://user:token@host/path` reads
+    `https://host/path`; text carrying none is answered as it was."""
+    return _USER_INFORMATION.sub("://", text)
+
+
 def tail(text: str) -> str:
-    """The last of what a tool said, bounded, with the bound made visible."""
-    text = (text or "").strip()
+    """The last of what a tool said, bounded, with the bound made visible.
+
+    The user information any address in it carries is removed before it is
+    cut, so a cut falling inside an address leaves no part of a secret."""
+    text = without_user_information((text or "").strip())
     if len(text) <= ERROR_TAIL_LENGTH:
         return text
     return "…" + text[-ERROR_TAIL_LENGTH:]
@@ -305,6 +337,12 @@ def _bytes(lines: list[str]) -> bytes:
     return "".join(f"{line}\n" for line in lines).encode("utf-8")
 
 
+def _printed(lines: list[str]) -> bytes:
+    """`lines` as a job prints them on stderr, each without the user
+    information an address in it carries."""
+    return _bytes([without_user_information(line) for line in lines])
+
+
 def run(name: str, question: bytes, make_job, jobs: dict, *,
         stdout_limit=None, stderr_limit=None) -> tracker.Outcome:
     """Carry out one job as a command would: an exit status, stdout and stderr.
@@ -314,9 +352,14 @@ def run(name: str, question: bytes, make_job, jobs: dict, *,
     stdout, or None where it prints nothing. A job past its bound answers as
     a command killed at it; a failure answers with its code and its words; and
     anything else a job raises answers 75 for a sync and 1 for the others.
+
+    Every line printed on stderr, on each of those endings, is printed without
+    the user information an address in it carries (`without_user_information`),
+    so a key, a blocker or a push address a job names, and the tool's words a
+    failure quotes, never print a secret; stdout is printed as answered.
     """
     if name not in JOB_NAMES:
-        return tracker.Outcome(1, stderr=_bytes([
+        return tracker.Outcome(1, stderr=_printed([
             f"the job {name} is not one this adapter answers to; it answers to one of: "
             + ", ".join(JOB_NAMES)]))
     state = None
@@ -328,7 +371,7 @@ def run(name: str, question: bytes, make_job, jobs: dict, *,
             state.out.append(answered)
     except Expired:
         return tracker.Outcome(None, _bytes(state.out) if state else b"",
-                               _bytes(state.err) if state else b"", timed_out=True)
+                               _printed(state.err) if state else b"", timed_out=True)
     except Failure as failure:
         code = failure.code
         state.say(failure.message)
@@ -336,9 +379,9 @@ def run(name: str, question: bytes, make_job, jobs: dict, *,
     except Exception as error:  # noqa: BLE001 - a job answers; it never raises
         code = TRANSIENT if name == tracker.SYNC else 1
         if state is None:
-            return tracker.Outcome(code, stderr=_bytes([f"{type(error).__name__}: {error}"]))
+            return tracker.Outcome(code, stderr=_printed([f"{type(error).__name__}: {error}"]))
         state.say(f"{name} failed: {type(error).__name__}: {error}")
-    out, err = _bytes(state.out), _bytes(state.err)
+    out, err = _bytes(state.out), _printed(state.err)
     if stdout_limit is not None:
         out = out[:stdout_limit]
     if stderr_limit is not None:

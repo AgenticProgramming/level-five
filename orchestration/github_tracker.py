@@ -622,6 +622,17 @@ def _at_home(job: _Job, key: str, url: str, number: str) -> bool:
     is not a number. The issue's repository is its address less its
     `/issues/<number>`, and the two are compared with case ignored, as GitHub
     ignores it in an owner's and a repository's names.
+
+    browse prints the repository as the clone's remote names it, which is
+    the name it had when the clone was made, while gh answers an issue's
+    address under the repository's current name. So where the two differ,
+    `gh repo view` is asked for the current address of the repository browse
+    printed, named by that address, and the issue's repository is compared
+    with that: a home renamed or moved since keeps its issues' numbers. That
+    read is made only where the names differ — for an issue genuinely
+    elsewhere, or a home under a former name — and is asked again as every
+    read is; where it is refused after its attempts, or answers no address,
+    whether the issue is at home cannot be established and the fetch fails.
     """
     read = job.read(["browse", "--no-browser"])
     home = read.stdout.strip().rstrip("/") if read.returncode == 0 else ""
@@ -632,7 +643,18 @@ def _at_home(job: _Job, key: str, url: str, number: str) -> bool:
     if not url.casefold().endswith(tail):
         tracker_jobs.uncompared(job, key, HOME,
                                 "; gh answered no address naming the issue's repository")
-    return url[:-len(tail)].casefold() == home.casefold()
+    repository = url[:-len(tail)].casefold()
+    if repository == home.casefold():
+        return True
+    viewed = job.read(["repo", "view", home, "--json", "url"])
+    document = _json(viewed.stdout) if viewed.returncode == 0 else None
+    current = document.get("url") if isinstance(document, dict) else None
+    current = current.strip().rstrip("/") if isinstance(current, str) else ""
+    if not current:
+        tracker_jobs.uncompared(job, key, HOME,
+                                f"; the current address of {home}, the repository's address "
+                                f"as gh names it, could not be read{_said(viewed)}")
+    return repository == current.casefold()
 
 
 def _fetch(job: _Job, key: str) -> str:
