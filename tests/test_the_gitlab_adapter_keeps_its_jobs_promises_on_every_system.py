@@ -17,20 +17,31 @@ label of a scope rather than dropping the others.
     declared choices is refused before any work, naming it and, for a choice,
     every choice.
   * **Sync.** One entry filed twice lands on one issue, also where the answer
-    to the request that created the issue was lost; an issue carrying the key
-    anywhere but in its key marker is never landed on; where several issues
-    carry the key marker, the earliest filed is landed on; an entry whose key
-    finds nothing lands on the issue one of its aliases finds and changes
-    nothing on it; an entry whose blockers are not a list of issue references
-    is refused before glab is asked anything, whether its key is new, already
-    filed, or filed under an alias, with the refusal the outbox marks failed.
-    A new issue carries every label it is filed with in the one request
-    that creates it; an issue found under its own key gains, in one edit, only
-    the labels it lacks, none in a scope it already holds one in, and nothing
-    is written where nothing is missing.
+    to the request that created the issue was lost, and where the brief's
+    body leaves a code block open; an issue carrying the key
+    anywhere but in its key marker on a line of its own outside every fenced
+    code block is never landed on, under the entry's own key or an alias, a
+    marker quoted in a block closed or left open among them; where several
+    issues carry the key marker, the earliest filed is landed on, and where
+    one of them answers a number that cannot be read the entry waits, nothing
+    is written, and the failure names the search and the number; an entry
+    whose key finds nothing lands on the issue one of its aliases finds and
+    changes nothing on it; an entry whose blockers are not a list of issue
+    references is refused before glab is asked anything, whether its key is
+    new, already filed, or filed under an alias, with the refusal the outbox
+    marks failed. A new issue carries every label it is filed with in the
+    one request that creates it; an issue found under its own key gains, in
+    one edit, only the labels it lacks, none in a scope it already holds one
+    in, and nothing is written where nothing is missing. A Blocked-by line
+    quoted in a code block is not counted as written, and the line is
+    written above the key marker that stands outside every block. A sync
+    that found its issue and then answered transiently names the issue on
+    the line a filing command marks an item already made with.
   * **Query.** The dedupe answer reads the open briefs and the rejected closed
     ones rather than searching, attributes exactly the asked paths each
-    carries, reads every page until one comes back short, and fails rather than
+    carries on a line of its own outside every fenced code block and reports
+    no brief whose only marker for a path is quoted in one, reads every page
+    until one comes back short, and fails rather than
     shortening where a page cannot be read. A fetch answers the key that
     names the issue when handed back, its label and the brief recorded on it:
     the issue's number, by any form of reference, where it is in the project
@@ -83,6 +94,7 @@ import gitlab_tracker
 import harness_config
 import item_update
 import launching
+import markdown_fences
 import outbox
 import outbox_sweep
 import process_tree
@@ -373,13 +385,51 @@ def test_a_filing_whose_answer_was_lost_after_the_issue_was_created_lands_on_it_
     assert len(conftest.glab_requests(ledger, conftest.GLAB_ISSUE_CREATE)) == 1
 
 
-#: Descriptions that carry the key, each somewhere other than in its marker.
+#: A brief whose body leaves a code block open, so a marker written straight
+#: after it would stand inside the block.
+OPEN_BRIEF = {**A_BRIEF, "body": "What the brief says, with code:\n\n```\nunclosed()"}
+
+
+def test_a_brief_leaving_a_code_block_open_is_found_again_by_the_next_sync_on_gitlab(
+        tmp_path):
+    environment, ledger = conftest.fake_glab(tmp_path)
+
+    first = address_of(run(tracker.SYNC, an_entry(KEY, OPEN_BRIEF), environment, tmp_path))
+    (filed,) = conftest.glab_issues(ledger)
+    again = address_of(run(tracker.SYNC, an_entry(KEY, OPEN_BRIEF), environment, tmp_path))
+
+    assert again == first
+    assert len(conftest.glab_issues(ledger)) == 1
+    assert len(conftest.glab_requests(ledger, conftest.GLAB_ISSUE_CREATE)) == 1
+    assert filed["description"].startswith(OPEN_BRIEF["body"])
+    # The control: the same issue with its key marker written straight after
+    # the brief's open block is not found, and the next sync files a second.
+    change_issue(ledger, filed["iid"],
+                 description=f"{OPEN_BRIEF['body']}\n\n{key_marker(KEY)}")
+    assert address_of(run(tracker.SYNC, an_entry(KEY, OPEN_BRIEF), environment,
+                          tmp_path)) != first
+    assert len(conftest.glab_issues(ledger)) == 2
+
+
+def quoted(line: str, *, left_open: bool = False) -> str:
+    """A description quoting `line` inside a fenced code block, closed or left
+    open to the end of the description."""
+    if left_open:
+        return f"Another issue's description, quoted:\n\n~~~\n{line}"
+    return f"Another issue's description, quoted:\n\n```\n{line}\n```"
+
+
+#: Descriptions that carry the key, each somewhere other than in its marker
+#: on a line of its own outside every fenced code block: two of them carry
+#: that very line, quoted in a block closed and in one left open.
 DECOYS = {
     "in-prose": f"This issue mentions {KEY} in passing.",
     "in-a-longer-key": key_marker(f"{KEY}-and-more"),
     "in-a-url": f"See https://xyzzy.invalid/threads/{KEY}/latest for the thread.",
     "not-written-as-a-comment": f"{tracker_jobs.KEY_MARKER_PREFIX}{KEY}",
     "with-more-on-its-line": f"{key_marker(KEY)} and a sentence after it",
+    "in-a-closed-code-block": quoted(key_marker(KEY)),
+    "in-a-code-block-left-open": quoted(key_marker(KEY), left_open=True),
 }
 
 
@@ -401,6 +451,141 @@ def test_an_issue_carrying_the_key_anywhere_but_in_its_key_marker_is_never_lande
     assert filed != conftest.glab_issue_address(seeded)
     assert len(conftest.glab_issues(ledger)) == 2
     assert conftest.glab_issue(ledger, seeded) == before
+
+
+@pytest.mark.parametrize("left_open", [False, True], ids=["closed", "left-open"])
+def test_an_issue_carrying_an_alias_marker_only_in_a_code_block_is_never_landed_on(
+        left_open, tmp_path):
+    environment, ledger = conftest.fake_glab(tmp_path)
+    seeded = conftest.seed_glab_issue(ledger, description=quoted(key_marker(ALIAS),
+                                                                 left_open=left_open),
+                                      labels=[DEFAULTS[LABEL]])
+    before = conftest.glab_issue(ledger, seeded)
+
+    filed = address_of(run(tracker.SYNC, an_entry(KEY, aliases=[ALIAS]), environment,
+                           tmp_path))
+
+    # The control: the search for the alias answered the issue.
+    searches = conftest.glab_requests(ledger, conftest.GLAB_ISSUE_SEARCH)
+    assert any(seeded in one.get("answered", []) for one in searches), searches
+    # The absence: it was not landed on and nothing on it changed.
+    assert filed != conftest.glab_issue_address(seeded)
+    assert len(conftest.glab_issues(ledger)) == 2
+    assert conftest.glab_issue(ledger, seeded) == before
+
+
+@pytest.mark.parametrize("under", [KEY, ALIAS], ids=["its-own-key", "an-alias"])
+def test_an_issue_carrying_the_marker_outside_a_block_beside_a_quoted_copy_is_landed_on(
+        under, tmp_path):
+    """The control for the fenced decoys above: the same quoted copy, with
+    the marker also on a line of its own outside the block, is landed on."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    seeded = conftest.seed_glab_issue(
+        ledger, description=f"{quoted(key_marker(under))}\n\n{key_marker(under)}",
+        labels=[DEFAULTS[LABEL]])
+
+    landed = address_of(run(tracker.SYNC, an_entry(KEY, aliases=[ALIAS]), environment,
+                            tmp_path))
+
+    assert landed == conftest.glab_issue_address(seeded)
+    assert len(conftest.glab_issues(ledger)) == 1
+
+
+#: Numbers glab could answer that are not whole numbers: a word, and a
+#: superscript digit, which `str.isdigit` accepts and `int` refuses.
+UNREADABLE_NUMBERS = github_promises.UNREADABLE_NUMBERS
+
+
+def the_key_search_renumbers(monkeypatch, iid: int, to) -> None:
+    """Every page a key search reads is answered as the fake answers it, with
+    the issue numbered `iid` answered as numbered `to`."""
+    paged = gitlab_tracker._Job.pages
+
+    def renumbering(self, endpoint, query, **given):
+        found, why = paged(self, endpoint, query, **given)
+        if found is not None and query.get("search"):
+            found = [{**one, "iid": to} if one.get("iid") == iid else one for one in found]
+        return found, why
+
+    monkeypatch.setattr(gitlab_tracker._Job, "pages", renumbering)
+
+
+@pytest.mark.parametrize("unreadable", sorted(UNREADABLE_NUMBERS))
+@pytest.mark.parametrize("under", [KEY, ALIAS], ids=["its-own-key", "an-alias"])
+def test_an_issue_carrying_the_marker_whose_number_cannot_be_read_leaves_the_entry_pending_on_gitlab(
+        under, unreadable, tmp_path, monkeypatch):
+    """Two issues carry the marker, and the later is answered with a number
+    that cannot be read, so it may be the earliest. The entry waits, nothing
+    is written, and the failure names the search and the number."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    earlier, later = conftest.seed_glab_issues(
+        ledger, [f"filed first\n\n{key_marker(under)}", f"filed again\n\n{key_marker(under)}"],
+        labels=[DEFAULTS[LABEL]])
+    value = UNREADABLE_NUMBERS[unreadable]
+    the_key_search_renumbers(monkeypatch, later, value)
+    count = len(conftest.glab_requests(ledger))
+
+    answer = run(tracker.SYNC, an_entry(KEY, aliases=[ALIAS]), environment, tmp_path)
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    assert under in answer.stderr and repr(value) in answer.stderr, answer.stderr
+    # The premise: the search answered both issues.
+    searches = requests_since(ledger, count, conftest.GLAB_ISSUE_SEARCH)
+    assert any({earlier, later} <= set(one.get("answered", [])) for one in searches), searches
+    # The absence: nothing was written and no issue was created.
+    assert writes(requests_since(ledger, count)) == []
+    assert len(conftest.glab_issues(ledger)) == 2
+
+
+@pytest.mark.parametrize("under", [KEY, ALIAS], ids=["its-own-key", "an-alias"])
+def test_the_same_issues_numbered_land_the_entry_on_the_earliest_on_gitlab(under, tmp_path):
+    """The control for the case above: both numbered, the entry lands on the
+    earlier one; under its own key the landing adds the brief's label, which
+    the same reading of writes sees."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    earlier, _later = conftest.seed_glab_issues(
+        ledger, [f"filed first\n\n{key_marker(under)}", f"filed again\n\n{key_marker(under)}"],
+        labels=[DEFAULTS[LABEL]])
+    count = len(conftest.glab_requests(ledger))
+
+    landed = address_of(run(tracker.SYNC, an_entry(KEY, aliases=[ALIAS]), environment,
+                            tmp_path))
+
+    assert landed == conftest.glab_issue_address(earlier)
+    assert len(conftest.glab_issues(ledger)) == 2
+    if under == KEY:
+        assert writes(requests_since(ledger, count))
+
+
+def test_a_sync_that_found_its_issue_and_then_failed_names_the_issue(tmp_path):
+    """The issue is found under the key and the label it lacks cannot be
+    added, so the entry waits; the answer names the issue it already has, on
+    the line a filing command marks an item already made with."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    iid = conftest.seed_glab_issue(ledger, description=f"filed earlier\n\n{key_marker(KEY)}",
+                                   labels=[DEFAULTS[LABEL]])
+
+    answer = run(tracker.SYNC, an_entry(KEY), environment, tmp_path,
+                 extra={conftest.GLAB_FAIL_VARIABLE: conftest.GLAB_ISSUE_EDIT})
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    assert conftest.glab_requests(ledger, conftest.GLAB_ISSUE_EDIT)
+    assert command_transport.item_made(answer.stdout) == conftest.glab_issue_address(iid)
+
+
+def test_a_sync_that_failed_before_it_knew_its_issue_names_none(tmp_path):
+    """The control for the case above: the key search itself refused, the
+    same transient answer prints no marked line."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    conftest.seed_glab_issue(ledger, description=f"filed earlier\n\n{key_marker(KEY)}",
+                             labels=[DEFAULTS[LABEL]])
+
+    answer = run(tracker.SYNC, an_entry(KEY), environment, tmp_path,
+                 extra={conftest.GLAB_FAIL_VARIABLE: conftest.GLAB_ISSUE_SEARCH})
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    assert command_transport.ITEM_MADE_PREFIX not in answer.stdout
+    assert command_transport.item_made(answer.stdout) == ""
 
 
 def test_where_several_issues_carry_the_key_marker_the_earliest_filed_is_landed_on(tmp_path):
@@ -747,6 +932,95 @@ def test_a_page_that_cannot_be_read_fails_the_dedupe_answer_rather_than_shorteni
     with conftest.glab_environment(environment):
         answer = filed_query.query([PATH_A], conftest.gitlab_block(), target_root=tmp_path)
     assert knows_nothing(answer), answer
+
+
+def path_marker(path: str) -> str:
+    return tracker_jobs.marker_line(tracker_jobs.PATH_MARKER_PREFIX + path)
+
+
+@pytest.mark.parametrize("left_open", [False, True], ids=["closed", "left-open"])
+def test_a_brief_whose_only_path_marker_is_in_a_code_block_is_not_reported(
+        left_open, tmp_path):
+    """Two open briefs carry an asked path's marker: one only quoted in a
+    code block, which is neither reported nor attributed the path, and one on
+    a line of its own outside every block, the control, which is."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    quoting, carrying = conftest.seed_glab_issues(
+        ledger, [quoted(path_marker(PATH_A), left_open=left_open),
+                 f"a brief about the path\n\n{path_marker(PATH_A)}"],
+        labels=[DEFAULTS[LABEL]])
+
+    items = answer_items(run(tracker.QUERY, {"paths": [PATH_A]}, environment, tmp_path))
+
+    assert items[conftest.glab_issue_address(carrying)]["paths"] == [PATH_A]
+    assert conftest.glab_issue_address(quoting) not in items
+
+
+# ===========================================================================
+# Sync: Blocked-by lines stand outside every code block
+# ===========================================================================
+
+def a_blocker_and_an_issue_filed_under_the_key(ledger: Path, description) -> tuple[str, int]:
+    """The fake holding an issue the entry waits on, and an issue filed under
+    the key, holding every label the filing writes, whose description
+    `description` composes from the Blocked-by line naming the blocker."""
+    blocker = conftest.glab_issue_address(
+        conftest.seed_glab_issue(ledger, description="xyzzy: an issue the entry waits on"))
+    line = f"{gitlab_tracker.BLOCKED_BY} {blocker}"
+    iid = conftest.seed_glab_issue(ledger, description=description(line),
+                                   labels=every_label_filed({}, A_BRIEF))
+    return blocker, iid
+
+
+def quoting_the_line_and_the_marker(line: str) -> str:
+    """A description quoting a Blocked-by line and a key marker inside a code
+    block, above the key marker the filing wrote."""
+    return (f"filed earlier, quoting another issue's lines:\n\n"
+            f"```\n{line}\n{key_marker(KEY)}\n```\n\n{key_marker(KEY)}")
+
+
+def test_a_blocked_by_line_quoted_in_a_code_block_is_written_above_the_marker_outside_it(
+        tmp_path):
+    environment, ledger = conftest.fake_glab(tmp_path)
+    blocker, iid = a_blocker_and_an_issue_filed_under_the_key(
+        ledger, quoting_the_line_and_the_marker)
+    line = f"{gitlab_tracker.BLOCKED_BY} {blocker}"
+    before = conftest.glab_issue(ledger, iid)["description"]
+
+    address_of(run(tracker.SYNC, an_entry(KEY, blockers=[blocker]), environment, tmp_path))
+
+    after = conftest.glab_issue(ledger, iid)["description"]
+    # The quoted lines are kept as they were.
+    assert after.startswith(before[:before.index("```\n\n")])
+    # The line is written once outside every block, directly above the key
+    # marker that stands outside one.
+    rows = after.split("\n")
+    fenced = markdown_fences.fenced_lines(after)
+    outside = [index for index, (row, inside) in enumerate(zip(rows, fenced))
+               if row == line and not inside]
+    assert len(outside) == 1, after
+    assert rows[outside[0] + 2] == key_marker(KEY)
+    assert not fenced[outside[0] + 2]
+
+
+def quoting_and_writing_the_line(line: str) -> str:
+    """The same description with the Blocked-by line also written above the
+    key marker outside the block, as the case above leaves it."""
+    return (f"filed earlier, quoting another issue's lines:\n\n"
+            f"```\n{line}\n{key_marker(KEY)}\n```\n\n{line}\n\n{key_marker(KEY)}")
+
+
+def test_a_blocked_by_line_already_outside_a_block_is_not_written_again(tmp_path):
+    """The control for the case above: the same description with the line
+    also outside the block counts it as written, and is left as it was."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    blocker, iid = a_blocker_and_an_issue_filed_under_the_key(
+        ledger, quoting_and_writing_the_line)
+    before = conftest.glab_issue(ledger, iid)["description"]
+
+    address_of(run(tracker.SYNC, an_entry(KEY, blockers=[blocker]), environment, tmp_path))
+
+    assert conftest.glab_issue(ledger, iid)["description"] == before
 
 
 # ===========================================================================

@@ -1,0 +1,14 @@
+{"story_id": "story-298", "operation": "implementer", "duration_seconds": 1576.479, "timestamp": "2026-12-07 10:19:05"}
+{"story_id": "story-298", "operation": "tester", "duration_seconds": 1572.316, "timestamp": "2026-12-07 10:45:17"}
+{"story_id": "story-298", "operation": "documenter", "duration_seconds": 443.232, "timestamp": "2026-12-07 10:52:40"}
+{"story_id": "story-298", "operation": "clean-clone", "duration_seconds": 5552.023, "timestamp": "2026-12-07 12:25:12"}
+{"story_id": "story-298", "operation": "inspection", "duration_seconds": 455.838, "timestamp": "2026-12-07 12:32:48"}
+{"story_id": "story-298", "operation": "verifier", "duration_seconds": 1575.439, "timestamp": "2026-12-07 12:59:04"}
+{"story_id": "story-298", "operation": "implementer", "duration_seconds": 175.945, "timestamp": "2026-12-07 13:02:00"}
+{"story_id": "story-298", "operation": "tester", "duration_seconds": 108.871, "timestamp": "2026-12-07 13:03:49"}
+{"story_id": "story-298", "operation": "documenter", "duration_seconds": 71.857, "timestamp": "2026-12-07 13:05:01"}
+{"story_id": "story-298", "operation": "clean-clone", "duration_seconds": 5228.315, "timestamp": "2026-12-07 14:32:12"}
+{"story_id": "story-298", "operation": "verifier", "duration_seconds": 922.274, "timestamp": "2026-12-07 15:04:07"}
+{"story_id": "story-298", "operation": "documenter", "duration_seconds": 56.188, "timestamp": "2026-12-07 15:05:03"}
+{"story_id": "story-298", "operation": "clean-clone", "duration_seconds": 4332.375, "timestamp": "2026-12-07 16:38:34"}
+{"story_id": "story-298", "operation": "verifier", "duration_seconds": 592.548, "timestamp": "2026-12-07 16:48:26"}

@@ -141,13 +141,12 @@ STATUSES = (PLANNING, PLANNED, IN_PROGRESS, READY_TO_MERGE)
 DEFAULT_TIMEOUT_SECONDS = 60.0
 
 #: How much of a command's stderr is carried back in the reason it did not
-#: publish. The reason carries the tail of the stderr that was *read*, and only
-#: ERROR_TAIL_LENGTH * 2 bytes are read off the command at all — so a command
-#: that said more than that has the middle of what it said carried, not its
-#: last words. The bound is on what one failure may cost a terminal rather than
-#: on which words survive. This is `filed_query.py`'s idiom, held to byte for
-#: byte, so the two seams stay recognisably the same.
-ERROR_TAIL_LENGTH = 2048
+#: publish, held by reference to the one bound in `tracker`. The last
+#: `tracker.ERROR_READ_BYTES` bytes of the command's stderr are read, and the
+#: reason carries their end, cut by `tracker.tail` — so a command that said
+#: more than that has its last words carried, the ones that say why it
+#: stopped, as the filed query's reason does.
+ERROR_TAIL_LENGTH = tracker.ERROR_TAIL_LENGTH
 
 
 @dataclass(frozen=True)
@@ -171,18 +170,6 @@ def _not_published(reason: str) -> Published:
     which way it was.
     """
     return Published(published=False, reason=reason)
-
-
-def _tail(text: str) -> str:
-    """The last of what was read of a command's stderr, bounded.
-
-    The bound is made visible, and what arrives here is already bounded by what
-    the caller read off the command — see ERROR_TAIL_LENGTH.
-    """
-    text = (text or "").strip()
-    if len(text) <= ERROR_TAIL_LENGTH:
-        return text
-    return "…" + text[-ERROR_TAIL_LENGTH:]
 
 
 def bound_from(declared, key: str, default: float, what: str):
@@ -346,7 +333,7 @@ def invoke(command, timeout: float, question: dict,
         # command that printed a page publishes exactly as one that printed
         # nothing.
         stdout_limit=0,
-        stderr_limit=ERROR_TAIL_LENGTH * 2,
+        stderr_limit=tracker.ERROR_READ_BYTES,
         cwd=str(target_root) if target_root is not None else None,
         env=tracker.environment(environment),
     )
@@ -360,7 +347,7 @@ def invoke(command, timeout: float, question: dict,
     stderr = run.stderr.decode("utf-8", "replace")
 
     if run.returncode != 0:
-        said = _tail(stderr)
+        said = tracker.tail(stderr)
         return _not_published(
             f"the command exited {run.returncode} and did not publish"
             + (f": {said}" if said else "")

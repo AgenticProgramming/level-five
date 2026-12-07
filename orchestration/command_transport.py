@@ -57,6 +57,13 @@ all, and the command that exited zero without naming a reference. A
 misconfiguration a human fixes should be waiting pending when they fix it,
 rather than marked failed and needing reconciliation.
 
+An answer that leaves the entry pending may still name the item the command
+already made, on a stdout line beginning `ITEM_MADE_PREFIX`: the issue it
+created before a label, a board or a blocker failed, or before its bound
+passed. The queue records that reference on the pending entry and every
+report of the entry shows it; whether the entry lands is decided exactly as
+without it, and the line is never read as a landing reference.
+
 Nothing here reads the reference. It is recorded and never parsed, and no
 decision in the harness is taken from its content.
 """
@@ -94,12 +101,6 @@ DEFAULT_TIMEOUT_SECONDS = 60
 #: finds the entry still pending.
 REFERENCE_MAX_LENGTH = 2048
 
-#: How much of a command's stderr is carried back as the error text on an
-#: entry that did not land. A tail rather than the whole, because the text
-#: goes into a durable file, and the tail rather than the head because a
-#: command's last words are the ones that say why it stopped.
-ERROR_TAIL_LENGTH = 2048
-
 #: Where the entry's key is put in the command's environment, beside the copy
 #: inside the document on stdin. Both are taken from `entry["key"]`, so the
 #: two cannot disagree.
@@ -113,35 +114,69 @@ KEY_ENVIRONMENT_VARIABLE = "L5_SYNC_KEY"
 #: related link.
 WEAK_DEPENDENCY_PREFIX = "l5-weak-dependency:"
 
+#: How a filing that did not land names the item it already made: a line on
+#: stdout beginning with this, the rest of the line the item's reference. A
+#: sync that created its issue and then failed to label it, place it on a
+#: board or record a blocker, or ran past its bound, has an item a later sync
+#: will find again; naming it lets the queue record that reference on the
+#: pending entry, so every report of the entry says where its item already
+#: is. It is read only from an answer that leaves the entry pending — exit
+#: 75, a zero exit naming no reference, or a run stopped at its bound — and
+#: never taken for the reference a landing answer names. Optional: a command
+#: that never prints one leaves its entries exactly as before. Each built-in
+#: adapter's sync job prints one on every such answer made after its issue
+#: exists.
+ITEM_MADE_PREFIX = "l5-item-made:"
+
+
+def _marked(text: str, prefix: str) -> list[str]:
+    """What each line of `text` beginning with `prefix` says after it, stripped.
+
+    The one reading of a marked line, shared by the weak-dependency line on
+    stderr and the item-made line on stdout, in the order the lines came.
+    """
+    return [line.strip()[len(prefix):].strip()
+            for line in (text or "").splitlines()
+            if line.strip().startswith(prefix)]
+
 
 def weak_dependencies(stderr: str) -> str:
     """What a landed filing said about dependencies it recorded only weakly."""
-    said = [line.strip()[len(WEAK_DEPENDENCY_PREFIX):].strip()
-            for line in (stderr or "").splitlines()
-            if line.strip().startswith(WEAK_DEPENDENCY_PREFIX)]
-    return _tail("; ".join(one for one in said if one))
+    said = _marked(stderr, WEAK_DEPENDENCY_PREFIX)
+    return tracker.tail("; ".join(one for one in said if one))
 
 
-def _tail(text: str) -> str:
-    """The last of a command's stderr, bounded, with the bound made visible."""
-    text = (text or "").strip()
-    if len(text) <= ERROR_TAIL_LENGTH:
-        return text
-    return "…" + text[-ERROR_TAIL_LENGTH:]
+def item_made_line(reference: str) -> str:
+    """The stdout line naming `reference` as the item a sync already made."""
+    return f"{ITEM_MADE_PREFIX} {reference}"
+
+
+def item_made(stdout: str) -> str:
+    """The item an answer that did not land names as already made, or "".
+
+    The last item-made line decides. A line with nothing after the marker
+    names nothing, and a reference longer than `REFERENCE_MAX_LENGTH` is not
+    recorded, for the reason a landing reference that long is not: either
+    way the entry stays pending with its error, and nothing is recorded.
+    """
+    named = _marked(stdout, ITEM_MADE_PREFIX)
+    reference = named[-1] if named else ""
+    return reference if len(reference) <= REFERENCE_MAX_LENGTH else ""
 
 
 def last_reference(stdout: str) -> str:
-    """The last non-empty line of a command's stdout.
+    """The last non-empty line of a command's stdout that is not an item-made line.
 
     The last rather than the first, so a command free to print whatever it
     likes on the way — a search it made, a board it updated — still names the
-    reference it settled on by printing it last. It is stripped and otherwise
-    unread: this transport never parses a reference and decides nothing from
-    its content, so a reference that is not a URL lands exactly as one that
-    is.
+    reference it settled on by printing it last. A line beginning with
+    `ITEM_MADE_PREFIX` is never the reference: it names an item on an answer
+    that did not land. It is stripped and otherwise unread: this transport
+    never parses a reference and decides nothing from its content, so a
+    reference that is not a URL lands exactly as one that is.
     """
     for line in reversed((stdout or "").splitlines()):
-        if line.strip():
+        if line.strip() and not line.strip().startswith(ITEM_MADE_PREFIX):
             return line.strip()
     return ""
 
@@ -213,11 +248,17 @@ class CommandTransport:
 
         stdout = process_tree.decoded(run.stdout)
         stderr = process_tree.decoded(run.stderr)
+        # Every answer below that leaves the entry pending carries the item
+        # the command says it already made, where it names one; nothing else
+        # it printed is recorded.
+        made = item_made(stdout)
+        said = tracker.tail(stderr)
         if run.timed_out:
             return deferred(
                 f"the command ran past its timeout of {self.timeout} seconds "
                 f"and was killed: {carrier.describe()}"
-                + (f": {_tail(stderr)}" if _tail(stderr) else "")
+                + (f": {said}" if said else ""),
+                made,
             )
 
         if run.returncode == 0:
@@ -225,17 +266,19 @@ class CommandTransport:
             if not reference:
                 return deferred(
                     "the command exited 0 and named no reference, which "
-                    "establishes nothing about whether the request arrived"
+                    "establishes nothing about whether the request arrived",
+                    made,
                 )
             if len(reference) > REFERENCE_MAX_LENGTH:
                 return deferred(
                     f"the command named a reference of {len(reference)} "
                     f"characters, past the bound of {REFERENCE_MAX_LENGTH} "
-                    "this transport will write"
+                    "this transport will write",
+                    made,
                 )
             return filed(reference, weak_dependencies(stderr))
 
-        error = _tail(stderr) or f"the command exited {run.returncode} and said nothing"
+        error = said or f"the command exited {run.returncode} and said nothing"
         if run.returncode == TRANSIENT_EXIT_CODE:
-            return deferred(error)
+            return deferred(error, made)
         return refused(error)

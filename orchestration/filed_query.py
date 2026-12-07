@@ -137,11 +137,6 @@ MAX_STDOUT_BYTES = 1 << 20
 #: somebody else's stdout.
 MAX_TEXT_LENGTH = 4096
 
-#: How much of a command's stderr is carried back in the reason it did not
-#: answer. A tail rather than the whole, and the tail rather than the head
-#: because a command's last words are the ones that say why it stopped.
-ERROR_TAIL_LENGTH = 2048
-
 
 @dataclass(frozen=True)
 class Item:
@@ -199,14 +194,6 @@ class Settings:
     def answerer(self):
         """The carrier that answers, the configured command where none was chosen."""
         return self.carrier if self.carrier is not None else tracker.Command(self.command)
-
-
-def _tail(text: str) -> str:
-    """The last of a command's stderr, bounded, with the bound made visible."""
-    text = (text or "").strip()
-    if len(text) <= ERROR_TAIL_LENGTH:
-        return text
-    return "…" + text[-ERROR_TAIL_LENGTH:]
 
 
 def resolve_settings(config: dict):
@@ -295,8 +282,10 @@ def run_bounded(settings: Settings, question: str,
     started). Either answers in a command's terms. What this holds is the
     reading of it: one byte past
     `MAX_STDOUT_BYTES` so an answer that reaches the bound can be told from one
-    that exceeds it without the whole of it being read, and a tail of stderr
-    carried back in the reason a non-zero exit gives.
+    that exceeds it without the whole of it being read, and the end of stderr
+    — its last `tracker.ERROR_READ_BYTES` bytes, cut by `tracker.tail` —
+    carried back in the reason a non-zero exit gives, so a long error reaches
+    the reason by its last words.
 
     What it does **not** hold is what an answer means: parsing it, holding it
     to a shape and deciding what an empty one says are the caller's, because
@@ -306,7 +295,7 @@ def run_bounded(settings: Settings, question: str,
         question.encode("utf-8"),
         settings.timeout,
         stdout_limit=MAX_STDOUT_BYTES + 1,
-        stderr_limit=ERROR_TAIL_LENGTH * 2,
+        stderr_limit=tracker.ERROR_READ_BYTES,
         cwd=str(target_root) if target_root is not None else None,
     )
     if run.launch_problem:
@@ -320,7 +309,7 @@ def run_bounded(settings: Settings, question: str,
     stderr = run.stderr.decode("utf-8", "replace")
 
     if run.returncode != 0:
-        said = _tail(stderr)
+        said = tracker.tail(stderr)
         return None, (
             f"the command exited {run.returncode} and did not answer"
             + (f": {said}" if said else "")

@@ -30,6 +30,11 @@ promises the harness is the same whether a command or an adapter kept it.
 `run_command` is the one place a configured command is split, launched,
 bounded and read back; `command_transport`, `filed_query` and `item_update`
 all go through it.
+
+What a job said on stderr when it failed is kept by its end, through `tail`
+and the one bound it cuts to, `ERROR_TAIL_LENGTH`: every tracker module that
+carries a job's words into a reason shortens them here rather than with a
+copy of its own.
 """
 from __future__ import annotations
 
@@ -51,6 +56,34 @@ ITEM = "item"
 PASS = "pass"
 LOOKUP = "lookup"
 JOBS = (SYNC, QUERY, ITEM, PASS, LOOKUP)
+
+#: How much of what a tracker job said is kept as the reason it failed, in
+#: characters: a tail rather than the whole, because the reason goes into a
+#: durable file and onto a terminal, and the tail rather than the head,
+#: because a command's last words are the ones that say why it stopped. The
+#: one statement of the bound; a module naming it holds it by reference.
+ERROR_TAIL_LENGTH = 2048
+
+#: How many bytes of a configured command's stderr are read back, from its
+#: end, for a reason cut to `ERROR_TAIL_LENGTH` characters: twice the tail,
+#: so a character spread over several bytes still leaves a whole tail to cut.
+ERROR_READ_BYTES = ERROR_TAIL_LENGTH * 2
+
+#: What opens a text `tail` cut, so a reader sees that words came before it.
+CUT_MARK = "…"
+
+
+def tail(text: str, limit: int = ERROR_TAIL_LENGTH) -> str:
+    """The end of `text`, stripped, cut to its last `limit` characters.
+
+    The one shortening every tracker module carries a job's words through:
+    where anything was cut, the text opens with `CUT_MARK`, so the bound is
+    visible. A limit of zero keeps nothing of the words but the mark.
+    """
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    return CUT_MARK + text[len(text) - max(0, limit):]
 
 
 def shipped() -> dict:

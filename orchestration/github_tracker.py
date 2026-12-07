@@ -89,6 +89,10 @@ LABEL_READ_LIMIT = 1000
 #: search_limit is therefore refused above it when the configuration is read.
 SEARCH_RESULT_CAP = 1000
 
+#: The setting bounding how many issues one search reads, named here for the
+#: failures that tell a developer to raise it.
+SEARCH_LIMIT = "search_limit"
+
 _T = adapters.TEXT
 SETTINGS: tuple[adapters.Setting, ...] = (
     adapters.Setting("project", _T, "", "The project board's number or URL; empty means no board."),
@@ -105,7 +109,7 @@ SETTINGS: tuple[adapters.Setting, ...] = (
     *tracker_jobs.MOMENT_SETTINGS,
     adapters.Setting("trusted_accounts", adapters.TEXT_LIST, (),
                      "Accounts whose pass is trusted beside the owner and github-actions[bot]."),
-    adapters.Setting("search_limit", adapters.POSITIVE_INTEGER, 500,
+    adapters.Setting(SEARCH_LIMIT, adapters.POSITIVE_INTEGER, 500,
                      "How many issues one search may return.",
                      maximum=SEARCH_RESULT_CAP,
                      maximum_reason=(f"GitHub's issue search returns at most "
@@ -285,6 +289,18 @@ class _Job(tracker_jobs.Job):
 # sync
 # ==========================================================================
 
+def _raise_the_limit(limit: int) -> str:
+    """What changes a search page that fills: raising `SEARCH_LIMIT` while it
+    is below `SEARCH_RESULT_CAP`, naming both, and at the cap, nothing — it
+    cannot be raised further. The one composition of that remedy, for the
+    key search and the dedupe search alike."""
+    if limit < SEARCH_RESULT_CAP:
+        return (f"raising {SEARCH_LIMIT}, now {limit}, toward {SEARCH_RESULT_CAP}, the "
+                "most GitHub's search answers, lets the page hold more")
+    return (f"{SEARCH_LIMIT} is {limit}, the most GitHub's search answers, so it cannot "
+            "be raised further")
+
+
 def _filed_under(job: _Job, key: str, marker: str, searched: str) -> str:
     """The URL of the issue filed under `key`, or "" where none is.
 
@@ -308,10 +324,16 @@ def _filed_under(job: _Job, key: str, marker: str, searched: str) -> str:
     pending with nothing written to the tracker: a search refused after its
     attempts, a page holding `search_limit` issues, which may have been cut
     short and may lack the earliest issue carrying the marker, an answer
-    that is not a list of issues, and an issue chosen under the key that
-    names no URL, which would otherwise read as nothing filed.
+    that is not a list of issues, an issue carrying the marker whose number
+    could not be read, which may be the earliest, and an issue chosen under
+    the key that names no URL, which would otherwise read as nothing filed.
+
+    A full page gives the same answer on every later sync until it no longer
+    fills, so its failure says so and says what changes it: raising
+    `search_limit` while it is below `SEARCH_RESULT_CAP`, and at the cap,
+    that it cannot be raised further (`_raise_the_limit`).
     """
-    limit = int(job.settings["search_limit"])
+    limit = int(job.settings[SEARCH_LIMIT])
     result = job.read(["issue", "list", "--search", f'"{marker}"', "--state", "all",
                        "--limit", str(limit), "--json", "number,url,body"])
     if result.returncode != 0:
@@ -324,8 +346,13 @@ def _filed_under(job: _Job, key: str, marker: str, searched: str) -> str:
     if len(page) >= limit:
         job.fail(f"{searched} filled its page of {limit} and may be truncated, so whether "
                  "an issue is filed under it is not known and nothing was created"
-                 f"{_said(result)}")
-    issue = tracker_jobs.issue_filed_under(page, key, body="body", number="number")
+                 f"{_said(result)}. That full page is what holds the entry: every later "
+                 "sync meets the same page until it no longer fills, and "
+                 f"{_raise_the_limit(limit)}")
+    try:
+        issue = tracker_jobs.issue_filed_under(page, key, body="body", number="number")
+    except tracker_jobs.UnreadableNumber as unread:
+        job.fail(f"{unread.words(searched)}{_said(result)}")
     if issue is None:
         return ""
     url = str(issue.get("url") or "").strip()
@@ -470,6 +497,7 @@ def _sync(job: _Job, question: bytes) -> str:
     existing = _filed_under(job, key, f"{KEY_MARKER_PREFIX}{key}", f"the search for {key}")
     if existing:
         url = existing
+        job.made = url
     else:
         landed_on = ""
         for alias in entry.aliases:
@@ -503,6 +531,9 @@ def _sync(job: _Job, question: bytes) -> str:
         if not urls:
             job.fail("the issue was created but named no URL")
         url = urls[-1]
+        # Recorded the moment it is known, so a transient answer from here
+        # on names the issue the entry already has.
+        job.made = url
 
     if category:
         label = f"{settings['category_label_prefix']}{category}"
@@ -557,7 +588,7 @@ def _sync(job: _Job, question: bytes) -> str:
 
 def _search_issues(job: _Job, search: str) -> GhResult:
     return job.read(["issue", "list", "--search", search, "--state", "all",
-                     "--limit", str(job.settings["search_limit"]),
+                     "--limit", str(job.settings[SEARCH_LIMIT]),
                      "--json", "number,title,body,url,state,stateReason"])
 
 
@@ -569,7 +600,7 @@ def _page(result: GhResult):
 
 
 def _query_batch(job: _Job, batch: list[str], found: list) -> None:
-    limit = int(job.settings["search_limit"])
+    limit = int(job.settings[SEARCH_LIMIT])
     search = " OR ".join(f'"{PATH_MARKER_PREFIX}{one}"' for one in batch)
     job.say(f"searching for {len(batch)} path marker(s) in one search")
     result = _search_issues(job, search)
@@ -596,7 +627,7 @@ def _query_batch(job: _Job, batch: list[str], found: list) -> None:
         if len(page) >= limit:
             job.fail(f"the page for {one} filled its limit of {limit} and may be truncated, "
                      "and there is no narrower search to fall back to, so what is filed "
-                     "is not known")
+                     f"is not known; {_raise_the_limit(limit)}")
         found.extend(page)
 
 

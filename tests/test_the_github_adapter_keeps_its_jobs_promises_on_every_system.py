@@ -28,18 +28,39 @@ each runs on Windows, macOS and Linux alike.
     find and decode it.
 
   * **An entry lands only on an issue carrying its key's marker as a line of
-    its own.** An issue the key search answers that carries the key in prose,
-    in a longer key's marker, not written as a comment, or with more on its
-    line is never landed on, under the entry's own key or under an alias.
-    Where several issues carry the marker, the lowest-numbered is landed on,
-    though the search answered a later-filed one first.
+    its own outside every fenced code block.** An issue the key search
+    answers that carries the key in prose, in a longer key's marker, not
+    written as a comment, with more on its line, or as the marker quoted in a
+    code block closed or left open, is never landed on, under the entry's own
+    key or under an alias. Where several issues carry the marker, the
+    lowest-numbered is landed on, though the search answered a later-filed
+    one first.
+
+  * **A brief or a story's copy leaving a code block open keeps its markers
+    read.** A brief whose body leaves a block open is found again by the next
+    sync of its entry, which files no second issue, and a story's copy whose
+    projection leaves one open is found and replaced on its next publish.
+
+  * **An issue carrying the marker whose number cannot be read is never
+    chosen.** Where one is among the issues carrying the marker, under the
+    entry's own key or an alias, the entry is left pending and nothing is
+    written, and the failure names the search and the number.
 
   * **A key search that cannot be read leaves the entry pending and writes
     nothing.** A page holding `search_limit` issues, an answer that is not a
     list of issues, an answer of nothing, and a chosen issue naming no URL
     each leave the entry pending, carrying what gh said or printed; a filled
     page, an answer of nothing and a chosen issue naming no URL each say
-    something the others do not.
+    something the others do not. A filled page, under the entry's own key or
+    an alias, says that every later sync meets the same page, and names
+    `search_limit` and its value with the most it can be raised to, or, at
+    that most, that it cannot be raised further; a single path's dedupe page
+    that fills names the same remedy.
+
+  * **A sync that made its issue and then answered transiently names the
+    issue** on the line a filing command marks an item already made with,
+    and the outbox records it on the pending entry, keeps it through an
+    attempt naming none, and lands the entry with the landing's reference.
 
   * **A malformed blockers list is refused before the tracker is asked
     anything**, with the refusal the outbox marks failed rather than the
@@ -47,8 +68,9 @@ each runs on Windows, macOS and Linux alike.
     already filed, or filed under an alias.
 
   * **The dedupe answer reports only issues whose body carries an asked
-    path's marker**, though the search answers issues carrying the path
-    elsewhere.
+    path's marker outside every fenced code block**, though the search
+    answers issues carrying the path elsewhere, a block quoting the marker
+    among them.
 
   * **The adapter starts no process but gh**, for any of its jobs, and ssh
     once for a pass whose server comes from a push address git reaches over
@@ -69,7 +91,19 @@ here is this module's own. Every absence asserted here sits beside a control:
     under a key the script never filed, which does create one;
   * "a decoy was not landed on and is unchanged" sits beside the fake's record
     that the search answered the decoy, and beside the same filing landing on
-    an issue that carries the marker as a line of its own;
+    an issue that carries the marker as a line of its own, alone or beside a
+    copy quoted in a code block;
+  * "nothing was written" where an issue's number cannot be read sits beside
+    the same issues numbered, landed on the earliest and written to;
+  * "nothing reached the fake" for a filled page sits beside a page one
+    short of the limit, which files; and "does not say the limit cannot be
+    raised" below the most sits beside the page filled at the most, which
+    says it;
+  * "a second issue was not filed" for a brief leaving a code block open
+    sits beside the same issue with its marker written inside the block,
+    which the next sync does file again;
+  * "no marked line" where the create was refused sits beside the label
+    refused after the create, whose answer names the issue;
   * "the later-filed issue is unchanged" sits beside the same filing, with
     the earlier issue's marker taken away, landing on the later issue and
     changing it;
@@ -91,6 +125,7 @@ import base64
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -99,9 +134,13 @@ import conftest
 import github_tracker
 import item_update
 import launching
+import markdown_fences
+import outbox
+import outbox_sweep
 import test_filed_query
 import tracker
 import tracker_jobs
+from test_outbox import entry_of
 
 setting = test_filed_query.setting
 column_key = test_filed_query.gh_column_key
@@ -507,13 +546,17 @@ def filed_under(key: str) -> str:
 
 def decoys(key: str) -> dict[str, str]:
     """Bodies the search for `key` answers, each carrying the key's phrase
-    somewhere other than as its marker on a line of its own."""
+    somewhere other than as its marker on a line of its own outside every
+    fenced code block: two of them carry that very line, quoted in a block
+    closed and in one left open to the end of the body."""
     phrase = key_phrase(key)
     return {
         "in-prose": f"This issue quotes {phrase} in passing.",
         "in-a-longer-key": key_marker(f"{key}-and-more"),
         "not-written-as-a-comment": phrase,
         "with-more-on-its-line": f"{key_marker(key)} and a sentence after it",
+        "in-a-closed-code-block": f"Another brief's body, quoted:\n\n```\n{key_marker(key)}\n```",
+        "in-a-code-block-left-open": f"Another brief's body, quoted:\n\n~~~\n{key_marker(key)}",
     }
 
 
@@ -631,13 +674,17 @@ def test_an_issue_carrying_an_alias_anywhere_but_as_its_marker_on_a_line_of_its_
     assert issue_numbered(ledger, LOWEST) == before
 
 
+@pytest.mark.parametrize("beside", ["alone", "beside-a-quoted-copy"])
 @pytest.mark.parametrize("under", [KEY, ALIAS], ids=["its-own-key", "an-alias"])
-def test_an_issue_carrying_the_marker_as_a_line_of_its_own_is_landed_on(under, tmp_path):
+def test_an_issue_carrying_the_marker_as_a_line_of_its_own_is_landed_on(under, beside,
+                                                                        tmp_path):
     """The control for the two cases above: the same filing, offered an issue
-    whose body carries the marker as a line of its own, lands on it rather
-    than filing another."""
+    whose body carries the marker as a line of its own outside every block,
+    alone or beside a copy quoted in a block, lands on it rather than filing
+    another."""
     environment, ledger = conftest.fake_tracker(tmp_path)
-    plant(ledger, (LOWEST, filed_under(under)))
+    quoted = decoys(under)["in-a-closed-code-block"] if beside != "alone" else ""
+    plant(ledger, (LOWEST, f"{quoted}\n\n{filed_under(under)}".lstrip("\n")))
 
     landed = reference(run(tracker.SYNC, an_entry(KEY, A_BRIEF, aliases=[ALIAS]),
                            environment, tmp_path))
@@ -818,6 +865,215 @@ def test_each_way_the_key_search_cannot_be_read_says_which_it_was(tmp_path):
     assert len(set(said.values())) == len(said), said
 
 
+# ---------------------------------------------------------------------------
+# A brief or a story's copy leaving a code block open keeps its markers read
+# ---------------------------------------------------------------------------
+
+#: A brief whose body leaves a code block open, so a marker written straight
+#: after it would stand inside the block.
+OPEN_BRIEF = {"title": "xyzzy: a brief whose code is never closed",
+              "body": "What the brief says, with code:\n\n```\nunclosed()",
+              "category": "xyzzy-kind"}
+
+#: Two copies of a story, the first leaving a code block open.
+AN_OPEN_DOCUMENT = "xyzzy: the story as first planned, its code never closed\n\n~~~\nunclosed()"
+A_LATER_DOCUMENT = "xyzzy: the story as planned again"
+
+
+def test_a_brief_leaving_a_code_block_open_is_found_again_by_the_next_sync(tmp_path):
+    environment, ledger = conftest.fake_tracker(tmp_path)
+
+    first = reference(run(tracker.SYNC, an_entry(KEY, OPEN_BRIEF), environment, tmp_path))
+    (filed,) = issues(ledger)
+    again = reference(run(tracker.SYNC, an_entry(KEY, OPEN_BRIEF), environment, tmp_path))
+
+    assert again == first
+    assert len(issues(ledger)) == 1
+    assert len(conftest.tracker_attempts(ledger, conftest.ISSUE_CREATE_CALL)) == 1
+    assert filed["body"].startswith(OPEN_BRIEF["body"])
+    # The control: the same issue with its key marker written straight after
+    # the brief's open block is not found, and the next sync files a second.
+    change_issue(ledger, filed["number"], body=f"{OPEN_BRIEF['body']}\n\n{key_marker(KEY)}")
+    assert reference(run(tracker.SYNC, an_entry(KEY, OPEN_BRIEF), environment,
+                         tmp_path)) != first
+    assert len(issues(ledger)) == 2
+
+
+def test_a_storys_copy_leaving_a_code_block_open_is_replaced_on_its_next_publish(tmp_path):
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    url = reference(run(tracker.SYNC, an_entry(KEY, OPEN_BRIEF), environment, tmp_path))
+
+    for document in (AN_OPEN_DOCUMENT, A_LATER_DOCUMENT):
+        published = run(tracker.ITEM, {"key": url, "story_id": STORY_ID, "document": document},
+                        environment, tmp_path)
+        assert published.returncode == 0, published.stderr
+
+    (issue,) = issues(ledger)
+    begin = tracker_jobs.marker_line(f"{tracker_jobs.STORY_BEGIN_PREFIX}{STORY_ID}")
+    assert markdown_fences.unfenced_lines(issue["body"]).count(begin) == 1
+    assert A_LATER_DOCUMENT in issue["body"]
+    assert AN_OPEN_DOCUMENT not in issue["body"]
+    # The markers the sync job reads are still read.
+    assert tracker_jobs.carries_key_marker(issue["body"], KEY)
+
+
+# ---------------------------------------------------------------------------
+# An issue carrying the marker whose number cannot be read is never chosen
+# ---------------------------------------------------------------------------
+
+#: Numbers gh could answer that are not whole numbers: a word, and a
+#: superscript digit, which `str.isdigit` accepts and `int` refuses.
+UNREADABLE_NUMBERS = {"a-word": "xyzzy-not-a-number", "a-superscript": "²"}
+
+
+def the_key_search_renumbers(monkeypatch, number: int, to) -> None:
+    """gh answers every issue search as the fake does, with the issue
+    numbered `number` answered as numbered `to`."""
+    answered = github_tracker.run_gh
+
+    def renumbering(args, **given):
+        result = answered(args, **given)
+        if args[:2] != ["issue", "list"] or result.returncode != 0:
+            return result
+        page = json.loads(result.stdout)
+        for one in page:
+            if one.get("number") == number:
+                one["number"] = to
+        return github_tracker.GhResult(result.returncode, json.dumps(page), result.stderr,
+                                       result.timed_out)
+
+    monkeypatch.setattr(github_tracker, "run_gh", renumbering)
+
+
+@pytest.mark.parametrize("unreadable", sorted(UNREADABLE_NUMBERS))
+@pytest.mark.parametrize("under", [KEY, ALIAS], ids=["its-own-key", "an-alias"])
+def test_an_issue_carrying_the_marker_whose_number_cannot_be_read_leaves_the_entry_pending(
+        under, unreadable, tmp_path, monkeypatch):
+    """Two issues carry the marker. The one filed later is answered with a
+    number that cannot be read, so it may be the earliest: dropping it would
+    land the entry on the other, and where it is the only one would file a
+    second issue. The entry waits, and nothing is written."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    plant(ledger, (EARLIER, filed_under(under)), (LATER, filed_under(under)))
+    held = issues(ledger)
+    value = UNREADABLE_NUMBERS[unreadable]
+    the_key_search_renumbers(monkeypatch, LATER, value)
+
+    answer = run(tracker.SYNC, an_entry(KEY, A_BRIEF, aliases=[ALIAS]), environment, tmp_path)
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    # It names the search and the number it could not read.
+    assert under in answer.stderr and repr(value) in answer.stderr, answer.stderr
+    # The premise: the search answered both issues.
+    assert {EARLIER, LATER} <= set(answered_to(ledger, key_phrase(under)))
+    # The absence: nothing but the searches was asked, and nothing changed.
+    assert besides_the_search(ledger) == []
+    assert issues(ledger) == held
+
+
+@pytest.mark.parametrize("under", [KEY, ALIAS], ids=["its-own-key", "an-alias"])
+def test_the_same_issues_numbered_land_the_entry_on_the_earliest(under, tmp_path):
+    """The control for the case above: the same two issues, both numbered,
+    land the entry on the earlier one; under its own key the landing writes
+    the brief's label to it, which the same reading sees."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    plant(ledger, (EARLIER, filed_under(under)), (LATER, filed_under(under)))
+
+    landed = reference(run(tracker.SYNC, an_entry(KEY, A_BRIEF, aliases=[ALIAS]),
+                           environment, tmp_path))
+
+    assert landed == issue_url(EARLIER)
+    assert len(issues(ledger)) == 2
+    if under == KEY:
+        assert besides_the_search(ledger)
+
+
+# ---------------------------------------------------------------------------
+# A page that fills says what holds the entry and what changes it
+# ---------------------------------------------------------------------------
+
+#: The declaration of `search_limit`, which bounds a search's page, and the
+#: most it may be: what GitHub's search answers at most.
+SEARCH_LIMIT_DECLARED = next(one for one in github_tracker.SETTINGS
+                             if one.name == SEARCH_LIMIT)
+THE_MOST = int(SEARCH_LIMIT_DECLARED.maximum)
+
+#: A limit below the most, this module's own.
+BELOW_THE_MOST = 2
+
+#: What a page that fills at the most says, as the criterion states it.
+CANNOT_BE_RAISED = "cannot be raised further"
+
+
+def a_page(count: int, about: str) -> str:
+    """A page of `count` issues as gh prints one, each mentioning `about` in
+    prose and none carrying a marker."""
+    return json.dumps([{"number": 5000 + index, "url": issue_url(5000 + index),
+                        "title": f"xyzzy issue {index}", "state": "OPEN",
+                        "stateReason": None,
+                        "body": f"xyzzy: issue {index} mentions {about} in prose"}
+                       for index in range(count)])
+
+
+def the_searches_answer(monkeypatch, pages: dict[str, str]) -> None:
+    """gh answers an issue search carrying a phrase `pages` names by printing
+    what it names, and any other issue search with no issues; every other
+    call reaches the fake."""
+    answered = github_tracker.run_gh
+
+    def answering(args, **given):
+        if args[:2] != ["issue", "list"]:
+            return answered(args, **given)
+        search = args[args.index("--search") + 1]
+        printed = next((page for phrase, page in pages.items() if phrase in search), "[]")
+        return github_tracker.GhResult(0, printed, "")
+
+    monkeypatch.setattr(github_tracker, "run_gh", answering)
+
+
+@pytest.mark.parametrize("limit", [BELOW_THE_MOST, THE_MOST], ids=["below-the-most",
+                                                                   "at-the-most"])
+@pytest.mark.parametrize("under", [KEY, ALIAS], ids=["its-own-key", "an-alias"])
+def test_a_key_search_whose_page_fills_says_what_holds_the_entry_and_what_changes_it(
+        under, limit, tmp_path, monkeypatch):
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    the_searches_answer(monkeypatch, {key_phrase(under): a_page(limit, under)})
+
+    answer = run(tracker.SYNC, an_entry(KEY, A_BRIEF, aliases=[ALIAS]), environment, tmp_path,
+                 block={SEARCH_LIMIT: str(limit)})
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    said = answer.stderr
+    # It names the search, the setting and its value, and says every later
+    # sync meets the same page.
+    assert under in said and SEARCH_LIMIT in said and str(limit) in said, said
+    assert "every later sync" in said, said
+    if limit < THE_MOST:
+        # While the limit can be raised, it names the most it can be.
+        assert str(THE_MOST) in said and CANNOT_BE_RAISED not in said, said
+    else:
+        assert CANNOT_BE_RAISED in said, said
+    # The absence: nothing reached the fake, so nothing was written.
+    assert conftest.tracker_attempts(ledger) == []
+    assert issues(ledger) == []
+
+
+@pytest.mark.parametrize("limit", [BELOW_THE_MOST, THE_MOST], ids=["below-the-most",
+                                                                   "at-the-most"])
+def test_a_key_search_whose_page_falls_short_of_the_limit_files_the_entry(
+        limit, tmp_path, monkeypatch):
+    """The control for the case above: the same search answering one issue
+    fewer than the limit lets the filing reach the fake and file."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    the_searches_answer(monkeypatch, {key_phrase(KEY): a_page(limit - 1, KEY)})
+
+    filed = reference(run(tracker.SYNC, an_entry(KEY, A_BRIEF, aliases=[ALIAS]), environment,
+                          tmp_path, block={SEARCH_LIMIT: str(limit)}))
+
+    assert conftest.tracker_attempts(ledger, conftest.ISSUE_CREATE_CALL)
+    assert [one["url"] for one in issues(ledger)] == [filed]
+
+
 #: Blockers lists that are not a list of issue references.
 MALFORMED_BLOCKERS = {
     "a-text-not-a-list": "xyzzy: one reference written as a text",
@@ -890,12 +1146,22 @@ def path_phrase(path: str) -> str:
     return f"{tracker_jobs.PATH_MARKER_PREFIX}{path}"
 
 
+#: The numbers the decoys quoting the asked path's marker in a code block are
+#: planted under, beside the numbers above.
+QUOTED_CLOSED, QUOTED_OPEN = 214, 216
+
 #: Bodies the search for the asked path answers, by the number each is
 #: planted under, each carrying the path's phrase somewhere other than as its
-#: marker: inside a longer path's marker, and in prose.
+#: marker outside every fenced code block: inside a longer path's marker, in
+#: prose, and as the marker itself quoted in a block closed and in one left
+#: open to the end of the body.
 PATH_DECOYS = {
     LATER: tracker_jobs.marker_line(path_phrase(f"{AN_ASKED_PATH}.orig")),
     LOWEST: f"This issue quotes {path_phrase(AN_ASKED_PATH)} in passing.",
+    QUOTED_CLOSED: ("A brief quoting another's markers:\n\n```\n"
+                    f"{tracker_jobs.marker_line(path_phrase(AN_ASKED_PATH))}\n```"),
+    QUOTED_OPEN: ("A brief quoting another's markers:\n\n~~~~\n"
+                  f"{tracker_jobs.marker_line(path_phrase(AN_ASKED_PATH))}"),
 }
 
 
@@ -915,6 +1181,104 @@ def test_the_dedupe_answer_reports_only_issues_whose_body_carries_an_asked_marke
     assert items[issue_url(EARLIER)]["paths"] == [AN_ASKED_PATH]
     # The absence: no decoy is reported.
     assert [number for number in PATH_DECOYS if issue_url(number) in items] == []
+
+
+@pytest.mark.parametrize("limit", [BELOW_THE_MOST, THE_MOST], ids=["below-the-most",
+                                                                   "at-the-most"])
+def test_a_single_path_dedupe_page_that_fills_names_the_remedy(limit, tmp_path, monkeypatch):
+    """The batched search fills, so the path is searched alone, and that page
+    fills too: there is no narrower search, so what is filed is not known,
+    and the failure says what changes it as the key search's does."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    phrase = path_phrase(AN_ASKED_PATH)
+    the_searches_answer(monkeypatch, {phrase: a_page(limit, phrase)})
+
+    answer = run(tracker.QUERY, {"paths": [AN_ASKED_PATH]}, environment, tmp_path,
+                 block={SEARCH_LIMIT: str(limit)})
+
+    assert answer.returncode not in (0, None), answer
+    assert answer.stdout.strip() == ""
+    said = answer.stderr
+    assert AN_ASKED_PATH in said and SEARCH_LIMIT in said and str(limit) in said, said
+    if limit < THE_MOST:
+        assert str(THE_MOST) in said and CANNOT_BE_RAISED not in said, said
+    else:
+        assert CANNOT_BE_RAISED in said, said
+    # The control: a page one short of the limit is answered.
+    the_searches_answer(monkeypatch, {phrase: a_page(limit - 1, phrase)})
+    answered = run(tracker.QUERY, {"paths": [AN_ASKED_PATH]}, environment, tmp_path,
+                   block={SEARCH_LIMIT: str(limit)})
+    assert answered.returncode == 0, answered.stderr
+    assert json.loads(answered.stdout)["items"] == []
+
+
+# ---------------------------------------------------------------------------
+# A sync that made its issue and then answered transiently names the issue
+# ---------------------------------------------------------------------------
+
+REPO_ROOT = Path(github_tracker.__file__).resolve().parents[1]
+
+
+def test_a_sync_that_created_its_issue_and_then_failed_names_the_issue(tmp_path):
+    """The issue is created and the brief's label cannot be added to it, so
+    the entry waits; the answer names the issue it already has, on the line a
+    filing command marks an item already made with."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+
+    answer = run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment, tmp_path,
+                 extra={conftest.TRACKER_FAIL_VARIABLE: conftest.LABEL_ADD_CALL})
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    (created,) = issues(ledger)
+    assert command_transport.item_made(answer.stdout) == created["url"]
+
+
+def test_a_sync_that_failed_before_its_issue_existed_names_none(tmp_path):
+    """The control for the case above: the create itself refused, the same
+    transient answer prints no marked line."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+
+    answer = run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment, tmp_path,
+                 extra={conftest.TRACKER_FAIL_VARIABLE: conftest.ISSUE_CREATE_CALL})
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    assert issues(ledger) == []
+    assert command_transport.ITEM_MADE_PREFIX not in answer.stdout
+    assert command_transport.item_made(answer.stdout) == ""
+
+
+def test_the_queue_records_the_issue_keeps_it_and_lands_with_the_landings_reference(
+        tmp_path, monkeypatch):
+    """Through the outbox, as a sweep files: the first attempt creates the
+    issue and fails to label it, the second cannot search at all and names
+    nothing, and the third lands."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    target = tmp_path / "a-target"
+    queue = outbox.queue_dir(target)
+    key = outbox.enqueue(queue, A_BRIEF, {"kind": "finding", "subject": "xyzzy-a-subject"})
+    transport, problem = outbox_sweep.build_transport(conftest.tracker_block(), target)
+    assert problem == ""
+
+    def attempt(failing: str | None) -> dict:
+        if failing is None:
+            monkeypatch.delenv(conftest.TRACKER_FAIL_VARIABLE, raising=False)
+        else:
+            monkeypatch.setenv(conftest.TRACKER_FAIL_VARIABLE, failing)
+        with conftest.tracker_environment(environment):
+            outbox.sync(queue, transport, harness_root=REPO_ROOT)
+        return entry_of(queue, key)
+
+    first = attempt(conftest.LABEL_ADD_CALL)
+    (created,) = issues(ledger)
+    assert (first["state"], first["reference"]) == (outbox.PENDING, created["url"])
+
+    second = attempt(conftest.ISSUE_LIST_CALL)
+    assert (second["state"], second["reference"]) == (outbox.PENDING, created["url"])
+    assert second["last_error"] != first["last_error"]
+
+    third = attempt(None)
+    assert (third["state"], third["reference"]) == (outbox.LANDED, created["url"])
+    assert len(issues(ledger)) == 1
 
 
 # ---------------------------------------------------------------------------
