@@ -9,6 +9,9 @@ here, once, and both adapters use it:
   `l5-payload: `, and the `l5-story-begin`/`l5-story-end` projection region),
   how a filed body is composed from an entry and how a recorded payload and a
   filed item are read back out of one;
+- **the issue filed under a key**: of the issues a search for the key
+  answered, the earliest filed whose body carries the key's marker as a line
+  of its own (`issue_filed_under`);
 - **how each job's question is read**, with the words a malformed one is
   refused in;
 - **the key a fetch answers**: a key written as a number, or as `#` and a
@@ -200,6 +203,35 @@ def carries_key_marker(body: str, key: str) -> bool:
     """Whether `body` carries the key marker for `key` as a line of its own."""
     wanted = marker_line(f"{KEY_MARKER_PREFIX}{key}")
     return any(line.rstrip() == wanted for line in (body or "").split("\n"))
+
+
+def _issue_number(value) -> int:
+    """An issue's number as a whole number to order by; one that is not a
+    whole number orders first, as the GitLab adapter's lookup always took it."""
+    return int(value) if str(value).isdigit() else 0
+
+
+def issue_filed_under(issues, key: str, *, body: str, number: str) -> dict | None:
+    """The issue filed under `key` among `issues`, the issues a search for
+    the key answered: the lowest-numbered of those whose body carries the
+    key's marker as a line of its own (`carries_key_marker`), or None where
+    none does.
+
+    A tracker's search over-matches — it may answer an issue that carries the
+    key elsewhere, in its title, its comments, its prose or a longer key's
+    marker — so an
+    issue is taken as filed under the key only where its body carries the
+    marker itself. Where several do, the earliest filed is the one, and it is
+    chosen by number rather than by the order the search answered in, which
+    need not be the order the issues were filed in. `body` and `number` name
+    the fields of an issue holding its body and its number in the service's
+    answer; an item that is not an issue is passed over.
+    """
+    held = [one for one in issues if isinstance(one, dict)
+            and carries_key_marker(str(one.get(body) or ""), key)]
+    if not held:
+        return None
+    return min(held, key=lambda one: _issue_number(one.get(number, "")))
 
 
 # --- the frame a job runs in ---------------------------------------------

@@ -171,8 +171,10 @@ test_command: {test_command}
 #   # How many issues one search for what is filed may return, and how many
 #   # path markers one search carries. A batch whose page fills is asked again
 #   # one path at a time; a single path whose page fills is reported as
-#   # nothing known rather than as a partial answer. The limit is refused
-#   # above 1000, the most results one GitHub search answers.
+#   # nothing known rather than as a partial answer. A filing's search for an
+#   # entry's key reads up to the same limit, and one whose page fills leaves
+#   # the entry pending rather than filing it. The limit is refused above
+#   # 1000, the most results one GitHub search answers.
 #   search_limit: 500
 #   search_batch: 20
 #   # How many times a read GitHub refused is asked, and how many seconds

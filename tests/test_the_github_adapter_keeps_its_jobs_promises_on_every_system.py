@@ -26,6 +26,29 @@ and each runs on Windows, macOS and Linux alike.
     laid out exactly as the script wrote one, so a copy of the script would
     find and decode it.
 
+  * **An entry lands only on an issue carrying its key's marker as a line of
+    its own.** An issue the key search answers that carries the key in prose,
+    in a longer key's marker, not written as a comment, or with more on its
+    line is never landed on, under the entry's own key or under an alias.
+    Where several issues carry the marker, the lowest-numbered is landed on,
+    though the search answered a later-filed one first.
+
+  * **A key search that cannot be read leaves the entry pending and writes
+    nothing.** A page holding `search_limit` issues, an answer that is not a
+    list of issues, an answer of nothing, and a chosen issue naming no URL
+    each leave the entry pending, carrying what gh said or printed; a filled
+    page, an answer of nothing and a chosen issue naming no URL each say
+    something the others do not.
+
+  * **A malformed blockers list is refused before the tracker is asked
+    anything**, with the refusal the outbox marks failed rather than the
+    transient answer it leaves pending, whether the entry's key is new,
+    already filed, or filed under an alias.
+
+  * **The dedupe answer reports only issues whose body carries an asked
+    path's marker**, though the search answers issues carrying the path
+    elsewhere.
+
   * **The adapter starts no process but gh**, for any of its jobs.
 
 Every setting is named through `test_filed_query.setting`, which resolves it
@@ -41,6 +64,19 @@ here is this module's own. Every absence asserted here sits beside a control:
     cleared, which the same filing does write;
   * "no second issue was created for the script's key" sits beside a filing
     under a key the script never filed, which does create one;
+  * "a decoy was not landed on and is unchanged" sits beside the fake's record
+    that the search answered the decoy, and beside the same filing landing on
+    an issue that carries the marker as a line of its own;
+  * "the later-filed issue is unchanged" sits beside the same filing, with
+    the earlier issue's marker taken away, landing on the later issue and
+    changing it;
+  * "nothing but the search was asked" sits beside the same tracker with the
+    cause lifted, which the same filing writes to;
+  * "the tracker was asked nothing" for a malformed blockers list sits beside
+    the same entry with a well-formed list, which asks it and is filed;
+  * "no decoy is reported" sits beside the fake's record that the search
+    answered every decoy, and beside the issue carrying the asked marker,
+    which is reported with the path attributed;
   * "no start was anything but gh" sits beside a start of something else made
     under the same recorder, which the same filter reports.
 """
@@ -60,6 +96,7 @@ import item_update
 import launching
 import test_filed_query
 import tracker
+import tracker_jobs
 
 setting = test_filed_query.setting
 column_key = test_filed_query.gh_column_key
@@ -71,6 +108,7 @@ NEW_ITEM_COLUMN = setting("new_item_column")
 PLANNED_COLUMN = setting("planned_column")
 READ_ATTEMPTS = setting("read_attempts")
 READ_WAIT = setting("read_retry_seconds")
+SEARCH_LIMIT = setting("search_limit")
 
 #: The board this module writes for the fake: its own project, owner, status
 #: field and columns, and filler fields standing before the status field so
@@ -113,9 +151,11 @@ def a_board() -> dict:
                     "fields": fields, "items": []}}
 
 
-def an_entry(key: str, payload: dict) -> dict:
+def an_entry(key: str, payload: dict, **rest) -> dict:
+    """An entry as the outbox hands one to a sync, with `rest` (its aliases,
+    its blockers) beside the payload."""
     return {"key": key, "identity": {"kind": "finding"}, "state": "pending",
-            "payload": payload}
+            "payload": payload, **rest}
 
 
 def run(job: str, question: dict, environment: dict, tmp_path, *,
@@ -422,6 +462,454 @@ def test_the_body_the_adapter_writes_is_laid_out_as_the_script_wrote_and_read_on
     for phrase in [f"{github_tracker.KEY_MARKER_PREFIX}{key}",
                    *(f"{github_tracker.PATH_MARKER_PREFIX}{one}" for one in payload["paths"])]:
         assert phrase in body
+
+
+# ---------------------------------------------------------------------------
+# An entry lands only on an issue carrying its key's marker as a line of its own
+# ---------------------------------------------------------------------------
+
+#: The keys this part files under. Neither carries the other, so a search for
+#: one never answers an issue planted for the other.
+KEY = "xyzzy-key-filed-now"
+ALIAS = "xyzzy-key-filed-before"
+
+#: A brief carrying a category, so a filing that lands on an issue writes a
+#: label to it, and an issue landed on is changed by the landing.
+A_BRIEF = {"title": "xyzzy: a brief filed under its key", "body": "What the brief says.",
+           "category": "xyzzy-kind"}
+
+#: The numbers of the issues this part plants, far above the numbers the
+#: fake gives the issues it creates, which count up from one.
+LOWEST, EARLIER, LATER, BLOCKER, NO_URL = 201, 205, 212, 230, 4917
+
+#: What gh prints on stderr beside an answer, for a failure to carry.
+GH_WORDS = "xyzzy: gh said this beside its answer"
+
+
+def key_phrase(key: str) -> str:
+    """The key's marker as the key search asks GitHub for it."""
+    return f"{tracker_jobs.KEY_MARKER_PREFIX}{key}"
+
+
+def key_marker(key: str) -> str:
+    return tracker_jobs.marker_line(key_phrase(key))
+
+
+def filed_under(key: str) -> str:
+    """A body as a filing writes one: the key's marker on a line of its own."""
+    return f"filed under {key}\n\n{key_marker(key)}"
+
+
+def decoys(key: str) -> dict[str, str]:
+    """Bodies the search for `key` answers, each carrying the key's phrase
+    somewhere other than as its marker on a line of its own."""
+    phrase = key_phrase(key)
+    return {
+        "in-prose": f"This issue quotes {phrase} in passing.",
+        "in-a-longer-key": key_marker(f"{key}-and-more"),
+        "not-written-as-a-comment": phrase,
+        "with-more-on-its-line": f"{key_marker(key)} and a sentence after it",
+    }
+
+
+DECOY_KINDS = sorted(decoys(KEY))
+
+
+def issue_url(number: int) -> str:
+    return f"https://github.invalid/{REPOSITORY}/issues/{number}"
+
+
+def plant(ledger, *planted: tuple[int, str]) -> None:
+    """Give the fake one open issue per number and body, held in the order
+    given, which is the order the fake's search answers them in."""
+    def give(state: dict) -> None:
+        state["issues"].extend(
+            {"number": number, "title": f"xyzzy issue {number}", "body": body,
+             "labels": [], "url": issue_url(number), "state": "OPEN", "stateReason": None}
+            for number, body in planted)
+    conftest.rewrite_tracker_ledger(ledger, give)
+
+
+def change_issue(ledger, number: int, **changes) -> None:
+    def change(state: dict) -> None:
+        for one in state["issues"]:
+            if one["number"] == number:
+                one.update(changes)
+    conftest.rewrite_tracker_ledger(ledger, change)
+
+
+def issue_numbered(ledger, number: int) -> dict:
+    (found,) = [one for one in issues(ledger) if one["number"] == number]
+    return found
+
+
+def answered_to(ledger, phrase: str) -> list[int]:
+    """The numbers of the issues every search for `phrase` answered, in the
+    order the fake answered them."""
+    return [number for one in conftest.tracker_ledger(ledger)["search_answers"]
+            if phrase in one["search"] for number in one["answered"]]
+
+
+def besides_the_search(ledger) -> list[str]:
+    """Every call the fake was made that was not an issue search: what a
+    filing wrote, or read on its way to writing."""
+    return [one for one in conftest.tracker_attempts(ledger)
+            if one != conftest.ISSUE_LIST_CALL]
+
+
+def the_key_search_also_says(monkeypatch, words: str) -> None:
+    """gh answers every issue search as the fake does and says `words` on
+    stderr beside the answer, as gh says a warning beside one."""
+    answered = github_tracker.run_gh
+
+    def saying(args, **given):
+        result = answered(args, **given)
+        if args[:2] != ["issue", "list"]:
+            return result
+        return github_tracker.GhResult(result.returncode, result.stdout,
+                                       f"{result.stderr}{words}\n", result.timed_out)
+
+    monkeypatch.setattr(github_tracker, "run_gh", saying)
+
+
+def the_key_search_answers(monkeypatch, printed: str) -> list[list[str]]:
+    """gh answers every issue search by printing `printed` and saying nothing
+    on stderr; every other call reaches the fake. Answers the list of the
+    searches it was asked, which fills as they are asked."""
+    asked: list[list[str]] = []
+    answered = github_tracker.run_gh
+
+    def answering(args, **given):
+        if args[:2] != ["issue", "list"]:
+            return answered(args, **given)
+        asked.append(list(args))
+        return github_tracker.GhResult(0, printed, "")
+
+    monkeypatch.setattr(github_tracker, "run_gh", answering)
+    return asked
+
+
+@pytest.mark.parametrize("decoy", DECOY_KINDS)
+def test_an_issue_carrying_the_key_anywhere_but_as_its_marker_on_a_line_of_its_own_is_never_landed_on(
+        decoy, tmp_path):
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    plant(ledger, (LOWEST, decoys(KEY)[decoy]))
+    before = issue_numbered(ledger, LOWEST)
+
+    filed = reference(run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment, tmp_path))
+
+    # The control: the fake's search for the key answered the decoy, so the
+    # adapter was offered it and had to tell it from an issue filed under the key.
+    assert LOWEST in answered_to(ledger, key_phrase(KEY))
+    # The absence: it was not landed on and nothing on it changed; the entry
+    # has an issue of its own.
+    assert filed != issue_url(LOWEST)
+    assert len(issues(ledger)) == 2
+    assert issue_numbered(ledger, LOWEST) == before
+
+
+@pytest.mark.parametrize("decoy", DECOY_KINDS)
+def test_an_issue_carrying_an_alias_anywhere_but_as_its_marker_on_a_line_of_its_own_is_never_landed_on(
+        decoy, tmp_path):
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    plant(ledger, (LOWEST, decoys(ALIAS)[decoy]))
+    before = issue_numbered(ledger, LOWEST)
+
+    filed = reference(run(tracker.SYNC, an_entry(KEY, A_BRIEF, aliases=[ALIAS]),
+                          environment, tmp_path))
+
+    # The control: the fake's search for the alias answered the decoy.
+    assert LOWEST in answered_to(ledger, key_phrase(ALIAS))
+    # The absence: it was not landed on and nothing on it changed.
+    assert filed != issue_url(LOWEST)
+    assert len(issues(ledger)) == 2
+    assert issue_numbered(ledger, LOWEST) == before
+
+
+@pytest.mark.parametrize("under", [KEY, ALIAS], ids=["its-own-key", "an-alias"])
+def test_an_issue_carrying_the_marker_as_a_line_of_its_own_is_landed_on(under, tmp_path):
+    """The control for the two cases above: the same filing, offered an issue
+    whose body carries the marker as a line of its own, lands on it rather
+    than filing another."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    plant(ledger, (LOWEST, filed_under(under)))
+
+    landed = reference(run(tracker.SYNC, an_entry(KEY, A_BRIEF, aliases=[ALIAS]),
+                           environment, tmp_path))
+
+    assert landed == issue_url(LOWEST)
+    assert len(issues(ledger)) == 1
+
+
+def test_where_several_issues_carry_the_marker_the_lowest_numbered_is_landed_on(tmp_path):
+    """The fake answers a search in the order it holds the issues, so the
+    later-filed issue is planted ahead of the earlier one and is answered
+    first. A decoy numbered below both is answered too, so neither the first
+    issue answered nor the lowest-numbered issue answered is the one filed
+    under the key."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    plant(ledger, (LATER, filed_under(KEY)), (EARLIER, filed_under(KEY)),
+          (LOWEST, decoys(KEY)["in-prose"]))
+    later = issue_numbered(ledger, LATER)
+
+    landed = reference(run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment, tmp_path))
+
+    # The premise: the search answered all three, the later-filed issue
+    # before the earlier one.
+    answered = answered_to(ledger, key_phrase(KEY))
+    assert {LATER, EARLIER, LOWEST} <= set(answered), answered
+    assert answered.index(LATER) < answered.index(EARLIER), answered
+    assert landed == issue_url(EARLIER)
+    assert len(issues(ledger)) == 3
+    # The absence: the later-filed issue is unchanged. The control: with the
+    # earlier issue's marker taken away, the same filing lands on the later
+    # one and changes it.
+    assert issue_numbered(ledger, LATER) == later
+    change_issue(ledger, EARLIER, body="filed under the key once, its marker since taken away")
+    assert reference(run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment,
+                         tmp_path)) == issue_url(LATER)
+    assert issue_numbered(ledger, LATER) != later
+
+
+def test_a_key_search_whose_page_fills_leaves_the_entry_pending_and_writes_nothing(
+        tmp_path, monkeypatch):
+    """A page holding `search_limit` issues may have been cut short and may
+    lack the earliest issue carrying the marker, so it is a failure to know,
+    though the page holds issues that carry it."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    carriers = [(LATER, filed_under(KEY)), (EARLIER, filed_under(KEY))]
+    plant(ledger, *carriers)
+    held = issues(ledger)
+    the_key_search_also_says(monkeypatch, GH_WORDS)
+
+    answer = run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment, tmp_path,
+                 block={SEARCH_LIMIT: str(len(carriers))})
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    assert KEY in answer.stderr and GH_WORDS in answer.stderr, answer.stderr
+    # The premise: the search was made, and its page filled.
+    assert len(answered_to(ledger, key_phrase(KEY))) == len(carriers)
+    # The absence: nothing but the search was asked, and nothing the fake
+    # holds changed.
+    assert besides_the_search(ledger) == []
+    assert issues(ledger) == held
+    # The control: the same tracker, searched under a page one larger, has
+    # the entry landed on the earliest issue carrying the marker, and written to.
+    landed = reference(run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment, tmp_path,
+                           block={SEARCH_LIMIT: str(len(carriers) + 1)}))
+    assert landed == issue_url(EARLIER)
+    assert besides_the_search(ledger)
+    assert issues(ledger) != held
+
+
+#: Answers to the key search that are not a list of issues, each as gh
+#: printed it.
+NOT_A_LIST_OF_ISSUES = {
+    "an-object": '{"xyzzy": "an object where a list was asked for"}',
+    "not-json": "xyzzy: something that is not JSON at all",
+    "a-list-holding-a-text": '["xyzzy: a text where an issue was asked for"]',
+}
+
+
+@pytest.mark.parametrize("printed", sorted(NOT_A_LIST_OF_ISSUES))
+def test_a_key_search_answer_that_is_not_a_list_of_issues_leaves_the_entry_pending_and_writes_nothing(
+        printed, tmp_path, monkeypatch):
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    asked = the_key_search_answers(monkeypatch, NOT_A_LIST_OF_ISSUES[printed])
+
+    answer = run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment, tmp_path)
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    assert asked
+    # Where gh said nothing on stderr, the failure carries what it printed.
+    assert NOT_A_LIST_OF_ISSUES[printed] in answer.stderr, answer.stderr
+    # The absence: nothing reached the fake, so nothing was written to it;
+    # the control is the test below.
+    assert conftest.tracker_attempts(ledger) == []
+    assert issues(ledger) == []
+
+
+def test_a_key_search_answering_a_list_of_no_issues_files_the_entry(tmp_path, monkeypatch):
+    """The control for the case above: the same stand-in, answering a list
+    that holds no issue, lets the filing reach the fake and file."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    asked = the_key_search_answers(monkeypatch, "[]")
+
+    filed = reference(run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment, tmp_path))
+
+    assert asked
+    assert conftest.tracker_attempts(ledger, conftest.ISSUE_CREATE_CALL)
+    assert [one["url"] for one in issues(ledger)] == [filed]
+
+
+def test_a_key_search_that_answers_nothing_leaves_the_entry_pending_and_writes_nothing(
+        tmp_path):
+    """gh reached GitHub and printed nothing, which is no list of issues, so
+    whether an issue is filed under the key is not known."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    nothing = {conftest.TRACKER_EMPTY_VARIABLE: conftest.ISSUE_LIST_CALL}
+
+    answer = run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment, tmp_path, extra=nothing)
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    # The premise: the search was made.
+    assert conftest.tracker_attempts(ledger, conftest.ISSUE_LIST_CALL)
+    # The absence: nothing but the search was asked, and nothing was filed.
+    assert besides_the_search(ledger) == []
+    assert issues(ledger) == []
+    # The control: the same filing, its search answered, writes to the fake.
+    filed = reference(run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment, tmp_path))
+    assert besides_the_search(ledger)
+    assert [one["url"] for one in issues(ledger)] == [filed]
+
+
+def test_an_issue_chosen_under_the_key_that_names_no_url_leaves_the_entry_pending_and_writes_nothing(
+        tmp_path, monkeypatch):
+    """Read as nothing filed, it would have the entry filed a second time."""
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    plant(ledger, (NO_URL, filed_under(KEY)))
+    change_issue(ledger, NO_URL, url="")
+    held = issues(ledger)
+    the_key_search_also_says(monkeypatch, GH_WORDS)
+
+    answer = run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment, tmp_path)
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    # It names the issue it chose, and carries what gh said.
+    assert str(NO_URL) in answer.stderr and GH_WORDS in answer.stderr, answer.stderr
+    # The premise: the search answered the issue.
+    assert NO_URL in answered_to(ledger, key_phrase(KEY))
+    # The absence: nothing but the search was asked, and nothing changed.
+    assert besides_the_search(ledger) == []
+    assert issues(ledger) == held
+    # The control: the same issue naming its URL is landed on and written to.
+    change_issue(ledger, NO_URL, url=issue_url(NO_URL))
+    assert reference(run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment,
+                         tmp_path)) == issue_url(NO_URL)
+    assert besides_the_search(ledger)
+
+
+def test_each_way_the_key_search_cannot_be_read_says_which_it_was(tmp_path):
+    """A filled page, an answer of nothing and a chosen issue naming no URL
+    each leave the entry pending, and what each says is not what either of
+    the others says, so whoever reads the failure can tell which it was."""
+    said = {}
+    for case in ("a-filled-page", "an-answer-of-nothing", "an-issue-naming-no-url"):
+        place = tmp_path / case
+        environment, ledger = conftest.fake_tracker(place)
+        block, extra = {}, {}
+        if case == "a-filled-page":
+            plant(ledger, (EARLIER, filed_under(KEY)))
+            block = {SEARCH_LIMIT: "1"}
+        elif case == "an-answer-of-nothing":
+            extra = {conftest.TRACKER_EMPTY_VARIABLE: conftest.ISSUE_LIST_CALL}
+        else:
+            plant(ledger, (NO_URL, filed_under(KEY)))
+            change_issue(ledger, NO_URL, url="")
+        answer = run(tracker.SYNC, an_entry(KEY, A_BRIEF), environment, place,
+                     block=block, extra=extra)
+        assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, (case, answer)
+        said[case] = answer.stderr.strip()
+    assert len(set(said.values())) == len(said), said
+
+
+#: Blockers lists that are not a list of issue references.
+MALFORMED_BLOCKERS = {
+    "a-text-not-a-list": "xyzzy: one reference written as a text",
+    "an-object-in-the-list": [{"reference": "xyzzy: an object, not a reference"}],
+    "true-in-the-list": [True],
+}
+
+#: Where the entry's key stands when it is filed: no issue carries it or its
+#: alias, an issue carries the key's own marker, or an issue carries the
+#: alias's.
+STANDING = ("new", "filed", "under-an-alias")
+
+#: Whether a well-formed list has its dependency recorded: a landing under an
+#: alias writes nothing on the issue it lands on.
+RECORDS_ITS_DEPENDENCY = {"new": True, "filed": True, "under-an-alias": False}
+
+
+def a_tracker_where_the_key_is(standing: str, tmp_path):
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    planted = [(BLOCKER, "xyzzy: an issue the entry waits on")]
+    if standing == "filed":
+        planted.append((EARLIER, filed_under(KEY)))
+    elif standing == "under-an-alias":
+        planted.append((EARLIER, filed_under(ALIAS)))
+    plant(ledger, *planted)
+    return environment, ledger
+
+
+def waiting(blockers) -> dict:
+    return an_entry(KEY, A_BRIEF, aliases=[ALIAS], blockers=blockers)
+
+
+@pytest.mark.parametrize("standing", STANDING)
+@pytest.mark.parametrize("malformed", sorted(MALFORMED_BLOCKERS))
+def test_a_malformed_blockers_list_is_refused_before_the_tracker_is_asked_anything(
+        malformed, standing, tmp_path):
+    environment, ledger = a_tracker_where_the_key_is(standing, tmp_path)
+
+    answer = run(tracker.SYNC, waiting(MALFORMED_BLOCKERS[malformed]), environment, tmp_path)
+
+    # Refused with the answer the outbox marks failed, not the transient one
+    # it leaves pending, and saying why.
+    assert answer.returncode not in (0, None, command_transport.TRANSIENT_EXIT_CODE), answer
+    assert answer.stderr.strip()
+    # The absence: the tracker was asked nothing at all; the control is the
+    # test below, in which the same entry with a well-formed list asks it.
+    assert conftest.tracker_attempts(ledger) == []
+
+
+@pytest.mark.parametrize("standing", STANDING)
+def test_the_same_entry_with_a_well_formed_blockers_list_is_filed(standing, tmp_path):
+    environment, ledger = a_tracker_where_the_key_is(standing, tmp_path)
+
+    url = reference(run(tracker.SYNC, waiting([issue_url(BLOCKER)]), environment, tmp_path))
+
+    assert conftest.tracker_attempts(ledger)
+    recorded = conftest.tracker_ledger(ledger)["dependencies"].get(url, [])
+    assert recorded == ([issue_url(BLOCKER)] if RECORDS_ITS_DEPENDENCY[standing] else [])
+
+
+# ---------------------------------------------------------------------------
+# The dedupe answer reports only issues carrying an asked path's marker
+# ---------------------------------------------------------------------------
+
+AN_ASKED_PATH = "xyzzy-src/asked.py"
+
+
+def path_phrase(path: str) -> str:
+    """A path's marker as the dedupe search asks GitHub for it."""
+    return f"{tracker_jobs.PATH_MARKER_PREFIX}{path}"
+
+
+#: Bodies the search for the asked path answers, by the number each is
+#: planted under, each carrying the path's phrase somewhere other than as its
+#: marker: inside a longer path's marker, and in prose.
+PATH_DECOYS = {
+    LATER: tracker_jobs.marker_line(path_phrase(f"{AN_ASKED_PATH}.orig")),
+    LOWEST: f"This issue quotes {path_phrase(AN_ASKED_PATH)} in passing.",
+}
+
+
+def test_the_dedupe_answer_reports_only_issues_whose_body_carries_an_asked_marker(tmp_path):
+    environment, ledger = conftest.fake_tracker(tmp_path)
+    plant(ledger, *PATH_DECOYS.items(),
+          (EARLIER, f"a brief about the path\n\n"
+                    f"{tracker_jobs.marker_line(path_phrase(AN_ASKED_PATH))}"))
+
+    answer = run(tracker.QUERY, {"paths": [AN_ASKED_PATH]}, environment, tmp_path)
+
+    assert answer.returncode == 0, answer.stderr
+    items = {item["key"]: item for item in json.loads(answer.stdout)["items"]}
+    # The control: the search answered every decoy, and the issue carrying
+    # the asked marker is reported with the path attributed.
+    assert set(PATH_DECOYS) <= set(answered_to(ledger, path_phrase(AN_ASKED_PATH)))
+    assert items[issue_url(EARLIER)]["paths"] == [AN_ASKED_PATH]
+    # The absence: no decoy is reported.
+    assert [number for number in PATH_DECOYS if issue_url(number) in items] == []
 
 
 # ---------------------------------------------------------------------------
