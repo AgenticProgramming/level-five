@@ -39,12 +39,16 @@ def test_the_override_names_ssh_on_each_system_split_by_that_systems_rules(
                                       launching.GLAB_COMMAND_VARIABLE])
 def test_neither_the_gh_nor_the_glab_override_names_ssh(variable, tmp_path):
     """Each program answers to its own variable. The control is the same
-    program named in ssh's own variable, which ssh is then started as."""
+    program named in ssh's own variable, which ssh is then started as. The
+    program is named by the rules of the system the lookup is told it is on,
+    so a path with backslashes, as every path on Windows has, survives the
+    split."""
     program = a_program(tmp_path / "bin", f"xyzzy-tool{EXE}")
+    named = command_words.join([str(program)], system=POSIX)
     assert launching.ssh_command(system=POSIX, environ={
-        variable: str(program), "PATH": ""}) == [launching.SSH]
+        variable: named, "PATH": ""}) == [launching.SSH]
     assert launching.ssh_command(system=POSIX, environ={
-        launching.SSH_COMMAND_VARIABLE: str(program), "PATH": ""}) == [str(program)]
+        launching.SSH_COMMAND_VARIABLE: named, "PATH": ""}) == [str(program)]
 
 
 def test_the_ssh_override_names_neither_gh_nor_glab(tmp_path):
@@ -52,7 +56,8 @@ def test_the_ssh_override_names_neither_gh_nor_glab(tmp_path):
     of the tools the adapters reach their trackers with. The control is ssh,
     which the same environment does start as that program."""
     program = a_program(tmp_path / "bin", f"xyzzy-ssh{EXE}")
-    environ = {launching.SSH_COMMAND_VARIABLE: str(program), "PATH": ""}
+    environ = {launching.SSH_COMMAND_VARIABLE: command_words.join(
+        [str(program)], system=POSIX), "PATH": ""}
     assert launching.gh_command(system=POSIX, environ=environ) == [launching.GH]
     assert launching.glab_command(system=POSIX, environ=environ) == [launching.GLAB]
     assert launching.ssh_command(system=POSIX, environ=environ) == [str(program)]
