@@ -9,8 +9,13 @@ pass's server comes from a push address git reaches over SSH: ssh is asked
 which server that address's host stands for, as gh itself asks it, so a
 nickname from the developer's SSH settings reaches the real server, and
 `SSH_PORT_443_SERVERS` reads GitHub's server for SSH over port 443 as
-github.com. Where ssh gives no answer the host is used as written, and a
-pass that then fails says why beside gh's own words. It writes the
+github.com, whether ssh named it or the address did. Where ssh gives no
+answer the host is used as written, or github.com where the host is that
+port-443 server, and a pass that then fails, or a lookup that then finds no
+pass, says why beside gh's own words. A push address with which git would
+reach no server — a path on this machine, a drive path, a `file://` address
+or one handing the push to a helper program — names no repository, and is
+refused before anything is started. It writes the
 markers the issues have always carried (`l5-sync-key: `, `l5-path: `,
 `l5-payload: `, and the `l5-story-begin`/`l5-story-end` regions), so an issue
 filed by an earlier command and one filed by this adapter are one body of issues.
@@ -74,7 +79,7 @@ GITHUB_SERVER = "github.com"
 #: GitHub's server for SSH over port 443, and the main server it stands for,
 #: a setup GitHub documents ("Using SSH over the HTTPS port"). gh reads the
 #: first as the second for its own commands, and so does the reading of a
-#: push address's server.
+#: push address's server, whichever way that server was read.
 SSH_PORT_443_SERVERS = {"ssh.github.com": GITHUB_SERVER}
 
 CATEGORY_LABEL_COLOR = "ededed"
@@ -648,6 +653,17 @@ def _at_home(job: _Job, key: str, url: str, number: str) -> bool:
     is not a number. The issue's repository is its address less its
     `/issues/<number>`, and the two are compared with case ignored, as GitHub
     ignores it in an owner's and a repository's names.
+
+    browse prints the repository as the clone's remote names it, which is
+    the name it had when the clone was made, while gh answers an issue's
+    address under the repository's current name. So where the two differ,
+    `gh repo view` is asked for the current address of the repository browse
+    printed, named by that address, and the issue's repository is compared
+    with that: a home renamed or moved since keeps its issues' numbers. That
+    read is made only where the names differ — for an issue genuinely
+    elsewhere, or a home under a former name — and is asked again as every
+    read is; where it is refused after its attempts, or answers no address,
+    whether the issue is at home cannot be established and the fetch fails.
     """
     read = job.read(["browse", "--no-browser"])
     home = read.stdout.strip().rstrip("/") if read.returncode == 0 else ""
@@ -658,7 +674,18 @@ def _at_home(job: _Job, key: str, url: str, number: str) -> bool:
     if not url.casefold().endswith(tail):
         tracker_jobs.uncompared(job, key, HOME,
                                 "; gh answered no address naming the issue's repository")
-    return url[:-len(tail)].casefold() == home.casefold()
+    repository = url[:-len(tail)].casefold()
+    if repository == home.casefold():
+        return True
+    viewed = job.read(["repo", "view", home, "--json", "url"])
+    document = _json(viewed.stdout) if viewed.returncode == 0 else None
+    current = document.get("url") if isinstance(document, dict) else None
+    current = current.strip().rstrip("/") if isinstance(current, str) else ""
+    if not current:
+        tracker_jobs.uncompared(job, key, HOME,
+                                f"; the current address of {home}, the repository's address "
+                                f"as gh names it, could not be read{_said(viewed)}")
+    return repository == current.casefold()
 
 
 def _fetch(job: _Job, key: str) -> str:
@@ -777,9 +804,11 @@ def _repository(job: _Job, question: dict) -> tuple[tracker_jobs.Server, str] | 
     """The server and the repository a pass is posted in or looked for in.
 
     The question's `repo` on its `host`; otherwise the repository its push
-    address names, on the server that address reaches, read through SSH for
-    an address git reaches over SSH. None where neither names a repository,
-    decided before SSH is asked anything.
+    address names, on the server that address reaches, read through ssh for
+    an address git reaches over SSH, with `SSH_PORT_443_SERVERS` read as
+    github.com however that server was read. None where neither names a
+    repository, as a push address with which git would reach no server
+    names none, decided before ssh is asked anything.
     """
     repo = _text(question.get("repo"))
     if repo:
@@ -838,7 +867,8 @@ def _lookup(job: _Job, question: bytes) -> str:
     where = _repository(job, asked.document)
     if where is None:
         job.fail("the question names no repository to look for a pass in")
-    host, repo = where[0].host, where[1]
+    server, repo = where
+    host = server.host
     owner = repo.split("/")[0]
     trusted = {owner, "github-actions[bot]", *job.settings["trusted_accounts"]}
     unread: list[tuple[str, str]] = []
@@ -862,7 +892,7 @@ def _lookup(job: _Job, question: bytes) -> str:
                 return tracker_jobs.found_pass(
                     commit, creator.get("login"), status.get("description"),
                     status.get("created_at"), status.get("url"))
-    tracker_jobs.no_pass(job, tree, repo, unread)
+    tracker_jobs.no_pass(job, tree, repo, unread, server.said)
 
 
 # ==========================================================================

@@ -3888,6 +3888,102 @@ def ssh_giving_no_answer(how: str, directory: Path) -> tuple[dict, str | None]:
 
 
 # ---------------------------------------------------------------------------
+# Push addresses: the forms git writes a remote's address in
+#
+# One home for them. Both tracker adapters read a push address through one
+# shared reading, the module whose subject is that reading drives it in this
+# process, and each adapter's own module drives the same forms through its
+# pass and lookup jobs; written here once, the three read the same syntaxes.
+# Each form is keyed by a name saying how it is written, which a test hands
+# pytest as the case's id. What each should read as is the test's to say.
+# ---------------------------------------------------------------------------
+
+#: An IPv6 address from the range set aside for documentation, which git's
+#: addresses write in brackets.
+BRACKETED_HOST = "2001:db8::1"
+
+#: A port other than SSH's own, for a form that writes one.
+A_PORT = "2222"
+
+
+def push_addresses_reaching(host: str, path: str) -> dict[str, str]:
+    """Each form of a push address with which git reaches `host` over SSH and
+    asks it for the repository `path`: the scp-like form, with and without a
+    slash after the colon and ending in a slash; and the `ssh://` form, as it
+    is, with an empty port, with a port, and ending in a slash."""
+    return {
+        PLAIN_PUSH_FORM: f"git@{host}:{path}.git",
+        "scp-like-with-a-slash-after-the-colon": f"git@{host}:/{path}.git",
+        "scp-like-ending-in-a-slash": f"git@{host}:{path}.git/",
+        "ssh-url": f"ssh://git@{host}/{path}.git",
+        "ssh-url-with-an-empty-port": f"ssh://git@{host}:/{path}.git",
+        "ssh-url-with-a-port": f"ssh://git@{host}:{A_PORT}/{path}.git",
+        "ssh-url-ending-in-a-slash": f"ssh://git@{host}/{path}.git/",
+    }
+
+
+#: The plain form among those `push_addresses_reaching` answers, the scp-like
+#: one, which both adapter modules hold the forms below to.
+PLAIN_PUSH_FORM = "scp-like"
+
+#: The forms `push_addresses_reaching` answers whose path git reads as the
+#: plain form's though it is written otherwise: a slash after the colon, a
+#: slash at the end, or an empty port. Both adapter modules drive each through
+#: their pass and lookup jobs, held to the plain form.
+PUSH_FORMS_READ_AS_THE_PLAIN_ONE = (
+    "scp-like-with-a-slash-after-the-colon",
+    "scp-like-ending-in-a-slash",
+    "ssh-url-with-an-empty-port",
+    "ssh-url-ending-in-a-slash",
+)
+
+#: The port a provider's server for SSH over port 443 takes, where an address
+#: writes it.
+SSH_OVER_HTTPS_PORT = "443"
+
+
+def push_addresses_over_port_443(server: str, path: str) -> list[str]:
+    """The push addresses naming `server`, a provider's server for SSH over
+    port 443, for the repository `path`: the scp-like form first, then the
+    `ssh://` form writing the port, as GitLab documents it. Both adapter
+    modules drive them, with ssh giving no answer for the server."""
+    return [f"git@{server}:{path}.git",
+            f"ssh://git@{server}:{SSH_OVER_HTTPS_PORT}/{path}.git"]
+
+
+def push_addresses_in_brackets(host: str, path: str) -> dict[str, str]:
+    """Each form of a push address writing `host` in brackets, asking for the
+    repository `path`: the scp-like form, and the `ssh://` form without and
+    with a port."""
+    return {
+        "scp-like": f"git@[{host}]:{path}.git",
+        "ssh-url": f"ssh://git@[{host}]/{path}.git",
+        "ssh-url-with-a-port": f"ssh://git@[{host}]:{A_PORT}/{path}.git",
+    }
+
+
+def push_addresses_naming_no_server(path: str) -> dict[str, str]:
+    """Each form of a push address with which git would reach no server, each
+    ending in `path` as an address reaching a server would: a `file://`
+    address naming a host, written in small letters and in capitals; a drive
+    path, a slash after its colon and a backslash; and an address handing the
+    push to a helper program."""
+    return {
+        "a-file-url-naming-localhost": f"file://localhost/{path}.git",
+        "a-file-url-in-capitals-naming-a-host": f"FILE://xyzzy-files.invalid/{path}.git",
+        "a-drive-path-with-a-slash": f"C:/{path}.git",
+        "a-drive-path-with-a-backslash": f"C:\\{path}.git",
+        "a-helper-program": f"gcrypt::git@xyzzy-helper.invalid:{path}.git",
+    }
+
+
+def names_host_alone(line: str, host: str) -> bool:
+    """Whether `line` names `host` as a host of its own, rather than only as
+    the end of a longer name — `example.com` inside `ssh.example.com`."""
+    return re.search(rf"(?<![\w.-]){re.escape(host)}(?![\w-])", line) is not None
+
+
+# ---------------------------------------------------------------------------
 # The fake tracker: a `gh` the suite writes, standing in for GitHub
 #
 # One home for it. The GitHub adapter reaches GitHub only by starting gh, and
@@ -3957,10 +4053,17 @@ DEPENDENCY_READ_CALL = "dependency-read"
 DEPENDENCY_ADD_CALL = "dependency-add"
 #: The read of the address of the repository a bare number resolves against.
 REPOSITORY_READ_CALL = "browse"
+#: The read of a repository's current address, named by an address of it.
+REPOSITORY_ADDRESS_READ_CALL = "repo-view"
 
 #: The address of the repository the fake stands for, which each issue's
 #: address begins with.
 TRACKER_REPOSITORY = "https://tracker.invalid"
+
+#: What the fake says refusing an address that names no issue, as gh 2.95.0
+#: says it: the address quoted whole, any user information it carries
+#: included, where `%s` stands.
+TRACKER_INVALID_ISSUE_FORMAT = 'invalid issue format: "%s"'
 
 FAKE_GH = '''
 """A fake `gh`, standing in for GitHub and its project board. It reaches no
@@ -3990,6 +4093,12 @@ implementation:
                       gh reads one: the repository's address, case ignored,
                       then /issues/ and the number, whatever follows the
                       number ignored; the url answered is the issue's own.
+                      An address under the repository's former address
+                      reaches its issue, as GitHub redirects a former name,
+                      and is answered the issue's url under the current one.
+                      An address with no number after /issues/ is refused
+                      with gh's `invalid issue format`, quoting the address
+                      whole, user information included, as gh quotes it.
   issue edit          --body-file replaces the body (stdin where "-");
                       --add-label adds a label the repository holds, and
                       refuses one it does not, as gh does.
@@ -4011,7 +4120,20 @@ implementation:
   api (statuses)      a commit's statuses read newest first, and one status
                       posted, created by POSTS_AS or the stub's account.
   browse --no-browser the address of the repository the fake stands for,
-                      which every issue's address begins with.
+                      which every issue's address begins with; where the
+                      repository has a former address, that one, as gh
+                      prints the address the clone's remote names, which
+                      keeps a name GitHub has since replaced.
+  repo view --json url
+                      the current address of the repository the fake stands
+                      for, named by that address or by its former address,
+                      case ignored, as GitHub redirects a former name; a
+                      repository named any other way is refused, as gh
+                      refuses one it cannot resolve.
+
+A repository's former address is the one GitHub named it by before it was
+renamed or moved, which `former_address` in the ledger holds; it has none
+where that holds none.
 
 A label is held as GitHub holds one: its name is unique without regard to
 letter case, so a label named in any case is the one the repository holds,
@@ -4128,6 +4250,7 @@ def call_name(argv):
         ("issue", "list"): "@ISSUE_LIST@",
         ("label", "create"): "@LABEL_CREATE@",
         ("label", "list"): "@LABEL_LIST@",
+        ("repo", "view"): "@REPO_VIEW@",
     }
     if argv[:1] == ["project"] and len(argv) > 1:
         return argv[1]
@@ -4170,6 +4293,23 @@ def addressed_at(issue):
     return ((issue.get("repository") or state["repository"]).casefold(), issue["number"])
 
 
+def resolved(repository):
+    """`repository`, an address of a repository, as GitHub resolves it: the
+    address of the repository the fake stands for where it names that one by
+    its current or its former address, case ignored, and itself otherwise."""
+    named = repository.rstrip("/").casefold()
+    if named in [one.casefold() for one in (state["repository"], state["former_address"])
+                 if one]:
+        return state["repository"]
+    return repository
+
+
+def malformed_address(reference):
+    """Whether `reference` is written as an address that names no issue, as
+    gh reads one: it carries a scheme and no number after /issues/."""
+    return "://" in reference and ISSUE_ADDRESS.match(reference.strip()) is None
+
+
 def issue_by(reference):
     found = [issue for issue in issues
              if reference in (issue["url"], str(issue["number"]),
@@ -4177,7 +4317,7 @@ def issue_by(reference):
     found += [issue for issue in state["issues_elsewhere"] if reference == node_of(issue)]
     asked = ISSUE_ADDRESS.match(reference.strip())
     if not found and asked is not None:
-        wanted = (asked.group("repository").casefold(), int(asked.group("number")))
+        wanted = (resolved(asked.group("repository")).casefold(), int(asked.group("number")))
         found = [issue for issue in issues + state["issues_elsewhere"]
                  if addressed_at(issue) == wanted]
     return found[0] if found else None
@@ -4249,6 +4389,8 @@ if argv[:2] == ["issue", "create"]:
 elif argv[:2] == ["issue", "view"]:
     if told_to_fail("@ISSUE_VIEW@"):
         refuse("the stub was told to fail at issue view")
+    if malformed_address(argv[2]):
+        refuse('@INVALID_ISSUE_FORMAT@' % argv[2])
     found = issue_by(argv[2])
     if found is None:
         refuse("GraphQL: Could not resolve to an issue or pull request with "
@@ -4424,7 +4566,18 @@ elif argv[:1] == ["browse"]:
     if argv[1:] != ["--no-browser"]:
         refuse("the stub was asked for something it does not do: %s"
                % " ".join(argv))
-    print(state["repository"])
+    print(state["former_address"] or state["repository"])
+elif argv[:2] == ["repo", "view"]:
+    if told_to_fail("@REPO_VIEW@"):
+        refuse("the stub was told to fail at repo view")
+    named = argv[2] if len(argv) > 2 else ""
+    if not named or named.startswith("-") or argv[3:] != ["--json", "url"]:
+        refuse("the stub was asked for something it does not do: %s"
+               % " ".join(argv))
+    if resolved(named) != state["repository"]:
+        refuse("GraphQL: Could not resolve to a Repository with the name '%s'."
+               % named)
+    print(json.dumps({"url": state["repository"]}))
 elif argv[:1] == ["project"]:
     subcommand = argv[1]
     state["calls"].append({"command": subcommand, "argv": argv})
@@ -4500,6 +4653,8 @@ _FAKE_GH_NAMES = {
     "@DEPENDENCY_READ@": DEPENDENCY_READ_CALL,
     "@DEPENDENCY_ADD@": DEPENDENCY_ADD_CALL,
     "@BROWSE@": REPOSITORY_READ_CALL,
+    "@REPO_VIEW@": REPOSITORY_ADDRESS_READ_CALL,
+    "@INVALID_ISSUE_FORMAT@": TRACKER_INVALID_ISSUE_FORMAT,
 }
 
 
@@ -4517,8 +4672,10 @@ def empty_tracker_state(projects: dict | None = None) -> dict:
     """What the fake holds before anything is asked of it."""
     return {
         "issues": [], "projects": projects or {},
-        # The address of the repository the fake stands for.
-        "repository": TRACKER_REPOSITORY,
+        # The address of the repository the fake stands for, and the one
+        # GitHub named it by before it was renamed or moved, which the
+        # clone's remote still names; None where it never was.
+        "repository": TRACKER_REPOSITORY, "former_address": None,
         # Issues of other repositories, each reached by its address alone.
         "issues_elsewhere": [],
         # The labels the repository holds, by name in the order they were
@@ -4642,6 +4799,17 @@ def seed_tracker_issue_elsewhere(ledger: Path, repository: str, number: int, *,
 
     rewrite_tracker_ledger(ledger, give)
     return url
+
+
+def rename_tracker_repository(ledger: Path, former: str) -> None:
+    """Make `former` the address GitHub named the fake `gh`'s repository by
+    before it was renamed or moved, and the one the clone's remote still
+    names: browse prints it, and `repo view` and an issue's address under it
+    resolve to the repository, as GitHub redirects a former name."""
+    def rename(state: dict) -> None:
+        state["former_address"] = former
+
+    rewrite_tracker_ledger(ledger, rename)
 
 
 def tracker_issue_elsewhere(ledger: Path, url: str) -> dict:
