@@ -69,6 +69,7 @@ calls into Windows itself are left to a Windows machine.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 import time
@@ -199,7 +200,8 @@ class BoundedRun:
 
     `returncode` is the command's exit status, and None where it was killed
     at the bound, which `timed_out` says. `stdout` and `stderr` are what the
-    command wrote, read whole or up to the limit the caller named.
+    command wrote, read whole or up to the limit the caller named: stdout's
+    first bytes, and stderr's last, where its last words are.
     """
 
     returncode: int | None
@@ -252,7 +254,9 @@ def run_bounded(
         timed_out = not wait_or_end(
             process, bound, lambda: stop(process, system=system))
         stdout = _read_back(out, stdout_limit)
-        stderr = _read_back(err, stderr_limit)
+        # A command's last words on stderr say why it stopped, so a limited
+        # read keeps them; stdout is a document read from its start.
+        stderr = _read_back(err, stderr_limit, from_end=True)
     return BoundedRun(
         returncode=None if timed_out else process.returncode,
         stdout=stdout, stderr=stderr, timed_out=timed_out,
@@ -315,11 +319,19 @@ def _stdin_holding(data: bytes | None):
         yield held
 
 
-def _read_back(file, limit: int | None) -> bytes:
-    """What a bounded run's output file holds, up to `limit`. Never raises."""
+def _read_back(file, limit: int | None, *, from_end: bool = False) -> bytes:
+    """What a bounded run's output file holds, up to `limit` bytes. Never raises.
+
+    The first `limit` bytes, or with `from_end` the last; a limit of zero
+    reads nothing either way, and no limit reads the whole.
+    """
     try:
-        file.seek(0)
-        return file.read() if limit is None else file.read(limit)
+        if limit is not None and from_end:
+            size = file.seek(0, os.SEEK_END)
+            file.seek(max(0, size - max(0, limit)))
+        else:
+            file.seek(0)
+        return file.read() if limit is None else file.read(max(0, limit))
     except (OSError, ValueError):
         return b""
 

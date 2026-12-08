@@ -80,6 +80,10 @@ The three answers a filing can give map onto the three states an entry can be
 in: a reference lands it, a terminal error fails it, a transient error leaves
 it pending with the attempt counted and the error recorded. A transport that
 *raises* is treated as a transient failure and the exception does not escape.
+An answer that leaves the entry pending may also name the item the attempt
+already made, which is recorded as the pending entry's reference and kept
+until the entry lands with the reference its landing names; it decides
+nothing about the entry's state.
 
 Sweeps do now run inside a story run, and they reach this module through one
 seam: `orchestration/outbox_sweep.py` is the only caller of `sync`, and the
@@ -166,6 +170,15 @@ IN_FLIGHT_DIR = "in-flight"
 #: both paths, because both mean the same thing: a sweep held the entry and
 #: did not settle it, so the next offer asks the provider first.
 UNSETTLED_ERROR = "claimed by a sweep and not settled"
+
+#: What a pending entry another sweep holds says about why it waits, in a
+#: report of the sweep that found it held.
+CLAIMED_ELSEWHERE = "being filed by another sweep"
+
+#: What opens the words naming the item an earlier attempt already made, on
+#: an entry that has not landed: the entry's `reference` follows it. Worded
+#: once, for every report of such an entry.
+ITEM_ALREADY_MADE = "an earlier attempt already made"
 
 #: The shape an entry is written in and read back against. One file, so what
 #: the outbox writes and what it decides is poisoned cannot drift. A receipt is
@@ -307,7 +320,8 @@ class Filing:
     an `error` marked `terminal` fails it, and an `error` that is not marked
     terminal leaves it pending for a later sync. An answer carrying neither —
     a transport that returned nonsense — is read as a transient failure, which
-    is the reading that loses nothing and duplicates nothing.
+    is the reading that loses nothing and duplicates nothing. `item_reference`
+    decides none of the three: it rides on an answer that does not land.
     """
 
     reference: str = ""
@@ -317,6 +331,11 @@ class Filing:
     #: an entry that landed. It changes nothing about the landing; the sweep's
     #: report names it, so a reader learns the dependency is not what it seems.
     warning: str = ""
+    #: The item an attempt that did not land already made, where the transport
+    #: named one: recorded as the entry's `reference` while it stays pending,
+    #: and kept by every later write until the entry lands with the reference
+    #: its landing names.
+    item_reference: str = ""
 
 
 def filed(reference: str, warning: str = "") -> Filing:
@@ -329,9 +348,10 @@ def refused(error: str) -> Filing:
     return Filing(error=error, terminal=True)
 
 
-def deferred(error: str) -> Filing:
-    """The attempt did not settle. The entry stays pending for a later sync."""
-    return Filing(error=error)
+def deferred(error: str, item_reference: str = "") -> Filing:
+    """The attempt did not settle. The entry stays pending for a later sync,
+    carrying the item the attempt already made where one is named."""
+    return Filing(error=error, item_reference=item_reference)
 
 
 # --------------------------------------------------------------------------
@@ -946,7 +966,10 @@ def landed_reference(target_root: Path, key: str,
     decides anything from its form. An entry that is held but not landed, one
     that landed and carries no reference, a key nothing holds and an entry that
     could not be judged each come back with an empty reference and a sentence
-    saying which it was. Raises on nothing.
+    saying which it was. A reference is answered only for a landed entry: one
+    a pending or failed entry carries names the item an earlier attempt
+    already made, and the sentence for that entry names it rather than
+    answering it. Raises on nothing.
     """
     try:
         entry, unjudged = _held_entry(target_root, key, harness_root)
@@ -960,8 +983,11 @@ def landed_reference(target_root: Path, key: str,
     if state != LANDED:
         error = entry.get("last_error")
         said = f": {error}" if isinstance(error, str) and error else ""
+        made = entry.get("reference")
+        made = (f"; {ITEM_ALREADY_MADE} {made}"
+                if isinstance(made, str) and made else "")
         return "", (f"the entry for key {key} is {state or 'in no state'}, "
-                    f"not {LANDED}{said}")
+                    f"not {LANDED}{said}{made}")
     reference = entry.get("reference")
     if not isinstance(reference, str) or not reference:
         return "", f"the landed entry for key {key} recorded no reference"
@@ -986,6 +1012,49 @@ class Poisoned:
 
 
 @dataclass(frozen=True)
+class Waiting:
+    """Why one pending entry waits, as the entry's own record says it.
+
+    `attempts`, `last_error` and `reference` are the entry's own: how often
+    it was offered, what the last attempt reported, and the item an earlier
+    attempt already made, "" where none was named. `offered` is whether the
+    sweep that read it offered it to the tracker and the tracker's answer
+    left it pending — false for an entry the sweep did not offer, and for one
+    whose transport failed to answer at all, which a note already counts once
+    for every entry it met. `sweep_said` is why the sweep left the entry
+    pending where the entry's record does not say it: another sweep held it,
+    or this sweep met an error on it that a note also names.
+    """
+
+    key: str
+    attempts: int = 0
+    last_error: str = ""
+    reference: str = ""
+    offered: bool = False
+    sweep_said: str = ""
+
+
+def waiting(entry: dict, *, offered: bool = False, sweep_said: str = "") -> Waiting:
+    """The record of why `entry`, a pending entry, waits, read off the entry.
+
+    Total over what an entry file can hold: a field missing or of the wrong
+    kind reads as absent rather than raising.
+    """
+    attempts = entry.get("attempts")
+    if not isinstance(attempts, int) or isinstance(attempts, bool):
+        attempts = 0
+    error, reference = entry.get("last_error"), entry.get("reference")
+    return Waiting(
+        key=str(entry.get("key", "")),
+        attempts=attempts,
+        last_error=error if isinstance(error, str) else "",
+        reference=reference if isinstance(reference, str) else "",
+        offered=offered,
+        sweep_said=sweep_said,
+    )
+
+
+@dataclass(frozen=True)
 class Summary:
     """What a sync found and what it did, collected rather than printed.
 
@@ -994,6 +1063,12 @@ class Summary:
     files it left alone, and the caller decides how to say it. `blocked` is a
     fact about the queue rather than a presentation of one — whether the queue
     holds something no later sweep will clear on its own.
+
+    `waiting` holds a `Waiting` record for each pending key the sync left —
+    its recorded reason, whether it was ever offered, and any item an
+    attempt already made — so a report can say why each entry waits. A
+    summary carrying none reports exactly as one did before the records
+    existed.
     """
 
     landed: int = 0
@@ -1006,6 +1081,11 @@ class Summary:
     poisoned_files: tuple[Poisoned, ...] = ()
     transport: bool = True
     notes: tuple[str, ...] = ()
+    waiting: tuple[Waiting, ...] = ()
+
+    def waiting_for(self, key: str) -> Waiting | None:
+        """The record of why the pending entry at `key` waits, or None."""
+        return next((one for one in self.waiting if one.key == key), None)
 
     @property
     def blocked(self) -> bool:
@@ -1049,6 +1129,13 @@ class _Tally:
     #: How many in-flight entries this sync returned to the queue because they
     #: had been claimed longer ago than the reclaim bound.
     reclaimed: int = 0
+    #: Why each pending key waits, by key, the latest record for a key kept.
+    waiting: dict = field(default_factory=dict)
+
+    def wait(self, record: Waiting) -> None:
+        """Count `record`'s entry as pending, recording why it waits."""
+        self.pending.append(record.key)
+        self.waiting[record.key] = record
 
     def summary(self, transport: bool) -> Summary:
         return Summary(
@@ -1062,6 +1149,7 @@ class _Tally:
             poisoned_files=tuple(self.poisoned),
             transport=transport,
             notes=tuple(self.notes),
+            waiting=tuple(self.waiting.values()),
         )
 
 
@@ -1150,7 +1238,10 @@ def sync(queue: Path, transport=None, harness_root: Path | None = None,
                       harness_root, now, limit)
         except Exception as error:  # noqa: BLE001 - the guarantee is the point
             tally.notes.append(f"{path.name}: {error}")
-            tally.pending.append(path.stem)
+            # A record an earlier step made for this entry, such as the
+            # return of one left unsettled, already says why it waits.
+            tally.wait(tally.waiting.get(path.stem) or Waiting(
+                path.stem, sweep_said=f"this sweep met an error on it: {error}"))
     for problem, count in _counted(tally.transport_problems):
         tally.notes.append(
             f"{count} entr{'y' if count == 1 else 'ies'} could not be filed: "
@@ -1261,7 +1352,7 @@ def reclaim_stale(queue: Path, reclaim_after: float, now: float | None,
         try:
             if not claim_past_bound(path, reclaim_after, moment):
                 tally.claimed_elsewhere += 1
-                tally.pending.append(path.stem)
+                tally.wait(Waiting(path.stem, sweep_said=CLAIMED_ELSEWHERE))
                 continue
             entry, problems = read_entry(path, harness_root)
             if entry is None:
@@ -1288,7 +1379,7 @@ def _sync_one(queue: Path, receipts: Path, in_flight: Path, path: Path,
         # between this sweep's listing and its read. Not poisoned, and not
         # this sweep's to file.
         tally.claimed_elsewhere += 1
-        tally.pending.append(path.stem)
+        tally.wait(Waiting(path.stem, sweep_said=CLAIMED_ELSEWHERE))
         return
     shape_problem = entry_shape_problem(harness_root)
     if shape_problem:
@@ -1301,7 +1392,7 @@ def _sync_one(queue: Path, receipts: Path, in_flight: Path, path: Path,
         if not path.exists():
             # The same race, met one step later.
             tally.claimed_elsewhere += 1
-            tally.pending.append(path.stem)
+            tally.wait(Waiting(path.stem, sweep_said=CLAIMED_ELSEWHERE))
             return
         # Left exactly as it is: named, counted, and otherwise untouched.
         tally.poisoned.append(Poisoned(path.name, tuple(problems)))
@@ -1327,7 +1418,7 @@ def _sync_one(queue: Path, receipts: Path, in_flight: Path, path: Path,
         tally.failed.append(entry["key"])
         return
     if transport is None:
-        tally.pending.append(entry["key"])
+        tally.wait(waiting(entry))
         return
     if limit is not None and tally.attempted >= limit:
         # The bound is checked here rather than at the top of the loop, so an
@@ -1335,7 +1426,7 @@ def _sync_one(queue: Path, receipts: Path, in_flight: Path, path: Path,
         # still reported. What the bound leaves behind is left exactly as it
         # is — pending, unattempted, and counted so the note can name it.
         tally.unattempted += 1
-        tally.pending.append(entry["key"])
+        tally.wait(waiting(entry))
         return
     # The claim, before the transport is called. A claim lost to another sweep
     # is that sweep's entry and not this one's; a claim that cannot be made
@@ -1348,7 +1439,7 @@ def _sync_one(queue: Path, receipts: Path, in_flight: Path, path: Path,
     claim = claim_entry(queue, entry["key"])
     if claim.gone:
         tally.claimed_elsewhere += 1
-        tally.pending.append(entry["key"])
+        tally.wait(waiting(entry, sweep_said=CLAIMED_ELSEWHERE))
         return
     held = None
     if claim.held:
@@ -1368,16 +1459,17 @@ def _sync_one(queue: Path, receipts: Path, in_flight: Path, path: Path,
     # offered — pending, its attempt counted and the reason naming each
     # blocker and its state, the transient outcome a failed board write has —
     # and it costs no filing attempt.
-    blockers, waiting = blocker_references(queue, receipts, in_flight, entry,
-                                           harness_root)
-    if waiting:
+    blockers, waits = blocker_references(queue, receipts, in_flight, entry,
+                                         harness_root)
+    if waits:
         entry["attempts"] = entry["attempts"] + 1
-        entry["last_error"] = waiting
+        entry["last_error"] = waits
         entry["updated_at"] = _now(now)
         entry["state"] = PENDING
         _settle_in_queue(queue, held, entry)
-        tally.pending.append(entry["key"])
-        tally.notes.append(f"{entry['key']}: {waiting}")
+        # Not offered to the tracker, and the note below already says why.
+        tally.wait(waiting(entry))
+        tally.notes.append(f"{entry['key']}: {waits}")
         return
     tally.attempted += 1
     _file_one(queue, receipts, held, entry, transport, tally, now,
@@ -1499,13 +1591,11 @@ def _file_one(queue: Path, receipts: Path, held: Path | None, entry: dict,
         if problem:
             # The transport failed to answer at all, which is a fact about
             # the sweep rather than about this entry: the entry records it as
-            # its own last_error either way, but a pending entry's last_error
-            # reaches no reader of the summary — not the one line a
-            # coordinator sweep puts in events.log, and not the l5-status
-            # queue section, which prints a last error only for an entry that
-            # failed terminally. Without this the case the whole design is
-            # most about, a provider that is unreachable, is the one case a
-            # reader is given a count and no cause.
+            # its own last_error either way, and a sweep's line reports it
+            # once with a count rather than once per entry it met, so a queue
+            # behind one unreachable provider says the cause once. The entry
+            # is therefore recorded below as not offered, which keeps it out
+            # of the per-entry reasons a sweep's line carries.
             tally.transport_problems.append(problem)
         if answer.reference:
             _land(queue, receipts, held, entry, answer.reference, tally, now)
@@ -1519,6 +1609,11 @@ def _file_one(queue: Path, receipts: Path, held: Path | None, entry: dict,
         entry["last_error"] = (answer.error
                                or "the transport answered with nothing")
         entry["updated_at"] = _now(now)
+        # The item an attempt already made, where the transport named one,
+        # replaces any named before; an answer naming none keeps the one the
+        # entry carries, until a landing records its own.
+        if isinstance(answer.item_reference, str) and answer.item_reference:
+            entry["reference"] = answer.item_reference
         if answer.terminal:
             entry["state"] = FAILED
             _settle_in_queue(queue, held, entry)
@@ -1528,7 +1623,9 @@ def _file_one(queue: Path, receipts: Path, held: Path | None, entry: dict,
         entry["state"] = PENDING
         _settle_in_queue(queue, held, entry)
         settled = True
-        tally.pending.append(entry["key"])
+        # Offered, and left pending by the tracker's own answer; a transport
+        # that failed to answer at all is reported by the note counting it.
+        tally.wait(waiting(entry, offered=not problem))
     finally:
         if not settled and held is not None:
             _return_unsettled(queue, held, entry, tally, now)
@@ -1565,7 +1662,7 @@ def _return_unsettled(queue: Path, held: Path, entry: dict, tally: _Tally,
         entry["last_error"] = UNSETTLED_ERROR
         entry["updated_at"] = _now(now)
         _settle_in_queue(queue, held, entry)
-        tally.pending.append(entry["key"])
+        tally.wait(waiting(entry))
     except Exception as error:  # noqa: BLE001 - returning may not become the failure
         tally.notes.append(
             f"{entry.get('key', held.stem)}: could not be returned to the "
@@ -1584,8 +1681,10 @@ def _land(queue: Path, receipts: Path, held: Path | None, entry: dict,
     the entry lands: into the receipt index, with the queue file for that key
     removed — any copy the queue has gained at that key meanwhile, which is
     what the unlink-by-key does — and the in-flight copy removed after it.
-    The receipt is written before either unlink.
+    The receipt is written before either unlink. The reference the landing
+    names replaces any item reference the pending entry carried.
     """
+    earlier = entry.get("reference")
     entry["state"] = LANDED
     entry["reference"] = reference
     payload = entry.pop("payload", None)
@@ -1594,9 +1693,13 @@ def _land(queue: Path, receipts: Path, held: Path | None, entry: dict,
         relocate_entry(queue, receipts, entry)
     except BaseException:
         # Nothing landed, so the entry the `finally` above returns to the
-        # queue is the pending one it was handed, body included.
+        # queue is the pending one it was handed, body and any item an
+        # earlier attempt made included.
         entry["state"] = PENDING
-        entry.pop("reference", None)
+        if earlier is None:
+            entry.pop("reference", None)
+        else:
+            entry["reference"] = earlier
         if payload is not None:
             entry["payload"] = payload
         raise

@@ -8,10 +8,18 @@ here, once, and both adapters use it:
 - **the markers** an item's body carries (`l5-sync-key: `, `l5-path: `,
   `l5-payload: `, and the `l5-story-begin`/`l5-story-end` projection region),
   how a filed body is composed from an entry and how a recorded payload and a
-  filed item are read back out of one;
+  filed item are read back out of one. A marker is read only where it is a
+  line of its own outside every fenced code block (`markdown_fences`), since
+  GitHub and GitLab show one quoted in a fenced block, a code span or an
+  indented code block as code, and none of those is a marker line of its own
+  outside a fence; and before the markers are
+  written, a fence the brief's body or a story's copy leaves open is closed,
+  so the markers written are read back;
 - **the issue filed under a key**: of the issues a search for the key
   answered, the earliest filed whose body carries the key's marker as a line
-  of its own (`issue_filed_under`);
+  of its own (`issue_filed_under`). An issue carrying the marker whose number
+  is not a whole number is never chosen: where one is among them, which
+  issue is the earliest is not known, and the lookup fails;
 - **how each job's question is read**, with the words a malformed one is
   refused in;
 - **the key a fetch answers**: a key written as a number, or as `#` and a
@@ -35,8 +43,10 @@ here, once, and both adapters use it:
   asked to print the settings it would use, never to connect;
 - **the frame a job runs in**: its bound, a read asked again up to
   `read_attempts` times and a write made once, the failure vocabulary — exit
-  75 for a sync, so the entry stays pending, and 1 for every other job — and
-  the bounded tail of what the service's tool said;
+  75 for a sync, so the entry stays pending, and 1 for every other job — the
+  bounded tail of what the service's tool said, cut by `tracker.tail`, and
+  the line naming the item a sync already made, printed on every transient
+  answer it gives once its item exists (`command_transport.ITEM_MADE_PREFIX`);
 - **what a job prints on stderr carries no user information**: the user name,
   password or token an address written with a scheme carries before its host
   (`https://user:token@host/...`) is removed (`without_user_information`)
@@ -64,6 +74,7 @@ from dataclasses import dataclass
 
 import adapters
 import launching
+import markdown_fences
 import process_tree
 import tracker
 
@@ -78,7 +89,9 @@ STORY_END_PREFIX = "l5-story-end: "
 
 PASS_CONTEXT = "l5/suite-pass"
 PASS_TEXT_LIMIT = 140
-ERROR_TAIL_LENGTH = 2048
+#: The bound a failure's words are cut to, held by reference: it is declared
+#: once, in `tracker`, and named here for the callers that reach it here.
+ERROR_TAIL_LENGTH = tracker.ERROR_TAIL_LENGTH
 TRANSIENT = 75
 JOB_NAMES = (tracker.SYNC, tracker.QUERY, tracker.ITEM, tracker.PASS, tracker.LOOKUP)
 
@@ -180,20 +193,16 @@ def without_user_information(text: str) -> str:
     return _USER_INFORMATION.sub("://", text)
 
 
-def tail(text: str) -> str:
-    """The last of what a tool said, bounded, with the bound made visible.
-
-    The user information any address in it carries is removed before it is
-    cut, so a cut falling inside an address leaves no part of a secret."""
-    text = without_user_information((text or "").strip())
-    if len(text) <= ERROR_TAIL_LENGTH:
-        return text
-    return "…" + text[-ERROR_TAIL_LENGTH:]
+def _cut(text: str) -> str:
+    """A tool's words cut to their end (`tracker.tail`), the user information
+    any address in them carries removed before the cut, so a cut falling
+    inside an address leaves no part of a secret."""
+    return tracker.tail(without_user_information(text or ""))
 
 
 def said(result: ToolResult) -> str:
     """What a tool said on stderr, as a clause a failure ends with."""
-    words = tail(result.stderr)
+    words = _cut(result.stderr)
     return f": {words}" if words else ""
 
 
@@ -201,7 +210,7 @@ def said_or_printed(result: ToolResult) -> str:
     """What a tool said on stderr, or where it said nothing there, what it printed."""
     if result.stderr.strip() or not result.stdout.strip():
         return said(result)
-    return f": {tail(result.stdout)}"
+    return f": {_cut(result.stdout)}"
 
 
 def text(value) -> str:
@@ -231,11 +240,11 @@ def marker_line(marker: str) -> str:
 
 
 def recorded_payload(body: str, marker: str):
-    """The payload last recorded under `marker`, None where none; raises if undecodable."""
+    """The payload last recorded under `marker` on a line outside every fenced
+    code block, None where none is; raises if undecodable."""
     start, end = f"<!-- {marker}", " -->"
     found = None
-    for line in body.split("\n"):
-        line = line.rstrip("\r")
+    for line in markdown_fences.unfenced_lines(body):
         if line.startswith(start) and line.endswith(end):
             found = line[len(start):-len(end)]
     if found is None:
@@ -244,38 +253,81 @@ def recorded_payload(body: str, marker: str):
 
 
 def carries_key_marker(body: str, key: str) -> bool:
-    """Whether `body` carries the key marker for `key` as a line of its own."""
+    """Whether `body` carries the key marker for `key` as a line of its own,
+    outside every fenced code block."""
     wanted = marker_line(f"{KEY_MARKER_PREFIX}{key}")
-    return any(line.rstrip() == wanted for line in (body or "").split("\n"))
+    return any(line.rstrip() == wanted
+               for line in markdown_fences.unfenced_lines(body or ""))
 
 
-def _issue_number(value) -> int:
-    """An issue's number as a whole number to order by; one that is not a
-    whole number orders first, as the GitLab adapter's lookup always took it."""
-    return int(value) if str(value).isdigit() else 0
+#: An issue's number written as a whole number: decimal digits alone.
+_WHOLE_NUMBER = re.compile(r"[0-9]+")
+
+
+def issue_number(value) -> int | None:
+    """An issue's number as a whole number, or None where it is not one.
+
+    Decimal digits alone are a whole number. Anything else is not: a number
+    a service answered as a word, a fraction or a sign, and digits that are
+    not decimal, such as a superscript, which `str.isdigit` accepts and
+    `int` refuses.
+    """
+    if isinstance(value, bool):
+        return None
+    written = str(value) if value is not None else ""
+    return int(written) if _WHOLE_NUMBER.fullmatch(written) else None
+
+
+class UnreadableNumber(Exception):
+    """An issue carrying a key's marker whose number is not a whole number.
+
+    Its number cannot be ordered, so whether it is the earliest issue filed
+    under the key is not known, and the lookup is a failure to know rather
+    than an answer. `value` is the number as the service answered it.
+    """
+
+    def __init__(self, value):
+        super().__init__(f"an issue carrying its marker answered the number {value!r}, "
+                         "which is not a whole number")
+        self.value = value
+
+    def words(self, searched: str) -> str:
+        """The failure a sync reports, `searched` naming the search."""
+        return (f"{searched} answered an issue carrying its marker whose number could "
+                f"not be read ({self.value!r}), so which issue it is filed under is not "
+                "known and nothing was created")
 
 
 def issue_filed_under(issues, key: str, *, body: str, number: str) -> dict | None:
     """The issue filed under `key` among `issues`, the issues a search for
     the key answered: the lowest-numbered of those whose body carries the
-    key's marker as a line of its own (`carries_key_marker`), or None where
-    none does.
+    key's marker as a line of its own outside every fenced code block
+    (`carries_key_marker`), or None where none does.
 
     A tracker's search over-matches — it may answer an issue that carries the
-    key elsewhere, in its title, its comments, its prose or a longer key's
-    marker — so an
-    issue is taken as filed under the key only where its body carries the
-    marker itself. Where several do, the earliest filed is the one, and it is
-    chosen by number rather than by the order the search answered in, which
-    need not be the order the issues were filed in. `body` and `number` name
-    the fields of an issue holding its body and its number in the service's
-    answer; an item that is not an issue is passed over.
+    key elsewhere, in its title, its comments, its prose, a longer key's
+    marker or a code block quoting the marker — so an issue is taken as filed
+    under the key only where its body carries the marker itself. Where several
+    do, the earliest filed is the one, and it is chosen by number rather than
+    by the order the search answered in, which need not be the order the
+    issues were filed in. `body` and `number` name the fields of an issue
+    holding its body and its number in the service's answer; an item that is
+    not an issue is passed over.
+
+    An issue carrying the marker whose number is not a whole number
+    (`issue_number`) is never chosen. Where one is among them, the lookup
+    raises `UnreadableNumber`: that issue may be the earliest, and dropping it
+    would land the entry on a later one, or file a second issue where it is
+    the only one carrying the marker.
     """
     held = [one for one in issues if isinstance(one, dict)
             and carries_key_marker(str(one.get(body) or ""), key)]
     if not held:
         return None
-    return min(held, key=lambda one: _issue_number(one.get(number, "")))
+    for one in held:
+        if issue_number(one.get(number)) is None:
+            raise UnreadableNumber(one.get(number))
+    return min(held, key=lambda one: issue_number(one.get(number)))
 
 
 # --- the frame a job runs in ---------------------------------------------
@@ -287,6 +339,11 @@ class Job:
     the adapter's tool once under the time the job has left; every call the
     job makes goes through `call`, or through `read` for one that only asks.
     `clock` is the module the job reads the time from and pauses through.
+
+    `made` is the reference of the item a sync has found or created for its
+    entry, set by the adapter's sync the moment it is known: a sync that
+    answers transiently after that names it on stdout, so the queue records
+    where the entry's item already is.
     """
 
     def __init__(self, settings: dict, timeout: float, cwd, env, *, clock=time):
@@ -298,6 +355,7 @@ class Job:
         self.err: list[str] = []
         self.out: list[str] = []
         self.fail_code = 1
+        self.made = ""
 
     def say(self, line: str) -> None:
         self.err.append(line)
@@ -337,6 +395,17 @@ def _bytes(lines: list[str]) -> bytes:
     return "".join(f"{line}\n" for line in lines).encode("utf-8")
 
 
+def _within(out: bytes, err: bytes, stdout_limit, stderr_limit) -> tuple[bytes, bytes]:
+    """What a job printed, held to the limits it was given, as a configured
+    command's read holds it: stdout's first bytes and stderr's last, a limit
+    of zero keeping nothing and no limit keeping all."""
+    if stdout_limit is not None:
+        out = out[:max(0, stdout_limit)]
+    if stderr_limit is not None:
+        err = err[max(0, len(err) - max(0, stderr_limit)):]
+    return out, err
+
+
 def _printed(lines: list[str]) -> bytes:
     """`lines` as a job prints them on stderr, each without the user
     information an address in it carries."""
@@ -352,17 +421,28 @@ def run(name: str, question: bytes, make_job, jobs: dict, *,
     stdout, or None where it prints nothing. A job past its bound answers as
     a command killed at it; a failure answers with its code and its words; and
     anything else a job raises answers 75 for a sync and 1 for the others.
+    Every answer, one stopped at its bound among them, is held to the limits
+    given, as a configured command's output is read.
+
+    A sync that answers transiently — a failure with 75, a raise, or its
+    bound passing — after its item was found or created (`Job.made`) prints
+    one line on stdout naming that item, in the form
+    `command_transport.item_made` reads, so the queue records where the
+    pending entry's item already is.
 
     Every line printed on stderr, on each of those endings, is printed without
     the user information an address in it carries (`without_user_information`),
     so a key, a blocker or a push address a job names, and the tool's words a
     failure quotes, never print a secret; stdout is printed as answered.
     """
+    from command_transport import item_made_line
+
     if name not in JOB_NAMES:
-        return tracker.Outcome(1, stderr=_printed([
+        return tracker.Outcome(1, stderr=_within(b"", _printed([
             f"the job {name} is not one this adapter answers to; it answers to one of: "
-            + ", ".join(JOB_NAMES)]))
+            + ", ".join(JOB_NAMES)]), stdout_limit, stderr_limit)[1])
     state = None
+    timed_out = False
     try:
         state = make_job()
         code = 0
@@ -370,8 +450,9 @@ def run(name: str, question: bytes, make_job, jobs: dict, *,
         if answered is not None:
             state.out.append(answered)
     except Expired:
-        return tracker.Outcome(None, _bytes(state.out) if state else b"",
-                               _printed(state.err) if state else b"", timed_out=True)
+        code, timed_out = None, True
+        if state is None:
+            return tracker.Outcome(None, timed_out=True)
     except Failure as failure:
         code = failure.code
         state.say(failure.message)
@@ -379,14 +460,14 @@ def run(name: str, question: bytes, make_job, jobs: dict, *,
     except Exception as error:  # noqa: BLE001 - a job answers; it never raises
         code = TRANSIENT if name == tracker.SYNC else 1
         if state is None:
-            return tracker.Outcome(code, stderr=_printed([f"{type(error).__name__}: {error}"]))
+            return tracker.Outcome(code, stderr=_within(
+                b"", _printed([f"{type(error).__name__}: {error}"]),
+                stdout_limit, stderr_limit)[1])
         state.say(f"{name} failed: {type(error).__name__}: {error}")
-    out, err = _bytes(state.out), _printed(state.err)
-    if stdout_limit is not None:
-        out = out[:stdout_limit]
-    if stderr_limit is not None:
-        err = err[-stderr_limit:]
-    return tracker.Outcome(code, out, err)
+    if name == tracker.SYNC and state.made and (timed_out or code == TRANSIENT):
+        state.out = [item_made_line(state.made)]
+    out, err = _within(_bytes(state.out), _printed(state.err), stdout_limit, stderr_limit)
+    return tracker.Outcome(code, out, err, timed_out=timed_out)
 
 
 # --- sync ----------------------------------------------------------------
@@ -426,7 +507,12 @@ class Entry:
 
 
 def read_entry(job: Job, question: bytes) -> Entry:
-    """The entry on stdin, read and composed for filing, or the reason it cannot be."""
+    """The entry on stdin, read and composed for filing, or the reason it cannot be.
+
+    The body filed is the brief's body, with any fenced code block it leaves
+    open closed, followed by the key marker, a marker per path and the
+    payload marker.
+    """
     entry = parsed(question.decode("utf-8", "replace"))
     if not isinstance(entry, dict):
         raise Failure(1, "the entry on stdin is not a JSON document")
@@ -441,6 +527,12 @@ def read_entry(job: Job, question: bytes) -> Entry:
     classification = {name: text(payload.get(name)) for name in CLASSIFICATION}
 
     marker = f"{KEY_MARKER_PREFIX}{key}"
+    # A fence the brief's body leaves open is closed first, so the markers
+    # below stand outside it and a later sync reads them; a body leaving none
+    # open is filed exactly as before.
+    closing = markdown_fences.closing_fence(body)
+    if closing:
+        body += f"\n{closing}"
     body += f"\n\n{marker_line(marker)}"
     raw_paths = payload.get("paths")
     paths = [one for one in (text(p) for p in raw_paths) if one] \
@@ -558,15 +650,26 @@ def fetched(job: Job, key: str, number: str, body: str, *, address: str,
 
 def filed_item(key: str, title: str, body: str, asked) -> dict:
     """One item of the dedupe answer: the asked paths it carries, its body without
-    path or payload markers, and its kind from the recorded payload."""
+    path or payload markers, and its kind from the recorded payload.
+
+    A path is attributed only where its marker is a line of its own, trailing
+    whitespace aside, outside every fenced code block, as the kind is read
+    only from a payload on such a line, so a brief quoting another's markers
+    in a fenced block, a code span or an indented code block is not
+    attributed its paths. The summary drops every line carrying a path or
+    payload marker wherever it sits, which only shortens what the inspector
+    reads.
+    """
     kept = [line for line in body.split("\n")
             if f"<!-- {PATH_MARKER_PREFIX}" not in line
             and f"<!-- {PAYLOAD_MARKER_PREFIX}" not in line]
+    unfenced = {line.rstrip() for line in markdown_fences.unfenced_lines(body)}
     item = {
         "key": key,
         "title": title,
         "summary": "\n".join(kept),
-        "paths": [one for one in asked if marker_line(PATH_MARKER_PREFIX + one) in body],
+        "paths": [one for one in asked
+                  if marker_line(PATH_MARKER_PREFIX + one) in unfenced],
     }
     try:
         kind = recorded_payload(body, PAYLOAD_MARKER_PREFIX).get("category")
@@ -617,20 +720,35 @@ def with_projection(body: str, story_id: str, projection: str) -> str:
 
     Every line outside the region is kept as it was, so the markers the sync
     and query jobs depend on are not disturbed; a body with no region gains
-    one at its end.
+    one at its end. A region's marker is read only where it is a line of its
+    own, trailing whitespace aside, outside every fenced code block, so a
+    copy of one quoted in a fenced block, a code span or an indented code
+    block is never taken for the region. Before the begin marker, a fence the kept body leaves open is
+    closed, and before the end marker, one the projection leaves open, so
+    both markers stand outside a fence and the next publish finds the
+    region; a body and a projection leaving none open are written exactly
+    as before.
     """
     begin = marker_line(f"{STORY_BEGIN_PREFIX}{story_id}")
     end = marker_line(f"{STORY_END_PREFIX}{story_id}")
+    lines = body.rstrip("\n").split("\n") if body.strip("\n") else []
+    fenced = markdown_fences.fenced_lines("\n".join(lines)) if lines else []
     kept, skipping = [], False
-    for line in body.rstrip("\n").split("\n") if body.strip("\n") else []:
-        if begin in line:
+    for line, inside in zip(lines, fenced):
+        if not inside and line.rstrip() == begin:
             skipping = True
-        elif end in line:
+        elif not inside and line.rstrip() == end:
             skipping = False
         elif not skipping:
             kept.append(line)
-    return ("\n".join(kept).rstrip("\n") + "\n" + f"\n{begin}\n\n" + projection
-            + f"\n\n{end}\n")
+    head = "\n".join(kept).rstrip("\n")
+    closing = markdown_fences.closing_fence(head)
+    if closing:
+        head += f"\n{closing}"
+    closing = markdown_fences.closing_fence(projection)
+    if closing:
+        projection += f"\n{closing}"
+    return head + "\n" + f"\n{begin}\n\n" + projection + f"\n\n{end}\n"
 
 
 def moment_column(job: Job, status: str, key: str) -> str:

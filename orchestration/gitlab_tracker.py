@@ -113,10 +113,11 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import adapters
 import launching
+import markdown_fences
 import process_tree
 import tracker
 import tracker_jobs
-from tracker_jobs import KEY_MARKER_PREFIX, PASS_CONTEXT, PATH_MARKER_PREFIX, TRANSIENT
+from tracker_jobs import KEY_MARKER_PREFIX, PASS_CONTEXT, PATH_MARKER_PREFIX, TRANSIENT  # noqa: F401
 from tracker_jobs import ToolResult as GlabResult  # what one glab call answered
 
 NAME = "gitlab"
@@ -496,9 +497,10 @@ def _address(job: _Job, issue: dict, what: str) -> str:
 # sync
 # ==========================================================================
 
-def _filed_under(job: _Job, key: str, unknown: str) -> dict | None:
+def _filed_under(job: _Job, key: str, searched: str) -> dict | None:
     """The issue filed under `key`: the one whose description carries the
-    key's marker as a line of its own, or None.
+    key's marker as a line of its own outside every fenced code block, or
+    None.
 
     GitLab is searched for the key alone, restricted to descriptions. Its
     search is token based, and a term standing alone, as the key stands in its
@@ -515,13 +517,21 @@ def _filed_under(job: _Job, key: str, unknown: str) -> dict | None:
     never lands an entry on the wrong issue. Every page is read; where more
     than one issue carries the marker, the earliest filed is the one, by the
     rule both adapters share (`tracker_jobs.issue_filed_under`).
+
+    `searched` names the search in each failure, which leaves the entry
+    pending with nothing written: a page that could not be read, and an
+    issue carrying the marker whose number could not be read, which may be
+    the earliest.
     """
     issues, why = job.pages(f"projects/{job.project()}/issues",
                             {"search": key, "in": "description",
                              "order_by": "created_at", "sort": "asc"})
     if issues is None:
-        job.fail(f"{unknown}{why}")
-    return tracker_jobs.issue_filed_under(issues, key, body="description", number="iid")
+        job.fail(f"{searched} failed, so nothing was created{why}")
+    try:
+        return tracker_jobs.issue_filed_under(issues, key, body="description", number="iid")
+    except tracker_jobs.UnreadableNumber as unread:
+        job.fail(unread.words(searched))
 
 
 def _wanted_labels(job: _Job, entry: tracker_jobs.Entry) -> list[tuple[str, str]]:
@@ -583,17 +593,26 @@ def _add_missing_labels(job: _Job, entry: tracker_jobs.Entry, issue: dict,
 
 def _with_blocked_by(description: str, lines: list[str]) -> str | None:
     """`description` with each of `lines` it lacks written above its key
-    marker, outside the markers and the projection; None where it lacks none."""
+    marker, outside the markers and the projection; None where it lacks none.
+
+    Only lines outside every fenced code block count: a line quoted in a
+    block is not written, and the first key marker outside a block is the
+    one the lines go above. A description carrying none has them appended,
+    after closing any fence it leaves open, so the next filing reads them as
+    written."""
     rows = description.split("\n")
-    held = {row.rstrip() for row in rows}
+    fenced = markdown_fences.fenced_lines(description)
+    held = {row.rstrip() for row, inside in zip(rows, fenced) if not inside}
     missing = [line for line in lines if line not in held]
     if not missing:
         return None
     added = [row for line in missing for row in (line, "")]
     opening = f"<!-- {KEY_MARKER_PREFIX}"
-    at = next((index for index, row in enumerate(rows) if row.startswith(opening)), None)
+    at = next((index for index, (row, inside) in enumerate(zip(rows, fenced))
+               if not inside and row.startswith(opening)), None)
     if at is None:
-        return "\n".join(rows + [""] + added).rstrip("\n")
+        closing = markdown_fences.closing_fence(description)
+        return "\n".join(rows + ([closing] if closing else []) + [""] + added).rstrip("\n")
     return "\n".join(rows[:at] + added + rows[at:])
 
 
@@ -671,13 +690,12 @@ def _sync(job: _Job, question: bytes) -> str:
     job.fail_code = TRANSIENT
     entry = tracker_jobs.read_entry(job, question)
     blockers = tracker_jobs.wanted_blockers(entry)
-    issue = _filed_under(job, entry.key,
-                         f"the search for {entry.key} failed, so nothing was created")
+    issue = _filed_under(job, entry.key, f"the search for {entry.key}")
     if issue is None:
         for alias in entry.aliases:
             landed = _filed_under(job, alias,
                                   f"the search for {alias}, a key {entry.key} may already "
-                                  "be filed under, failed, so nothing was created")
+                                  "be filed under,")
             if landed is not None:
                 return _address(job, landed, f"the issue filed under {alias}")
     # Where each blocker is, an address's web root among it, is read before
@@ -687,8 +705,12 @@ def _sync(job: _Job, question: bytes) -> str:
     if issue is None:
         issue = _create(job, entry)
         address = _address(job, issue, "the issue was created but")
+        # Recorded the moment it is known, so a transient answer from here
+        # on names the issue the entry already has.
+        job.made = address
     else:
         address = _address(job, issue, f"the issue filed under {entry.key}")
+        job.made = address
         _add_missing_labels(job, entry, issue, address)
     if blockers:
         _record_blockers(job, issue, address, blockers, places)
@@ -769,16 +791,19 @@ def _query(job: _Job, question: bytes) -> str:
         return _fetch(job, asked.key)
     if not asked.paths:
         return tracker_jobs.NO_ITEMS
-    markers = [tracker_jobs.marker_line(PATH_MARKER_PREFIX + one) for one in asked.paths]
+    # A brief is reported only where `filed_item` attributes it an asked
+    # path, as the GitHub adapter's query reports, so a path marker quoted
+    # in a fenced code block reports nothing.
     wanted: dict[str, dict] = {}
     for issue in _briefs(job):
-        body = str(issue.get("description") or "")
-        if any(marker in body for marker in markers):
-            wanted.setdefault(str(issue.get("web_url") or issue.get("iid")), issue)
-    items = [tracker_jobs.filed_item(key, str(wanted[key].get("title") or ""),
-                                     str(wanted[key].get("description") or ""), asked.asked)
-             for key in sorted(wanted)]
-    return tracker_jobs.items_answer(items)
+        key = str(issue.get("web_url") or issue.get("iid"))
+        if key in wanted:
+            continue
+        item = tracker_jobs.filed_item(key, str(issue.get("title") or ""),
+                                       str(issue.get("description") or ""), asked.asked)
+        if any(item["paths"]):
+            wanted[key] = item
+    return tracker_jobs.items_answer([wanted[key] for key in sorted(wanted)])
 
 
 # ==========================================================================

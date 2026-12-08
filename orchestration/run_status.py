@@ -1060,6 +1060,13 @@ def format_queue(target_root: Path,
     sweep's line is built on, and says what the queue holds and nothing about
     filing or a transport.
 
+    Each pending entry is named beneath it with why it waits — the reason
+    its last attempt recorded, or that it has not yet been offered to the
+    tracker — and the item an earlier attempt already made, in the words
+    `outbox_sweep.waiting_reason` composes for every report of a pending
+    entry. A failed entry is named with its last error, and with that item
+    too where its record carries one.
+
     The entries a sweep holds are read too, from the in-flight directory
     beneath the queue, on the queue's terms: a claimed entry is the pending
     entry it was, so it is counted among the pending in the headline, and a
@@ -1096,9 +1103,9 @@ def format_queue(target_root: Path,
         if reason:
             return [f"outbox: the queue was not read: {reason}", f"  at {queue}"]
 
-    pending: list[str] = []
+    pending: list[outbox.Waiting] = []
     landed: list[str] = []
-    failed: list[tuple[str, str]] = []
+    failed: list[tuple[str, str, str]] = []
     poisoned: list[outbox.Poisoned] = []
     held = 0
     for path, named in ([(one, one.name) for one in files]
@@ -1112,9 +1119,11 @@ def format_queue(target_root: Path,
         if state == outbox.LANDED:
             landed.append(entry["key"])
         elif state == outbox.FAILED:
-            failed.append((entry["key"], entry.get("last_error", "")))
+            reference = entry.get("reference")
+            failed.append((entry["key"], entry.get("last_error", ""),
+                           reference if isinstance(reference, str) else ""))
         else:
-            pending.append(entry["key"])
+            pending.append(outbox.waiting(entry))
             if path.parent == in_flight:
                 held += 1
 
@@ -1124,8 +1133,8 @@ def format_queue(target_root: Path,
         failed=len(failed),
         poisoned=len(poisoned),
         landed_keys=tuple(landed),
-        pending_keys=tuple(pending),
-        failed_keys=tuple(key for key, _ in failed),
+        pending_keys=tuple(record.key for record in pending),
+        failed_keys=tuple(key for key, _, _ in failed),
         poisoned_files=tuple(poisoned),
         transport=False,
     )
@@ -1135,9 +1144,14 @@ def format_queue(target_root: Path,
             f"  held by a sweep: {held} of the pending, being filed now or "
             f"left by a sweep that stopped, which a later sync returns to the "
             f"queue")
-    for key, last_error in failed:
+    for record in pending:
+        lines.append(f"  pending: {record.key}")
+        lines.append(f"      {outbox_sweep.waiting_reason(record)}")
+    for key, last_error, reference in failed:
         lines.append(f"  failed: {key}")
         lines.append(f"      {last_error or 'no error was recorded'}")
+        if reference:
+            lines.append(f"      {outbox_sweep.item_already_made(reference)}")
     for entry in poisoned:
         lines.append(f"  poisoned: {entry.path}")
         for problem in entry.problems:

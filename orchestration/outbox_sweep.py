@@ -211,6 +211,71 @@ def counts(summary: outbox.Summary) -> str:
     )
 
 
+#: The most of one pending entry's reason a report shows, in characters: the
+#: reason is cut to its last words by the tracker's shortening, the cut
+#: marked, so a sweep's one line stays readable however much a tracker said.
+REASON_DISPLAY_LENGTH = 300
+
+#: What a pending entry says where it has never been offered to the tracker.
+NOT_YET_OFFERED = "not yet offered to the tracker"
+
+#: What a pending entry says where it was offered and recorded no reason.
+NO_REASON_RECORDED = "attempted, and no reason was recorded"
+
+
+def _one_line(text: str) -> str:
+    """`text` with every run of whitespace, line breaks among it, one space."""
+    return " ".join(str(text).split())
+
+
+def item_already_made(reference: str) -> str:
+    """The words naming the item an earlier attempt already made."""
+    return f"{outbox.ITEM_ALREADY_MADE} {_one_line(reference)}"
+
+
+def waiting_reason(record: outbox.Waiting) -> str:
+    """What one pending entry says about why it waits, as one line.
+
+    The one composition every report of a pending entry uses — `l5-sync`,
+    the l5-status queue section and a sweep's lines — so they cannot come to
+    say it differently: why the sweep left it, where the entry's own record
+    does not say; otherwise its recorded reason; otherwise that it has not
+    yet been offered to the tracker, or that it was and recorded no reason.
+    The reason is one line, cut to `REASON_DISPLAY_LENGTH` through
+    `tracker.tail`, and the item an earlier attempt already made follows it.
+    """
+    if record.sweep_said:
+        reason = record.sweep_said
+    elif record.last_error:
+        reason = record.last_error
+    elif not record.attempts:
+        reason = NOT_YET_OFFERED
+    else:
+        reason = NO_REASON_RECORDED
+    said = tracker.tail(_one_line(reason), REASON_DISPLAY_LENGTH)
+    if record.reference:
+        said += f"; {item_already_made(record.reference)}"
+    return said
+
+
+def why_waiting(summary: outbox.Summary, key: str) -> str:
+    """What the pending entry at `key` says about why it waits, or ""."""
+    record = summary.waiting_for(key)
+    return waiting_reason(record) if record is not None else ""
+
+
+def offered_and_waiting(summary: outbox.Summary) -> list[str]:
+    """One phrase for each entry this sweep offered and left pending.
+
+    Only those: an entry the sweep did not offer is counted in the counts
+    and, where it says why, in a note, and one whose transport failed to
+    answer at all is reported by the note counting that failure. So a
+    sweep's line grows at most by its own attempt limit.
+    """
+    return [f"pending {record.key}: {waiting_reason(record)}"
+            for record in summary.waiting if record.offered]
+
+
 def render(summary: outbox.Summary) -> str:
     """What a sweep did, in one line.
 
@@ -218,7 +283,8 @@ def render(summary: outbox.Summary) -> str:
     thing about the same queue rather than each composing their own sentence.
     The counts are composed by `counts` above, which the l5-status queue line
     reads too; what this adds is what a sweep did — whether a transport was
-    used, and the notes the drain left. `l5-sync` keeps its own multi-line
+    used, the notes the drain left, and why each entry it offered and left
+    pending waits (`offered_and_waiting`). `l5-sync` keeps its own multi-line
     report: a terminal invocation the developer asked for says more than an
     aside inside a run.
     """
@@ -230,6 +296,8 @@ def render(summary: outbox.Summary) -> str:
         line += "; no transport was used, so nothing was filed"
     for note in summary.notes:
         line += f"; {note}"
+    for waits in offered_and_waiting(summary):
+        line += f"; {waits}"
     return line
 
 
@@ -266,11 +334,13 @@ def sweep(target_root: Path, config: dict, harness_root: Path | None = None,
     announcement counts what a whole sweep would attempt.
 
     `notes_to`, a stream, is where a sweep that reports into no run
-    directory says its notes, one line each: the completion sweep's go to
-    the terminal beside the ready-to-merge line, so a configuration that
-    moved under the run, or an entry left waiting and why, is read by the
-    developer finishing the story. Saying them is guarded like everything
-    else here, and nothing about them reaches the caller as a decision.
+    directory says its notes, one line each, followed by one line for each
+    entry it offered and left pending saying why it waits: the completion
+    sweep's go to the terminal beside the ready-to-merge line, so a
+    configuration that moved under the run, or an entry left waiting and
+    why, is read by the developer finishing the story. Saying them is
+    guarded like everything else here, and nothing about them reaches the
+    caller as a decision.
     """
     try:
         queue = outbox.queue_dir(target_root)
@@ -330,7 +400,7 @@ def sweep(target_root: Path, config: dict, harness_root: Path | None = None,
         _report(run_dir, summary)
     if notes_to is not None:
         try:
-            for note in summary.notes:
+            for note in [*summary.notes, *offered_and_waiting(summary)]:
                 print(f"outbox: {note}", file=notes_to)
         except Exception:  # noqa: BLE001 - saying may not become the failure
             pass
@@ -342,7 +412,8 @@ def replace_notes(summary: outbox.Summary, notes) -> outbox.Summary:
 
     A small helper rather than a mutation, because `Summary` is frozen: the
     build's problems belong on the summary a call site reads, and they are
-    known before the drain rather than during it.
+    known before the drain rather than during it. Everything else, the record
+    of why each pending entry waits among it, is carried across unchanged.
     """
     return outbox.Summary(
         landed=summary.landed,
@@ -355,6 +426,7 @@ def replace_notes(summary: outbox.Summary, notes) -> outbox.Summary:
         poisoned_files=summary.poisoned_files,
         transport=summary.transport,
         notes=tuple(notes),
+        waiting=summary.waiting,
     )
 
 

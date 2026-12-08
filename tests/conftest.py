@@ -24,6 +24,7 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import harness_config  # noqa: E402
+import markdown_fences  # noqa: E402
 import plan_approval  # noqa: E402
 import plan_mandate  # noqa: E402
 import story_coordinator  # noqa: E402
@@ -3552,10 +3553,6 @@ def categories_the_prompt_lists(text: str) -> list[str]:
 #: A markdown heading, its level the number of hashes opening it.
 MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s")
 
-#: A line opening or closing a fenced block. A line inside one that opens with
-#: a hash is code — a shell comment, a YAML comment — and not a heading.
-MARKDOWN_FENCE = re.compile(r"^\s*(?:```|~~~)")
-
 
 @dataclass(frozen=True)
 class DocumentSection:
@@ -3574,14 +3571,27 @@ class DocumentSection:
     lines: tuple[str, ...]
 
 
+def _document_lines(text: str) -> list[str]:
+    """A document's lines as the shared fence reading counts them: split at
+    each line feed, a carriage return before one dropped, and no empty line
+    after a final line feed."""
+    lines = [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 def _document_parts(text: str) -> tuple[list[str], list[DocumentSection]]:
-    """The lines before a document's first heading, and its sections."""
+    """The lines before a document's first heading, and its sections.
+
+    Which lines lie inside a fenced code block is the harness's own answer,
+    `markdown_fences.fenced_lines`, so the suite holds no second rule for a
+    fence. A line inside one that opens with a hash is code — a shell
+    comment, a YAML comment — and not a heading.
+    """
     preamble: list[str] = []
     found: list[tuple[str, int, list[str]]] = []
-    fenced = False
-    for line in text.splitlines():
-        if MARKDOWN_FENCE.match(line):
-            fenced = not fenced
+    for line, fenced in zip(_document_lines(text), markdown_fences.fenced_lines(text)):
         heading = None if fenced else MARKDOWN_HEADING.match(line)
         if heading:
             found.append((line.strip(), len(heading.group(1)), [line]))
