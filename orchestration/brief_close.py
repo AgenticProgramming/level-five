@@ -138,7 +138,7 @@ def _closed(carrier, key: str, timeout: float, target_root: Path) -> tuple[bool,
         return False, (f"closing {key} ran past its bound of {timeout:g} seconds and "
                        "was stopped, so it may still be open")
     if answer.returncode != 0:
-        return False, tracker_jobs.tail(told) or (
+        return False, tracker.tail(told) or (
             f"the close job exited {answer.returncode} and said nothing")
     document = tracker_jobs.parsed(answer.stdout.decode("utf-8", "replace"))
     words = document.get("said") if isinstance(document, dict) else None

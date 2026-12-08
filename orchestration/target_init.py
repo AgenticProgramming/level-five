@@ -1207,7 +1207,7 @@ def setup_report(target: Path, config: dict, *, live: bool) -> str:
         return cannot + (f"its setup job ran past its bound of "
                          f"{tracker.SETUP_TIMEOUT_SECONDS:g} seconds and was stopped")
     if answer.returncode != 0:
-        return cannot + (tracker_jobs.tail(told) or
+        return cannot + (tracker.tail(told) or
                          f"its setup job exited {answer.returncode} and said nothing")
     try:
         needed, unchecked = tracker_jobs.read_setup_answer(
