@@ -1422,93 +1422,57 @@ def test_a_freshly_initialized_target_installs_no_tracker_script(initialized):
     assert not (harness / RETIRED_SCRIPTS_DIR).exists()
 
 
-def commented_tracker_block(text: str) -> str:
-    """The tracker block a starter configuration carries commented out,
-    uncommented: from its `# tracker:` line to the first comment line that is
-    not indented beneath it."""
-    opening = f"# {tracker.TRACKER_KEY}:"
-    lines = text.splitlines()
-    start = lines.index(opening)
-    block = [lines[start][2:]]
-    for line in lines[start + 1:]:
-        if not line.startswith("#   "):
-            break
-        block.append(line[2:])
-    return "\n".join(block) + "\n"
+def initialized_choosing(tmp_path: Path, name: str) -> Path:
+    """A target built by the real l5-init told to use the adapter `name`, with
+    the suite's fake `gh` and fake `glab` in its environment so nothing it
+    does can reach a real tracker."""
+    environment, _ = conftest.fake_tracker(tmp_path / "fakes")
+    environment, _ = conftest.fake_glab(tmp_path / "fakes", environ=environment)
+    root = tmp_path / f"chose-{name}"
+    result = conftest.initialise(root, "--test-command", "echo tests-ok",
+                                 "--tracker", name, env=environment)
+    assert result.returncode == 0, result.stderr
+    return root
 
 
-def test_a_freshly_initialized_target_carries_every_tracker_setting_commented_at_its_default(
+def test_a_freshly_initialized_target_reaches_no_tracker_until_one_is_chosen_and_then_reaches_github_through_the_adapter(
         initialized, tmp_path):
-    """Uncommented, the starter configuration's tracker block names the GitHub
-    adapter and every setting it declares, each read back as its declared
-    default — so "adapter: github" alone and the block as written agree.
-
-    The block is commented, so the target reaches no tracker until it opts in:
-    the configuration as written names none.
-    """
+    """Initialized with no tracker chosen, the configuration names none, and
+    no job of the tracker seam is carried out. Told to use GitHub, the
+    configuration names the GitHub adapter, carries every job of the seam
+    through it, and reads exactly as "adapter: github" alone reads — so the
+    block l5-init writes and the adapter's own defaults agree. The second is
+    the control for the first's absence."""
     config = harness_config.load_config(initialized)
     assert tracker.TRACKER_KEY not in config
     assert tracker.problems(config) == []
+    assert not any(tracker.configured(config, job) for job in tracker.JOBS)
 
-    written = (initialized / ".harness" / "config.yaml").read_text(encoding="utf-8")
-    uncommented = tmp_path / "uncommented"
-    (uncommented / ".harness").mkdir(parents=True)
-    (uncommented / ".harness" / "config.yaml").write_text(
-        commented_tracker_block(written), encoding="utf-8")
-    block = harness_config.load_config(uncommented)[tracker.TRACKER_KEY]
+    chosen = harness_config.load_config(initialized_choosing(tmp_path, github_tracker.NAME))
+    assert tracker.problems(chosen) == []
+    assert tracker.adapter_named(chosen) == github_tracker.NAME
+    for job in tracker.JOBS:
+        assert tracker.configured(chosen, job), job
+    alone = {tracker.TRACKER_KEY: {adapters.ADAPTER_KEY: github_tracker.NAME}}
+    assert tracker.choose(chosen).chosen.settings == tracker.choose(alone).chosen.settings
+    assert tracker.choose(chosen).chosen.settings == DEFAULTS
 
-    assert set(block) - {adapters.ADAPTER_KEY} == set(DECLARED_SETTINGS)
+
+@pytest.mark.parametrize("name", sorted(tracker.shipped()))
+def test_the_block_l5_init_writes_for_each_adapter_shipped_names_it_and_every_setting_it_declares(
+        name, tmp_path):
+    """For each adapter the tracker seam ships, the block l5-init writes when
+    told to use it names that adapter and writes out every setting it
+    declares — none left to its default by being left out — each read back
+    as its declared default."""
+    adapter = tracker.shipped()[name]()
+    config = harness_config.load_config(initialized_choosing(tmp_path, name))
+    block = config[tracker.TRACKER_KEY]
     choice = tracker.choose({tracker.TRACKER_KEY: block})
-    assert choice.problems == ()
-    assert choice.chosen.adapter.name == github_tracker.NAME
-    assert choice.chosen.settings == DEFAULTS
-
-
-def commented_tracker_blocks(text: str) -> list[str]:
-    """Every tracker block a starter configuration carries commented out,
-    uncommented and in order, each read as `commented_tracker_block` reads
-    the first."""
-    opening = f"# {tracker.TRACKER_KEY}:"
-    lines = text.splitlines()
-    blocks = []
-    for start, line in enumerate(lines):
-        if line != opening:
-            continue
-        block = [line[2:]]
-        for following in lines[start + 1:]:
-            if not following.startswith("#   "):
-                break
-            block.append(following[2:])
-        blocks.append("\n".join(block) + "\n")
-    return blocks
-
-
-def test_a_freshly_initialized_target_carries_a_commented_block_for_each_adapter_shipped(
-        initialized, tmp_path):
-    """story-293: beside GitHub's block the starter configuration carries one
-    for each other adapter the tracker seam ships — GitLab's — and each,
-    uncommented, names its adapter and every setting it declares, each read
-    back as its declared default. The first block is GitHub's, which the test
-    above holds as it always has."""
-    written = (initialized / ".harness" / "config.yaml").read_text(encoding="utf-8")
-    blocks = commented_tracker_blocks(written)
-    assert blocks[0] == commented_tracker_block(written)
-
-    read = {}
-    for index, text in enumerate(blocks):
-        uncommented = tmp_path / f"uncommented-{index}"
-        (uncommented / ".harness").mkdir(parents=True)
-        (uncommented / ".harness" / "config.yaml").write_text(text, encoding="utf-8")
-        block = harness_config.load_config(uncommented)[tracker.TRACKER_KEY]
-        choice = tracker.choose({tracker.TRACKER_KEY: block})
-        assert choice.problems == (), (index, choice.problems)
-        adapter = choice.chosen.adapter
-        assert set(block) - {adapters.ADAPTER_KEY} == set(adapter.declared()), adapter.name
-        assert choice.chosen.settings == adapter.defaults(), adapter.name
-        read[adapter.name] = index
-
-    assert sorted(read) == sorted(tracker.shipped())
-    assert len(read) == len(blocks)
+    assert choice.problems == (), choice.problems
+    assert choice.chosen.adapter.name == name
+    assert set(block) - {adapters.ADAPTER_KEY} == set(adapter.declared())
+    assert choice.chosen.settings == adapter.defaults()
 
 
 def test_a_freshly_initialized_target_gets_none_of_the_three_old_directories(
@@ -3880,9 +3844,15 @@ def test_the_adapter_refuses_a_job_it_does_not_answer_to(job, tmp_path):
 #: the call of the fake's that is refused — each one the job cannot answer
 #: without. The repository a status is posted in or read from is owned by the
 #: fake's own account, so a lookup that read its statuses would trust them.
+#: The setup job reports a call it cannot make as a check not made rather
+#: than failing, so it is failed by a question it cannot read, and no call is
+#: refused for it.
 A_TREE, A_COMMIT = "0123abcd", "4567cdef"
 A_REPOSITORY = f"{STUB_ACCOUNT}/a-repository"
+A_QUESTION_NO_JOB_CAN_READ = b"zzz: not a JSON document"
 FAILURES_OF_EVERY_OTHER_JOB = [
+    pytest.param(tracker.SETUP, A_QUESTION_NO_JOB_CAN_READ, None, id="setup"),
+    pytest.param(tracker.CLOSE, {"key": "1"}, ISSUE_VIEW_CALL, id="close"),
     pytest.param(QUERY_JOB, {"paths": list(ASKED)}, ISSUE_LIST_CALL,
                  id="query-by-paths"),
     pytest.param(QUERY_JOB, {"key": "1"}, ISSUE_VIEW_CALL, id="query-by-key"),
@@ -3915,9 +3885,10 @@ def test_only_the_sync_job_answers_a_failure_with_the_transient_code(
 
     The transport's transient code means "the entry stays pending and a later
     sweep tries again", and nothing retries behind the query, the item, the
-    pass or the lookup — that code there would name a mechanism that does not
-    exist. So each of them, failed at a call it cannot do without, answers
-    with a failure that is not the transient code.
+    pass, the lookup, the setup or the close — that code there would name a
+    mechanism that does not exist. So each of them, failed at a call it
+    cannot do without, or, for the setup, at a question it cannot read,
+    answers with a failure that is not the transient code.
 
     The control is in the same test: the sync job failed below the issue's
     creation, against the same fake, is answered transiently under the same
@@ -3925,13 +3896,15 @@ def test_only_the_sync_job_answers_a_failure_with_the_transient_code(
     here.
     """
     environment, ledger = stub_tracker(tmp_path)
+    breaking = {FAIL_VARIABLE: refused} if refused else {}
 
     failed = conftest.run_tracker_job(
         job, question, settings_of(THIS_REPOSITORY),
-        {**environment, FAIL_VARIABLE: refused}, cwd=tmp_path)
+        {**environment, **breaking}, cwd=tmp_path)
 
     assert failed.returncode not in (0, None), (failed.returncode, failed.stderr)
-    assert attempts(ledger, refused), f"the {job} job never made the {refused} call"
+    if refused:
+        assert attempts(ledger, refused), f"the {job} job never made the {refused} call"
     assert not answered_transiently(failed), failed.stderr
 
     sync = sync_to_the_board(THIS_REPOSITORY, tmp_path, environment,

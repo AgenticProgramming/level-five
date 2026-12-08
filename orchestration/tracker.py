@@ -1,10 +1,12 @@
 """The tracker seam: for each job, whether an adapter, a command or nothing does it.
 
-The harness asks a tracker five things — file a brief (`sync`), answer what is
+The harness asks a tracker seven things — file a brief (`sync`), answer what is
 already filed or fetch one brief (`query`), say something about one item
-(`item`), record a passing suite run (`pass`) and look a recorded pass up
-(`lookup`). Each is carried out one of three ways, and this module is the one
-place that decides which:
+(`item`), record a passing suite run (`pass`), look a recorded pass up
+(`lookup`), say what the tracker still needs set up (`setup`) and close the
+brief a merged story was planned from (`close`). `lookup`, `setup` and `close`
+are carried only by an adapter; the others are carried one of three ways, and
+this module is the one place that decides which:
 
 - **by the adapter the `tracker` block names**, run in this process —
   GitHub's and GitLab's are built in, see `github_tracker` and
@@ -50,7 +52,19 @@ QUERY = "query"
 ITEM = "item"
 PASS = "pass"
 LOOKUP = "lookup"
-JOBS = (SYNC, QUERY, ITEM, PASS, LOOKUP)
+#: What the tracker still needs set up, asked by l5-init. Its question says
+#: whether to check the live tracker; its answer's shape is
+#: `tracker_jobs.setup_answer`'s.
+SETUP = "setup"
+#: How long one setup job may take before it is stopped, in seconds. It reads
+#: a board and its automations at most, so a minute is generous; l5-init says
+#: in one line where it passes.
+SETUP_TIMEOUT_SECONDS = 60.0
+#: Close the brief a merged story was planned from, asked by `l5-tracker
+#: close` once per story a push to the default branch brought. Its question
+#: carries one brief key, and it runs under item_update_timeout_seconds.
+CLOSE = "close"
+JOBS = (SYNC, QUERY, ITEM, PASS, LOOKUP, SETUP, CLOSE)
 
 
 def shipped() -> dict:

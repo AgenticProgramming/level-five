@@ -193,6 +193,15 @@ def pass_found_by_lookup(poster: str, role: str | None):
     return observe
 
 
+def state_after_a_close(directory, block, monkeypatch):
+    """The state of an open issue once the close job is asked about it."""
+    fake = a_fake(directory)
+    iid = conftest.seed_glab_issue(fake.ledger)
+    run = fake.ask(tracker.CLOSE, {"key": str(iid)}, block)
+    assert run.returncode == 0, run.stderr
+    return conftest.glab_issue(fake.ledger, iid)["state"]
+
+
 def attempts_at_a_refused_read(directory, block, monkeypatch):
     fake = a_fake(directory)
     iid = conftest.seed_glab_issue(fake.ledger)
@@ -319,6 +328,11 @@ SCENARIOS: dict[str, Scenario] = {
     "trusted_accounts": Scenario(
         changed=[REVIEWER], observe=pass_found_by_lookup(REVIEWER, None),
         expected=lambda value: (0, REVIEWER) if REVIEWER in value else (1, None)),
+    tracker_jobs.CLOSE_MERGED_BRIEFS_KEY: Scenario(
+        changed=next(one for one in BY_NAME[tracker_jobs.CLOSE_MERGED_BRIEFS_KEY].choices
+                     if one != DEFAULTS[tracker_jobs.CLOSE_MERGED_BRIEFS_KEY]),
+        observe=state_after_a_close,
+        expected=lambda value: "closed" if value == tracker_jobs.CLOSE_ON else "opened"),
     "read_attempts": Scenario(
         changed="5", observe=attempts_at_a_refused_read,
         expected=lambda value: (1, value)),

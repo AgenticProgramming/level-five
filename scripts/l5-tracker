@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Ask the tracker adapter to look up or record a passing suite run.
+"""Ask the tracker adapter to look up or record a passing suite run, or to
+close the briefs a push merged.
 
 Usage:
   l5-tracker lookup --repo REPOSITORY [--host HOST] --tree TREE
                     [--version-prefix PREFIX] --commit SHA [--commit SHA ...]
   l5-tracker pass --commit SHA --tree TREE [--runner-version TEXT]
                   [--repo REPOSITORY [--host HOST]]
+  l5-tracker close --before SHA --after SHA
 
-The two jobs a repository's CI asks of the tracker, so CI can skip a suite
-the harness already ran on exactly the same files, and record its own pass
-for the next run. Run it from a checkout of the harness, inside the
+The jobs a repository's CI asks of the tracker: lookup and pass, so CI can
+skip a suite the harness already ran on exactly the same files, and record
+its own pass for the next run; and close, run on every push to the default
+branch with the commits before and after the push, which closes the brief of
+every story whose plan that push brought there. Run it from a checkout of the harness, inside the
 repository whose configuration names the adapter; the target repository is
 found by walking up from the current directory to the nearest
 .harness/config.yaml. REPOSITORY is OWNER/NAME on GitHub, and on GitLab the
@@ -27,10 +31,23 @@ configured minimum role or above, an access token's bot user included. pass
 records one success status on the commit naming the tree and the runner's
 version, and exits non-zero where it could not.
 
+close reads the stories whose artifact the configured stories directory holds
+at the later commit and not at the earlier one, and asks the adapter to close
+each one's brief, printing one line per story. A brief recorded as another
+repository's issue address stays open, nothing else is written on an issue,
+and close_merged_briefs: no in the tracker block closes nothing. It exits
+zero where every story recorded no brief, had closing switched off, named a
+brief elsewhere, had its brief closed or found it already closed, and where
+the earlier commit is all zeros, a branch's first push; it exits non-zero,
+after attempting every other story, on a refused close, a state that could
+not be read, an artifact that cannot be read as a story or a commit git
+cannot read.
+
 It answers only through the adapter the configuration's tracker block names,
-held to suite_pass_timeout_seconds or its default, and refuses where the
-configuration names no adapter or reaches its tracker in a way the harness
-cannot use.
+lookup and pass held to suite_pass_timeout_seconds or its default and each
+close to item_update_timeout_seconds or its default, and refuses before
+anything is asked where the configuration names no adapter or reaches its
+tracker in a way the harness cannot use.
 """
 import argparse
 import json
@@ -40,6 +57,7 @@ from pathlib import Path
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
+import brief_close  # noqa: E402
 import harness_config  # noqa: E402
 import item_update  # noqa: E402
 import launching  # noqa: E402
@@ -51,7 +69,8 @@ PROCESS = "l5-tracker"
 
 def arguments(argv) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog=PROCESS, description=__doc__.split("\n\n")[1])
-    jobs = parser.add_subparsers(dest="job", required=True, metavar="{lookup,pass}")
+    jobs = parser.add_subparsers(dest="job", required=True,
+                                 metavar="{lookup,pass,close}")
     lookup = jobs.add_parser("lookup", help="look for a trusted pass of a tree")
     lookup.add_argument("--repo", required=True)
     lookup.add_argument("--host", default="")
@@ -64,6 +83,10 @@ def arguments(argv) -> argparse.Namespace:
     passed.add_argument("--runner-version", default="")
     passed.add_argument("--repo", default="")
     passed.add_argument("--host", default="")
+    closing = jobs.add_parser(
+        "close", help="close the brief of every story a push brought")
+    closing.add_argument("--before", required=True)
+    closing.add_argument("--after", required=True)
     return parser.parse_args(argv)
 
 
@@ -99,6 +122,9 @@ def main(argv=None) -> int:
               "tracker adapter, so there is nothing to ask; name one in its "
               f"tracker block ({shipped})", file=sys.stderr)
         return 1
+    if given.job == tracker.CLOSE:
+        return brief_close.close(target_root, config, given.before, given.after,
+                                 harness_root=HARNESS_ROOT)
     timeout, problem = item_update.bound_from(
         suite_pass.declared_bound(config), suite_pass.TIMEOUT_KEY,
         suite_pass.DEFAULT_TIMEOUT_SECONDS, "a suite-pass job")

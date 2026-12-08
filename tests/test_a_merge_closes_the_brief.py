@@ -1,621 +1,1031 @@
-"""Independent validation for the step after `ready_to_merge`: a merge on this
-repository closes the brief its story was planned from.
+"""A merged story's brief is closed: by its tracker's close job, for every story a push to the default branch brought there, through the workflow GitHub's adapter offers.
 
-Written from the story's acceptance criteria rather than from the
-implementation. The subjects below are kept apart because they answer
-different questions:
+Closing a brief when its story merged used to be two files this repository
+kept for itself, a workflow and a script reading the merged branch's name,
+which another repository had to copy by hand, which closed too early when a
+story merged into another story's branch, and which closed one brief when a
+merge carried several stories. Now closing is a job each tracker adapter
+carries out for one brief key; `l5-tracker close --before --after` asks it for
+the brief of every story whose plan a push to the default branch brought
+there; and GitHub's adapter offers a workflow running that on every push,
+which l5-init installs and this repository holds byte for byte.
 
-  * **the script**, which is where all the deciding lives. It is never
-    reasoned about from its source: a copy of it is installed into a target
-    repository this module builds under `tmp_path`, beside a configuration
-    declaring a branch prefix and a stories directory this target does not
-    have, and driven. The resolution — the branch derivation and the
-    column-zero `brief_key` read — is driven through the script's own dry-run
-    mode, which makes no tracker call at all; the tracker paths are driven
-    against a stub `gh` this module wrote, first on PATH, which records every
-    call made to it.
+The subjects, kept apart because they answer different questions:
 
-  * **the workflow definition**, which contributes only the trigger, the
-    merged guard, the permission the close needs and the commit the artifact
-    is read out of. Those are facts about the file this repository deploys, so
-    the deployed file is what is read — a fixture definition could say only
-    what this module had just written into it. Each reader takes the text as a
-    parameter, so the same reader that is silent about the shipped file is run
-    over a copy with the declaration removed.
+  * **the close job**, for each shipped adapter against the suite's fake
+    `gh` and fake `glab`: an open issue of the repository closed after its
+    state is read, an issue already closed left alone, a key naming an issue
+    elsewhere left open, closing switched off, a refused close and an
+    unreadable state each failing with the tool's words, and nothing else
+    written on the issue;
+  * **which stories a push brought**, driven through `l5-tracker close` in
+    repositories this module builds and commits into: the story artifacts the
+    configured stories directory holds at the later commit and not at the
+    earlier one, each read through the story parser, every outcome on a line
+    naming its story, and which outcomes exit non-zero, every other story
+    still attempted; the refusals before anything is asked; and the bound
+    each close is held to;
+  * **the workflow** GitHub's adapter offers, read from the template the
+    adapter declares: its trigger, its guard, its permissions, its two
+    checkouts, the step that fails where no harness was checked out — run, in
+    a shell — and the hand-over of the push's commits through the
+    environment; and this repository's copy being what l5-init installs.
 
-What this module deliberately does not write down is either of the two values
-this target configures. The branch prefix and the stories directory reach the
-constructed targets as inventions, and the claim that the script carries no
-second copy of this deployment's own values is made by reading them out of
-`.harness/config.yaml` and searching the change for them — never by spelling
-them here, which would be the second writing-down the rule forbids.
+What the module it replaces asserted of the removed script survives here in
+the form the story gives it: the brief recorded at the top level of an
+artifact, not a mention inside a block scalar, is the one read; the quiet
+paths ask the tracker nothing; the state read asks for the state; the close
+carries nothing but the issue; a value the event supplies reaches a command
+as data; nothing links a pull request to the issue; and no value this
+repository configures is written into the shipped workflow.
 
-Every absence asserted here carries a demonstration that it can fail:
-
-  * "this path made no tracker call" sits beside the drive that closes an
-    issue, where the same ledger records two;
-  * "nothing references the pull request to the issue" sits beside the same
-    scan over a copy of each shipped file with a comment and a closing keyword
-    planted in it, and beside a driven copy whose close call carries a
-    comment, which the same reading of the recorded call reports;
-  * "neither configured value is written down" sits beside the same reader run
-    over a throwaway copy of the script carrying a fallback, the value
-    interpolated from the configuration rather than spelled here — one reader,
-    so a reader that had stopped seeing anything reddens the control;
-  * "an artifact mentioning the field only in prose resolves nothing" sits
-    beside the same artifact with the field added at column zero, which
-    resolves;
-  * "no run line interpolates the merged ref into the command" sits beside the
-    same readers over a copy of the definition written the interpolated way,
-    which report it;
-  * every declaration read out of the shipped workflow definition sits beside
-    the same reader over a copy with that declaration removed.
-
-Nothing here reaches a network and nothing here runs `git`: the targets are
-directories under `tmp_path`, and the only `gh` on PATH is the stub.
+Every absence asserted has its control beside it: no call to the tracker
+beside a drive that makes one; nothing written on an issue beside a copy of
+the adapter whose close writes a comment, which the same reading reports;
+each declaration read off the template beside the same reader over a copy
+with it removed; and no configured value written down beside the same reader
+over a copy with one planted.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+import brief_close
+import brief_key
 import conftest
-import launching
-import story_coordinator
-from test_filed_query import fixture_file
+import github_tracker
+import gitlab_tracker
+import harness_config
+import item_update
+import tracker
+import tracker_jobs
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+HARNESS_ROOT = conftest.HARNESS_ROOT
+L5_TRACKER = HARNESS_ROOT / "scripts" / "l5-tracker"
 
-#: The bash the shipped script is run under. Named rather than looked up on
-#: macOS and Linux. On Windows it is the bash Git for Windows installs beside
-#: the sh the suite's shell-script fakes start through: a bare `bash` there can
-#: be found in the system directory before PATH, where it is the launcher for a
-#: Linux subsystem rather than the shell the script is written for. This module
-#: is the one that still runs a bash script, so the name lives here.
-INTERPRETER = (str(Path(conftest.posix_shell()).with_name("bash.exe"))
-               if conftest.ON_WINDOWS else "bash")
+#: The workflow GitHub's adapter offers, as it declares it: the template it is
+#: installed from, and this repository's copy, at the path it is installed to.
+OFFERED = github_tracker.CLOSE_WORKFLOW
+TEMPLATE = HARNESS_ROOT.joinpath(*OFFERED.template.split("/"))
+THIS_REPOSITORYS_COPY = HARNESS_ROOT.joinpath(*OFFERED.installs_to.split("/"))
+TEMPLATE_TEXT = TEMPLATE.read_text(encoding="utf-8")
 
-#: The two files this story ships. Both are this deployment's own glue and are
-#: installed into no target, so both are read as they ship: the definition's
-#: trigger, guard and permission are claims about the file GitHub will run, and
-#: the script is copied rather than imitated so that what every drive below
-#: exercises is the shipped text.
-SCRIPT = REPO_ROOT.joinpath(".harness", "scripts", "close-brief.sh")
-DEFINITION = REPO_ROOT / ".github" / "workflows" / "close-brief-on-merge.yml"
-
-SCRIPT_SOURCE = SCRIPT.read_text(encoding="utf-8")
-DEFINITION_SOURCE = DEFINITION.read_text(encoding="utf-8")
-
-#: Where the script sits under the repository it was installed into. Derived
-#: rather than written a second time, so a copy lands where the shipped one
-#: lives and the definition's invocation and this module cannot disagree.
-SCRIPT_REL = SCRIPT.relative_to(REPO_ROOT).as_posix()
-CONFIG_REL = ".harness/config.yaml"
-
-#: The two configuration keys the script reads. Keys rather than values: what
-#: the rule forbids writing down is what this target configured them to be.
-BRANCH_PREFIX_KEY = "branch_prefix"
-STORIES_DIR_KEY = "stories_dir"
+CLOSED, ALREADY_CLOSED = tracker_jobs.CLOSED, tracker_jobs.ALREADY_CLOSED
+ELSEWHERE, SWITCHED_OFF = tracker_jobs.ELSEWHERE, tracker_jobs.SWITCHED_OFF
+CLOSING = tracker_jobs.CLOSE_MERGED_BRIEFS_KEY
 
 
-def one_spelling(pattern: str, source: str, subject: str) -> str:
-    """The single distinct match of `pattern` in `source`.
-
-    Used to take the script's own interface off the script rather than spell it
-    here: a name that moved is a resolution that fails loudly, and a name that
-    grew a second spelling is reported rather than silently picked from.
-    """
-    found = sorted(set(re.findall(pattern, source)))
-    assert len(found) == 1, (subject, found)
-    return found[0]
+# ==========================================================================
+# The close job, for each shipped adapter
+# ==========================================================================
 
 
-#: The environment variable that selects the dry run, read off the script.
-DRY_RUN_VARIABLE = one_spelling(r"\bL5_[A-Z0-9_]*DRY_RUN\b", SCRIPT_SOURCE,
-                                "the dry-run variable")
+@dataclass
+class Fake:
+    """One shipped adapter and the fake its tool is, holding issues of the
+    repository a bare number names, each open or closed."""
+
+    adapter: str
+    environment: dict
+    ledger: Path
+
+    def ask(self, question, block: dict | None = None, module=None) -> conftest.TrackerRun:
+        if self.adapter == github_tracker.NAME:
+            settings = conftest.tracker_settings(**(block or {}))
+        else:
+            settings = conftest.gitlab_settings(**(block or {}))
+        return conftest.run_adapter_job(
+            module or (github_tracker if self.adapter == github_tracker.NAME
+                       else gitlab_tracker),
+            tracker.CLOSE, question, settings, self.environment)
+
+    def is_open(self, number: str) -> bool:
+        if self.adapter == github_tracker.NAME:
+            (issue,) = [one for one in conftest.tracker_ledger(self.ledger)["issues"]
+                        if str(one["number"]) == number]
+            return issue["state"] == "OPEN"
+        return conftest.glab_issue(self.ledger, int(number))["state"] == "opened"
+
+    def issue(self, number: str) -> dict:
+        if self.adapter == github_tracker.NAME:
+            (issue,) = [one for one in conftest.tracker_ledger(self.ledger)["issues"]
+                        if str(one["number"]) == number]
+            return {key: issue[key] for key in ("title", "body", "labels")}
+        issue = conftest.glab_issue(self.ledger, int(number))
+        return {key: issue[key] for key in ("title", "description", "labels")}
+
+    def calls(self) -> list[str]:
+        """Every call the fake was made, by name, in order."""
+        if self.adapter == github_tracker.NAME:
+            return conftest.tracker_attempts(self.ledger)
+        return [one["call"] for one in conftest.glab_requests(self.ledger)]
+
+    def reads(self) -> list:
+        """Every read of an issue's state, as the fake was asked it."""
+        if self.adapter == github_tracker.NAME:
+            return conftest.tracker_invocations(self.ledger, conftest.ISSUE_VIEW_CALL)
+        return conftest.glab_requests(self.ledger, conftest.GLAB_ISSUE_READ)
+
+    def closes(self) -> list:
+        """Every close the fake was asked to make, as it was asked it."""
+        if self.adapter == github_tracker.NAME:
+            return conftest.tracker_invocations(self.ledger, conftest.ISSUE_CLOSE_CALL)
+        return conftest.glab_requests(self.ledger, conftest.GLAB_ISSUE_STATE)
+
+    def refusing(self, which: str) -> "Fake":
+        """The same fake told to refuse every state read, or every close."""
+        if self.adapter == github_tracker.NAME:
+            call = {"read": conftest.ISSUE_VIEW_CALL, "close": conftest.ISSUE_CLOSE_CALL}
+            variable = conftest.TRACKER_FAIL_VARIABLE
+        else:
+            call = {"read": conftest.GLAB_ISSUE_READ, "close": conftest.GLAB_ISSUE_STATE}
+            variable = conftest.GLAB_FAIL_VARIABLE
+        return Fake(self.adapter, {**self.environment, variable: call[which]}, self.ledger)
+
+    def refusal_words(self, which: str) -> str:
+        """What the fake says when it refuses that call."""
+        if self.adapter == github_tracker.NAME:
+            return {"read": "the stub was told to fail at issue view",
+                    "close": "the stub was told to fail at issue close"}[which]
+        return {"read": f"{conftest.GLAB_TOLD_TO_REFUSE} {conftest.GLAB_ISSUE_READ}",
+                "close": f"{conftest.GLAB_TOLD_TO_REFUSE} {conftest.GLAB_ISSUE_STATE}"}[which]
+
+    def address(self, number: str) -> str:
+        """The address of issue `number` of the repository the fake stands for."""
+        if self.adapter == github_tracker.NAME:
+            return f"{conftest.TRACKER_REPOSITORY}/issues/{number}"
+        return conftest.glab_issue_address(int(number))
 
 
-# --------------------------------------------------------------------------
-# The target this module builds, and the `gh` it drives against
-# --------------------------------------------------------------------------
+def seed_github_issues(ledger: Path, *states: str) -> list[str]:
+    """Give the fake `gh` one issue per state, GitHub's word for each, and
+    answer their numbers as a brief key records them."""
+    numbers: list[str] = []
+
+    def give(held: dict) -> None:
+        for state in states:
+            number = len(held["issues"]) + 1
+            held["issues"].append({
+                "number": number, "title": f"zzz issue {number}",
+                "body": f"zzz the body of issue {number}", "labels": [],
+                "url": f"{conftest.TRACKER_REPOSITORY}/issues/{number}",
+                "state": state, "stateReason": None})
+            numbers.append(str(number))
+    conftest.rewrite_tracker_ledger(ledger, give)
+    return numbers
 
 
-#: A branch prefix and a stories directory this target does not have. They are
-#: inventions, which is what makes "the script follows the configuration it was
-#: installed beside" a statement about the file rather than about a coincidence
-#: — and it is why neither of this target's own values appears in this module.
-INVENTED_PREFIX = "an-invented-prefix/"
-INVENTED_STORIES_DIR = "somewhere/invented-stories"
-
-#: A second pair, for the drive that shows one configuration resolving what the
-#: other calls not a story's branch at all.
-OTHER_PREFIX = "another-invented-prefix/"
-OTHER_STORIES_DIR = "somewhere-else/invented-stories"
-
-STORY_ID = "story-invented"
-BRIEF_KEY = "4312"
-#: A different number, mentioned inside an indented block scalar, which the
-#: column-zero read must not answer with.
-PROSE_KEY = "9137"
-
-LEDGER_VARIABLE = "L5_TEST_CLOSE_BRIEF_LEDGER"
-REFUSE_VIEW_VARIABLE = "L5_TEST_CLOSE_BRIEF_REFUSE_VIEW"
-REFUSE_CLOSE_VARIABLE = "L5_TEST_CLOSE_BRIEF_REFUSE_CLOSE"
-
-STUB_GH = '''#!INTERPRETER
-"""A `gh` this module wrote: the two calls the script makes, and a record of
-every call made at all.
-
-The record is the point. Most of what this module asserts about the quiet
-paths is that no tracker call was made, and an assertion like that says
-nothing unless something is there to have been called — so the stub is on
-PATH for every drive, including the ones that must not reach it.
-
-Two variables make it refuse: one at `issue view`, one at `issue close`, each
-carrying the refusal it prints. A call it does not recognise is a failure
-rather than a silence, so a script that started making a third kind of call
-would be reported here rather than pass unnoticed.
-"""
-import json
-import os
-import sys
-
-argv = sys.argv[1:]
-ledger = os.environ["LEDGER_VARIABLE"]
+def a_fake(adapter: str, tmp_path: Path, *open_or_closed: bool) -> tuple[Fake, list[str]]:
+    """The fake for `adapter` holding one issue per flag, open where it is
+    true, and their numbers."""
+    if adapter == github_tracker.NAME:
+        environment, ledger = conftest.fake_tracker(tmp_path / "fake-gh")
+        numbers = seed_github_issues(ledger, *("OPEN" if one else "CLOSED"
+                                               for one in open_or_closed))
+    else:
+        environment, ledger = conftest.fake_glab(tmp_path / "fake-glab")
+        numbers = [str(conftest.seed_glab_issue(
+            ledger, state="opened" if one else "closed")) for one in open_or_closed]
+    return Fake(adapter, environment, ledger), numbers
 
 
-def state():
-    with open(ledger, encoding="utf-8") as handle:
-        return json.load(handle)
+def answered(run: conftest.TrackerRun) -> dict:
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
 
 
-def keep(recorded):
-    with open(ledger, "w", encoding="utf-8") as handle:
-        json.dump(recorded, handle)
+ADAPTERS = [github_tracker.NAME, gitlab_tracker.NAME]
 
 
-def refuse(message):
-    sys.stderr.write(message + "\\n")
-    raise SystemExit(1)
+@pytest.mark.parametrize("adapter", ADAPTERS)
+@pytest.mark.parametrize("written", ["a-number", "a-hash-and-a-number"])
+def test_a_key_naming_an_open_issue_of_the_repository_closes_it_after_reading_its_state(
+        adapter, written, tmp_path):
+    """Its state is read, then it is closed, by one close carrying nothing but
+    the issue, and nothing else about the issue changes. The answer names the
+    key and says it was closed."""
+    fake, (number,) = a_fake(adapter, tmp_path, True)
+    before = fake.issue(number)
+    key = number if written == "a-number" else f"#{number}"
+
+    answer = answered(fake.ask({"key": key}))
+
+    assert answer["key"] == key and answer["outcome"] == CLOSED, answer
+    assert not fake.is_open(number)
+    assert fake.issue(number) == before
+    assert len(fake.reads()) == 1 and len(fake.closes()) == 1
+    read, close = fake.reads()[0], fake.closes()[0]
+    if adapter == github_tracker.NAME:
+        assert read[:3] == ["issue", "view", number], read
+        assert read[read.index("--json") + 1] == "state", read
+        assert close == ["issue", "close", number], close
+        assert fake.calls() == [conftest.ISSUE_VIEW_CALL, conftest.ISSUE_CLOSE_CALL]
+    else:
+        assert read["endpoint"] == close["endpoint"], (read, close)
+        assert read["endpoint"].endswith(f"/issues/{number}"), read
+        assert close["method"] == "PUT" and close["body"] == {"state_event": "close"}
+        assert [one for one in fake.calls() if one != conftest.GLAB_PROJECT_READ] == \
+            [conftest.GLAB_ISSUE_READ, conftest.GLAB_ISSUE_STATE]
 
 
-recorded = state()
-recorded["calls"].append(argv)
-keep(recorded)
-
-if argv[:2] == ["issue", "view"]:
-    refusal = os.environ.get("REFUSE_VIEW_VARIABLE")
-    if refusal:
-        refuse(refusal)
-    key = argv[2]
-    if key not in recorded["issues"]:
-        refuse("no issue is filed under %s" % key)
-    print(recorded["issues"][key])
-elif argv[:2] == ["issue", "close"]:
-    refusal = os.environ.get("REFUSE_CLOSE_VARIABLE")
-    if refusal:
-        refuse(refusal)
-    key = argv[2]
-    recorded["issues"][key] = "CLOSED"
-    keep(recorded)
-    print("closed %s" % key)
-else:
-    refuse("this stub was given a call it knows nothing of: %r" % (argv,))
-'''
+#: Each adapter's close call, and the same call writing a comment besides,
+#: for a copy of the adapter whose close writes something else on the issue.
+COMMENTING = {
+    github_tracker.NAME: (github_tracker, 'job.gh(["issue", "close", number])',
+                          'job.gh(["issue", "close", number, "--comment", "zzz merged"])'),
+    gitlab_tracker.NAME: (gitlab_tracker, '{"state_event": "close"}',
+                          '{"state_event": "close", "add_labels": "zzz-merged"}'),
+}
 
 
-def an_artifact(*, brief_key: str | None, prose_key: str | None = None) -> str:
-    """One story artifact, optionally carrying the field and a decoy.
+@pytest.mark.parametrize("adapter", ADAPTERS)
+def test_a_copy_of_the_adapter_whose_close_writes_more_is_reported_by_the_same_reading(
+        adapter, tmp_path):
+    """The control for "nothing else is written on the issue" above: a copy of
+    the adapter differing only in its close also writing on the issue, driven
+    the same way, is reported by the same reading of the call it made."""
+    module, old, new = COMMENTING[adapter]
+    mutant = conftest.load_mutant(Path(module.__file__), [(old, new)],
+                                  name=f"{module.__name__}_writing_more", tmp_path=tmp_path)
+    fake, (number,) = a_fake(adapter, tmp_path, True)
 
-    The decoy is the demonstration the story's own description is: a
-    `brief_key` named in prose inside an indented block scalar is not the
-    field, and an artifact carrying both must resolve the field.
-    """
-    prose = ""
-    if prose_key is not None:
-        prose = (f"    The brief this was planned from is discussed here, and\n"
-                 f"    brief_key: {prose_key} is a mention rather than the\n"
-                 f"    field, because it is indented inside a block scalar.\n")
-    field = "" if brief_key is None else f"brief_key: {brief_key}\n"
-    return (
-        "story:\n"
-        f"  id: {STORY_ID}\n"
-        "  title: an invented story\n"
-        "  description: |\n"
-        "    Something this module invented.\n"
-        f"{prose}"
-        f"{field}"
-    )
+    answered(fake.ask({"key": number}, module=mutant))
+
+    (close,) = fake.closes()
+    if adapter == github_tracker.NAME:
+        assert close != ["issue", "close", number], close
+    else:
+        assert close["body"] != {"state_event": "close"}, close
 
 
-def a_target(tmp_path: Path, name: str, *, prefix: str, stories_dir: str,
-             artifacts: dict[str, str] | None = None) -> Path:
-    """A repository the script is installed into, built under `tmp_path`.
+@pytest.mark.parametrize("adapter", ADAPTERS)
+def test_an_issue_already_closed_is_read_and_left_alone(adapter, tmp_path):
+    fake, (number,) = a_fake(adapter, tmp_path, False)
+    answer = answered(fake.ask({"key": number}))
+    assert answer["outcome"] == ALREADY_CLOSED, answer
+    assert len(fake.reads()) == 1
+    assert fake.closes() == []
+    assert not fake.is_open(number)
 
-    The shipped script is copied in at the path it occupies here, beside a
-    configuration declaring the two values it reads. Neither value is this
-    target's, which is the whole of why they can be written: what may not be
-    written down is what this deployment configured, and these are inventions.
-    """
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+def test_a_key_naming_an_issue_by_its_address_is_left_open_and_the_tracker_is_asked_nothing(
+        adapter, tmp_path):
+    """A brief recorded as an issue's address names an issue elsewhere, and is
+    left open — even the address of an issue of this very repository — and
+    the tracker is asked nothing. The open issue closed by its number, in the
+    first test here, is the control."""
+    fake, (number,) = a_fake(adapter, tmp_path, True)
+    answer = answered(fake.ask({"key": fake.address(number)}))
+    assert answer["outcome"] == ELSEWHERE, answer
+    assert fake.is_open(number)
+    assert fake.calls() == []
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+def test_closing_switched_off_closes_nothing_and_says_so_while_unset_reads_yes(
+        adapter, tmp_path):
+    """Written no, nothing is asked and the issue stays open, and the answer
+    says closing is switched off. Left unset, the same key closes the issue,
+    which is the control: an unset setting reads yes."""
+    off = tracker_jobs.CLOSE_OFF
+    fake, (number,) = a_fake(adapter, tmp_path / "off", True)
+    answer = answered(fake.ask({"key": number}, {CLOSING: off}))
+    assert answer["outcome"] == SWITCHED_OFF, answer
+    assert fake.is_open(number)
+    assert fake.calls() == []
+
+    unset, (other,) = a_fake(adapter, tmp_path / "unset", True)
+    assert answered(unset.ask({"key": other}))["outcome"] == CLOSED
+    assert not unset.is_open(other)
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+def test_a_refused_close_fails_the_job_with_the_tools_words_after_one_attempt(
+        adapter, tmp_path):
+    fake, (number,) = a_fake(adapter, tmp_path, True)
+    refusing = fake.refusing("close")
+    run = refusing.ask({"key": number})
+    assert run.returncode not in (0, None), run
+    assert refusing.refusal_words("close") in run.stderr, run.stderr
+    assert len(fake.closes()) == 1
+    assert fake.is_open(number)
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+def test_a_state_that_cannot_be_read_fails_the_job_with_the_tools_words_and_closes_nothing(
+        adapter, tmp_path):
+    """The read is asked again, as every read is, as many times as the
+    adapter's declared read attempts, and no close is made."""
+    fake, (number,) = a_fake(adapter, tmp_path, True)
+    refusing = fake.refusing("read")
+    run = refusing.ask({"key": number})
+    assert run.returncode not in (0, None), run
+    assert refusing.refusal_words("read") in run.stderr, run.stderr
+    declared = (github_tracker.ADAPTER if adapter == github_tracker.NAME
+                else gitlab_tracker.ADAPTER).defaults()["read_attempts"]
+    assert len(fake.reads()) == declared
+    assert fake.closes() == []
+    assert fake.is_open(number)
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+def test_a_question_naming_no_key_fails_and_asks_the_tracker_nothing(adapter, tmp_path):
+    fake, _ = a_fake(adapter, tmp_path, True)
+    run = fake.ask({})
+    assert run.returncode not in (0, None), run
+    assert fake.calls() == []
+
+
+# ==========================================================================
+# Which stories a push brought, through l5-tracker close
+# ==========================================================================
+
+
+#: The stories directory every repository here configures: one this
+#: repository does not use, so a story found there was found by reading the
+#: configuration.
+STORIES = "zzz-plans"
+
+
+def a_repository(tmp_path: Path, *, block: str | None = None, extra: str = "",
+                 name: str = "repository") -> Path:
+    """A repository configuring the stories directory above and a tracker
+    block, the GitHub adapter's alone where none is given, committed."""
     root = tmp_path / name
-    (root / Path(SCRIPT_REL).parent).mkdir(parents=True, exist_ok=True)
-    installed = root / SCRIPT_REL
-    story_coordinator.copy_with_current_access_time(SCRIPT, installed)
-    installed.chmod(0o755)
-
-    (root / CONFIG_REL).write_text(
-        "# A configuration this module invented.\n"
-        f"{BRANCH_PREFIX_KEY}: {prefix}\n"
-        f"{STORIES_DIR_KEY}: {stories_dir}\n",
-        encoding="utf-8")
-
-    for story_id, text in (artifacts or {}).items():
-        artifact = root / stories_dir / f"{story_id}.yaml"
-        artifact.parent.mkdir(parents=True, exist_ok=True)
-        artifact.write_text(text, encoding="utf-8")
+    (root / ".harness").mkdir(parents=True)
+    (root / ".harness" / "config.yaml").write_bytes((
+        (conftest.tracker_block_text() if block is None else block)
+        + f"stories_dir: {STORIES}\n" + extra).encode("utf-8"))
+    (root / "README.md").write_bytes(b"a repository this module built\n")
+    conftest.init_repository(root)
     return root
 
 
-def a_tracker(tmp_path: Path, name: str = "stub-bin", *,
-              issues: dict[str, str] | None = None) -> tuple[dict, Path]:
-    """The stub `gh`, first on PATH, and the ledger it records into."""
-    ledger = tmp_path / f"{name}-ledger.json"
-    fixture_file(tmp_path / name, "gh",
-                 STUB_GH.replace("INTERPRETER", launching.posix_path(sys.executable))
-                        .replace("LEDGER_VARIABLE", LEDGER_VARIABLE)
-                        .replace("REFUSE_VIEW_VARIABLE", REFUSE_VIEW_VARIABLE)
-                        .replace("REFUSE_CLOSE_VARIABLE", REFUSE_CLOSE_VARIABLE))
-    ledger.write_text(json.dumps({"issues": dict(issues or {}), "calls": []}),
-                      encoding="utf-8")
-    environment = {
-        **{name: value for name, value in os.environ.items()
-           if name not in (DRY_RUN_VARIABLE, REFUSE_VIEW_VARIABLE,
-                           REFUSE_CLOSE_VARIABLE)},
-        "PATH": f"{tmp_path / name}{os.pathsep}{os.environ.get('PATH', '')}",
-        LEDGER_VARIABLE: str(ledger),
-    }
-    return environment, ledger
+def head(root: Path) -> str:
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True,
+                          text=True, check=True).stdout.strip()
 
 
-def calls(ledger: Path) -> list[list[str]]:
-    return json.loads(ledger.read_text(encoding="utf-8"))["calls"]
+def committed(root: Path, files: dict[str, str]) -> str:
+    """Commit `files`, each by its path from the root, with Unix line endings
+    on every system, and answer the commit."""
+    for relative, text in files.items():
+        path = root.joinpath(*relative.split("/"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+    conftest.commit_setup(root, "a commit this module made")
+    return head(root)
 
 
-def issues(ledger: Path) -> dict[str, str]:
-    return json.loads(ledger.read_text(encoding="utf-8"))["issues"]
+def plan(story_id: str, stories: str = STORIES) -> str:
+    return f"{stories}/{story_id}.yaml"
 
 
-def drive(root: Path, branch: str, environment: dict, *,
-          dry_run: bool = False, **extra: str) -> subprocess.CompletedProcess:
-    """One invocation of the installed script, exactly as the step makes it."""
-    environment = {**environment, **extra}
-    if dry_run:
-        environment[DRY_RUN_VARIABLE] = "1"
-    # Started by naming its shell, which both systems start, rather than by
-    # its first line, which Windows does not read.
-    return subprocess.run([INTERPRETER, launching.posix_path(root / SCRIPT_REL), branch],
-                          capture_output=True, text=True, env=environment)
+#: The description every artifact here carries, as the shared sample story
+#: writes it, and a second line a decoy adds inside its block scalar.
+DESCRIPTION = "    A stand-in story used to exercise the workflow deterministically.\n"
+
+
+def an_artifact(story_id: str, key: str | None = None, *,
+                mentioned: str | None = None) -> str:
+    """A story artifact for `story_id`, recording `key` as its brief, and
+    mentioning `mentioned` as a brief_key inside its description's block
+    scalar, which is prose and no field."""
+    text = conftest.STORY.replace(f"id: {conftest.SAMPLE_STORY_ID}", f"id: {story_id}")
+    assert DESCRIPTION in text
+    if mentioned is not None:
+        text = text.replace(DESCRIPTION, DESCRIPTION + f"    {brief_key.FIELD}: "
+                            f"{mentioned} is a mention inside the block, not the field.\n")
+    if key is not None:
+        text += f"{brief_key.FIELD}: {key}\n"
+    return text
+
+
+def close(root: Path, environment: dict, before: str, after: str):
+    """`l5-tracker close` run in `root` as a repository's CI runs it."""
+    return subprocess.run(
+        [sys.executable, str(L5_TRACKER), tracker.CLOSE, f"--before={before}",
+         f"--after={after}"], cwd=root, env=environment, capture_output=True,
+        text=True, encoding="utf-8")
+
+
+def lines_naming(done, story_id: str, key: str = "") -> list[str]:
+    """The lines `l5-tracker close` printed naming the story, as the harness
+    names one."""
+    name = brief_key.story_name(story_id, key)
+    return [line for line in (done.stdout + done.stderr).splitlines() if name in line]
 
 
 @pytest.fixture
-def tracker(tmp_path: Path):
-    environment, ledger = a_tracker(tmp_path)
-    return environment, ledger
-
-
-# --------------------------------------------------------------------------
-# 1. The resolution, driven in dry run against a constructed repository
-# --------------------------------------------------------------------------
-
-
-def test_the_key_a_story_records_is_the_key_the_script_resolves(tmp_path,
-                                                                tracker):
-    """The first criterion: a branch carrying the configured prefix and an
-    artifact carrying a `brief_key` resolve that key, and the resolution is
-    taken from the script itself rather than from a reading of its source."""
-    environment, ledger = tracker
-    root = a_target(tmp_path, "resolves", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=BRIEF_KEY)})
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment, dry_run=True)
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == BRIEF_KEY
-    assert STORY_ID in result.stderr
-    # The dry run is a dry run: the stub was on PATH and was never reached.
-    assert calls(ledger) == []
-
-
-def test_the_field_is_read_and_not_a_mention_inside_a_block_scalar(tmp_path,
-                                                                   tracker):
-    """The column-zero read, against the artifact the story's own description
-    demonstrates: a `brief_key` in prose inside an indented block scalar, and a
-    top-level field carrying a different value."""
-    environment, _ = tracker
-    text = an_artifact(brief_key=BRIEF_KEY, prose_key=PROSE_KEY)
-    # The decoy is really in the artifact, and really differs, or the assertion
-    # below would hold for a reason that has nothing to do with anchoring.
-    assert f"    brief_key: {PROSE_KEY}" in text
-    assert PROSE_KEY != BRIEF_KEY
-
-    root = a_target(tmp_path, "anchored", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: text})
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment, dry_run=True)
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == BRIEF_KEY
-    assert PROSE_KEY not in result.stdout
-
-
-def test_an_artifact_mentioning_the_field_only_in_prose_resolves_nothing(
-        tmp_path, tracker):
-    """The other half of the anchoring, and a quiet path: the mention is not
-    the field, so there is nothing recorded to close."""
-    environment, ledger = tracker
-    root = a_target(tmp_path, "prose-only", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=None,
-                                                     prose_key=PROSE_KEY)})
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment, dry_run=True)
-
-    assert result.returncode == 0
-    assert result.stdout.strip() == ""
-    assert "brief_key" in result.stderr
-    assert calls(ledger) == []
-
-
-def test_the_same_artifact_with_the_field_at_column_zero_does_resolve(tmp_path,
-                                                                      tracker):
-    """The control the silence above needs: the identical artifact with the
-    field added resolves, so "resolves nothing" is a property of where the key
-    was written rather than of a read that has stopped seeing anything."""
-    environment, _ = tracker
-    prose_only = an_artifact(brief_key=None, prose_key=PROSE_KEY)
-    with_the_field = prose_only + f"brief_key: {BRIEF_KEY}\n"
-    root = a_target(tmp_path, "field-added", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: with_the_field})
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment, dry_run=True)
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == BRIEF_KEY
-
-
-# --------------------------------------------------------------------------
-# 2. The five quiet paths: exit 0, no tracker call, and which one it was
-# --------------------------------------------------------------------------
-
-
-def test_a_branch_carrying_no_configured_prefix_is_quiet(tmp_path, tracker):
-    """A merged pull request that is not a story's costs nothing and says
-    nothing alarming."""
-    environment, ledger = tracker
-    root = a_target(tmp_path, "not-a-story", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=BRIEF_KEY)})
-
-    result = drive(root, "a-branch-of-somebody-elses", environment)
-
-    assert result.returncode == 0
-    assert "a-branch-of-somebody-elses" in result.stderr
-    assert INVENTED_PREFIX in result.stderr
-    assert calls(ledger) == []
-
-
-def test_a_story_whose_artifact_the_merge_did_not_land_is_quiet(tmp_path,
-                                                                tracker):
-    """It exits 0 and says which artifact it looked for, because a branch
-    carrying the prefix and no artifact records no brief."""
-    environment, ledger = tracker
-    root = a_target(tmp_path, "no-artifact", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR)
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment)
-
-    assert result.returncode == 0
-    assert f"{INVENTED_STORIES_DIR}/{STORY_ID}.yaml" in result.stderr
-    assert calls(ledger) == []
-
-
-def test_an_artifact_carrying_no_field_is_quiet(tmp_path, tracker):
-    environment, ledger = tracker
-    root = a_target(tmp_path, "no-field", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=None)})
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment)
-
-    assert result.returncode == 0
-    assert "brief_key" in result.stderr
-    assert calls(ledger) == []
-
-
-#: A key this deployment happens not to spell as an issue number. The harness
-#: treats a brief key as opaque, and what can be done with one is the script's
-#: judgement, so a key it cannot read is ordinary rather than a failure.
-AN_OPAQUE_KEY = "PROJ-14"
-
-
-def test_a_key_this_deployment_cannot_read_as_an_issue_number_is_quiet(
-        tmp_path, tracker):
-    environment, ledger = tracker
-    root = a_target(tmp_path, "opaque-key", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=AN_OPAQUE_KEY)})
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment)
-
-    assert result.returncode == 0
-    assert AN_OPAQUE_KEY in result.stderr
-    assert calls(ledger) == []
-
-
-def test_an_issue_already_closed_is_left_alone(tmp_path):
-    """A re-run, and a branch reverted and merged again, cost nothing: the
-    state is asked for, it is not open, and no close call is made."""
-    environment, ledger = a_tracker(tmp_path,
-                                    issues={BRIEF_KEY: "CLOSED"})
-    root = a_target(tmp_path, "already-closed", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=BRIEF_KEY)})
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment)
-
-    assert result.returncode == 0, result.stderr
-    assert BRIEF_KEY in result.stderr
-    made = calls(ledger)
-    assert [call[:2] for call in made] == [["issue", "view"]], made
-    assert issues(ledger)[BRIEF_KEY] == "CLOSED"
-
-
-# --------------------------------------------------------------------------
-# 3. The close itself, and the one loud path
-# --------------------------------------------------------------------------
-
-
-def test_an_open_brief_is_closed(tmp_path):
-    """The control every "no tracker call" above rests on: driven identically
-    against an issue that is open, the script reaches the tracker, asks the
-    state and closes it — so a ledger recording nothing elsewhere is a
-    property of the path taken rather than of a stub nothing can reach."""
-    environment, ledger = a_tracker(tmp_path, issues={BRIEF_KEY: "OPEN"})
-    root = a_target(tmp_path, "closes", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=BRIEF_KEY)})
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment)
-
-    assert result.returncode == 0, result.stderr
-    assert issues(ledger)[BRIEF_KEY] == "CLOSED"
-    made = calls(ledger)
-    assert [call[:2] for call in made] == [["issue", "view"],
-                                           ["issue", "close"]], made
-
-
-A_REFUSAL = "the tracker refused this close"
-
-
-def test_a_close_the_tracker_refused_is_loud(tmp_path):
-    """The one loud path: a key resolved and a close refused exits non-zero
-    with the refusal on stderr, so a red check on the merged pull request says
-    the manual step still needs doing."""
-    environment, ledger = a_tracker(tmp_path, issues={BRIEF_KEY: "OPEN"})
-    root = a_target(tmp_path, "refused", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=BRIEF_KEY)})
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment,
-                   **{REFUSE_CLOSE_VARIABLE: A_REFUSAL})
-
-    assert result.returncode != 0
-    assert A_REFUSAL in result.stderr
-    assert BRIEF_KEY in result.stderr
-    assert issues(ledger)[BRIEF_KEY] == "OPEN"
-
-
-def test_a_state_that_could_not_be_read_is_loud(tmp_path):
-    """A state that cannot be read establishes nothing about whether the brief
-    is open, so it is not one of the quiet paths."""
-    environment, ledger = a_tracker(tmp_path, issues={BRIEF_KEY: "OPEN"})
-    root = a_target(tmp_path, "unreadable-state", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=BRIEF_KEY)})
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment,
-                   **{REFUSE_VIEW_VARIABLE: A_REFUSAL})
-
-    assert result.returncode != 0
-    assert A_REFUSAL in result.stderr
-    made = calls(ledger)
-    assert [call[:2] for call in made] == [["issue", "view"]], made
-
-
-#: How the state read asks for the state, as the tracker receives it: the one
-#: field, and the field's own value rather than the object carrying it. Both
-#: are load-bearing — everything the script decides afterwards compares what it
-#: captured against the bare word the second flag leaves behind, and a read
-#: that came back as `{"state":"OPEN"}` would be neither open nor closed to it.
-STATE_READ = ["--json", "state", "--jq", ".state"]
-
-
-def viewed(ledger: Path) -> list[list[str]]:
-    """Every state read the script made, as the tracker was given it."""
-    return [call for call in calls(ledger) if call[:2] == ["issue", "view"]]
-
-
-def test_the_state_read_asks_for_the_one_field_and_for_its_value(tmp_path):
-    """Driven rather than read off the script's source: the argument list the
-    tracker was handed carries the key and both flags, so what is asserted is
-    the call the script makes rather than a line somebody could rewrite into a
-    comment. The control is below."""
-    environment, ledger = a_tracker(tmp_path, issues={BRIEF_KEY: "OPEN"})
-    root = a_target(tmp_path, "state-read", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=BRIEF_KEY)})
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment)
-
-    assert result.returncode == 0, result.stderr
-    assert viewed(ledger) == [["issue", "view", BRIEF_KEY, *STATE_READ]]
-
-
-@pytest.mark.parametrize("dropped", [
-    pytest.param(["--json", "state"], id="the-field-selector"),
-    pytest.param(["--jq", ".state"], id="the-value-selector"),
-])
-def test_a_copy_dropping_either_flag_is_reported_by_that_reading(tmp_path,
-                                                                 dropped):
-    """The control for the drive above.
-
-    A copy of the script differing only in the flag its state read carries is
-    installed and driven, and the same reading of the recorded call must
-    report it — so the argument list asserted above is a property of the
-    shipped script rather than of a stub that discards what it was given or a
-    reading that would have passed for any call at all.
-    """
-    environment, ledger = a_tracker(tmp_path, issues={BRIEF_KEY: "OPEN"})
-    root = a_target(tmp_path, "-".join(dropped).strip("-."),
-                    prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=BRIEF_KEY)})
-    installed = root / SCRIPT_REL
-    source = installed.read_text(encoding="utf-8")
-    without = source.replace(" " + " ".join(dropped), "", 1)
-    assert without != source, dropped
-    # Bytes, so the copy keeps the Unix line endings a shell reads on every system.
-    installed.write_bytes(without.encode("utf-8"))
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment)
-
-    assert result.returncode == 0, result.stderr
-    made = viewed(ledger)
-    assert len(made) == 1, made
-    assert made != [["issue", "view", BRIEF_KEY, *STATE_READ]], made
-    for flag in dropped:
-        assert flag not in made[0], (flag, made)
-
-
-# --------------------------------------------------------------------------
-# 4. Nothing references the pull request to the issue
-# --------------------------------------------------------------------------
-
-
-#: What would create a pull-request-to-issue relationship: a comment on the
-#: issue, an edit to its body, or a closing keyword naming it. The board's
-#: Status-from-linked-pull-request automation reads such a link and fights the
-#: harness's own status moves for as long as the pull request is open, so the
-#: link is the thing to avoid rather than a detail to get right.
+def github(tmp_path):
+    """The fake `gh` holding three open issues, and their numbers."""
+    fake, numbers = a_fake(github_tracker.NAME, tmp_path, True, True, True)
+    return fake, numbers
+
+
+def test_a_push_bringing_two_stories_plans_closes_both_briefs_and_names_each_story_once(
+        tmp_path, github):
+    """A merge carrying several stories closes each one's brief. A story
+    whose plan the earlier commit already held is not one the push brought,
+    and its brief stays open; so does an artifact under a directory the
+    configuration does not name its stories directory."""
+    fake, (earlier, first, second) = github
+    root = a_repository(tmp_path)
+    before = committed(root, {plan("story-801"): an_artifact("story-801", earlier)})
+    after = committed(root, {
+        plan("story-802"): an_artifact("story-802", first),
+        plan("story-803"): an_artifact("story-803", second),
+        plan("story-801"): an_artifact("story-801", earlier) + "# edited\n",
+        plan("story-809", ".harness/stories"): an_artifact("story-809", earlier),
+    })
+
+    done = close(root, fake.environment, before, after)
+
+    assert done.returncode == 0, done.stderr
+    assert not fake.is_open(first) and not fake.is_open(second)
+    assert fake.is_open(earlier)
+    assert len(lines_naming(done, "story-802", first)) == 1, done.stdout
+    assert len(lines_naming(done, "story-803", second)) == 1, done.stdout
+    assert lines_naming(done, "story-801", earlier) == []
+
+
+def test_a_push_bringing_no_plan_closes_nothing_and_asks_the_tracker_nothing(
+        tmp_path, github):
+    """A merge into another story's branch brings that branch's code and no
+    plan to the default branch, so nothing is closed until a later push
+    brings the plan. The push bringing two plans, above, is the control."""
+    fake, (earlier, _, _) = github
+    root = a_repository(tmp_path)
+    before = committed(root, {plan("story-801"): an_artifact("story-801", earlier)})
+    after = committed(root, {"src/work.py": "print('merged')\n"})
+
+    done = close(root, fake.environment, before, after)
+
+    assert done.returncode == 0, done.stderr
+    assert fake.calls() == []
+    assert fake.is_open(earlier)
+
+
+def test_the_brief_read_is_the_field_and_not_a_mention_inside_a_block_scalar(
+        tmp_path, github):
+    """An artifact mentioning one key in its description and recording
+    another as its field has the field's brief closed and the mentioned one
+    left open; an artifact mentioning a key only in prose records no brief,
+    closes nothing and still names its story."""
+    fake, (field, mentioned, prose_only) = github
+    root = a_repository(tmp_path)
+    before = head(root)
+    after = committed(root, {
+        plan("story-811"): an_artifact("story-811", field, mentioned=mentioned),
+        plan("story-812"): an_artifact("story-812", mentioned=prose_only),
+    })
+
+    done = close(root, fake.environment, before, after)
+
+    assert done.returncode == 0, done.stderr
+    assert not fake.is_open(field)
+    assert fake.is_open(mentioned) and fake.is_open(prose_only)
+    assert len(lines_naming(done, "story-812")) == 1, done.stdout
+
+
+#: Stories whose outcome is ordinary, each with the key its artifact records,
+#: as a function of the fake's numbers, and whether its issue is still open
+#: afterwards.
+ORDINARY = {
+    "records-no-brief": (lambda fake, number: None, True),
+    "names-a-brief-elsewhere": (lambda fake, number: fake.address(number), True),
+    "finds-its-brief-already-closed": (lambda fake, number: number, False),
+}
+
+
+@pytest.mark.parametrize("case", sorted(ORDINARY))
+def test_an_ordinary_outcome_exits_zero_on_a_line_naming_its_story(case, tmp_path):
+    record, still_open = ORDINARY[case]
+    fake, (number,) = a_fake(github_tracker.NAME, tmp_path,
+                             case != "finds-its-brief-already-closed")
+    root = a_repository(tmp_path)
+    before = head(root)
+    key = record(fake, number)
+    after = committed(root, {plan("story-821"): an_artifact("story-821", key)})
+
+    done = close(root, fake.environment, before, after)
+
+    assert done.returncode == 0, done.stderr
+    assert len(lines_naming(done, "story-821", key or "")) == 1, done.stdout
+    assert fake.is_open(number) == still_open
+    assert fake.closes() == []
+
+
+def test_closing_switched_off_exits_zero_and_closes_nothing(tmp_path, github):
+    fake, (number, _, _) = github
+    root = a_repository(tmp_path, block=conftest.tracker_block_text(
+        **{CLOSING: tracker_jobs.CLOSE_OFF}))
+    before = head(root)
+    after = committed(root, {plan("story-831"): an_artifact("story-831", number)})
+
+    done = close(root, fake.environment, before, after)
+
+    assert done.returncode == 0, done.stderr
+    assert fake.is_open(number)
+    assert fake.calls() == []
+    assert len(lines_naming(done, "story-831", number)) == 1, done.stdout
+
+
+def test_an_earlier_commit_of_all_zeros_is_a_branchs_first_push_and_closes_nothing(
+        tmp_path, github):
+    """The push made the branch, so no story is read as merged by it, though
+    the later commit holds a plan. The push bringing two plans is the
+    control."""
+    fake, (number, _, _) = github
+    root = a_repository(tmp_path)
+    after = committed(root, {plan("story-841"): an_artifact("story-841", number)})
+
+    done = close(root, fake.environment, "0" * len(after), after)
+
+    assert done.returncode == 0, done.stderr
+    assert fake.calls() == []
+    assert fake.is_open(number)
+
+
+#: Stories that fail the command, each made the first of two stories a push
+#: brings: how the first story's artifact or the fake is made to fail it.
+FAILING = ["a-refused-close", "a-state-that-cannot-be-read",
+           "an-artifact-that-is-no-story"]
+
+
+@pytest.mark.parametrize("case", FAILING)
+def test_a_story_that_fails_exits_non_zero_after_every_other_story_was_attempted(
+        case, tmp_path, github):
+    """The second story's brief is still closed, each story is named on its
+    own line, and the first story's brief is still open."""
+    fake, (first, second, _) = github
+    environment = dict(fake.environment)
+    attempts = github_tracker.ADAPTER.defaults()["read_attempts"]
+    if case == "a-refused-close":
+        environment[conftest.TRACKER_FAIL_VARIABLE] = (
+            f"{conftest.ISSUE_CLOSE_CALL}{conftest.TRACKER_REFUSAL_SEPARATOR}1")
+    elif case == "a-state-that-cannot-be-read":
+        environment[conftest.TRACKER_FAIL_VARIABLE] = (
+            f"{conftest.ISSUE_VIEW_CALL}{conftest.TRACKER_REFUSAL_SEPARATOR}{attempts}")
+    artifact = ("tasks:\n  - an artifact carrying no story\n"
+                if case == "an-artifact-that-is-no-story"
+                else an_artifact("story-851", first))
+    root = a_repository(tmp_path)
+    before = head(root)
+    after = committed(root, {plan("story-851"): artifact,
+                             plan("story-852"): an_artifact("story-852", second)})
+
+    done = close(root, environment, before, after)
+
+    assert done.returncode != 0, done.stdout
+    assert fake.is_open(first)
+    assert not fake.is_open(second)
+    named = [line for line in (done.stdout + done.stderr).splitlines()
+             if "story-851" in line]
+    assert len(named) == 1, done.stderr
+    assert len(lines_naming(done, "story-852", second)) == 1, done.stdout
+
+
+#: Commits git cannot read, among them one written as shell would run it and
+#: one written as an option: each reaches git as data, if at all.
+UNREADABLE = {
+    "a-commit-git-does-not-hold": "0123abcd" * 5,
+    "a-commit-written-as-shell": "$(touch zzz-ran)",
+    "a-commit-written-as-an-option": "--output=zzz-ran",
+}
+
+
+@pytest.mark.parametrize("which", ["before", "after"])
+@pytest.mark.parametrize("case", sorted(UNREADABLE))
+def test_a_commit_git_cannot_read_exits_non_zero_closes_nothing_and_runs_nothing(
+        case, which, tmp_path, github):
+    fake, (number, _, _) = github
+    root = a_repository(tmp_path)
+    before = head(root)
+    after = committed(root, {plan("story-861"): an_artifact("story-861", number)})
+    commits = {"before": before, "after": after, which: UNREADABLE[case]}
+
+    done = close(root, fake.environment, commits["before"], commits["after"])
+
+    assert done.returncode != 0, done.stdout
+    assert fake.closes() == []
+    assert fake.is_open(number)
+    assert not (root / "zzz-ran").exists()
+
+
+def test_a_gitlab_repository_closes_its_brief_through_its_own_adapter(tmp_path):
+    fake, (number,) = a_fake(gitlab_tracker.NAME, tmp_path, True)
+    root = a_repository(tmp_path, block=conftest.gitlab_block_text())
+    before = head(root)
+    after = committed(root, {plan("story-871"): an_artifact("story-871", number)})
+
+    done = close(root, fake.environment, before, after)
+
+    assert done.returncode == 0, done.stderr
+    assert not fake.is_open(number)
+    assert len(lines_naming(done, "story-871", number)) == 1, done.stdout
+
+
+#: Configurations `l5-tracker close` refuses before anything is asked: one
+#: naming no adapter, reaching its tracker through a command key, and one
+#: naming the adapter beside a command key, which the seam refuses.
+A_COMMAND_KEY = tracker.COMMAND_KEYS[tracker.SYNC]
+REFUSED_CONFIGURATIONS = {
+    "no-adapter": f"{A_COMMAND_KEY}: zzz-our-sync\n",
+    "an-adapter-beside-a-command-key":
+        conftest.tracker_block_text() + f"{A_COMMAND_KEY}: zzz-our-sync\n",
+}
+
+
+@pytest.mark.parametrize("case", sorted(REFUSED_CONFIGURATIONS))
+def test_l5_tracker_close_is_refused_before_anything_is_asked(case, tmp_path, github):
+    """Refused, exiting non-zero, the tracker asked nothing and the brief
+    left open; a configuration carrying the seam's problem is refused naming
+    the key. The adapter alone closes the same brief, which is the control."""
+    fake, (number, _, _) = github
+    root = a_repository(tmp_path, block=REFUSED_CONFIGURATIONS[case])
+    before = head(root)
+    after = committed(root, {plan("story-881"): an_artifact("story-881", number)})
+
+    done = close(root, fake.environment, before, after)
+
+    assert done.returncode != 0, done.stdout
+    assert fake.calls() == []
+    assert fake.is_open(number)
+    if case == "an-adapter-beside-a-command-key":
+        assert A_COMMAND_KEY in done.stderr, done.stderr
+
+    alone = a_repository(tmp_path, name="alone")
+    alone_before = head(alone)
+    alone_after = committed(alone, {plan("story-881"): an_artifact("story-881", number)})
+    assert close(alone, fake.environment, alone_before, alone_after).returncode == 0
+    assert not fake.is_open(number)
+
+
+class RecordingCarrier:
+    """What carries the close job out, recording the bound each close is
+    held to and handing the question on."""
+
+    def __init__(self, carrier, bounds: list):
+        self.carrier, self.bounds = carrier, bounds
+
+    def describe(self) -> str:
+        return self.carrier.describe()
+
+    def run(self, question, timeout, **options):
+        self.bounds.append(timeout)
+        return self.carrier.run(question, timeout, **options)
+
+
+#: A bound this module configures, which nothing declares.
+A_BOUND = "7.25"
+
+
+@pytest.mark.parametrize("configured", [A_BOUND, None], ids=["configured", "unset"])
+def test_each_close_is_held_to_the_item_update_bound_or_its_default(
+        configured, tmp_path, monkeypatch, github):
+    fake, (number, _, _) = github
+    extra = "" if configured is None else f"{item_update.TIMEOUT_KEY}: {configured}\n"
+    root = a_repository(tmp_path, extra=extra)
+    before = head(root)
+    after = committed(root, {plan("story-891"): an_artifact("story-891", number)})
+    bounds: list = []
+    found_by_the_seam = tracker.carrier
+    monkeypatch.setattr(tracker, "carrier", lambda config, job: (
+        lambda found: (RecordingCarrier(found[0], bounds) if found[0] else None, found[1])
+    )(found_by_the_seam(config, job)))
+
+    with conftest.tracker_environment(fake.environment):
+        code = brief_close.close(root, harness_config.load_config(root), before, after,
+                                 harness_root=HARNESS_ROOT, out=io.StringIO(),
+                                 err=io.StringIO())
+
+    assert code == 0
+    expected = (item_update.DEFAULT_TIMEOUT_SECONDS if configured is None
+                else float(configured))
+    assert bounds == [expected]
+    assert not fake.is_open(number)
+
+
+def test_a_bound_that_is_not_a_positive_number_is_refused_before_anything_is_closed(
+        tmp_path, github):
+    fake, (number, _, _) = github
+    root = a_repository(tmp_path, extra=f"{item_update.TIMEOUT_KEY}: zzz-not-a-number\n")
+    before = head(root)
+    after = committed(root, {plan("story-892"): an_artifact("story-892", number)})
+
+    done = close(root, fake.environment, before, after)
+
+    assert done.returncode != 0, done.stdout
+    assert item_update.TIMEOUT_KEY in done.stderr, done.stderr
+    assert fake.calls() == []
+    assert fake.is_open(number)
+
+
+# ==========================================================================
+# The workflow GitHub's adapter offers
+# ==========================================================================
+#
+# Every reader takes the text as a parameter, so the reader that is silent
+# about the template is the one run over a copy with a declaration removed.
+# Nothing here is a YAML parser: each reader is confined to the shape the
+# template writes.
+
+
+def indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def block_under(text: str, key: str) -> dict[str, str]:
+    """The `name: value` lines written immediately under a top-level `key:`."""
+    found: dict[str, str] = {}
+    inside = False
+    for line in text.splitlines():
+        if re.match(rf"^{re.escape(key)}:\s*$", line):
+            inside = True
+            continue
+        if inside:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if not line[:1].isspace():
+                break
+            named = re.match(r"^\s+([\w.-]+):\s*(.*)$", line)
+            if named:
+                found[named.group(1)] = named.group(2).strip()
+    return found
+
+
+def events(text: str) -> list[str]:
+    """The events the workflow's `on:` block names."""
+    return list(block_under(text, "on"))
+
+
+def guards(text: str) -> list[str]:
+    """Every `if:` condition a job or a step declares."""
+    return [line.split(":", 1)[1].strip() for line in text.splitlines()
+            if re.match(r"^\s+if:\s", line)]
+
+
+def permission_blocks(text: str) -> int:
+    """How many `permissions:` blocks the workflow declares, anywhere."""
+    return sum(1 for line in text.splitlines() if re.match(r"^\s*permissions:", line))
+
+
+def steps(text: str) -> list[list[str]]:
+    """Each step of the workflow's one job, as its lines."""
+    lines = text.splitlines()
+    (start,) = [index for index, line in enumerate(lines) if line.strip() == "steps:"]
+    base = indent(lines[start])
+    found: list[list[str]] = []
+    depth = None
+    for line in lines[start + 1:]:
+        if not line.strip():
+            continue
+        if line.lstrip().startswith("#") and (depth is None or indent(line) <= depth):
+            continue
+        if indent(line) <= base:
+            break
+        if line.lstrip().startswith("- ") and depth in (None, indent(line)):
+            depth = indent(line)
+            found.append([line])
+        else:
+            found[-1].append(line)
+    return found
+
+
+def value(step: list[str], key: str) -> str | None:
+    """The value a step writes after `key:`, on the step's own line or
+    beneath it."""
+    for line in step:
+        found = re.match(rf"^\s*(?:-\s+)?{re.escape(key)}:\s*(.*)$", line)
+        if found:
+            return found.group(1).strip()
+    return None
+
+
+def script_of(step: list[str]) -> str | None:
+    """The command a step runs: its `run:` value, or the block beneath it."""
+    for index, line in enumerate(step):
+        found = re.match(r"^(\s*)(?:-\s+)?run:\s*(.*)$", line)
+        if not found:
+            continue
+        if found.group(2) not in ("|", ">"):
+            return found.group(2)
+        beneath = [one for one in step[index + 1:] if indent(one) > indent(line)]
+        margin = min(indent(one) for one in beneath)
+        return "\n".join(one[margin:] for one in beneath) + "\n"
+    return None
+
+
+def environment_of(step: list[str]) -> dict[str, str]:
+    """The `env:` a step declares, by variable."""
+    found: dict[str, str] = {}
+    for index, line in enumerate(step):
+        if re.match(r"^\s*env:\s*$", line):
+            for one in step[index + 1:]:
+                if indent(one) <= indent(line):
+                    break
+                named = re.match(r"^\s+([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$", one)
+                if named:
+                    found[named.group(1)] = named.group(2).strip()
+    return found
+
+
+def checkouts(text: str) -> list[list[str]]:
+    return [step for step in steps(text)
+            if (value(step, "uses") or "").startswith("actions/checkout")]
+
+
+def the_repositorys_checkout(text: str) -> list[str] | None:
+    """The checkout naming no other repository: the pushed repository's own."""
+    found = [step for step in checkouts(text) if value(step, "repository") is None]
+    return found[0] if len(found) == 1 else None
+
+
+def the_harness_checkout(text: str) -> list[str] | None:
+    found = [step for step in checkouts(text) if value(step, "repository") is not None]
+    return found[0] if len(found) == 1 else None
+
+
+def harness_path(text: str) -> str:
+    return value(the_harness_checkout(text), "path")
+
+
+def entry_point(text: str) -> str:
+    """The harness's entry point, as the workflow reaches it in its checkout."""
+    return f"{harness_path(text)}/{github_tracker.HARNESS_ENTRY_POINT}"
+
+
+def the_close_step(text: str) -> list[str] | None:
+    found = [step for step in steps(text)
+             if re.search(rf"{re.escape(entry_point(text))}\s+{tracker.CLOSE}\b",
+                          script_of(step) or "")]
+    return found[0] if len(found) == 1 else None
+
+
+def handed_over(text: str) -> dict[str, str]:
+    """For each of the push's two commits, the variable the close step puts it
+    in and hands `l5-tracker close` as data; empty where it is not."""
+    step = the_close_step(text)
+    if step is None:
+        return {}
+    script = script_of(step)
+    found = {}
+    for flag, payload in (("before", "github.event.before"), ("after", "github.event.after")):
+        variables = [name for name, written in environment_of(step).items()
+                     if re.fullmatch(rf"\$\{{\{{\s*{re.escape(payload)}\s*\}}\}}", written)]
+        if len(variables) == 1 and re.search(
+                rf'--{flag}\s+"\${variables[0]}"', script):
+            found[flag] = variables[0]
+    return found
+
+
+def interpolating_commands(text: str) -> list[str]:
+    """Every command a step runs that an expression is interpolated into."""
+    return [script for script in map(script_of, steps(text))
+            if script is not None and "${{" in script]
+
+
+def test_the_workflow_runs_on_a_push_and_nothing_else():
+    assert events(TEMPLATE_TEXT) == ["push"]
+
+
+def test_its_job_runs_only_for_a_push_to_the_repositorys_default_branch():
+    """One guard, holding the pushed ref equal to the default branch's: a
+    story merged into another story's branch runs nothing."""
+    (guard,) = guards(TEMPLATE_TEXT)
+    compared = re.fullmatch(r"github\.ref\s*==\s*(?P<branch>.+)", guard)
+    assert compared, guard
+    assert "github.event.repository.default_branch" in compared["branch"], guard
+    assert "refs/heads/" in compared["branch"], guard
+
+
+def test_it_asks_for_reading_contents_and_writing_issues_and_no_other_permission():
+    assert block_under(TEMPLATE_TEXT, "permissions") == {"contents": "read",
+                                                         "issues": "write"}
+    assert permission_blocks(TEMPLATE_TEXT) == 1
+
+
+def test_it_checks_the_repository_out_at_the_pushed_commit_with_its_whole_history():
+    """So the push's earlier commit can be read as well."""
+    own = the_repositorys_checkout(TEMPLATE_TEXT)
+    assert own is not None
+    assert value(own, "fetch-depth") == "0"
+    assert value(own, "ref") == "${{ github.sha }}"
+
+
+def test_it_checks_the_harness_out_from_the_variable_or_the_repository_itself():
+    """From the repository the Actions variable names, else this repository;
+    with the secret where it is set, else the job's own token."""
+    harness = the_harness_checkout(TEMPLATE_TEXT)
+    assert harness is not None
+    repository = value(harness, "repository")
+    assert f"vars.{github_tracker.HARNESS_REPOSITORY_VARIABLE}" in repository
+    assert re.search(r"\|\|\s*github\.repository\b", repository), repository
+    token = value(harness, "token")
+    assert f"secrets.{github_tracker.HARNESS_TOKEN_SECRET}" in token
+    assert re.search(r"\|\|\s*github\.token\b", token), token
+    assert harness_path(TEMPLATE_TEXT)
+
+
+def test_where_the_harness_checkout_holds_no_entry_point_a_step_fails_naming_the_variable(
+        tmp_path):
+    """The step checking the harness was checked out, run in a shell: in a
+    directory without the harness's entry point it fails, saying to set the
+    variable; with it, it passes."""
+    checking = [step for step in steps(TEMPLATE_TEXT)
+                if entry_point(TEMPLATE_TEXT) in (script_of(step) or "")
+                and step != the_close_step(TEMPLATE_TEXT)]
+    assert len(checking) == 1, checking
+    script = tmp_path / "check.sh"
+    script.write_bytes(script_of(checking[0]).encode("utf-8"))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    missing = subprocess.run(conftest.shell_argv(script), cwd=workspace,
+                             capture_output=True, text=True)
+    assert missing.returncode != 0
+    assert github_tracker.HARNESS_REPOSITORY_VARIABLE in missing.stdout + missing.stderr
+
+    present = workspace.joinpath(*entry_point(TEMPLATE_TEXT).split("/"))
+    present.parent.mkdir(parents=True)
+    present.write_text("# the harness's entry point\n", encoding="utf-8")
+    passing = subprocess.run(conftest.shell_argv(script), cwd=workspace,
+                             capture_output=True, text=True)
+    assert passing.returncode == 0, passing.stdout + passing.stderr
+
+
+def test_it_hands_the_pushs_commits_to_l5_tracker_close_through_the_environment():
+    """Each commit reaches the command as the value of a variable, and no
+    command the workflow runs has an expression interpolated into it. The
+    entry point it runs is the harness's own, which starts by itself, since
+    the workflow names no interpreter. The control is below."""
+    assert set(handed_over(TEMPLATE_TEXT)) == {"before", "after"}
+    assert interpolating_commands(TEMPLATE_TEXT) == []
+    entry = HARNESS_ROOT.joinpath(*github_tracker.HARNESS_ENTRY_POINT.split("/"))
+    assert entry.is_file() and os.access(entry, os.X_OK)
+    assert entry.read_text(encoding="utf-8").startswith("#!")
+
+
+def test_the_same_readers_report_a_copy_interpolating_the_commits_into_the_command():
+    """The control for the hand-over: a copy with the environment entries
+    removed and the commits interpolated straight into the command, the form
+    the template's comment warns against, is reported by both readers."""
+    variables = handed_over(TEMPLATE_TEXT)
+    interpolated = TEMPLATE_TEXT
+    for flag, variable in variables.items():
+        interpolated = interpolated.replace(f'"${variable}"',
+                                            "${{ github.event.%s }}" % flag)
+        interpolated = re.sub(rf"(?m)^\s+{variable}:.*\n", "", interpolated)
+    assert interpolated != TEMPLATE_TEXT
+    assert handed_over(interpolated) == {}
+    assert interpolating_commands(interpolated)
+
+
+#: Each declaration the template makes, a rewriting of it removing exactly
+#: that one, and the reader that must then report it gone.
+REMOVALS = {
+    "the-push-trigger": (r"(?m)^  push:.*\n", events),
+    "the-default-branch-guard": (r"(?m)^\s+if:.*\n", guards),
+    "the-issues-permission": (r"(?m)^\s+issues:\s*write\s*\n",
+                              lambda text: block_under(text, "permissions").get("issues")),
+    "the-whole-history": (r"(?m)^\s+fetch-depth:.*\n",
+                          lambda text: value(the_repositorys_checkout(text), "fetch-depth")),
+    "the-harness-repository": (r"(?m)^\s+repository:.*\n", the_harness_checkout),
+}
+
+
+@pytest.mark.parametrize("case", sorted(REMOVALS))
+def test_each_reader_reports_its_declaration_gone_from_a_copy(case):
+    removing, reader = REMOVALS[case]
+    stripped = re.sub(removing, "", TEMPLATE_TEXT)
+    assert stripped != TEMPLATE_TEXT, case
+    assert reader(TEMPLATE_TEXT), case
+    assert not reader(stripped), case
+
+
+def test_a_copy_asking_for_one_more_permission_is_reported():
+    """The control for "no other permission": the same reader over a copy
+    asking for one more reports it."""
+    asking = TEMPLATE_TEXT.replace("  issues: write\n",
+                                   "  issues: write\n  pull-requests: write\n")
+    assert asking != TEMPLATE_TEXT
+    assert block_under(asking, "permissions") != block_under(TEMPLATE_TEXT, "permissions")
+
+
+#: What would link a pull request to the issue: a comment on it, an edit to
+#: its body, or a closing keyword naming it. A linked pull request drives the
+#: board card's Status and fights the harness's own moves while it is open.
 LINKING = (
     re.compile(r"--comment\b"),
     re.compile(r"--body(-file)?\b"),
@@ -624,400 +1034,58 @@ LINKING = (
 
 
 def linking_lines(text: str) -> list[str]:
-    """Every line of a file that would link a pull request to an issue."""
     return [line for line in text.splitlines()
             if any(pattern.search(line) for pattern in LINKING)]
 
 
-@pytest.mark.parametrize("shipped", [SCRIPT, DEFINITION],
-                         ids=lambda path: path.name)
-def test_neither_shipped_file_links_the_pull_request_to_the_issue(shipped: Path):
-    found = linking_lines(shipped.read_text(encoding="utf-8"))
-    assert found == [], (shipped.name, found)
+def test_the_workflow_links_no_pull_request_to_an_issue():
+    assert linking_lines(TEMPLATE_TEXT) == []
 
 
 @pytest.mark.parametrize("planted", [
-    pytest.param('gh issue close "$brief_key" --comment "done"\n', id="a-comment"),
-    pytest.param('gh issue edit "$brief_key" --body-file /tmp/x\n', id="a-body-edit"),
+    pytest.param("        run: gh issue close 14 --comment done\n", id="a-comment"),
+    pytest.param("        run: gh issue edit 14 --body-file x\n", id="a-body-edit"),
     pytest.param("# closes #14 when this merges\n", id="a-closing-keyword"),
 ])
-@pytest.mark.parametrize("shipped", [SCRIPT, DEFINITION],
-                         ids=lambda path: path.name)
-def test_the_same_scan_reports_a_link_planted_in_that_file(shipped: Path,
-                                                           planted: str):
-    """The negative control the absence needs, on the real text of the file the
-    scan has just been silent about."""
-    found = linking_lines(shipped.read_text(encoding="utf-8") + planted)
-    assert found == [planted.rstrip("\n")], found
-
-
-def test_the_close_call_the_script_makes_carries_nothing_but_the_key(tmp_path):
-    """Driven rather than read: the argument list the tracker was handed is
-    the close and the key, and nothing that could carry a reference to the
-    pull request."""
-    environment, ledger = a_tracker(tmp_path, issues={BRIEF_KEY: "OPEN"})
-    root = a_target(tmp_path, "bare-close", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=BRIEF_KEY)})
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment)
-
-    assert result.returncode == 0, result.stderr
-    close = [call for call in calls(ledger) if call[:2] == ["issue", "close"]]
-    assert close == [["issue", "close", BRIEF_KEY]], close
-
-
-def test_a_copy_whose_close_carries_a_comment_is_reported_by_that_reading(
-        tmp_path):
-    """The control for the drive above: the same assertion, against a copy of
-    the script differing only in the comment its close carries, reports it —
-    so a bare argument list is a property of the shipped script rather than of
-    a stub that discards what it was given."""
-    environment, ledger = a_tracker(tmp_path, issues={BRIEF_KEY: "OPEN"})
-    root = a_target(tmp_path, "commenting", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=BRIEF_KEY)})
-    installed = root / SCRIPT_REL
-    source = installed.read_text(encoding="utf-8")
-    commented = source.replace('gh issue close "$brief_key"',
-                               'gh issue close "$brief_key" --comment "merged"')
-    assert commented != source
-    installed.write_bytes(commented.encode("utf-8"))
-
-    result = drive(root, INVENTED_PREFIX + STORY_ID, environment)
-
-    assert result.returncode == 0, result.stderr
-    close = [call for call in calls(ledger) if call[:2] == ["issue", "close"]]
-    assert close != [["issue", "close", BRIEF_KEY]], close
-    assert linking_lines(commented)
-
-
-# --------------------------------------------------------------------------
-# 5. The two configured values are read, and written down nowhere else
-# --------------------------------------------------------------------------
-
-
-#: What this target configures. Read rather than written: this module names
-#: neither value, and every assertion about them below is made against what
-#: `.harness/config.yaml` says today.
-THIS_TARGETS_CONFIG = conftest.repository_config()
-
-
-def test_this_target_configures_both_values_the_script_reads():
-    """The companion the searches below need: a value that was empty would be
-    found nowhere for a reason that has nothing to do with the script."""
-    for key in (BRANCH_PREFIX_KEY, STORIES_DIR_KEY):
-        value = THIS_TARGETS_CONFIG.get(key)
-        assert isinstance(value, str) and value.strip(), key
-
-
-def writing_down(text: str, value: str) -> list[str]:
-    """Every line of a file that writes a configured value down.
-
-    The one reader for this question: the assertion about the shipped files
-    and the control below are the same call, so a reader that had stopped
-    seeing anything — a value it never looks for, a split that yields no
-    lines — turns the control red instead of turning the assertion green.
-    """
-    return [line for line in text.splitlines() if value in line]
-
-
-@pytest.mark.parametrize("key", [BRANCH_PREFIX_KEY, STORIES_DIR_KEY])
-@pytest.mark.parametrize("shipped", [SCRIPT, DEFINITION],
-                         ids=lambda path: path.name)
-def test_neither_configured_value_is_written_down_in_the_change(shipped: Path,
-                                                                key: str):
-    """A configured value is read by what depends on it and never written into
-    it a second time, which is the rule story-134 established."""
-    value = THIS_TARGETS_CONFIG[key]
-    text = shipped.read_text(encoding="utf-8")
-    assert writing_down(text, value) == [], (shipped.name, key)
-    # And the key itself is named, so the file is silent about the value
-    # because it reads it rather than because it is silent about the whole
-    # subject. The definition names neither, which the script's reads cover.
-    if shipped == SCRIPT:
-        assert key in text, key
-
-
-@pytest.mark.parametrize("key", [BRANCH_PREFIX_KEY, STORIES_DIR_KEY])
-def test_the_same_reader_reports_a_fallback_planted_in_a_copy(key: str,
-                                                              tmp_path: Path):
-    """The negative control for the silence above.
-
-    A throwaway copy of the shipped script with a default for the value
-    appended — the second writing-down the rule forbids — is read back off
-    disk by the reader the assertion above runs, which must report the line it
-    was planted on. The copy is read rather than the text held in memory, and
-    the value is interpolated from the configuration rather than spelled here,
-    so this control writes nothing down either.
-    """
-    value = THIS_TARGETS_CONFIG[key]
-    copy = tmp_path / SCRIPT.name
-    story_coordinator.copy_with_current_access_time(SCRIPT, copy)
-    # The copy is the shipped script, so the reader is silent about it too:
-    # what the planting changes is the one line, and this is what says so.
-    assert writing_down(copy.read_text(encoding="utf-8"), value) == []
-
-    fallback = f'{key}="${{{key}:-{value}}}"'
-    copy.write_text(copy.read_text(encoding="utf-8") + f"\n{fallback}\n",
-                    encoding="utf-8")
-
-    assert writing_down(copy.read_text(encoding="utf-8"), value) == [fallback]
-
-
-def test_the_script_follows_the_configuration_it_was_installed_beside(tmp_path,
-                                                                      tracker):
-    """The strong form of "it reads the configuration": the same branch and the
-    same artifact, in two targets configuring different values, resolve in one
-    and are not a story's branch at all in the other."""
-    environment, _ = tracker
-    artifact = an_artifact(brief_key=BRIEF_KEY)
-    mine = a_target(tmp_path, "configured-one", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: artifact})
-    theirs = a_target(tmp_path, "configured-other", prefix=OTHER_PREFIX,
-                      stories_dir=OTHER_STORIES_DIR,
-                      artifacts={STORY_ID: artifact})
-    assert INVENTED_PREFIX != OTHER_PREFIX
-
-    branch = INVENTED_PREFIX + STORY_ID
-    resolved = drive(mine, branch, environment, dry_run=True)
-    assert resolved.returncode == 0, resolved.stderr
-    assert resolved.stdout.strip() == BRIEF_KEY
-
-    refused = drive(theirs, branch, environment, dry_run=True)
-    assert refused.returncode == 0
-    assert refused.stdout.strip() == ""
-    assert OTHER_PREFIX in refused.stderr
-
-    # And the stories directory is followed too: the branch this second target
-    # does recognise finds its artifact under the directory it declares.
-    also = drive(theirs, OTHER_PREFIX + STORY_ID, environment, dry_run=True)
-    assert also.returncode == 0, also.stderr
-    assert also.stdout.strip() == BRIEF_KEY
-
-
-# --------------------------------------------------------------------------
-# 6. The workflow definition: the trigger, the guard, the permission, the ref
-# --------------------------------------------------------------------------
-#
-# Every reader below takes the text as a parameter, so the reader that is
-# silent about the shipped definition is the one run over a copy with the
-# declaration removed. A reader that had stopped seeing anything would be
-# indistinguishable from a definition that declares the right thing.
-
-
-def block_under(text: str, key: str) -> dict[str, str]:
-    """The mapping written immediately under a top-level `key:`.
-
-    Small enough to be obvious and confined to the one shape this definition
-    writes — a top-level key whose children are `name: value` at one
-    indentation. Nothing here is a YAML parser, and nothing depends on one.
-    """
-    lines = text.splitlines()
-    found: dict[str, str] = {}
-    inside = False
-    for line in lines:
-        if re.match(rf"^{re.escape(key)}:\s*$", line):
-            inside = True
-            continue
-        if inside:
-            if not line.strip():
-                continue
-            if not line.startswith((" ", "\t")):
-                break
-            named = re.match(r"^\s+([\w.-]+):\s*(.*)$", line)
-            if named:
-                found[named.group(1)] = named.group(2).strip()
-    return found
-
-
-def trigger_types(text: str) -> list[str]:
-    """The event types the `pull_request` trigger names."""
-    found = re.search(
-        r"(?m)^on:\s*$\n\s+pull_request:\s*$\n\s+types:\s*\[?([^\]\n]*)\]?\s*$",
-        text)
-    if not found:
-        return []
-    return [one.strip() for one in found.group(1).split(",") if one.strip()]
-
-
-def job_guards(text: str) -> list[str]:
-    """Every `if:` condition a job or step declares."""
-    return [line.split(":", 1)[1].strip()
-            for line in text.splitlines() if re.match(r"^\s+if:\s", line)]
-
-
-def checkout_ref(text: str) -> str | None:
-    """What the checkout step is pinned to, if it is pinned to anything."""
-    found = re.search(r"uses:\s*actions/checkout@[^\n]*\n\s+with:\s*\n\s+ref:\s*(.+)",
-                      text)
-    return found.group(1).strip() if found else None
-
-
-def run_lines(text: str) -> list[str]:
-    return [line.split(":", 1)[1].strip()
-            for line in text.splitlines() if re.match(r"^\s+run:\s", line)]
-
-
-def test_the_definition_is_triggered_by_a_pull_request_closing():
-    assert trigger_types(DEFINITION_SOURCE) == ["closed"]
-
-
-def test_the_job_is_guarded_by_the_pull_request_having_merged():
-    """A pull request closed without merging runs nothing at all."""
-    guards = job_guards(DEFINITION_SOURCE)
-    assert len(guards) == 1, guards
-    assert "github.event.pull_request.merged" in guards[0]
-    assert re.search(r"==\s*true", guards[0]), guards[0]
-
-
-def test_the_definition_declares_the_permission_the_close_needs():
-    """The default token cannot close an issue, so a token that cannot is a
-    test failure here rather than a runtime one on a merged pull request."""
-    declared = block_under(DEFINITION_SOURCE, "permissions")
-    assert declared.get("issues") == "write", declared
-    assert declared.get("contents") == "read", declared
-
-
-def test_the_checkout_is_pinned_to_the_merge_commit():
-    """So the story artifact the script reads is the one this merge landed
-    rather than whatever a default ref would give."""
-    ref = checkout_ref(DEFINITION_SOURCE)
-    assert ref is not None
-    assert "github.event.pull_request.merge_commit_sha" in ref
-
-
-def test_the_definition_invokes_the_script_this_story_ships():
-    """One step, invoking a file that exists and can be executed."""
-    invocations = [line for line in run_lines(DEFINITION_SOURCE)
-                   if SCRIPT_REL in line]
-    assert len(invocations) == 1, run_lines(DEFINITION_SOURCE)
-    assert SCRIPT.is_file()
-    assert os.access(SCRIPT, os.X_OK), SCRIPT
-
-
-#: The expression the definition takes the merged branch name from. A name
-#: GitHub defines rather than one this module invents, which is why it can be
-#: written here: what the rule forbids writing down is what this deployment
-#: configured, and this is the event payload's own spelling.
-HEAD_REF = "github.event.pull_request.head.ref"
-
-
-def test_the_branch_the_step_hands_the_script_is_the_pull_requests_head():
-    assert HEAD_REF in DEFINITION_SOURCE
-
-
-def branch_variable(text: str) -> str | None:
-    """The environment variable a step puts the merged head branch into."""
-    found = re.search(
-        rf"(?m)^\s+([A-Z][A-Z0-9_]*):\s*\$\{{\{{\s*{re.escape(HEAD_REF)}\s*\}}\}}\s*$",
-        text)
-    return found.group(1) if found else None
-
-
-def interpolating_run_lines(text: str) -> list[str]:
-    """Every command line the definition builds by interpolating into it."""
-    return [line for line in run_lines(text) if "${{" in line]
-
-
-def test_the_head_branch_reaches_the_script_through_the_environment():
-    """A branch name is somebody else's text, and a runner holding a token
-    with `issues: write` is where that matters: a name written to look like
-    shell reaches the step as the value of a variable, which is a string, and
-    not as characters pasted into the command line before it runs. The
-    controls are below."""
-    variable = branch_variable(DEFINITION_SOURCE)
-    assert variable is not None, DEFINITION_SOURCE
-
-    invocations = [line for line in run_lines(DEFINITION_SOURCE)
-                   if SCRIPT_REL in line]
-    assert len(invocations) == 1, invocations
-    assert f'"${variable}"' in invocations[0], invocations
-    assert interpolating_run_lines(DEFINITION_SOURCE) == []
-
-
-def test_the_same_readers_report_a_copy_written_the_interpolated_way(tmp_path):
-    """The control for the assertion above.
-
-    A copy of the shipped definition with the environment entry removed and
-    the ref interpolated straight into the command line — the form the comment
-    in that file exists to warn against — written out and read back by the
-    same two readers, which must report both halves of it. Silence over the
-    shipped definition is then that file's own shape rather than a reader
-    matching nothing.
-    """
-    variable = branch_variable(DEFINITION_SOURCE)
-    interpolated = DEFINITION_SOURCE.replace(f'"${variable}"',
-                                             "${{ " + HEAD_REF + " }}")
-    assert interpolated != DEFINITION_SOURCE
-    copy = tmp_path / DEFINITION.name
-    copy.write_text(re.sub(rf"(?m)^\s+{variable}:.*\n", "", interpolated),
-                    encoding="utf-8")
-    written = copy.read_text(encoding="utf-8")
-
-    assert branch_variable(written) is None
-    reported = interpolating_run_lines(written)
-    assert [line for line in reported if SCRIPT_REL in line] == reported
-    assert reported
-
-
-#: A story id written to look like shell: command substitution in both
-#: spellings, a statement separator, a background operator and a subshell.
-#: What a hostile branch name on a merged pull request would carry.
-A_STORY_ID_WRITTEN_LIKE_SHELL = "invented-$(echo one)-`echo two`;&()"
-
-
-def test_a_branch_written_to_look_like_shell_is_a_string_the_script_is_given(
-        tmp_path, tracker):
-    """The other half of the defence, driven rather than read.
-
-    The definition hands the name over as a variable's value; this is what the
-    script does with such a name once it has it. The name is carried whole
-    into the sentence the script prints, which is a name it passed around as
-    data — a name any of these characters had been acted on would have come
-    back out of the shell changed, shortened or not at all.
-    """
-    for character in "$`();&":
-        assert character in A_STORY_ID_WRITTEN_LIKE_SHELL, character
-
-    environment, ledger = tracker
-    root = a_target(tmp_path, "shell-shaped-branch", prefix=INVENTED_PREFIX,
-                    stories_dir=INVENTED_STORIES_DIR,
-                    artifacts={STORY_ID: an_artifact(brief_key=BRIEF_KEY)})
-
-    result = drive(root, INVENTED_PREFIX + A_STORY_ID_WRITTEN_LIKE_SHELL,
-                   environment)
-
-    assert result.returncode == 0, result.stderr
-    assert (f"{INVENTED_STORIES_DIR}/{A_STORY_ID_WRITTEN_LIKE_SHELL}.yaml"
-            in result.stderr), result.stderr
-    assert calls(ledger) == []
-
-
-#: Each declaration the definition makes, and a rewriting of the shipped text
-#: that removes exactly that one. The reader is then run over the rewriting,
-#: where it must report the declaration gone — which is what makes the
-#: assertion that reads that declaration a statement about this file rather
-#: than about a reader that matches nothing.
-@pytest.mark.parametrize("removing,reader", [
-    pytest.param(r"(?m)^\s+types:.*\n", trigger_types, id="the-closed-type"),
-    pytest.param(r"(?m)^\s+if:.*\n", job_guards, id="the-merged-guard"),
-    pytest.param(r"(?m)^\s+ref:.*\n", checkout_ref, id="the-merge-commit"),
-])
-def test_each_reader_reports_the_declaration_gone_from_a_copy(removing, reader):
-    stripped = re.sub(removing, "", DEFINITION_SOURCE)
-    assert stripped != DEFINITION_SOURCE, removing
-    assert reader(DEFINITION_SOURCE), removing
-    assert not reader(stripped), removing
-
-
-def test_the_permission_reader_reports_a_copy_that_asks_for_no_permission():
-    """The same control for the permissions block, which is a mapping rather
-    than a list: a copy declaring no issues permission is reported."""
-    stripped = re.sub(r"(?m)^\s+issues:\s*write\s*\n", "", DEFINITION_SOURCE)
-    assert stripped != DEFINITION_SOURCE
-    assert block_under(stripped, "permissions").get("issues") is None
-    # And the rest of the block survives the rewriting, so the reader is
-    # reporting the one declaration rather than a parse that fell over.
-    assert block_under(stripped, "permissions").get("contents") == "read"
+def test_the_same_scan_reports_a_link_planted_in_the_workflow(planted):
+    assert linking_lines(TEMPLATE_TEXT + planted) == [planted.rstrip("\n")]
+
+
+#: The settings whose values this repository configures and the workflow
+#: must not write a second time: where its stories are, and how its story
+#: branches are named.
+CONFIGURED_KEYS = ("stories_dir", "branch_prefix")
+THIS_REPOSITORYS_CONFIG = conftest.repository_config()
+
+
+def writing_down(text: str, written: str) -> list[str]:
+    return [line for line in text.splitlines() if written in line]
+
+
+@pytest.mark.parametrize("key", CONFIGURED_KEYS)
+def test_the_workflow_writes_down_no_value_this_repository_configures(key):
+    """It reads the stories a push brought through l5-tracker close, which
+    reads the configuration, so no configured value is written into it."""
+    configured = THIS_REPOSITORYS_CONFIG.get(key)
+    assert isinstance(configured, str) and configured.strip(), key
+    assert writing_down(TEMPLATE_TEXT, configured) == [], key
+
+
+@pytest.mark.parametrize("key", CONFIGURED_KEYS)
+def test_the_same_reader_reports_a_configured_value_planted_in_a_copy(key):
+    configured = THIS_REPOSITORYS_CONFIG[key]
+    planted = f"        # {key} is {configured}"
+    assert writing_down(TEMPLATE_TEXT + planted + "\n", configured) == [planted]
+
+
+def test_this_repository_holds_the_workflow_exactly_as_l5_init_installs_it(tmp_path):
+    """A repository l5-init sets up with GitHub's adapter gets the workflow
+    at the path the adapter declares, byte for byte the template, and this
+    repository's copy at that path is the same bytes."""
+    environment, _ = conftest.fake_tracker(tmp_path / "fake")
+    target = tmp_path / "target"
+    done = conftest.initialise(target, "--tracker", github_tracker.NAME, env=environment)
+    assert done.returncode == 0, done.stderr
+    installed = target.joinpath(*OFFERED.installs_to.split("/"))
+    assert installed.read_bytes() == TEMPLATE.read_bytes()
+    assert THIS_REPOSITORYS_COPY.read_bytes() == TEMPLATE.read_bytes()

@@ -625,6 +625,63 @@ def declared_config_keys(harness_root: Path | None = None) -> tuple[str, ...]:
     return tuple(properties)
 
 
+#: The kind the configuration schema declares a list setting as.
+LIST_KIND = "array"
+
+
+def declared_kinds(harness_root: Path | None = None) -> dict[str, str]:
+    """The kind schemas/harness-config.schema.json declares each key as, by key:
+    its JSON Schema type, or "" where it declares none.
+
+    Read through `schema_validator.load_schema`, as `declared_config_keys`
+    reads the keys, and raising ValueError where that does.
+    """
+    declared_config_keys(harness_root)
+    properties = schema_validator.load_schema(CONFIG_SCHEMA_NAME, harness_root)["properties"]
+    return {key: (value.get("type") if isinstance(value, dict)
+                  and isinstance(value.get("type"), str) else "")
+            for key, value in properties.items()}
+
+
+def list_setting_problems(config: dict, harness_root: Path | None = None) -> list[str]:
+    """One problem per setting the schema declares as a list that `config`
+    holds as one text, in the order the configuration carries them.
+
+    A list setting written as one value on its key's line — `source_dirs:
+    src/` — is read as text, and a reader taking it as a list would read it
+    letter by letter, so it is refused before any work. A setting written with
+    nothing after it reads as an empty list, which is a list, and is not this
+    problem.
+    """
+    kinds = declared_kinds(harness_root)
+    return [
+        f"{key}: {value!r} is written as one value on its line, and the harness "
+        f"reads {key} as a list; write each entry on its own - line beneath it"
+        for key, value in config.items()
+        if kinds.get(key) == LIST_KIND and isinstance(value, str)
+    ]
+
+
+def list_setting_refusal_header(target_root: Path) -> str:
+    """The line an entry point refusing a list setting written as one value
+    opens with."""
+    return (f"{Path(target_root) / '.harness' / 'config.yaml'} writes a list "
+            "setting as one value:")
+
+
+#: What an entry point refusing a list setting written as one value says after
+#: the problems.
+LIST_SETTING_GUIDANCE = (
+    "Write each entry on its own - line beneath its key; nothing was done.")
+
+
+def list_setting_refusal_text(target_root: Path, problems: list[str]) -> str:
+    """The whole refusal, for an entry point that prints it and exits."""
+    return "\n".join([list_setting_refusal_header(target_root),
+                      *(f"  - {problem}" for problem in problems),
+                      LIST_SETTING_GUIDANCE])
+
+
 #: A workflow declaration references configuration as `{{key}}`, and only as
 #: a whole list entry. A general mechanism -- any declaration reaching any
 #: config key -- was considered and rejected: one key needs this, and a

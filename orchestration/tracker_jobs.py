@@ -1,9 +1,9 @@
 """What every built-in tracker adapter's jobs share, whichever tracker answers them.
 
 The GitHub adapter (`github_tracker`) and the GitLab adapter (`gitlab_tracker`)
-carry out the same five jobs — sync, query, item, pass and lookup — against
-different services. Everything about those jobs that is not about a service is
-here, once, and both adapters use it:
+carry out the same seven jobs — sync, query, item, pass, lookup, setup and
+close — against different services. Everything about those jobs that is not
+about a service is here, once, and both adapters use it:
 
 - **the markers** an item's body carries (`l5-sync-key: `, `l5-path: `,
   `l5-payload: `, and the `l5-story-begin`/`l5-story-end` projection region),
@@ -33,7 +33,14 @@ here, once, and both adapters use it:
 - **the frame a job runs in**: its bound, a read asked again up to
   `read_attempts` times and a write made once, the failure vocabulary — exit
   75 for a sync, so the entry stays pending, and 1 for every other job — and
-  the bounded tail of what the service's tool said.
+  the bounded tail of what the service's tool said;
+- **the setup answer's shape**: what the tracker still needs set up, each
+  with what goes wrong until it is done and where to do it, and the checks
+  the adapter could not make (`setup_answer`, `read_setup_answer`), and the
+  setup items both adapters derive from their settings alike;
+- **the close**: whether closing merged briefs is switched off, which keys
+  name an issue the adapter closes, and the order of reading the state and
+  closing (`close_brief`), each adapter supplying the read and the close.
 
 A setting both adapters declare with one name, kind, default and meaning is
 declared here once, and each adapter puts it in its own declaration. What a
@@ -67,7 +74,8 @@ PASS_CONTEXT = "l5/suite-pass"
 PASS_TEXT_LIMIT = 140
 ERROR_TAIL_LENGTH = 2048
 TRANSIENT = 75
-JOB_NAMES = (tracker.SYNC, tracker.QUERY, tracker.ITEM, tracker.PASS, tracker.LOOKUP)
+JOB_NAMES = (tracker.SYNC, tracker.QUERY, tracker.ITEM, tracker.PASS, tracker.LOOKUP,
+             tracker.SETUP, tracker.CLOSE)
 
 #: The parts of a brief's classification an adapter may write, in the order
 #: an entry's payload names them.
@@ -90,34 +98,68 @@ FILING_SETTINGS: tuple[adapters.Setting, ...] = (
                      "The prefix a brief's category label is applied under."),
 )
 
+#: The routing setting whose emptiness turns routing off, and the routing
+#: settings a newly filed item's column is read from.
+DEFERRED_COLUMN_KEY = "deferred_column"
+ROUTED_COLUMN_KEYS = ("new_item_column", "review_column", DEFERRED_COLUMN_KEY)
+
 #: Where a newly filed item lands, read by `routed_column`.
 ROUTING_SETTINGS: tuple[adapters.Setting, ...] = (
     adapters.Setting("new_item_column", _T, "",
-                     "The column a newly filed item lands in where nothing routes it elsewhere."),
-    adapters.Setting("review_column", _T, "", "The column a brief lands in for review."),
-    adapters.Setting("deferred_column", _T, "",
+                     "The column a newly filed brief lands in while routing is off; "
+                     "empty puts it in no column."),
+    adapters.Setting("review_column", _T, "",
+                     "The column a brief routed for review lands in while routing is "
+                     "on; empty puts it in no column."),
+    adapters.Setting(DEFERRED_COLUMN_KEY, _T, "",
                      "The column a deferred brief lands in; empty turns routing off."),
     adapters.Setting("deferring_categories", adapters.TEXT_LIST, (),
-                     "The categories whose briefs are deferred."),
+                     "Briefs of these kinds are deferred while routing is on, unless a "
+                     "path they carry begins with one of overriding_path_prefixes."),
     adapters.Setting("overriding_path_prefixes", adapters.TEXT_LIST, (),
-                     "Path prefixes whose briefs go to review rather than being deferred."),
+                     "A brief carrying a path that begins with one of these is sent to "
+                     "review instead of being deferred."),
 )
 
 #: The column for each of a story's moments, read by `moment_column`.
 MOMENT_SETTINGS: tuple[adapters.Setting, ...] = (
-    adapters.Setting("planning_column", _T, "Planning", "The column for a story being planned."),
-    adapters.Setting("planned_column", _T, "Planned", "The column for a planned story."),
-    adapters.Setting("in_progress_column", _T, "In progress", "The column for a story being run."),
+    adapters.Setting("planning_column", _T, "Planning",
+                     "The column a story's item is moved to as it is being planned."),
+    adapters.Setting("planned_column", _T, "Planned",
+                     "The column a story's item is moved to once it is planned."),
+    adapters.Setting("in_progress_column", _T, "In progress",
+                     "The column a story's item is moved to as it is run."),
     adapters.Setting("ready_to_merge_column", _T, "Ready to merge",
-                     "The column for a story whose run is complete."),
+                     "The column a story's item is moved to once its run is complete."),
 )
 
 #: How a refused read is asked again, read by `Job.read`.
 READ_SETTINGS: tuple[adapters.Setting, ...] = (
     adapters.Setting("read_attempts", adapters.POSITIVE_INTEGER, 3,
-                     "How many times a refused read is asked."),
+                     "How many times a refused read is asked. A write is made "
+                     "exactly once."),
     adapters.Setting("read_retry_seconds", adapters.NON_NEGATIVE_NUMBER, 1.0,
-                     "How long to wait before a refused read is asked again."),
+                     "How many seconds apart a refused read is asked again."),
+)
+
+#: The setting that switches closing a merged story's brief on or off, read
+#: by `close_brief` and by l5-init, which installs the workflow an adapter
+#: offers only where it reads yes.
+CLOSE_MERGED_BRIEFS_KEY = "close_merged_briefs"
+CLOSE_ON = "yes"
+CLOSE_OFF = "no"
+CLOSE_SETTINGS: tuple[adapters.Setting, ...] = (
+    adapters.Setting(
+        CLOSE_MERGED_BRIEFS_KEY, _T, CLOSE_ON,
+        "Whether the brief a story was planned from is closed once a push to "
+        "the default branch brings that story's plan there. yes closes it, "
+        "through l5-tracker close, and l5-init installs the workflow this "
+        "tracker offers for it where it offers one and nothing is at its "
+        "path; no closes nothing, and l5-init installs nothing for it, so a "
+        "deleted workflow stays deleted. Only a brief in this repository is "
+        "closed; one recorded as another repository's issue address stays "
+        "open, and nothing else is written on the issue.",
+        choices=(CLOSE_ON, CLOSE_OFF)),
 )
 
 
@@ -815,3 +857,194 @@ def no_pass(job: Job, tree: str, repo: str, unread: list[tuple[str, str]]):
                  f"{' '.join(commit for commit, _ in unread)} could not be read, "
                  f"which is no pass either{words}")
     job.fail(f"no trusted pass names tree {tree} on the commits asked about in {repo}")
+
+
+# --- setup ---------------------------------------------------------------
+
+#: The setup question's field saying whether to check the live tracker, and
+#: the one carrying the configuration's base branch, which the adapter's
+#: settings do not hold.
+SETUP_LIVE = "live"
+SETUP_BASE_BRANCH = "base_branch"
+
+#: The setup answer's two lists: what is still to set up, each with what,
+#: why and where, and the checks the adapter could not make, each with what
+#: and why.
+SETUP_NEEDED = "to_set_up"
+SETUP_UNCHECKED = "not_checked"
+
+
+@dataclass(frozen=True)
+class Needed:
+    """One thing a tracker still needs set up: what it is, what goes wrong
+    until it is done, and where to do it."""
+
+    what: str
+    why: str
+    where: str
+
+
+@dataclass(frozen=True)
+class Unchecked:
+    """One condition an adapter could not read, so it is neither met nor
+    unmet: what it is, and why it could not be read."""
+
+    what: str
+    why: str
+
+
+@dataclass(frozen=True)
+class SetupQuestion:
+    """A setup question: whether to check the live tracker, and the base
+    branch the configuration names, "" where it names none."""
+
+    live: bool
+    base_branch: str
+
+
+def read_setup_question(question: bytes) -> SetupQuestion:
+    """The setup question on stdin, or the reason it is not one."""
+    document = parsed(question.decode("utf-8", "replace"))
+    if not isinstance(document, dict) or not isinstance(document.get(SETUP_LIVE), bool):
+        raise Failure(1, "the question on stdin is not a JSON document saying, under "
+                         f"{SETUP_LIVE!r}, true or false")
+    return SetupQuestion(document[SETUP_LIVE], text(document.get(SETUP_BASE_BRANCH)))
+
+
+def setup_answer(needed: list[Needed], unchecked: list[Unchecked]) -> str:
+    """The setup job's answer: one JSON document holding both lists."""
+    return compact({
+        SETUP_NEEDED: [{"what": one.what, "why": one.why, "where": one.where}
+                       for one in needed],
+        SETUP_UNCHECKED: [{"what": one.what, "why": one.why} for one in unchecked],
+    })
+
+
+def read_setup_answer(words: str) -> tuple[list[Needed], list[Unchecked]]:
+    """Both lists out of a setup answer; raises ValueError naming what is
+    wrong where `words` is not one."""
+    document = parsed(words)
+    if not isinstance(document, dict):
+        raise ValueError("the answer is not a JSON document")
+    lists = []
+    for name, fields, make in ((SETUP_NEEDED, ("what", "why", "where"), Needed),
+                               (SETUP_UNCHECKED, ("what", "why"), Unchecked)):
+        items = document.get(name)
+        if not isinstance(items, list):
+            raise ValueError(f"the answer carries no list under {name!r}")
+        read = []
+        for item in items:
+            if not isinstance(item, dict) or not all(
+                    isinstance(item.get(one), str) for one in fields):
+                raise ValueError(f"an item under {name!r} does not carry "
+                                 f"{', '.join(fields)} as text")
+            read.append(make(*(item[one] for one in fields)))
+        lists.append(read)
+    return lists[0], lists[1]
+
+
+def routing_needs(settings: dict, where: str) -> list[Needed]:
+    """What routing still needs while it is on: a review column, and kinds to
+    defer. `where` names the configuration file the settings are in."""
+    if not settings[DEFERRED_COLUMN_KEY]:
+        return []
+    needed = []
+    if not settings["review_column"]:
+        needed.append(Needed(
+            "review_column is empty while routing is on",
+            "a brief routed for review lands in no column",
+            f"the tracker block's review_column in {where}"))
+    if not settings["deferring_categories"]:
+        needed.append(Needed(
+            "deferring_categories is empty while routing is on",
+            "no brief is ever deferred, so every brief is routed for review",
+            f"the tracker block's deferring_categories in {where}, one kind on "
+            "each - line beneath it"))
+    return needed
+
+
+def configured_columns(settings: dict) -> list[str]:
+    """Every column a filing or a story's move may set, as configured, each
+    once, in declared order: the routing columns in use and the moment
+    columns."""
+    keys = ((DEFERRED_COLUMN_KEY, "review_column") if settings[DEFERRED_COLUMN_KEY]
+            else ("new_item_column",))
+    found: list[str] = []
+    for key in (*keys, *MOMENT_COLUMNS.values()):
+        if settings[key] and settings[key] not in found:
+            found.append(settings[key])
+    return found
+
+
+def setup(job: Job, question: bytes, *, from_settings, live) -> str:
+    """The setup job: what the adapter's settings say is still needed and,
+    where asked, what the live tracker says, as one answer.
+
+    `from_settings(job, asked)` and `live(job, asked, needed, unchecked)` are
+    the adapter's: the first answers the list from the settings and the
+    repository's files alone, and the second adds what it reads from the
+    tracker. A live check only reads; a read it cannot make is the adapter's
+    to report as not checked, and a failure raised inside it is reported here
+    the same way, never as a condition met.
+    """
+    asked = read_setup_question(question)
+    needed: list[Needed] = list(from_settings(job, asked))
+    unchecked: list[Unchecked] = []
+    if asked.live:
+        try:
+            live(job, asked, needed, unchecked)
+        except Failure as failure:
+            unchecked.append(Unchecked("the live tracker", failure.message))
+    return setup_answer(needed, unchecked)
+
+
+# --- close ---------------------------------------------------------------
+
+#: What a close job did with its key, as its answer names it.
+CLOSED = "closed"
+ALREADY_CLOSED = "already_closed"
+ELSEWHERE = "elsewhere"
+SWITCHED_OFF = "switched_off"
+
+
+def read_close_question(job: Job, question: bytes) -> str:
+    """The brief key a close question carries, or the reason it carries none."""
+    document = parsed(question.decode("utf-8", "replace"))
+    if not isinstance(document, dict):
+        job.fail("the question on stdin is not a JSON document")
+    key = text(document.get("key")).strip()
+    if not key:
+        job.fail("the question named no brief key, so there is nothing to close")
+    return key
+
+
+def close_answer(key: str, outcome: str, words: str) -> str:
+    """The close job's answer: the key, what became of it and a sentence."""
+    return compact({"key": key, "outcome": outcome, "said": words})
+
+
+def close_brief(job: Job, question: bytes, *, is_open, close, home: str) -> str:
+    """The close job, decided once for every adapter.
+
+    Where `close_merged_briefs` reads no, nothing is closed. Otherwise a key in
+    `number_form` names an issue in `home`, the repository or project a bare
+    number resolves to: `is_open(number)` reads its state, a read asked again,
+    and fails the job where it cannot be read; `close(number)` closes it, one
+    write, failing the job with the tool's words where it is refused, and is
+    called only where the issue is open. Any other key names an issue
+    elsewhere and is left open. Nothing else is written on the issue.
+    """
+    key = read_close_question(job, question)
+    if job.settings[CLOSE_MERGED_BRIEFS_KEY] == CLOSE_OFF:
+        return close_answer(key, SWITCHED_OFF, (
+            f"closing merged briefs is switched off ({CLOSE_MERGED_BRIEFS_KEY}: "
+            f"{CLOSE_OFF}), so {key} was left as it is"))
+    number = number_form(key)
+    if number is None:
+        return close_answer(key, ELSEWHERE, (
+            f"{key} names an issue outside {home}, so it was left open"))
+    if not is_open(number):
+        return close_answer(key, ALREADY_CLOSED, (
+            f"issue #{number} is already closed, so it was left alone"))
+    close(number)
+    return close_answer(key, CLOSED, f"closed issue #{number}")

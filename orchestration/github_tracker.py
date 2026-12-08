@@ -2,7 +2,10 @@
 
 It files a brief as an issue, answers what is filed and fetches one brief,
 publishes a planned story onto an item and moves its Status, records a passing
-suite run as a commit status and looks one up. It reaches GitHub only through
+suite run as a commit status and looks one up, says what its tracker still
+needs set up (`_setup`) and closes the brief a merged story was planned from
+(`_close`). It offers a repository one file, the workflow that asks that close
+on every push to the default branch (`CLOSE_WORKFLOW`). It reaches GitHub only through
 `gh`, started through `run_gh`, the one seam a test replaces. The one other
 program it starts is ssh, through `tracker_jobs.run_ssh`, and only where a
 pass's server comes from a push address git reaches over SSH: ssh is asked
@@ -26,7 +29,10 @@ GitLab adapter uses too. What is here is what is about GitHub.
 A refused read is asked again and a refused write is not: every call that only
 asks something is repeated up to `read_attempts` times on a non-zero exit,
 while creating an issue or a label, editing an issue or a board field, adding
-an item to a board and adding a dependency each make exactly one attempt.
+an item to a board, adding a dependency and closing an issue each make exactly
+one attempt. The setup job only reads, its board reads, field matching and
+the board's automations among them; a read it cannot make is reported as not
+checked, never as a condition met.
 
 An issue body is never put on gh's command line; create and edit hand it over
 on stdin with `--body-file -`. An item's board field values are read whole,
@@ -90,23 +96,36 @@ LABEL_READ_LIMIT = 1000
 SEARCH_RESULT_CAP = 1000
 
 _T = adapters.TEXT
+
+
+def _field_setting(part: str) -> adapters.Setting:
+    return adapters.Setting(
+        f"{part}_field", _T, "",
+        f"The board field a brief's {part} is written to; empty writes none. A field "
+        "or option the board lacks is skipped, and the filing says so.")
+
+
 SETTINGS: tuple[adapters.Setting, ...] = (
-    adapters.Setting("project", _T, "", "The project board's number or URL; empty means no board."),
+    adapters.Setting("project", _T, "",
+                     "The project board new briefs are put on, by its number or URL. "
+                     "Empty means issues only, no board."),
     adapters.Setting("project_owner", _T, "@me", "Who owns the project board."),
-    adapters.Setting("status_field", _T, "Status", "The board's Status field, by name."),
+    adapters.Setting("status_field", _T, "Status", "The board's status field, by name."),
     *tracker_jobs.FILING_SETTINGS,
     *tracker_jobs.ROUTING_SETTINGS,
-    adapters.Setting("category_field", _T, "", "The board field a brief's category is written to."),
-    adapters.Setting("severity_field", _T, "", "The board field a brief's severity is written to."),
-    adapters.Setting("confidence_field", _T, "", "The board field a brief's confidence is written to."),
-    adapters.Setting("effort_field", _T, "", "The board field a brief's effort is written to."),
-    adapters.Setting("workflow_field", _T, "", "The board field a brief's workflow is written to."),
-    adapters.Setting("area_field", _T, "", "The board field a brief's area is written to."),
+    *(_field_setting(part) for part in tracker_jobs.CLASSIFICATION),
     *tracker_jobs.MOMENT_SETTINGS,
     adapters.Setting("trusted_accounts", adapters.TEXT_LIST, (),
-                     "Accounts whose pass is trusted beside the owner and github-actions[bot]."),
+                     "Accounts whose recorded suite pass CI trusts, beside the "
+                     "repository's owner and GitHub's Actions bot "
+                     "(github-actions[bot])."),
     adapters.Setting("search_limit", adapters.POSITIVE_INTEGER, 500,
-                     "How many issues one search may return.",
+                     "How many issues one search for what is filed may return. A "
+                     "single path whose page fills is reported as nothing known rather "
+                     "than as a partial answer. A filing's search for an entry's key "
+                     "reads up to the same limit, and one whose page fills leaves the "
+                     f"entry pending rather than filing it. Refused above "
+                     f"{SEARCH_RESULT_CAP}, the most results one GitHub search answers.",
                      maximum=SEARCH_RESULT_CAP,
                      maximum_reason=(f"GitHub's issue search returns at most "
                                      f"{SEARCH_RESULT_CAP} results, so a page cut there "
@@ -115,9 +134,70 @@ SETTINGS: tuple[adapters.Setting, ...] = (
     # this repository, two path markers matching 11 issues each, 2 of them in
     # common, answered 20 together.
     adapters.Setting("search_batch", adapters.POSITIVE_INTEGER, 20,
-                     "How many path markers one search carries."),
+                     "How many path markers one search for what is filed carries. A "
+                     "batch whose page fills is asked again one path at a time."),
+    *tracker_jobs.CLOSE_SETTINGS,
     *tracker_jobs.READ_SETTINGS,
 )
+
+#: What a reader of the block GitHub's adapter writes is told above it.
+SUMMARY = (
+    "GitHub's adapter needs the GitHub CLI (gh), logged in, and nothing else: "
+    "no bash and no jq. The filing label and a brief's category label are each "
+    "created where the repository lacks them. The columns and fields name your "
+    "board's own: a field is matched by name with spaces and letter case "
+    "ignored, and a column exactly as the board spells it. An empty column "
+    "leaves the board's status as it is. l5-init lists what the board still "
+    "needs, such as its Item closed workflow, each time it runs."
+)
+
+#: The Actions variable naming the harness's repository, the secret the
+#: workflow checks a private harness out with, and the harness's entry point
+#: the workflow runs, whose presence in a repository's own root makes that
+#: repository the harness, which needs no variable.
+HARNESS_REPOSITORY_VARIABLE = "L5_HARNESS_REPOSITORY"
+HARNESS_TOKEN_SECRET = "L5_HARNESS_TOKEN"
+HARNESS_ENTRY_POINT = "scripts/l5-tracker"
+
+#: The workflow this adapter offers a repository, which closes the brief of
+#: every story a push to the default branch brought, through l5-tracker close.
+CLOSE_WORKFLOW = adapters.Offered(
+    template="templates/github/close-merged-briefs.yml",
+    installs_to=".github/workflows/l5-close-merged-briefs.yml",
+    does=("It closes the brief of every story a push to the default branch "
+          "brings there, through l5-tracker close; close_merged_briefs: no in the "
+          "tracker block turns that off and keeps l5-init from installing it again."),
+    needs=(f"It checks the harness out from the repository the "
+           f"{HARNESS_REPOSITORY_VARIABLE} Actions variable names, as owner/name: set "
+           "it in the repository's Settings, then Secrets and variables, then "
+           f"Actions, and where the harness's repository is private set the "
+           f"{HARNESS_TOKEN_SECRET} secret there to a token that can read it."),
+    needs_nothing_where=HARNESS_ENTRY_POINT)
+
+#: The close glue a repository copied by hand before the workflow existed.
+#: The workflow does their job, so each one still present closes a brief a
+#: second time.
+COPIED_CLOSE_FILES = (".github/workflows/close-brief-on-merge.yml",
+                      ".harness/scripts/close-brief.sh")
+
+#: The board automations the setup job reads, by the name GitHub gives each.
+#: Read on 2026-12-07 from this repository's board, which listed Auto-add
+#: sub-issues to project, Auto-add to project, Auto-close issue, Item added
+#: to project, Item closed, Pull request linked to issue and Pull request
+#: merged. GitHub's GraphQL schema gave ProjectV2Workflow only createdAt,
+#: enabled, fullDatabaseId, id, name, number, project and updatedAt, so the
+#: Status an automation sets is not readable, and deleteProjectV2Workflow as
+#: its only workflow mutation, so no automation can be turned on, off or
+#: changed through the API.
+ITEM_CLOSED = "Item closed"
+LINKED_PULL_REQUEST_WORKFLOWS = ("Pull request linked to issue", "Pull request merged")
+WORKFLOWS_WHERE = "the project's ⋯ menu, then Workflows"
+CANNOT_CHANGE_AUTOMATIONS = (
+    "the adapter cannot change a board automation: GitHub's API offers none but "
+    "deleting one")
+
+#: Where the configuration's settings are changed, as a setup item says it.
+CONFIG_WHERE = ".harness/config.yaml"
 
 
 # --- the one service seam ------------------------------------------------
@@ -176,13 +256,13 @@ class _Job(tracker_jobs.Job):
     def project_args(self) -> list[str]:
         return [self.project, "--owner", self.settings["project_owner"]]
 
-    def read_the_project(self) -> None:
+    def read_the_project(self, cost: str = "none of its fields were set") -> None:
         if self.fields is not None:
             return
         viewed = self.read(["project", "view", *self.project_args(), "--format", "json"])
         if viewed.returncode != 0:
-            self.fail(f"project {self.project} could not be read, so none of its fields "
-                      f"were set{_said(viewed)}")
+            self.fail(f"project {self.project} could not be read, so {cost}"
+                      f"{_said(viewed)}")
         document = _json(viewed.stdout)
         project_id = document.get("id") if isinstance(document, dict) else None
         if not project_id:
@@ -785,8 +865,10 @@ def _pass(job: _Job, question: bytes) -> None:
                  f"{server.said}")
 
 
-def _statuses(text: str) -> list | None:
-    """Every status in paginated output: a run of JSON arrays, flattened."""
+def _pages(text: str) -> list | None:
+    """Every JSON document in gh's paginated output, which writes one per page
+    with nothing between them, in order; None where the output is not such a
+    run."""
     decoder, at, found = json.JSONDecoder(), 0, []
     text = text.strip()
     while at < len(text):
@@ -794,11 +876,18 @@ def _statuses(text: str) -> list | None:
             value, at = decoder.raw_decode(text, at)
         except ValueError:
             return None
-        if isinstance(value, list):
-            found.extend(value)
+        found.append(value)
         while at < len(text) and text[at].isspace():
             at += 1
     return found
+
+
+def _statuses(text: str) -> list | None:
+    """Every status in paginated output: a run of JSON arrays, flattened."""
+    pages = _pages(text)
+    if pages is None:
+        return None
+    return [status for page in pages if isinstance(page, list) for status in page]
 
 
 def _lookup(job: _Job, question: bytes) -> str:
@@ -835,6 +924,272 @@ def _lookup(job: _Job, question: bytes) -> str:
 
 
 # ==========================================================================
+# setup
+# ==========================================================================
+
+_Needed = tracker_jobs.Needed
+_Unchecked = tracker_jobs.Unchecked
+
+
+def _in_repository(job: _Job, path: str) -> bool:
+    """Whether the repository the job runs in holds a file at `path`."""
+    root = job.cwd or os.getcwd()
+    return os.path.isfile(os.path.join(root, *path.split("/")))
+
+
+def _closing(job: _Job) -> bool:
+    return job.settings[tracker_jobs.CLOSE_MERGED_BRIEFS_KEY] == tracker_jobs.CLOSE_ON
+
+
+def _from_settings(job: _Job, asked) -> list:
+    """What the settings and the repository's files say is still needed; the
+    columns the board must spell as configured only where the board is not
+    about to be read, which reports each one it lacks instead."""
+    settings = job.settings
+    needed = []
+    if not job.project:
+        needed.append(_Needed(
+            "no board", "a filed brief is put on no board and a story's item is never "
+            "moved", f"the tracker block's project in {CONFIG_WHERE}: the board's number "
+            "or URL"))
+    for part in tracker_jobs.CLASSIFICATION:
+        name = f"{part}_field"
+        if not settings[name]:
+            needed.append(_Needed(
+                f"{name} is empty", f"a brief's {part} is written to no board field",
+                f"the tracker block's {name} in {CONFIG_WHERE}: the board field's name"))
+    needed += tracker_jobs.routing_needs(settings, CONFIG_WHERE)
+    columns = tracker_jobs.configured_columns(settings)
+    if job.project and columns and not asked.live:
+        needed.append(_Needed(
+            "the board's Status options must match the configured columns",
+            f"each of {', '.join(columns)} must be an option of the board's "
+            f"{settings['status_field']} field exactly as spelled, or a filing or a "
+            "story's move to it fails",
+            f"the board's {settings['status_field']} field, or the column settings in "
+            f"{CONFIG_WHERE}"))
+    for path in COPIED_CLOSE_FILES:
+        if _in_repository(job, path):
+            needed.append(_Needed(
+                f"{path} is still here", _copied_close_why(job),
+                f"delete {path}"))
+    return needed
+
+
+def _copied_close_why(job: _Job) -> str:
+    """Why a copied close-brief file is listed: a second closer while the
+    harness closes merged briefs, and the only closer once that is switched
+    off, since the copied glue reads no harness setting."""
+    if _closing(job):
+        return (f"{CLOSE_WORKFLOW.installs_to} now closes a merged story's brief, so "
+                "this copied close glue does the same job a second time")
+    return (f"closing merged briefs is switched off for the harness "
+            f"({tracker_jobs.CLOSE_MERGED_BRIEFS_KEY}: {tracker_jobs.CLOSE_OFF}), so "
+            "the harness closes no brief; this copied close glue does not read that "
+            "setting and can still close a merged story's brief")
+
+
+def _board_checks(job: _Job, needed: list, unchecked: list) -> None:
+    """The board's Status options, classification fields and automations."""
+    settings = job.settings
+    try:
+        job.read_the_project("its Status options, fields and automations were not "
+                             "checked")
+    except tracker_jobs.Failure as failure:
+        unchecked.append(_Unchecked(f"project {job.project}", failure.message))
+        return
+    status = settings["status_field"]
+    if not job.field_id_for(status):
+        unchecked.append(_Unchecked(
+            "the configured columns", f"project {job.project} has no field named "
+            f"{status}, so its options could not be read"))
+    else:
+        options = [str(one.get("name")) for field in job.fields.get("fields") or []
+                   if isinstance(field, dict)
+                   and same_field_name(str(field.get("name", "")), status)
+                   for one in field.get("options") or [] if isinstance(one, dict)]
+        for column in tracker_jobs.configured_columns(settings):
+            if not job.option_id_for(status, column):
+                needed.append(_Needed(
+                    f"{status} has no option {column!r}",
+                    f"a filing or a story's move to {column} fails; the board's "
+                    f"{status} options are: {', '.join(options) or 'none'}",
+                    f"the board's {status} field, or the column setting naming "
+                    f"{column} in {CONFIG_WHERE}; a column is matched exactly as "
+                    "spelled"))
+    for part in tracker_jobs.CLASSIFICATION:
+        name = settings[f"{part}_field"]
+        if name and not job.field_id_for(name):
+            needed.append(_Needed(
+                f"project {job.project} has no field named {name}",
+                f"a brief's {part} is written nowhere",
+                f"the board, or the tracker block's {part}_field in {CONFIG_WHERE}"))
+    _automation_checks(job, needed, unchecked)
+
+
+#: The board's automations, by the project's node id.
+_WORKFLOWS_QUERY = """
+    query($project: ID!) {
+      node(id: $project) {
+        ... on ProjectV2 { workflows(first: 100) { nodes { name enabled } } }
+      }
+    }"""
+
+
+def _automation_checks(job: _Job, needed: list, unchecked: list) -> None:
+    """Item closed off, and an automation driven by a linked pull request on."""
+    read = job.read(["api", "graphql", "-f", f"project={job.project_id}",
+                     "-f", f"query={_WORKFLOWS_QUERY}"])
+    document = _json(read.stdout) if read.returncode == 0 else None
+    try:
+        nodes = document["data"]["node"]["workflows"]["nodes"]
+    except (TypeError, KeyError):
+        nodes = None
+    if not isinstance(nodes, list):
+        unchecked.append(_Unchecked(
+            "the board's automations", f"they could not be read{_said(read)}"))
+        return
+    enabled = {str(one.get("name")): one.get("enabled") for one in nodes
+               if isinstance(one, dict)}
+    if ITEM_CLOSED not in enabled:
+        unchecked.append(_Unchecked(
+            f"the board's {ITEM_CLOSED} automation",
+            f"project {job.project} lists no automation named {ITEM_CLOSED}"))
+    elif enabled[ITEM_CLOSED] is not True:
+        needed.append(_Needed(
+            f"the board's {ITEM_CLOSED} automation is off",
+            "a brief closed when its story merges stays in its column instead of "
+            "moving to Done",
+            f"{WORKFLOWS_WHERE}: turn {ITEM_CLOSED} on and set its Status to Done, "
+            f"which GitHub's API does not show; {CANNOT_CHANGE_AUTOMATIONS}"))
+    for name in LINKED_PULL_REQUEST_WORKFLOWS:
+        if enabled.get(name) is True:
+            needed.append(_Needed(
+                f"the board's {name} automation is on",
+                "it drives a card's Status from its linked pull request and fights "
+                "the harness's own moves for as long as that pull request is open",
+                f"{WORKFLOWS_WHERE}: turn {name} off; {CANNOT_CHANGE_AUTOMATIONS}"))
+
+
+#: The organization's Actions variables shared with the repository, every
+#: page of them. The workflow's vars context resolves one of these as it does
+#: the repository's own, and gh variable list lists only the repository's own.
+#: gh fills {owner} and {repo} from the repository it runs in, as gh variable
+#: list reads it; 30 is the most a page of this endpoint holds.
+ORGANIZATION_VARIABLES_ENDPOINT = (
+    "repos/{owner}/{repo}/actions/organization-variables?per_page=30")
+
+
+def _variable_names(listed) -> set[str]:
+    return {str(one.get("name")) for one in listed if isinstance(one, dict)}
+
+
+def _organization_variables(job: _Job) -> tuple[set[str] | None, str]:
+    """The names of the organization variables shared with the repository, or
+    None and what gh said where they could not be read."""
+    read = job.read(["api", "--paginate", ORGANIZATION_VARIABLES_ENDPOINT])
+    pages = _pages(read.stdout) if read.returncode == 0 else None
+    if not pages or not all(isinstance(page, dict)
+                            and isinstance(page.get("variables"), list)
+                            for page in pages):
+        return None, _said(read)
+    return {name for page in pages for name in _variable_names(page["variables"])}, ""
+
+
+def _variable_checks(job: _Job, needed: list, unchecked: list) -> None:
+    """The variable the installed workflow checks the harness out from, held
+    by the repository's own Actions variables or by its organization's shared
+    with it, either of which the workflow reads. The organization's are read
+    only where the repository's own lack it."""
+    variable = f"the {HARNESS_REPOSITORY_VARIABLE} Actions variable"
+    read = job.read(["variable", "list", "--json", "name"])
+    variables = _json(read.stdout) if read.returncode == 0 else None
+    if not isinstance(variables, list):
+        unchecked.append(_Unchecked(
+            variable, f"the repository's Actions variables could not be read{_said(read)}"))
+        return
+    if HARNESS_REPOSITORY_VARIABLE in _variable_names(variables):
+        return
+    shared, said = _organization_variables(job)
+    if shared is None:
+        unchecked.append(_Unchecked(
+            variable, "the repository's own Actions variables do not hold it, and the "
+            f"organization variables shared with the repository could not be read{said}"))
+    elif HARNESS_REPOSITORY_VARIABLE not in shared:
+        needed.append(_Needed(
+            f"{variable} is not set",
+            f"neither the repository's Actions variables nor its organization's "
+            f"shared with it hold it, so {CLOSE_WORKFLOW.installs_to} cannot check the "
+            "harness out, fails and closes nothing",
+            "the repository's Settings, then Secrets and variables, then Actions: "
+            f"set {HARNESS_REPOSITORY_VARIABLE} to the harness's repository as "
+            f"owner/name, and {HARNESS_TOKEN_SECRET} to a token that can read it "
+            "where it is private"))
+
+
+def _workflow_checks(job: _Job, asked, needed: list, unchecked: list) -> None:
+    """The installed workflow's variable, and the branch its guard names."""
+    if not (_closing(job) and _in_repository(job, CLOSE_WORKFLOW.installs_to)):
+        return
+    if not _in_repository(job, HARNESS_ENTRY_POINT):
+        _variable_checks(job, needed, unchecked)
+    if not asked.base_branch:
+        return
+    read = job.read(["repo", "view", "--json", "defaultBranchRef"])
+    document = _json(read.stdout) if read.returncode == 0 else None
+    branch = document.get("defaultBranchRef") if isinstance(document, dict) else None
+    default = branch.get("name") if isinstance(branch, dict) else None
+    if not isinstance(default, str) or not default:
+        unchecked.append(_Unchecked(
+            "the repository's default branch", f"it could not be read{_said(read)}"))
+    elif default != asked.base_branch:
+        needed.append(_Needed(
+            f"the configured base_branch {asked.base_branch} is not the repository's "
+            f"default branch {default}",
+            f"{CLOSE_WORKFLOW.installs_to} runs only on a push to {default}, so a story "
+            f"merged into {asked.base_branch} closes no brief",
+            f"the if: guard of the job in {CLOSE_WORKFLOW.installs_to}, to name "
+            f"refs/heads/{asked.base_branch}"))
+
+
+def _live(job: _Job, asked, needed: list, unchecked: list) -> None:
+    if job.project:
+        _board_checks(job, needed, unchecked)
+    _workflow_checks(job, asked, needed, unchecked)
+
+
+def _setup(job: _Job, question: bytes) -> str:
+    return tracker_jobs.setup(job, question, from_settings=_from_settings, live=_live)
+
+
+# ==========================================================================
+# close
+# ==========================================================================
+
+def _is_open(job: _Job, number: str) -> bool:
+    read = job.read(["issue", "view", number, "--json", "state"])
+    document = _json(read.stdout) if read.returncode == 0 else None
+    state = document.get("state") if isinstance(document, dict) else None
+    if not isinstance(state, str) or not state:
+        job.fail(f"the state of issue #{number} could not be read, so nothing "
+                 f"establishes whether it is still open{_said(read)}")
+    return state.upper() == "OPEN"
+
+
+def _close_issue(job: _Job, number: str) -> None:
+    closed = job.gh(["issue", "close", number])
+    if closed.returncode != 0:
+        job.fail(f"closing issue #{number} was refused"
+                 f"{tracker_jobs.said_or_printed(closed)}")
+
+
+def _close(job: _Job, question: bytes) -> str:
+    return tracker_jobs.close_brief(
+        job, question, is_open=lambda number: _is_open(job, number),
+        close=lambda number: _close_issue(job, number), home=HOME)
+
+
+# ==========================================================================
 # the runner
 # ==========================================================================
 
@@ -845,8 +1200,10 @@ def run_job(job: str, question: bytes, settings: dict, *, timeout: float,
     return tracker_jobs.run(
         job, question, lambda: _Job(settings, timeout, cwd, env),
         {tracker.SYNC: _sync, tracker.QUERY: _query, tracker.ITEM: _item,
-         tracker.PASS: _pass, tracker.LOOKUP: _lookup},
+         tracker.PASS: _pass, tracker.LOOKUP: _lookup, tracker.SETUP: _setup,
+         tracker.CLOSE: _close},
         stdout_limit=stdout_limit, stderr_limit=stderr_limit)
 
 
-ADAPTER = adapters.Adapter(name=NAME, settings=SETTINGS, runner=run_job)
+ADAPTER = adapters.Adapter(name=NAME, settings=SETTINGS, runner=run_job,
+                           summary=SUMMARY, offers=(CLOSE_WORKFLOW,))

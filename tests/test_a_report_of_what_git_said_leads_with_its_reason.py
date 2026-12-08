@@ -452,6 +452,15 @@ NOT_GIT = {
         "what the adapter's lookup or pass job said, passed through to this "
         "command's own error stream as the deleted script's jobs said it: the "
         "job runs gh, not git",
+    # story-301: the answers of the adapter jobs that close a merged story's
+    # brief and say what a tracker still needs.
+    ("orchestration/brief_close.py", "_closed", "answer.stderr"):
+        "what the adapter's close job said, whose tail a refused close or an "
+        "unreadable state carries: the job runs gh or glab, not git",
+    ("orchestration/target_init.py", "setup_report", "answer.stderr"):
+        "what the adapter's setup job said, whose tail the one line l5-init "
+        "prints for a setup job that failed carries: the job runs gh or glab, "
+        "not git",
 }
 
 #: The second kind: a read that only builds the finished command and hands it

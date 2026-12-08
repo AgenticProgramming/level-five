@@ -298,6 +298,15 @@ def main() -> int:
     target_root = harness_config.find_target_root(Path.cwd())
     config = harness_config.load_config(target_root)
 
+    # A list setting written as one value on its line — source_dirs among
+    # them, which the scopes are read from — would be read letter by letter,
+    # so it is refused before anything reads it, as the tracker is below.
+    one_value = harness_config.list_setting_problems(config, HARNESS_ROOT)
+    if one_value:
+        print(harness_config.list_setting_refusal_text(target_root, one_value),
+              file=sys.stderr)
+        return 1
+
     # The bounds are refused before anything is invoked and before anything
     # is enqueued: a bound the harness cannot read is a bound the target did
     # not declare, and spending an invocation to discover that costs money.
