@@ -100,7 +100,6 @@ the process that sets the repository up.
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import io
 import itertools
 import re
@@ -1613,14 +1612,11 @@ REPLACEMENTS_FROM = 7301
 class Replaced:
     """The declarations replaced for one test, each by a number nothing else
     carries. `stated` holds each replacement as a written configuration
-    states it; `by_setting` the one each setting's default was replaced by,
-    by the setting's name; and `by_adapter_setting` the one each shipped
-    tracker adapter's numeric setting's default was replaced by, by the
-    adapter's name and the setting's."""
+    states it; and `by_setting` the one each setting's default was replaced
+    by, by the setting's name."""
 
     stated: set[str] = field(default_factory=set)
     by_setting: dict[str, str] = field(default_factory=dict)
-    by_adapter_setting: dict[tuple[str, str], str] = field(default_factory=dict)
 
 
 def replacement(original, number: int):
@@ -1645,11 +1641,11 @@ def replace_every_declaration(monkeypatch) -> Replaced:
     the value that switches the inspection off; the bounds on syncing,
     sweeping, filed queries, item updates and suite passes; the mandate
     depth and the bound on an unattended wait when unset; the exit code a
-    transient failure is reported with; and the numbers each shipped tracker
-    adapter declares for its settings, replaced in what the tracker seam
-    answers. A setting's own default is recorded by the setting's name, the
-    name a figure standing for it is written under, and an adapter setting's
-    default by the adapter's name and the setting's.
+    transient failure is reported with. A setting's own default is recorded
+    by the setting's name, the name a figure standing for it is written under.
+    A tracker adapter's numbers are not among them: since story-301 the
+    starter states none, and the block an adapter writes is composed from its
+    declaration when it is chosen.
     """
     numbers = itertools.count(REPLACEMENTS_FROM)
     replaced = Replaced()
@@ -1683,29 +1679,6 @@ def replace_every_declaration(monkeypatch) -> Replaced:
             story_coordinator.MANDATE_MAX_DEPTH_KEY)
     replace(story_coordinator, "NO_PAUSE_WAIT")
 
-    shipped = {}
-    for name, make in tracker.shipped().items():
-        adapter = make()
-        settings = []
-        for setting in adapter.settings:
-            if isinstance(setting.default, (int, float)) and not isinstance(
-                    setting.default, bool):
-                # The default first and the most after it, so the most a
-                # setting may be stays above its default.
-                default, stated = replacement(setting.default, next(numbers))
-                changed = {"default": default}
-                replaced.stated.add(stated)
-                replaced.by_adapter_setting[(name, setting.name)] = stated
-                if setting.maximum is not None:
-                    changed["maximum"], stated = replacement(
-                        setting.maximum, next(numbers))
-                    replaced.stated.add(stated)
-                setting = dataclasses.replace(setting, **changed)
-            settings.append(setting)
-        shipped[name] = dataclasses.replace(adapter, settings=tuple(settings))
-    monkeypatch.setattr(tracker, "shipped", lambda: {
-        name: (lambda adapter=adapter: adapter)
-        for name, adapter in shipped.items()})
     return replaced
 
 
@@ -1823,16 +1796,10 @@ def offered_defaults(values: dict, replaced: Replaced) -> list[tuple[str, str]]:
     its block set, that writes a figure, the number being the default this
     test replaced that setting's declaration with. A starter line offers a
     setting at its default, so that is the number a repository adding the
-    line is to write: a top-level setting's own, and in a tracker block the
-    default the block's adapter declares for the setting."""
+    line is to write: the setting's own."""
     found = []
     for key, value in values.items():
-        if isinstance(value, dict):
-            adapter = value[adapters.ADAPTER_KEY]
-            found.extend((setting, replaced.by_adapter_setting[(adapter, setting)])
-                         for setting, one in value.items()
-                         if figures_in_values(one))
-        elif figures_in_values(value):
+        if figures_in_values(value):
             found.append((key, replaced.by_setting[key]))
     return found
 
@@ -1858,13 +1825,12 @@ def test_an_entry_sending_a_repository_to_a_starter_line_states_each_figure_on_i
     each setting whose starter line offers a figure taken out of its
     configuration, the entry for each names the template and the starter
     line, names each setting offered at a figure, and states the replaced
-    default of each, a top-level setting's own and a tracker block's setting
-    as the block's adapter declares it. Every other number it states is a
+    default of each. Every other number it states is a
     replacement too, and it carries no figure. The settings offered, and the
     defaults expected, are read by this module's own walk of the template.
 
-    The control is the template: the cap on a story's inspection and the
-    tracker are among the settings whose starter lines offer a figure, and the
+    The control is the template: the cap on a story's inspection is among the
+    settings whose starter lines offer a figure, and the
     same reading of figures that finds none in an entry finds them on the
     lines it sends the developer to — so an entry naming the starter line
     without the numbers fails here."""
@@ -1877,8 +1843,7 @@ def test_an_entry_sending_a_repository_to_a_starter_line_states_each_figure_on_i
         defaults = offered_defaults(values, replaced)
         if defaults:
             expected[mark] = (sent_to, defaults)
-    assert {story_inspection.MAX_FILES_KEY, tracker.TRACKER_KEY} <= {
-        mark.key for mark in expected}, expected
+    assert story_inspection.MAX_FILES_KEY in {mark.key for mark in expected}, expected
 
     text = config_text(target)
     for mark in expected:

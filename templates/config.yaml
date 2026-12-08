@@ -16,9 +16,7 @@
 # does once, at the first setup. A setting's name stands for the value the
 # harness resolves for that setting in the configuration being written: its
 # default, since the harness's own copy leaves every setting a figure names
-# unset. A tracker adapter's name joined to one of its settings' names stands
-# for that setting's default as the adapter declares it, and with _maximum
-# after it for the most the setting may be. Any other name stands for a value
+# unset. Any other name stands for a value
 # the harness declares that is no setting's, such as the cap that switches the
 # inspection off. A repository's copy keeps the numbers it was written with: a later
 # harness that changes one leaves them as they are, while the list states the

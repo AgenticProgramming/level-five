@@ -239,8 +239,6 @@ REFUSED_FEATURE = "Settings every harness command refuses"
 REFUSED_UNTIL_CORRECTED = (
     "every harness command refuses this configuration until it is corrected")
 
-#: The kinds of tracker adapter setting a number is declared for.
-NUMBER_KINDS = (adapters.POSITIVE_INTEGER, adapters.NON_NEGATIVE_NUMBER)
 
 
 class MarkProblem(ValueError):
@@ -354,38 +352,6 @@ def _written_or_default(key: str, default):
     return resolve
 
 
-def _adapter_number(adapter: str, setting: str, field: str):
-    """A resolver for a number a shipped tracker adapter declares for one of
-    its settings: `field` is `default` or `maximum`. The declaration is read
-    through the tracker seam each time, so a replaced one is followed."""
-    def resolve(config: dict):
-        make = tracker.shipped().get(adapter)
-        found = [one for one in make().settings
-                 if one.name == setting] if make else []
-        if not found:
-            return None, f"the {adapter} adapter declares no {setting}"
-        return getattr(found[0], field), ""
-    return resolve
-
-
-def _adapter_figures() -> dict:
-    """A figure for each number a shipped tracker adapter declares: its
-    name and a numeric setting's, joined by an underscore, for the setting's
-    default, and that name with `_maximum` after it for the most the setting
-    may be, where the adapter declares a most."""
-    figures = {}
-    for name, make in tracker.shipped().items():
-        for setting in make().settings:
-            if setting.kind not in NUMBER_KINDS:
-                continue
-            figures[f"{name}_{setting.name}"] = _adapter_number(
-                name, setting.name, "default")
-            if setting.maximum is not None:
-                figures[f"{name}_{setting.name}_maximum"] = _adapter_number(
-                    name, setting.name, "maximum")
-    return figures
-
-
 #: How each figure the starter configuration may state is resolved, by the
 #: name it writes in braces, whether in a mark's words or anywhere else, and
 #: read as a figure by `_figures_on` alone. A
@@ -393,11 +359,9 @@ def _adapter_figures() -> dict:
 #: that setting in the configuration it is resolved for — its default where
 #: that configuration leaves it unset — read through the harness's own reading
 #: of the setting where one takes a configuration, and otherwise as the
-#: configuration writes it or from the default its module declares. A shipped
-#: tracker adapter's name joined to one of its numeric settings' names stands
-#: for that setting's declared default, and with `_maximum` after it for the
-#: most it may be. Any other name stands for a value the harness declares that
-#: is no setting's, such as the cap that switches the inspection off.
+#: configuration writes it or from the default its module declares. Any
+#: other name stands for a value the harness declares that is no setting's,
+#: such as the cap that switches the inspection off.
 #:
 #: Each resolver takes the configuration and answers `(value, problem)`, the
 #: value None where the harness resolves none, with the problem saying why.
@@ -432,7 +396,6 @@ FIGURES = {
     story_coordinator.MANDATE_MAX_DEPTH_KEY: _mandate_depth,
     "pause_wait_when_unset": _pause_wait_when_unset,
     "transient_exit_code": _transient_exit_code,
-    **_adapter_figures(),
 }
 
 
