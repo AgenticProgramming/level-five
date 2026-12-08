@@ -2,7 +2,10 @@
 
 It files a brief as an issue, answers what is filed and fetches one brief,
 publishes a planned story onto an issue and moves it across a board, records a
-passing suite run as a commit status and looks one up, against gitlab.com or a
+passing suite run as a commit status and looks one up, says what its tracker
+still needs set up — from its settings, and live, every configured column
+whose status label no board of the project has a list for — and closes the
+brief a merged story was planned from, against gitlab.com or a
 self-managed GitLab. It does what the GitHub adapter does, in the terms of
 each job's contract, and everything the two share — the markers, the reading
 of each question, the routing of a new item's column, the mapping of a moment
@@ -169,7 +172,11 @@ SETTINGS: tuple[adapters.Setting, ...] = (
                      "leaves it to glab for filing, query, fetch and item update: the "
                      "target's remote, GITLAB_HOST, else gitlab.com. For a pass or lookup carrying a push address, empty "
                      "means the server that address reaches, read through ssh for an "
-                     "address reached over SSH."),
+                     "address reached over SSH. A GitLab served under a sub-path, such "
+                     "as https://example.com/gitlab, is named by its server alone "
+                     "(example.com): glab is told the sub-path through its own "
+                     "subfolder setting, and the adapter asks GitLab where its web pages "
+                     "start."),
     adapters.Setting("project", _T, "",
                      "The project, by full path such as group/subgroup/name or by numeric "
                      "id; empty means the project the target's git remote names, as glab "
@@ -178,25 +185,59 @@ SETTINGS: tuple[adapters.Setting, ...] = (
                      "names, nested groups included, whatever this names."),
     *tracker_jobs.FILING_SETTINGS,
     adapters.Setting("rejected_label", _T, "l5-rejected",
-                     "The label a brief closed because nobody wants it carries, so dedupe "
-                     "still reports it; empty reports nothing closed."),
+                     "The label you add when you close a brief nobody wants, so what is "
+                     "filed still reports it and it is not filed again; empty reports "
+                     "nothing closed."),
     adapters.Setting("status_scope", _T, "",
-                     "The scope a story's column is written under as a scoped label; empty "
-                     "means no status labels and no moves."),
+                     "The scope a story's column is written under as a scoped label "
+                     "(status::Planned, say); a board with one list per column label "
+                     "shows the moves. Empty writes no status label and moves nothing."),
     *tracker_jobs.ROUTING_SETTINGS,
     *(_scope_setting(part) for part in tracker_jobs.CLASSIFICATION),
     *tracker_jobs.MOMENT_SETTINGS,
     adapters.Setting("dependency_link", _T, RELATES_TO,
-                     "How a blocker is recorded: relates_to, on every tier, or blocks, on "
-                     "Premium and Ultimate.",
+                     "How a brief's blocker is recorded: relates_to, on every tier, "
+                     "links it as related and names it in a \"Blocked by\" line, and the "
+                     "filing reports the dependency as recorded only weakly; blocks, on "
+                     "Premium and Ultimate, links it as blocking.",
                      choices=(RELATES_TO, BLOCKS)),
     adapters.Setting("trusted_minimum_role", _T, "maintainer",
-                     "The least role a project member's recorded pass is trusted at.",
+                     "Whose recorded suite pass CI trusts: a member of the project, "
+                     "directly or inherited, at this role or above, an access token's bot "
+                     "user by its role included, and the accounts trusted_accounts names, "
+                     "whatever their role. A member through a group shared with the "
+                     "project counts where GitLab lists them to the account the lookup "
+                     "reads as: on GitLab 17.0 and later whenever that account is itself "
+                     "a member of the project, as a project access token's bot user "
+                     "always is, and otherwise only where the group is public or that "
+                     "account belongs to it. Name one GitLab does not list in "
+                     "trusted_accounts.",
                      choices=tuple(ROLES)),
     adapters.Setting("trusted_accounts", adapters.TEXT_LIST, (),
-                     "Accounts whose recorded pass is trusted whatever their role."),
+                     "Accounts whose recorded suite pass CI trusts whatever their role."),
+    *tracker_jobs.CLOSE_SETTINGS,
     *tracker_jobs.READ_SETTINGS,
 )
+
+#: What a reader of the block GitLab's adapter writes is told above it.
+SUMMARY = (
+    "GitLab's adapter reaches a project on gitlab.com or a self-managed GitLab. "
+    "It needs the GitLab CLI (glab), logged in with \"glab auth login\" (with "
+    "--hostname for a self-managed GitLab) or given a token in GITLAB_TOKEN, and "
+    "nothing else; the harness never reads the token. A board's columns are "
+    "labels on GitLab, so a story's column and a brief's classification are "
+    "written as scoped labels, <scope>::<value>, and an empty scope or column "
+    "writes that label nowhere. GitLab makes any label the project lacks. "
+    "GitLab's adapter offers no file for closing a merged story's brief: with "
+    "close_merged_briefs at yes, a brief is closed only once a job of the "
+    "project's own CI runs l5-tracker close --before \"$CI_COMMIT_BEFORE_SHA\" "
+    "--after \"$CI_COMMIT_SHA\" on each push to the default branch, as the "
+    "harness's README shows under \"Closing a merged story's brief\", and until "
+    "such a job exists nothing closes one."
+)
+
+#: Where the configuration's settings are changed, as a setup item says it.
+CONFIG_WHERE = ".harness/config.yaml"
 
 
 # --- the one service seam ------------------------------------------------
@@ -1034,6 +1075,88 @@ def _lookup(job: _Job, question: bytes) -> str:
 
 
 # ==========================================================================
+# setup
+# ==========================================================================
+
+def _from_settings(job: _Job, asked) -> list:
+    """What the settings say is still needed."""
+    settings = job.settings
+    needed = []
+    if not settings["status_scope"]:
+        needed.append(tracker_jobs.Needed(
+            "no status labels (status_scope is empty)",
+            "a story's issue is never moved across a board and a filed brief lands in "
+            "no column",
+            f"the tracker block's status_scope in {CONFIG_WHERE}: the scope of the "
+            "labels a board's lists are made from, such as status"))
+    needed += tracker_jobs.routing_needs(settings, CONFIG_WHERE)
+    for part in tracker_jobs.CLASSIFICATION:
+        name = f"{part}_scope"
+        if not settings[name]:
+            needed.append(tracker_jobs.Needed(
+                f"{name} is empty", f"a brief's {part} is written as no label",
+                f"the tracker block's {name} in {CONFIG_WHERE}: the scope its label is "
+                "written under"))
+    return needed
+
+
+def _live(job: _Job, asked, needed: list, unchecked: list) -> None:
+    """Every configured column whose status label has no list on any of the
+    project's own boards. A group's boards are not read, so an item says what
+    was read rather than that no board anywhere has the list."""
+    scope = job.settings["status_scope"]
+    if not scope:
+        return
+    boards, why = job.pages(f"projects/{job.project()}/boards", {})
+    if boards is None:
+        unchecked.append(tracker_jobs.Unchecked(
+            "the project's boards", f"they could not be read{why}"))
+        return
+    listed = {str(one["label"].get("name") or "")
+              for board in boards if isinstance(board, dict)
+              for one in board.get("lists") or []
+              if isinstance(one, dict) and isinstance(one.get("label"), dict)}
+    for column in tracker_jobs.configured_columns(job.settings):
+        label = scoped(scope, column)
+        if label not in listed:
+            needed.append(tracker_jobs.Needed(
+                f"no board of the project has a list for {label}",
+                f"an issue moved to {column} is shown in no list on the project's boards",
+                f"a board of the project: add a list for the label {label}"))
+
+
+def _setup(job: _Job, question: bytes) -> str:
+    return tracker_jobs.setup(job, question, from_settings=_from_settings, live=_live)
+
+
+# ==========================================================================
+# close
+# ==========================================================================
+
+def _close(job: _Job, question: bytes) -> str:
+    def endpoint(number: str) -> str:
+        return f"projects/{job.project()}/issues/{number}"
+
+    def is_open(number: str) -> bool:
+        read = job.get(endpoint(number))
+        document = parsed(read.stdout) if read.returncode == 0 else None
+        state = document.get("state") if isinstance(document, dict) else None
+        if not isinstance(state, str) or not state:
+            job.fail(f"the state of issue #{number} could not be read, so nothing "
+                     f"establishes whether it is still open{said(read)}")
+        return state == "opened"
+
+    def close(number: str) -> None:
+        closed = job.write("PUT", endpoint(number), {"state_event": "close"})
+        if closed.returncode != 0:
+            job.fail(f"closing issue #{number} was refused"
+                     f"{tracker_jobs.said_or_printed(closed)}")
+
+    return tracker_jobs.close_brief(job, question, is_open=is_open, close=close,
+                                    home=HOME)
+
+
+# ==========================================================================
 # the runner
 # ==========================================================================
 
@@ -1044,8 +1167,10 @@ def run_job(job: str, question: bytes, settings: dict, *, timeout: float,
     return tracker_jobs.run(
         job, question, lambda: _Job(settings, timeout, cwd, env),
         {tracker.SYNC: _sync, tracker.QUERY: _query, tracker.ITEM: _item,
-         tracker.PASS: _pass, tracker.LOOKUP: _lookup},
+         tracker.PASS: _pass, tracker.LOOKUP: _lookup, tracker.SETUP: _setup,
+         tracker.CLOSE: _close},
         stdout_limit=stdout_limit, stderr_limit=stderr_limit)
 
 
-ADAPTER = adapters.Adapter(name=NAME, settings=SETTINGS, runner=run_job)
+ADAPTER = adapters.Adapter(name=NAME, settings=SETTINGS, runner=run_job,
+                           summary=SUMMARY)

@@ -50,9 +50,15 @@ The subjects:
     harness declares or resolves for the repository, never one typed into
     the template.
 
-  * **what fills a setting in.** Any value other than the starter's takes a
-    setting off the list, and the tracker leaves it once any of its jobs
-    would be carried out; with nothing left, l5-init says so.
+  * **what fills a setting in.** A value other than the starter's that the
+    harness can use takes a setting off the list, and the tracker leaves it
+    once any of its jobs would be carried out; with nothing left, l5-init
+    says so. A value the harness cannot use keeps it listed, judged by the
+    harness's own reading of it: an empty test command, a cap its reader
+    refuses, named with that reader's problem, source folders with nothing
+    beneath, a list setting written as one value, a starter's read-only tool
+    grants after a later starter changed them, and a tracker the seam refuses,
+    listed with each problem rather than as no tracker set up.
 
   * **the re-run.** It installs a missing list of brief kinds and names it,
     making a folder only as that list's parent, leaves every file that
@@ -94,7 +100,6 @@ the process that sets the repository up.
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import io
 import itertools
 import re
@@ -317,10 +322,25 @@ def without_setting(text: str, key: str, *, commented_too: bool = False) -> str:
 
 CONFIG_SCHEMA = schema_validator.load_schema(harness_config.CONFIG_SCHEMA_NAME)
 
+#: The cap this module fills the story inspection's file cap in with: a
+#: number no starter configuration gives, which the inspection's reader takes.
+FILLED_IN_CAP = "7"
+
+
+def usable_value(key: str) -> str:
+    """A value of the repository's own for the text setting `key`, one its
+    reader can use: the cap a number the story inspection takes, and any
+    other setting `FILLED_IN`."""
+    if key != story_inspection.MAX_FILES_KEY:
+        return FILLED_IN
+    cap, problem = story_inspection.max_files({key: FILLED_IN_CAP})
+    assert cap is not None and problem == "", (cap, problem)
+    return FILLED_IN_CAP
+
 
 def filled_in(text: str, key: str) -> str:
     """`text` with the setting `key` filled in with a value of its declared
-    kind that no starter configuration gives it.
+    kind that no starter configuration gives it and its reader can use.
 
     The tracker is set up the other way the harness reads one, by a job's
     command key, which is the exception the list makes for it.
@@ -331,7 +351,7 @@ def filled_in(text: str, key: str) -> str:
     text = without_setting(text, key)
     if CONFIG_SCHEMA["properties"][key].get("type") == "array":
         return text + f"{key}:\n  - {FILLED_IN}\n"
-    return text + f"{key}: {FILLED_IN}\n"
+    return text + f"{key}: {usable_value(key)}\n"
 
 
 def snapshot(root: Path) -> dict[str, bytes | None]:
@@ -872,11 +892,12 @@ def test_every_figure_an_entry_states_is_one_the_harness_declares_or_resolves(
 
 @pytest.mark.parametrize("key", [mark.key for mark in SHIPPED_MARKS])
 def test_a_filled_in_setting_drops_off_the_list_and_no_other_does(key, tmp_path):
-    """Filled in with any value other than the starter's — the tracker by a
-    job's command key, so that the harness's own tracker reading carries the
-    job out — the setting is no longer listed when l5-init runs again, and
-    every other marked setting still is. The same repository's list carried
-    it before it was filled in, which is the control for its absence."""
+    """Filled in with a value other than the starter's that its reader can
+    use — the tracker by a job's command key, so that the harness's own
+    tracker reading carries the job out — the setting is no longer listed
+    when l5-init runs again, and every other marked setting still is. The
+    same repository's list carried it before it was filled in, which is the
+    control for its absence."""
     target = set_up(tmp_path)
     assert key in listing(conftest.initialise(target).stdout).entries
 
@@ -911,6 +932,174 @@ def test_with_every_marked_setting_filled_in_l5_init_says_nothing_is_left(
     assert result.returncode == 0, result.stderr
     assert listing(result.stdout).entries == {}
     assert nothing_left in result.stdout, result.stdout
+
+
+# ==========================================================================
+# What the harness cannot use is not filled in
+# ==========================================================================
+
+
+def rewritten(target: Path, key: str, line: str) -> None:
+    """`target`'s configuration with every line setting `key` replaced by
+    `line`, written at the end."""
+    write_config(target, without_setting(config_text(target), key) + line)
+
+
+def listed_after(tmp_path: Path, key: str, line: str) -> Listed | None:
+    """The entry l5-init lists for `key` once the configuration of a
+    repository it set up writes `key` as `line`, or None."""
+    target = set_up(tmp_path)
+    rewritten(target, key, line)
+    result = conftest.initialise(target)
+    assert result.returncode == 0, result.stderr
+    return listing(result.stdout).entries.get(key)
+
+
+TEST_COMMAND_KEY = key_of_the_test_command()
+CAP_KEY = story_inspection.MAX_FILES_KEY
+SOURCE_KEY = inspection.SOURCE_DIRS_KEY
+
+#: Marked settings written so the harness cannot use what is there, each as
+#: the line written; each must stay listed. Where the harness's own reader
+#: names a problem for it, the entry carries that problem.
+UNUSABLE = {
+    "a-test-command-with-nothing-after-it": (TEST_COMMAND_KEY, f"{TEST_COMMAND_KEY}:\n"),
+    "a-test-command-quoted-empty": (TEST_COMMAND_KEY, f'{TEST_COMMAND_KEY}: ""\n'),
+    "a-cap-with-nothing-after-it": (CAP_KEY, f"{CAP_KEY}:\n"),
+    "a-cap-written-as-a-word": (CAP_KEY, f"{CAP_KEY}: zzz-many\n"),
+    "source-folders-with-nothing-beneath": (SOURCE_KEY, f"{SOURCE_KEY}:\n"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(UNUSABLE))
+def test_a_marked_setting_holding_what_its_reader_cannot_use_stays_listed(case, tmp_path):
+    """Anything written there used to take the setting off the list. Now each
+    stays listed, and the cap names the problem the story inspection's own
+    reader finds in it. The same settings filled in with a usable value of
+    the repository's own leave the list, as the filled-in test above shows."""
+    key, line = UNUSABLE[case]
+    entry = listed_after(tmp_path, key, line)
+    assert entry is not None, (case, line)
+    if key == CAP_KEY:
+        _, problem = story_inspection.max_files(harness_config.config_from_text(line))
+        assert problem and problem in entry.said, (problem, entry.said)
+
+
+def test_the_cap_that_switches_the_inspection_off_leaves_the_list(tmp_path):
+    """Chosen on purpose, it is no setting left to fill in. A cap written as
+    a word, in the case above, stays listed, which is the control."""
+    switched_off = f"{CAP_KEY}: {story_inspection.SWITCHED_OFF}\n"
+    assert listed_after(tmp_path, CAP_KEY, switched_off) is None
+
+
+#: Every setting the configuration schema declares as a list, and those of
+#: them the starter configuration marks.
+LIST_KEYS = sorted(key for key, declared in CONFIG_SCHEMA["properties"].items()
+                   if declared.get("type") == "array")
+MARKED_LIST_KEYS = [key for key in LIST_KEYS if key in {mark.key for mark in SHIPPED_MARKS}]
+UNMARKED_LIST_KEYS = [key for key in LIST_KEYS if key not in MARKED_LIST_KEYS]
+
+
+@pytest.mark.parametrize("key", LIST_KEYS)
+def test_a_list_setting_written_as_one_value_is_listed_with_its_problem(key, tmp_path):
+    """Whether or not the starter configuration marks it, a list setting
+    written as one value on its line is listed, carrying the problem the
+    harness's reading of the declared kinds names — the problem every harness
+    command refuses the configuration for. A marked one is listed under its
+    own feature, an unmarked one under the feature for settings every command
+    refuses. Written as a list of the repository's own, it leaves the list,
+    which is the control."""
+    assert MARKED_LIST_KEYS and UNMARKED_LIST_KEYS
+    line = f"{key}: {FILLED_IN}\n"
+    (problem,) = harness_config.list_setting_problems(harness_config.config_from_text(line))
+    entry = listed_after(tmp_path / "one-value", key, line)
+    assert entry is not None, key
+    assert problem in entry.said, entry.said
+    if key in UNMARKED_LIST_KEYS:
+        assert entry.feature == target_init.REFUSED_FEATURE, entry
+
+    assert listed_after(tmp_path / "a-list", key, f"{key}:\n  - {FILLED_IN}\n") is None
+
+
+ALLOWED_TOOLS = "allowed_tools"
+
+
+def a_later_starter_list(lines: list[str]) -> list[str]:
+    """The starter configuration's lines with the last grant of its
+    allowed_tools list taken out: a later starter's own list, every grant of
+    which some starter has offered."""
+    opening = lines.index(f"{ALLOWED_TOOLS}:\n")
+    items = [index for index in range(opening + 1, len(lines))
+             if lines[index].startswith("  - ")]
+    last = max(index for index in items
+               if all(lines[at].startswith("  - ") for at in range(opening + 1, index + 1)))
+    return lines[:last] + lines[last + 1:]
+
+
+def test_an_earlier_starters_read_only_grants_stay_listed_after_a_later_starter_changes_them(
+        tmp_path):
+    """A repository set up by this harness keeps the starter's read-only
+    allowed_tools list. Run by a later harness whose starter offers a
+    different list — so the repository's no longer equals the starter's — it
+    is still listed, because it still grants nothing of its own; with a
+    grant of its own added, it leaves the list."""
+    assert ALLOWED_TOOLS in {mark.key for mark in SHIPPED_MARKS}
+    target = set_up(tmp_path)
+    script = harness_with_template(tmp_path / "later-harness", a_later_starter_list)
+    later = target_init.starter_values(
+        (tmp_path / "later-harness" / target_init.TEMPLATE_PATH).read_text(encoding="utf-8"))
+    held = harness_config.load_config(target)[ALLOWED_TOOLS]
+    assert later[ALLOWED_TOOLS] != held and set(later[ALLOWED_TOOLS]) < set(held)
+
+    still = conftest.initialise(target, script=script)
+    assert still.returncode == 0, still.stderr
+    assert ALLOWED_TOOLS in listing(still.stdout).entries, still.stdout
+
+    rewritten(target, ALLOWED_TOOLS, f"{ALLOWED_TOOLS}:\n"
+              + "".join(f"  - {harness_config.written_value(one)}\n"
+                        for one in [*held, "Bash(zzz-our-own-build:*)"]))
+    own = conftest.initialise(target, script=script)
+    assert own.returncode == 0, own.stderr
+    assert ALLOWED_TOOLS not in listing(own.stdout).entries, own.stdout
+
+
+#: Tracker configurations the tracker seam refuses, each as text appended to
+#: a repository set up with no tracker.
+REFUSED_TRACKERS = {
+    "an-adapter-beside-a-command-key": lambda: (
+        conftest.tracker_block_text()
+        + f"{tracker.COMMAND_KEYS[tracker.SYNC]}: {OUR_SYNC_COMMAND}\n"),
+    "an-adapter-the-harness-does-not-ship": lambda: (
+        f"{tracker.TRACKER_KEY}:\n  {adapters.ADAPTER_KEY}: zzz-no-such-adapter\n"),
+    "a-setting-the-adapter-does-not-declare": lambda: conftest.tracker_block_text(
+        zzz_not_a_setting="zzz"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(REFUSED_TRACKERS))
+def test_a_tracker_the_harness_refuses_is_listed_with_each_problem_and_never_as_none_set_up(
+        case, tmp_path):
+    """The tracker entry carries every problem the tracker seam names and
+    says every harness command refuses the configuration until it is
+    corrected, and none of the mark's words saying no tracker is set up —
+    which the same repository's entry carried before the tracker was
+    written, the control."""
+    (mark,) = [one for one in SHIPPED_MARKS if one.key == tracker.TRACKER_KEY]
+    target = set_up(tmp_path)
+    before = listing(conftest.initialise(target).stdout).entries[tracker.TRACKER_KEY]
+    pieces = literal_words(mark.words)
+    assert pieces and all(piece in before.said for piece in pieces)
+
+    write_config(target, config_text(target) + REFUSED_TRACKERS[case]())
+    problems = tracker.problems(harness_config.load_config(target))
+    assert problems, case
+    result = conftest.initialise(target)
+    assert result.returncode == 0, result.stderr
+    entry = listing(result.stdout).entries[tracker.TRACKER_KEY]
+    for problem in problems:
+        assert problem in entry.said, (problem, entry.said)
+    assert target_init.REFUSED_UNTIL_CORRECTED in entry.said
+    assert not any(piece in entry.said for piece in pieces), entry.said
 
 
 # ==========================================================================
@@ -1423,14 +1612,11 @@ REPLACEMENTS_FROM = 7301
 class Replaced:
     """The declarations replaced for one test, each by a number nothing else
     carries. `stated` holds each replacement as a written configuration
-    states it; `by_setting` the one each setting's default was replaced by,
-    by the setting's name; and `by_adapter_setting` the one each shipped
-    tracker adapter's numeric setting's default was replaced by, by the
-    adapter's name and the setting's."""
+    states it; and `by_setting` the one each setting's default was replaced
+    by, by the setting's name."""
 
     stated: set[str] = field(default_factory=set)
     by_setting: dict[str, str] = field(default_factory=dict)
-    by_adapter_setting: dict[tuple[str, str], str] = field(default_factory=dict)
 
 
 def replacement(original, number: int):
@@ -1455,11 +1641,11 @@ def replace_every_declaration(monkeypatch) -> Replaced:
     the value that switches the inspection off; the bounds on syncing,
     sweeping, filed queries, item updates and suite passes; the mandate
     depth and the bound on an unattended wait when unset; the exit code a
-    transient failure is reported with; and the numbers each shipped tracker
-    adapter declares for its settings, replaced in what the tracker seam
-    answers. A setting's own default is recorded by the setting's name, the
-    name a figure standing for it is written under, and an adapter setting's
-    default by the adapter's name and the setting's.
+    transient failure is reported with. A setting's own default is recorded
+    by the setting's name, the name a figure standing for it is written under.
+    A tracker adapter's numbers are not among them: since story-301 the
+    starter states none, and the block an adapter writes is composed from its
+    declaration when it is chosen.
     """
     numbers = itertools.count(REPLACEMENTS_FROM)
     replaced = Replaced()
@@ -1493,29 +1679,6 @@ def replace_every_declaration(monkeypatch) -> Replaced:
             story_coordinator.MANDATE_MAX_DEPTH_KEY)
     replace(story_coordinator, "NO_PAUSE_WAIT")
 
-    shipped = {}
-    for name, make in tracker.shipped().items():
-        adapter = make()
-        settings = []
-        for setting in adapter.settings:
-            if isinstance(setting.default, (int, float)) and not isinstance(
-                    setting.default, bool):
-                # The default first and the most after it, so the most a
-                # setting may be stays above its default.
-                default, stated = replacement(setting.default, next(numbers))
-                changed = {"default": default}
-                replaced.stated.add(stated)
-                replaced.by_adapter_setting[(name, setting.name)] = stated
-                if setting.maximum is not None:
-                    changed["maximum"], stated = replacement(
-                        setting.maximum, next(numbers))
-                    replaced.stated.add(stated)
-                setting = dataclasses.replace(setting, **changed)
-            settings.append(setting)
-        shipped[name] = dataclasses.replace(adapter, settings=tuple(settings))
-    monkeypatch.setattr(tracker, "shipped", lambda: {
-        name: (lambda adapter=adapter: adapter)
-        for name, adapter in shipped.items()})
     return replaced
 
 
@@ -1633,16 +1796,10 @@ def offered_defaults(values: dict, replaced: Replaced) -> list[tuple[str, str]]:
     its block set, that writes a figure, the number being the default this
     test replaced that setting's declaration with. A starter line offers a
     setting at its default, so that is the number a repository adding the
-    line is to write: a top-level setting's own, and in a tracker block the
-    default the block's adapter declares for the setting."""
+    line is to write: the setting's own."""
     found = []
     for key, value in values.items():
-        if isinstance(value, dict):
-            adapter = value[adapters.ADAPTER_KEY]
-            found.extend((setting, replaced.by_adapter_setting[(adapter, setting)])
-                         for setting, one in value.items()
-                         if figures_in_values(one))
-        elif figures_in_values(value):
+        if figures_in_values(value):
             found.append((key, replaced.by_setting[key]))
     return found
 
@@ -1668,13 +1825,12 @@ def test_an_entry_sending_a_repository_to_a_starter_line_states_each_figure_on_i
     each setting whose starter line offers a figure taken out of its
     configuration, the entry for each names the template and the starter
     line, names each setting offered at a figure, and states the replaced
-    default of each, a top-level setting's own and a tracker block's setting
-    as the block's adapter declares it. Every other number it states is a
+    default of each. Every other number it states is a
     replacement too, and it carries no figure. The settings offered, and the
     defaults expected, are read by this module's own walk of the template.
 
-    The control is the template: the cap on a story's inspection and the
-    tracker are among the settings whose starter lines offer a figure, and the
+    The control is the template: the cap on a story's inspection is among the
+    settings whose starter lines offer a figure, and the
     same reading of figures that finds none in an entry finds them on the
     lines it sends the developer to — so an entry naming the starter line
     without the numbers fails here."""
@@ -1687,8 +1843,7 @@ def test_an_entry_sending_a_repository_to_a_starter_line_states_each_figure_on_i
         defaults = offered_defaults(values, replaced)
         if defaults:
             expected[mark] = (sent_to, defaults)
-    assert {story_inspection.MAX_FILES_KEY, tracker.TRACKER_KEY} <= {
-        mark.key for mark in expected}, expected
+    assert story_inspection.MAX_FILES_KEY in {mark.key for mark in expected}, expected
 
     text = config_text(target)
     for mark in expected:

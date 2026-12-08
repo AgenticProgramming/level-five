@@ -773,6 +773,11 @@ MAY_REACH_THE_SEAM = {
     str(Path("scripts") / "l5-tracker"):
         "judges the bound its pass job is held to through item_update.bound_from, "
         "and publishes nothing",
+    # story-301: closing a merged story's brief is held to the item-update
+    # bound, read through the seam's reader of a bound.
+    str(Path("orchestration") / "brief_close.py"):
+        "judges the bound each close is held to through item_update.bound_from, "
+        "and publishes nothing",
 }
 
 

@@ -4,10 +4,11 @@
 # indented comment lines beneath it, mark the setting on the line after them:
 # they say what goes wrong until that setting is filled in. l5-init reads these
 # marks from the harness's own copy of this file and, each time it runs, lists
-# every marked setting this repository leaves unset or at the value the
-# harness's own copy of this file gives it, with the line to change. The
-# tracker is the exception: it is listed while no tracker is set up, by a
-# tracker block or by the command keys, whatever its own line says.
+# every marked setting this repository still leaves unset, at the value the
+# harness's own copy of this file gives it, or at a value the harness cannot
+# use, with the line to change. The tracker is the exception: it is listed
+# while no tracker is set up, by a tracker block or by the command keys,
+# whatever its own line says.
 #
 # No number the harness declares is typed into the harness's own copy of this
 # file. Each is written there as a figure, a name in braces, and l5-init fills
@@ -15,9 +16,7 @@
 # does once, at the first setup. A setting's name stands for the value the
 # harness resolves for that setting in the configuration being written: its
 # default, since the harness's own copy leaves every setting a figure names
-# unset. A tracker adapter's name joined to one of its settings' names stands
-# for that setting's default as the adapter declares it, and with _maximum
-# after it for the most the setting may be. Any other name stands for a value
+# unset. Any other name stands for a value
 # the harness declares that is no setting's, such as the cap that switches the
 # inspection off. A repository's copy keeps the numbers it was written with: a later
 # harness that changes one leaves them as they are, while the list states the
@@ -132,152 +131,30 @@ test_command: {test_command}
 #
 # ---------------------------------------------------------------------------
 # The tracker: where briefs are filed, what is already filed is asked, planned
-# stories are published and moved across a board, and passing suite runs are
-# recorded for CI. Nothing is filed, asked, published or recorded until you
-# opt in, so a freshly initialized repository discovers nothing about itself
-# by filing. There are two ways in, and a configuration uses one of them.
+# stories are published and moved across a board, passing suite runs are
+# recorded for CI, and a merged story's brief is closed. Nothing is filed,
+# asked, published or recorded until you opt in, so a freshly initialized
+# repository discovers nothing about itself by filing. There are two ways in,
+# and a configuration uses one of them.
 #
 # A TRACKER BLOCK NAMES AN ADAPTER THE HARNESS SHIPS, run inside the harness
-# with no script to install: GitHub's and GitLab's are built in, and a block
-# names one of them. GitHub's, the first block below, needs the GitHub CLI
-# (gh), logged in, and nothing else — no bash and no jq. Each line below is a
-# setting the adapter declares, shown at its default; a setting you leave out
-# takes that default, so "adapter: github" alone works. A setting the adapter
-# does not declare, a value of the wrong kind, or a value outside the choices
-# a setting offers is refused before any work starts, naming it. The columns
-# and fields name your board's own: a field is matched by name with spaces and
-# letter case ignored, and a column exactly as the board spells it.
+# with no script to install. l5-init asks which tracker this repository uses,
+# or is told with --tracker, and the adapter chosen writes its own block
+# beneath the line further down, every setting it declares at its default
+# with what that setting does, and above it what the adapter needs to run. A
+# setting you leave out takes its default, so the block's first two lines
+# alone work. A setting the adapter does not declare, a value of the wrong
+# kind, or a value outside the choices a setting offers is refused before any
+# work starts, naming it. Each run of l5-init then lists what the tracker
+# still needs, checked against the live tracker where it can be. l5-init never
+# switches a repository from one tracker to another: briefs already filed stay
+# on the tracker they were filed on, so a switch is an edit you make here.
 # Left to fill in (The tracker): while no tracker is set up, by a tracker block
 #   or by the command keys, nothing is filed, published or moved on a board.
 # tracker:
-#   adapter: github
-#   # The project board new briefs are put on — its number or URL — and who
-#   # owns it. Empty means issues only, no board.
-#   project: ""
-#   project_owner: "@me"
-#   # The board's status field, by name.
-#   status_field: Status
-#   # The label every filed issue carries, and the prefix a brief's category
-#   # label is applied under (each created where the repository lacks it).
-#   label: l5
-#   category_label_prefix: l5-
-#   # The column a new brief lands in, the column a brief routed for review
-#   # lands in, and the column a deferred brief lands in; empty leaves the
-#   # board's status as it is, and an empty deferred column turns routing off.
-#   new_item_column: ""
-#   review_column: ""
-#   deferred_column: ""
-#   # Briefs of these kinds are deferred, unless a path they carry begins with
-#   # one of the overriding prefixes, which sends them to review instead.
-#   deferring_categories:
-#   overriding_path_prefixes:
-#   # The board fields a brief's classification is written into; empty writes
-#   # none. A field or option the board lacks is skipped and said so.
-#   category_field: ""
-#   severity_field: ""
-#   confidence_field: ""
-#   effort_field: ""
-#   workflow_field: ""
-#   area_field: ""
-#   # The columns a story's item is moved to as it is being planned, is
-#   # planned, is run and is complete.
-#   planning_column: Planning
-#   planned_column: Planned
-#   in_progress_column: In progress
-#   ready_to_merge_column: Ready to merge
-#   # Accounts whose recorded suite pass CI trusts, beside the repository's
-#   # owner and GitHub's Actions bot.
-#   trusted_accounts:
-#   # How many issues one search for what is filed may return, and how many
-#   # path markers one search carries. A batch whose page fills is asked again
-#   # one path at a time; a single path whose page fills is reported as
-#   # nothing known rather than as a partial answer. A filing's search for an
-#   # entry's key reads up to the same limit, and one whose page fills leaves
-#   # the entry pending rather than filing it. The limit is refused above
-#   # {github_search_limit_maximum}, the most results one GitHub search
-#   # answers.
-#   search_limit: {github_search_limit}
-#   search_batch: {github_search_batch}
-#   # How many times a read GitHub refused is asked, and how many seconds
-#   # apart. A write is made exactly once.
-#   read_attempts: {github_read_attempts}
-#   read_retry_seconds: {github_read_retry_seconds}
+#   adapter: <the name of an adapter the harness ships>
 #
-# GITLAB'S BLOCK takes the place of GitHub's for a project on gitlab.com or a
-# self-managed GitLab. It needs the GitLab CLI (glab), logged in with "glab
-# auth login" (with --hostname for a self-managed GitLab) or given a token in
-# GITLAB_TOKEN, and nothing else; the harness never reads the token. A board's
-# columns are labels on GitLab, so a story's column and a brief's
-# classification are written as scoped labels, <scope>::<value>, and an empty
-# scope writes that label nowhere. Each line is a setting at its default, so
-# "adapter: gitlab" alone works.
-# tracker:
-#   adapter: gitlab
-#   # The GitLab host, and the project: its full path, nested groups included
-#   # (group/subgroup/name), or its numeric id. Empty leaves each to glab,
-#   # which reads them from this repository's git remote, the host falling
-#   # back to GITLAB_HOST and then gitlab.com. A GitLab served under a
-#   # sub-path, such as https://example.com/gitlab, is named by its server
-#   # alone (example.com): glab is told the sub-path through its own subfolder
-#   # setting, and the adapter asks GitLab where its web pages start.
-#   host: ""
-#   project: ""
-#   # The label every filed issue carries, and the prefix a brief's category
-#   # label is applied under; GitLab makes any label the project lacks.
-#   label: l5
-#   category_label_prefix: l5-
-#   # The label you add when you close a brief nobody wants, so what is filed
-#   # still reports it and it is not filed again; empty reports nothing
-#   # closed.
-#   rejected_label: l5-rejected
-#   # The scope a story's column is written under (status::Planned, say); a
-#   # board with one list per column label shows the moves. Empty writes no
-#   # status label and moves nothing.
-#   status_scope: ""
-#   # The column a new brief lands in, the column a brief routed for review
-#   # lands in, and the column a deferred brief lands in; empty writes no
-#   # status label, and an empty deferred column turns routing off.
-#   new_item_column: ""
-#   review_column: ""
-#   deferred_column: ""
-#   # Briefs of these kinds are deferred, unless a path they carry begins with
-#   # one of the overriding prefixes, which sends them to review instead.
-#   deferring_categories:
-#   overriding_path_prefixes:
-#   # The scopes a brief's classification is written under as scoped labels;
-#   # empty writes none.
-#   category_scope: ""
-#   severity_scope: ""
-#   confidence_scope: ""
-#   effort_scope: ""
-#   workflow_scope: ""
-#   area_scope: ""
-#   # The columns a story's issue is moved to as it is being planned, is
-#   # planned, is run and is complete.
-#   planning_column: Planning
-#   planned_column: Planned
-#   in_progress_column: In progress
-#   ready_to_merge_column: Ready to merge
-#   # How a brief's blocker is recorded: relates_to, on every tier, links it
-#   # as related and names it in a "Blocked by" line, and the filing reports
-#   # the dependency as recorded only weakly; blocks, on Premium and Ultimate,
-#   # links it as blocking.
-#   dependency_link: relates_to
-#   # Whose recorded suite pass CI trusts: a member of the project, directly
-#   # or inherited, at this role or above, an access token's bot user by its
-#   # role included, and the accounts named, whatever their role. A member
-#   # through a group shared with the project counts where GitLab lists them
-#   # to the account the lookup reads as: on GitLab 17.0 and later whenever
-#   # that account is itself a member of the project, as a project access
-#   # token's bot user always is, and otherwise only where the group is
-#   # public or that account belongs to it. Name one GitLab does not list in
-#   # trusted_accounts.
-#   trusted_minimum_role: maintainer
-#   trusted_accounts:
-#   # How many times a read GitLab refused is asked, and how many seconds
-#   # apart. A write is made exactly once.
-#   read_attempts: {gitlab_read_attempts}
-#   read_retry_seconds: {gitlab_read_retry_seconds}
+# l5-init writes the tracker block you choose beneath this line.
 #
 # A TRACKER BLOCK NAMING AN ADAPTER IS REFUSED BESIDE ANY OF sync_command,
 # filed_query_command, item_update_command OR suite_pass_command, naming each
@@ -368,9 +245,11 @@ test_command: {test_command}
 # It must replace a story's earlier projection rather than add a second, and
 # must not disturb the markers the sync and query commands depend on.
 # item_update_command: ./publish-onto-the-item
-# How long one publish or move may take before it is stopped, in seconds. A
-# value that is not a positive number is named as the reason nothing was
-# published, and refuses nothing. Delete the key and the bound is
+# How long one publish or move may take before it is stopped, in seconds, and
+# how long the tracker adapter may take to close one merged story's brief for
+# l5-tracker close. A value that is not a positive number is named as the
+# reason nothing was published, and refuses nothing; l5-tracker close refuses
+# it before closing anything. Delete the key and the bound is
 # {item_update_timeout_seconds} seconds.
 # item_update_timeout_seconds: {item_update_timeout_seconds}
 # suite_pass_command records the passing whole-suite run a completed run

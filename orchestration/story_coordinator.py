@@ -15356,6 +15356,18 @@ def _refuse_undeclared_config_keys(target_root: Path, problems: list[str]) -> in
     )
 
 
+def refuse_list_settings_written_as_one_value(target_root: Path,
+                                              problems: list[str]) -> int:
+    """Refuse work whose configuration writes a list setting as one value.
+
+    Thin, like every other caller of `refuse`, and public because a run's
+    pre-flight and l5-plan refuse the same defect in the same words, each
+    problem in `harness_config.list_setting_problems`'s.
+    """
+    return refuse(harness_config.list_setting_refusal_header(target_root),
+                  problems, harness_config.LIST_SETTING_GUIDANCE)
+
+
 def refuse_tracker_problems(target_root: Path, problems: list[str]) -> int:
     """Refuse work whose configuration reaches its tracker in an unusable way.
 
@@ -18757,6 +18769,13 @@ def run_story(
     undeclared = harness_config.undeclared_config_problems(config, harness_root)
     if undeclared:
         return _refuse_undeclared_config_keys(target_root, undeclared)
+
+    # Beside it, a setting the schema declares as a list written as one value
+    # on its line, which a reader taking it as a list would read letter by
+    # letter: decidable the same moment, and refused the same way.
+    one_value = harness_config.list_setting_problems(config, harness_root)
+    if one_value:
+        return refuse_list_settings_written_as_one_value(target_root, one_value)
 
     # Beside it, the tracker the configuration reaches, decidable the same
     # moment: an adapter named together with a command key, an unknown or

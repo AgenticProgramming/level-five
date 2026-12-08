@@ -21,6 +21,17 @@ knows nothing about trackers:
 - **Tested against a fake.** An adapter reaches its service through one seam
   the suite can replace; that seam is the adapter's own, and this module
   says only that there is one.
+- **Written from its declaration.** `block_text` composes the block a
+  configuration names an adapter with: the adapter's own summary as comments,
+  then `adapter: <name>`, then every declared setting in declared order, its
+  description as comments above it, written at its default so the
+  configuration reader and `read_settings` read it back as that default. The
+  key the block sits under is the caller's, so a block's settings are stated
+  once, in the declaration, and never in a template beside it.
+- **May offer a file.** An adapter may declare files it offers a repository
+  (`Offered`): the template, from the harness root, and the path from the
+  repository root it is installed to. Whether and when one is installed is
+  the caller's.
 
 Configuration values arrive as `harness_config.load_config` produces them:
 text, or a list of text. Nothing here coerces anything else, and nothing here
@@ -29,8 +40,11 @@ raises: every problem comes back as a sentence a caller may refuse on.
 from __future__ import annotations
 
 import math
+import textwrap
 from dataclasses import dataclass, field
 from typing import Callable, Mapping
+
+import harness_config
 
 #: The key a block names its adapter under.
 ADAPTER_KEY = "adapter"
@@ -65,16 +79,37 @@ class Setting:
 
 
 @dataclass(frozen=True)
+class Offered:
+    """A file an adapter offers a repository: its template, as a path from
+    the harness root, and the path from the repository root it is installed
+    to, each written with forward slashes; what it does, and what it needs
+    once installed, said to whoever installs it; and a path from the
+    repository root whose presence means it needs nothing more, "" where
+    none does."""
+
+    template: str
+    installs_to: str
+    does: str = ""
+    needs: str = ""
+    needs_nothing_where: str = ""
+
+
+@dataclass(frozen=True)
 class Adapter:
     """A shipped adapter: its name, its declared settings and what runs it.
 
     `runner` is whatever carries the adapter's work out; this module never
-    calls it, so its shape is the adapter's family's business.
+    calls it, so its shape is the adapter's family's business. `summary` is
+    what the adapter needs to run and what a reader of its block must know
+    beyond each setting's own description, written above the block.
+    `offers` are the files it offers a repository.
     """
 
     name: str
     settings: tuple[Setting, ...]
     runner: object = None
+    summary: str = ""
+    offers: tuple[Offered, ...] = ()
 
     def declared(self) -> tuple[str, ...]:
         """The names of the settings this adapter declares, in declared order."""
@@ -191,6 +226,69 @@ def find(name, shipped: Mapping[str, Callable[[], Adapter]]) -> tuple[Adapter | 
             f"it ships: {listed}"
         )
     return make(), ""
+
+
+#: How wide a comment line of a composed block may run, its hash included.
+COMMENT_WIDTH = 79
+
+#: How far a block's settings are indented beneath its key, and a list's
+#: items beneath their setting.
+BLOCK_INDENT = "  "
+ITEM_INDENT = "    "
+
+
+def _comments(words: str, indent: str) -> list[str]:
+    """`words` as comment lines at `indent`, wrapped to `COMMENT_WIDTH`, each
+    paragraph (a blank line between) kept apart by an empty comment line."""
+    lines: list[str] = []
+    width = COMMENT_WIDTH - len(indent) - 2
+    for paragraph in words.strip().split("\n\n"):
+        if lines:
+            lines.append(f"{indent}#")
+        lines.extend(f"{indent}# {line}" for line in
+                     textwrap.wrap(" ".join(paragraph.split()), width,
+                                   break_long_words=False, break_on_hyphens=False))
+    return lines
+
+
+def written_default(setting: Setting) -> list[str]:
+    """The text after `<name>:` that writes `setting` at its default, then the
+    list item lines beneath it, so the configuration reader and
+    `read_value` read it back as that default.
+
+    Text through `harness_config.written_value`, the one writer of a
+    configured value, and empty text as `""`; a whole number as written and
+    another number in its shortest form; a list as nothing after the key and
+    its items, each written the same way, beneath it.
+    """
+    default = setting.default
+    if setting.kind == TEXT_LIST:
+        return ["", *(f"{ITEM_INDENT}- {harness_config.written_value(str(one))}"
+                      for one in default or ())]
+    if isinstance(default, float):
+        return [f"{default:g}"]
+    if default == "":
+        return ['""']
+    return [harness_config.written_value(str(default))]
+
+
+def block_text(adapter: Adapter, key: str) -> str:
+    """The block naming `adapter` under `key`, composed from its declaration.
+
+    The adapter's summary as comments above `key:`, then `adapter: <name>`,
+    then each declared setting in declared order, its description as
+    comments above it, at its default (`written_default`). Every line ends
+    with a Unix line ending, the last included.
+    """
+    lines = _comments(adapter.summary, "") if adapter.summary else []
+    lines += [f"{key}:", f"{BLOCK_INDENT}{ADAPTER_KEY}: {adapter.name}"]
+    for setting in adapter.settings:
+        if setting.description:
+            lines += _comments(setting.description, BLOCK_INDENT)
+        value, *items = written_default(setting)
+        lines.append(f"{BLOCK_INDENT}{setting.name}:{' ' + value if value else ''}")
+        lines += items
+    return "".join(f"{line}\n" for line in lines)
 
 
 def read_block(block, shipped: Mapping[str, Callable[[], Adapter]]

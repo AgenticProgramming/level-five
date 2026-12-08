@@ -8,8 +8,9 @@ repository's own configuration names and lacks.** A repository holding no
 configuration is set up: the harness's directories, the starter standards,
 the harness's own list of the kinds a brief may be filed under, copied to the
 path the new configuration names so the repository starts with a list of its
-own to edit, and the starter configuration, carrying a commented tracker block
-for each adapter the harness ships. The configuration is written last, and
+own to edit, the file the chosen tracker adapter offers, and the starter
+configuration, carrying the chosen adapter's block where one was chosen (see
+the question below). The configuration is written last, and
 whole or not at all, so its existence means a setup finished: a setup that
 raised partway, on a file it could not write or on the configuration's own
 write, leaves no configuration, and the next run is a first setup again and
@@ -24,12 +25,42 @@ makes none of the harness's directories either: whatever writes into one makes
 it, so a fresh clone that lacks the ones git keeps no record of loses nothing,
 and a re-run makes a folder only as the parent of a file it installs. What a
 re-run does install is the list of brief kinds, where the configuration names
-one of its own and nothing is there. A run that installs nothing changes no
+one of its own and nothing is there, and the file the repository's tracker
+adapter offers, where its tracker block is written and closing merged briefs
+is on; `close_merged_briefs: no` keeps that file away for good. A run that installs nothing changes no
 file and says the repository is up to date. Nothing a repository has is
 overwritten and no setting in an existing configuration is changed. No
 tracker script is installed and no .harness/scripts/ is made: a repository
 reaches GitHub or GitLab through the adapter the harness ships for it, named
 in its tracker block, and any other tracker through commands of its own.
+
+**Which tracker is a question asked before anything is written.** Where the
+configuration writes no tracker block and none of the four command keys, for
+any system, l5-init asks which tracker the repository uses, at a terminal
+only (`plan_run_offer.can_prompt`, read with `plan_mandate.menu_choice`). The
+answers are each adapter `tracker.shipped()` gives, then the repository's own
+commands (`OWN_COMMANDS`), then none for now (`NO_TRACKER`); `--tracker`
+answers with the same words, and any other is refused with nothing written.
+With no terminal and no `--tracker`, and at the end of input, the answer is
+none, said with how to choose; an interrupt exits
+`plan_approval.INTERRUPTED_EXIT_CODE` with nothing written. Choosing an
+adapter writes the block `adapters.block_text` composes from its declaration,
+beneath `BLOCK_MARKER` in the configuration or, where the configuration has
+no such line, with the marker at its end, every other byte left as it was;
+the repository's own commands and none write nothing. Where a tracker is
+already written nothing is asked: `--tracker` naming what is set up changes
+nothing and says so, and any other answer is refused before anything is
+written, because items already filed stay on the tracker they were filed on.
+l5-init names no tracker: the answers, the block, the setup list and the
+offered file all come from what the shipped or configured adapter declares.
+
+**What the tracker still needs is the adapter's to say.** Where a usable
+adapter is set up, its setup job is asked and its list printed: from its
+settings alone on the run that writes its block, and checked against the live
+tracker on every later run, at a terminal or not. A job that fails, cannot
+start or passes `tracker.SETUP_TIMEOUT_SECONDS` is one line, and l5-init
+still exits zero. Under command keys it says the harness has no list for such
+a tracker.
 
 **The starter configuration states no number it did not read from the
 harness.** Every number it states that the harness declares is a figure — a
@@ -60,26 +91,40 @@ repository has to fill in before a feature works are listed, grouped by
 feature, each with the line of the repository's own configuration to change
 and what goes wrong until it is filled in. Which settings can be listed is
 stated in the starter configuration alone, by a mark on each (`MARK`), so the
-two cannot drift apart and no list of them is kept here. A marked setting is
-left to fill in where the repository's configuration leaves it unset or holds
-exactly the value the starter configuration gives it when l5-init is given no
-options, read with `harness_config.config_from_text`, the one reading of a
-configuration's text. The tracker is the exception: it is left to fill in
-where `tracker.configured` carries out none of the tracker's jobs, because a
-tracker is set up either by a block or by command keys. A figure in a mark's
-words is resolved for the repository each time l5-init runs, and so is each
-figure on the starter line an entry tells a repository to add, where its
-configuration has no line for the setting: the entry states it as a number,
-since the line it points at carries the figure's name. The inspection's
-figures, and the filed query's, are read through `story_inspection`'s own
-readers, so this module never imports `inspection`, which only
-`story_inspection` and `l5-inspect` may, nor the filed query, which only its
-declared callers may. l5-init asks nothing, so it behaves alike with or
-without a terminal.
+two cannot drift apart and no list of them is kept here. A marked setting
+leaves the list only where the harness can use what is written there, judged
+by the harness's own reading of it (`unfilled`), never by comparing raw text:
+it stays listed where the configuration leaves it unset, holds exactly the
+value the starter configuration gives it when l5-init is given no options
+(read with `harness_config.config_from_text`, the one reading of a
+configuration's text), writes a list setting as one value on its line, or
+holds a value its reader cannot use — named with what the harness reads
+there. The test command is read through
+`story_coordinator.configured_test_command`, the inspection cap through
+`story_inspection.max_files`, the source folders through
+`story_inspection.scope_prefixes`, and allowed_tools stays listed while every
+grant in it is one some starter configuration offered (`READ_ONLY_GRANTS`).
+The tracker is listed where `tracker.configured` carries out none of the
+tracker's jobs, and, where the tracker seam refuses the block or the command
+keys, with each problem it names and the fact that every harness command
+refuses the configuration until it is corrected. A list setting no mark names,
+written as one value, is listed too, under `REFUSED_FEATURE`. A name in braces in a
+mark's words is a figure `FIGURES` resolves when l5-init runs: a setting's
+name stands for the value the harness resolves for that setting in the
+repository, and any other name for a value the harness declares that is no
+setting's, such as the cap that switches the inspection off. Each is read
+through `story_inspection`'s own readers, so this module never imports
+`inspection`, which only `story_inspection` and `l5-inspect` may, nor the
+filed query, which only its declared callers may, and no figure is typed into
+the template. So is each figure on the starter line an entry tells a
+repository to add, where its configuration has no line for the setting: the
+entry states it as a number, since the line it points at carries the figure's
+name.
 """
 from __future__ import annotations
 
 import itertools
+import json
 import re
 import sys
 from dataclasses import dataclass
@@ -95,6 +140,7 @@ import story_coordinator
 import story_inspection
 import suite_pass
 import tracker
+import tracker_jobs
 
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 
@@ -156,8 +202,43 @@ CONFIG_LINE = re.compile(
     r"^(?P<commented>#\s*)?"
     r"(?P<written>(?P<key>[a-z_][a-z0-9_]*)(?:@[a-z]+)?)\s*:")
 
-#: The kinds of tracker adapter setting a number is declared for.
-NUMBER_KINDS = (adapters.POSITIVE_INTEGER, adapters.NON_NEGATIVE_NUMBER)
+#: The answers to which tracker a repository uses, beside each adapter the
+#: harness ships: the repository's own commands, and none for now.
+OWN_COMMANDS = "commands"
+NO_TRACKER = "none"
+
+#: The line in a configuration beneath which l5-init writes the block of the
+#: adapter a repository chose. The starter configuration carries it in its
+#: tracker section; a configuration without it gains it, and the block, at
+#: its end.
+BLOCK_MARKER = "# l5-init writes the tracker block you choose beneath this line."
+
+#: The settings whose being written, for any system, means a tracker is set
+#: up, so nothing is asked.
+TRACKER_SETTINGS = (tracker.TRACKER_KEY, *tracker.COMMAND_KEYS.values())
+
+#: Every grant a starter configuration's allowed_tools list has offered, each
+#: read-only. A repository whose list holds only these has granted its stages
+#: nothing of its own, so allowed_tools stays on the list of what is left to
+#: fill in. The set only grows: a grant a later starter drops stays here, so a
+#: repository still holding an earlier starter's list stays listed after a
+#: later starter changes it. The starter's own list is drawn from it, and
+#: `left_to_fill_in` refuses a starter whose list is not.
+READ_ONLY_GRANTS = frozenset({
+    "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(ls:*)",
+    "Bash(cat:*)", "Bash(grep:*)", "Bash(rg:*)", "Bash(find:*)", "Bash(head:*)",
+    "Bash(tail:*)", "Bash(wc:*)", "Bash(sort:*)", "Bash(uniq:*)", "Bash(diff:*)",
+    "Bash(git show:*)", "Bash(git branch:*)", "Bash(git ls-files:*)",
+})
+
+#: The feature a list setting no mark names is listed under, where it is
+#: written as one value.
+REFUSED_FEATURE = "Settings every harness command refuses"
+
+#: What an entry for a setting every harness command refuses ends with.
+REFUSED_UNTIL_CORRECTED = (
+    "every harness command refuses this configuration until it is corrected")
+
 
 
 class MarkProblem(ValueError):
@@ -271,38 +352,6 @@ def _written_or_default(key: str, default):
     return resolve
 
 
-def _adapter_number(adapter: str, setting: str, field: str):
-    """A resolver for a number a shipped tracker adapter declares for one of
-    its settings: `field` is `default` or `maximum`. The declaration is read
-    through the tracker seam each time, so a replaced one is followed."""
-    def resolve(config: dict):
-        make = tracker.shipped().get(adapter)
-        found = [one for one in make().settings
-                 if one.name == setting] if make else []
-        if not found:
-            return None, f"the {adapter} adapter declares no {setting}"
-        return getattr(found[0], field), ""
-    return resolve
-
-
-def _adapter_figures() -> dict:
-    """A figure for each number a shipped tracker adapter declares: its
-    name and a numeric setting's, joined by an underscore, for the setting's
-    default, and that name with `_maximum` after it for the most the setting
-    may be, where the adapter declares a most."""
-    figures = {}
-    for name, make in tracker.shipped().items():
-        for setting in make().settings:
-            if setting.kind not in NUMBER_KINDS:
-                continue
-            figures[f"{name}_{setting.name}"] = _adapter_number(
-                name, setting.name, "default")
-            if setting.maximum is not None:
-                figures[f"{name}_{setting.name}_maximum"] = _adapter_number(
-                    name, setting.name, "maximum")
-    return figures
-
-
 #: How each figure the starter configuration may state is resolved, by the
 #: name it writes in braces, whether in a mark's words or anywhere else, and
 #: read as a figure by `_figures_on` alone. A
@@ -310,11 +359,9 @@ def _adapter_figures() -> dict:
 #: that setting in the configuration it is resolved for — its default where
 #: that configuration leaves it unset — read through the harness's own reading
 #: of the setting where one takes a configuration, and otherwise as the
-#: configuration writes it or from the default its module declares. A shipped
-#: tracker adapter's name joined to one of its numeric settings' names stands
-#: for that setting's declared default, and with `_maximum` after it for the
-#: most it may be. Any other name stands for a value the harness declares that
-#: is no setting's, such as the cap that switches the inspection off.
+#: configuration writes it or from the default its module declares. Any
+#: other name stands for a value the harness declares that is no setting's,
+#: such as the cap that switches the inspection off.
 #:
 #: Each resolver takes the configuration and answers `(value, problem)`, the
 #: value None where the harness resolves none, with the problem saying why.
@@ -349,7 +396,6 @@ FIGURES = {
     story_coordinator.MANDATE_MAX_DEPTH_KEY: _mandate_depth,
     "pause_wait_when_unset": _pause_wait_when_unset,
     "transient_exit_code": _transient_exit_code,
-    **_adapter_figures(),
 }
 
 
@@ -532,17 +578,85 @@ def written_config(starter: Starter, written_command: str) -> str:
         TEST_COMMAND_SLOT, written_command)
 
 
-def left_unfilled(mark: Mark, config: dict, starter: dict) -> bool:
-    """Whether the setting `mark` names is still to fill in under `config`.
+def _test_command(value, config: dict, starter_value):
+    """test_command, read as the suite checks read it."""
+    import story_coordinator
+
+    command, _ = story_coordinator.configured_test_command(config)
+    if not command:
+        written = ("nothing is written after it" if value in ([], "")
+                   else f"{value!r} is written there")
+        return True, (f"the harness reads no command from it ({written}), so every "
+                      "suite check a run makes stops for want of one")
+    return command == starter_value, ""
+
+
+def _inspection_cap(value, config: dict, starter_value):
+    """The inspection cap, read as the story inspection reads it: a cap it
+    refuses stays listed with its problem, and the cap that switches the
+    inspection off, chosen on purpose, leaves the list."""
+    _, problem = story_inspection.max_files(config)
+    if problem:
+        return True, problem
+    return value == starter_value, ""
+
+
+def _source_dirs(value, config: dict, starter_value):
+    """source_dirs, read as the inspections bound their scope by it."""
+    if story_inspection.scope_prefixes(config) == ("",):
+        return True, ("the harness reads no source folder from what is written "
+                      "there, so inspections take the whole tracked tree as source")
+    return value == starter_value, ""
+
+
+def _allowed_tools(value, config: dict, starter_value):
+    """allowed_tools, listed while it grants nothing beyond what some starter
+    configuration's read-only list offered."""
+    if isinstance(value, list) and all(one in READ_ONLY_GRANTS for one in value):
+        return True, ""
+    return False, ""
+
+
+#: How a marked setting is read where the harness reads it in a way of its
+#: own, by the setting's name; any other marked setting is unfilled where it
+#: is unset or holds the starter's value. Each reader takes the written
+#: value, the configuration and the starter's value, and answers `(left,
+#: problem)`.
+READINGS = {
+    "test_command": _test_command,
+    story_inspection.MAX_FILES_KEY: _inspection_cap,
+    "source_dirs": _source_dirs,
+    "allowed_tools": _allowed_tools,
+}
+
+
+def unfilled(mark: Mark, config: dict, starter: dict,
+             harness_root: Path | None = None) -> tuple[bool, str]:
+    """`(left, problem)`: whether the setting `mark` names is still to fill in
+    under `config`, and what the harness reads there where that is why.
 
     The tracker is asked of the tracker module, which knows the two ways a
-    tracker is set up; every other setting is unfilled where `config` leaves
-    it unset or holds exactly the starter's value for it.
+    tracker is set up and every problem the seam refuses. A list setting
+    written as one value on its line is listed with that problem. Every other
+    marked setting is judged by `READINGS` where it names one, and otherwise
+    left where `config` leaves it unset or holds exactly the starter's value.
     """
     if mark.key == tracker.TRACKER_KEY:
-        return not any(tracker.configured(config, job) for job in tracker.JOBS)
+        problems = tracker.problems(config)
+        if problems:
+            return True, ("the harness refuses the tracker this configuration sets "
+                          f"up: {'; '.join(problems)}; {REFUSED_UNTIL_CORRECTED}")
+        return not any(tracker.configured(config, job) for job in tracker.JOBS), ""
     value = config.get(mark.key)
-    return value is None or value == starter.get(mark.key)
+    if value is None:
+        return True, ""
+    one_value = harness_config.list_setting_problems({mark.key: value}, harness_root)
+    if one_value:
+        return True, f"{one_value[0]}; {REFUSED_UNTIL_CORRECTED}"
+    reading = READINGS.get(mark.key)
+    if reading is not None:
+        return reading(value, config, starter.get(mark.key))
+    return value == starter.get(mark.key), ""
 
 
 def line_for(text: str, key: str):
@@ -595,15 +709,23 @@ def _where(mark: Mark, config_text: str, config: dict) -> str:
     repository (`config`), as the mark's words are stated: the line pointed
     at carries the figure's name, which no repository can use as it stands.
     """
-    path = CONFIG_PATH.as_posix()
-    found = line_for(config_text, mark.key)
-    if found is None:
+    if line_for(config_text, mark.key) is None:
         filled = [f"{setting} at {_fill_line(value, config)}"
                   for setting, value in mark.offered]
-        return (f"{path} has no line for it: add a {mark.key} line, written "
-                "as the harness's starter configuration writes it at "
+        return (f"{CONFIG_PATH.as_posix()} has no line for it: add a {mark.key} "
+                "line, written as the harness's starter configuration writes it at "
                 f"{TEMPLATE_PATH.as_posix()} line {mark.line}"
                 + (f", with {_joined(filled)}" if filled else ""))
+    return _where_key(mark.key, config_text)
+
+
+def _where_key(key: str, config_text: str) -> str:
+    """Where in the repository's configuration `key` is changed, for a key
+    the starter configuration marks or not."""
+    path = CONFIG_PATH.as_posix()
+    found = line_for(config_text, key)
+    if found is None:
+        return f"{path} has no line for it: add a {key} line"
     number, commented = found
     if commented:
         return (f"{path} line {number}, commented out there: uncomment it "
@@ -633,15 +755,33 @@ def left_to_fill_in(config: dict, config_text: str,
     it cannot be read.
     """
     starter = starter or read_starter(harness_root)
+    offered = starter.values.get("allowed_tools") or []
+    beyond = sorted(set(offered) - READ_ONLY_GRANTS) if isinstance(offered, list) else []
+    if beyond:
+        raise MarkProblem(
+            f"{TEMPLATE_PATH.as_posix()} offers {', '.join(beyond)} in allowed_tools, "
+            "and READ_ONLY_GRANTS in orchestration/target_init.py does not hold it, "
+            "so a repository keeping the starter's list would leave the list of what "
+            "is left to fill in")
     found = starter.marks
     features = list(dict.fromkeys(mark.feature for mark in found))
-    return [
-        Entry(feature=mark.feature, key=mark.key,
-              where=_where(mark, config_text, config),
-              consequence=_fill_line(mark.words, config))
-        for mark in sorted(found, key=lambda one: features.index(one.feature))
-        if left_unfilled(mark, config, starter.values)
-    ]
+    entries = []
+    for mark in sorted(found, key=lambda one: features.index(one.feature)):
+        left, problem = unfilled(mark, config, starter.values, harness_root)
+        if left:
+            entries.append(Entry(
+                feature=mark.feature, key=mark.key,
+                where=_where(mark, config_text, config),
+                consequence=problem or _fill_line(mark.words, config)))
+    marked = {mark.key for mark in found}
+    for key, value in config.items():
+        if key in marked:
+            continue
+        for problem in harness_config.list_setting_problems({key: value}, harness_root):
+            entries.append(Entry(
+                feature=REFUSED_FEATURE, key=key, where=_where_key(key, config_text),
+                consequence=f"{problem}; {REFUSED_UNTIL_CORRECTED}"))
+    return entries
 
 
 def said(entries: list[Entry]) -> str:
@@ -663,43 +803,149 @@ def said(entries: list[Entry]) -> str:
     return "\n".join(lines)
 
 
+def answers() -> list[str]:
+    """The answers to which tracker a repository uses: each adapter the
+    harness ships, in the order `tracker.shipped()` gives them, then the
+    repository's own commands, then none for now."""
+    return [*tracker.shipped(), OWN_COMMANDS, NO_TRACKER]
+
+
+def written_tracker(config_text: str) -> list[str]:
+    """Each top-level key a configuration's text writes out that sets a
+    tracker up — the tracker block or a command key, for any system — as the
+    line writes it, in the order written."""
+    found = []
+    for line in config_text.splitlines():
+        match = CONFIG_LINE.match(line)
+        if match and not match.group("commented") and match.group("key") in TRACKER_SETTINGS:
+            found.append(match.group("written"))
+    return found
+
+
+def _set_up_as(config: dict) -> str:
+    """The answer naming what this configuration sets its tracker up with on
+    this system: the adapter its block names, the repository's own commands
+    where a command key is written, or "" where neither reads here."""
+    block = config.get(tracker.TRACKER_KEY)
+    if isinstance(block, dict):
+        name = block.get(adapters.ADAPTER_KEY)
+        return name.strip() if isinstance(name, str) else ""
+    if any(config.get(key) for key in tracker.COMMAND_KEYS.values()):
+        return OWN_COMMANDS
+    return ""
+
+
+def _how_to_choose(offered: list[str]) -> str:
+    return (f"run l5-init --tracker <answer> to choose one, the answer one of: "
+            f"{', '.join(offered)}")
+
+
+class Interrupted(Exception):
+    """The developer interrupted the question."""
+
+
+def _ask(stdin, offered: list[str]) -> str | None:
+    """The answer the developer at `stdin` chooses, or None at the end of
+    input; raises Interrupted where they interrupt."""
+    import plan_mandate
+
+    print("Which tracker does this repository use?")
+    choices: dict[str, str] = {}
+    for number, answer in enumerate(offered, start=1):
+        if answer == OWN_COMMANDS:
+            words = "this repository's own tracker commands"
+        elif answer == NO_TRACKER:
+            words = "no tracker for now"
+        else:
+            words = f"the {answer} adapter the harness ships"
+        print(f"  {number}. {answer}: {words}")
+        choices[str(number)] = answer
+        choices[answer] = answer
+    try:
+        return plan_mandate.menu_choice(
+            stdin, f"Answer with a number from 1 to {len(offered)}: ", choices)
+    except KeyboardInterrupt as interrupt:
+        raise Interrupted() from interrupt
+
+
+def with_block(text: str, block: str) -> str:
+    """`text` with `block` written beneath its `BLOCK_MARKER` line, or, where
+    it has none, with the marker and the block at its end; every other
+    character as it was."""
+    lines = text.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.rstrip("\r\n") == BLOCK_MARKER:
+            ending = "" if line.endswith("\n") else "\n"
+            return "".join(lines[:index + 1]) + ending + block + "".join(lines[index + 1:])
+    ending = "" if not text or text.endswith("\n") else "\n"
+    return f"{text}{ending}\n{BLOCK_MARKER}\n{block}"
+
+
+def _block_for(answer: str) -> str:
+    """The block the adapter `answer` names writes, composed from its
+    declaration."""
+    return adapters.block_text(tracker.shipped()[answer](), tracker.TRACKER_KEY)
+
+
 def initialize(target: Path, test_command: str | None = None,
-               harness_root: Path | None = None) -> int:
+               harness_root: Path | None = None, tracker_answer: str | None = None,
+               stdin=None) -> int:
     """Set `target` up, or bring it up to date; zero when it is either.
 
     `test_command` is the command a new configuration is written with, None
-    where none was given. First the starter configuration is read whole, and
-    one it cannot read — a mark it cannot read as one, or a braced name it
-    resolves no figure for — is refused, exit one, naming the line on stderr,
-    before anything is installed.
+    where none was given. `tracker_answer` answers which tracker the
+    repository uses, None where `--tracker` was not given; `stdin` is where
+    the question is asked, `sys.stdin` by default. An answer that is not one
+    of `answers()` is refused, exit one, before anything is written. Then the
+    starter configuration is read whole, and one it cannot read — a mark it
+    cannot read as one, or a braced name it resolves no figure for — is
+    refused, exit one, naming the line on stderr, before anything is
+    installed.
+
+    Where no tracker is written the question is asked before anything is
+    written, as the module says, and an interrupt there exits
+    `plan_approval.INTERRUPTED_EXIT_CODE` with nothing written; where one is
+    written, a `tracker_answer` naming anything else is refused, exit one,
+    with nothing written.
 
     Where `target` holds no configuration, it is set up: the configuration's
-    text is worked out first, its figures filled in and the test command, or
-    `DEFAULT_TEST_COMMAND`, placed, and a test command no configuration line
-    can hold is refused, exit one, named with the reason on stderr, before
-    anything is created. Then the harness's directories, the starter
-    standards and the list of brief kinds are installed where each is
-    missing, and the configuration is written last, whole or not at all
-    (`atomic_write.write_text`), so a setup that raises partway, its own
+    text is worked out first, its figures filled in, the test command, or
+    `DEFAULT_TEST_COMMAND`, placed and the chosen adapter's block written
+    beneath `BLOCK_MARKER`, and a test command no configuration line can hold
+    is refused, exit one, named with the reason on stderr, before anything is
+    created. Then the harness's directories, the starter standards, the list
+    of brief kinds and the file the chosen adapter offers are installed where
+    each is missing, and the configuration is written last, whole or not at
+    all (`atomic_write.write_text`), so a setup that raises partway, its own
     write included, leaves none and the next run sets the repository up
     again.
 
     Where it holds one, a test command given is refused before anything is
     written, naming the line to edit, and a configuration that cannot be read
-    is reported with nothing installed, both exit one; otherwise the list of
-    brief kinds is installed where the configuration names one of its own
-    and nothing is there, and nothing else is.
+    is reported with nothing installed, both exit one; otherwise a chosen
+    adapter's block is written into it, every other byte kept, and the list
+    of brief kinds, where the configuration names one of its own and nothing
+    is there, and the file its adapter offers, where closing merged briefs is
+    on, are installed, and nothing else is.
 
-    Either way each file and directory installed is named, and the list of
-    what is left to fill in is printed for the repository as it then stands.
-    A file that cannot be written raises, exiting non-zero naming it, as it
-    always has.
+    Either way each file and directory installed is named, the list of what
+    is left to fill in is printed for the repository as it then stands, and
+    so is what its tracker still needs. A file that cannot be written raises,
+    exiting non-zero naming it, as it always has.
     """
     harness_root = harness_root or HARNESS_ROOT
+    stdin = sys.stdin if stdin is None else stdin
     templates = harness_root / "templates"
     harness_dir = target / ".harness"
     config_file = target / CONFIG_PATH
     existing = config_file.is_file()
+    offered = answers()
+
+    if tracker_answer is not None and tracker_answer not in offered:
+        print(f"--tracker {tracker_answer!r} is refused: it is none of the answers "
+              f"l5-init takes, which are {', '.join(offered)}. Nothing was written.",
+              file=sys.stderr)
+        return 1
 
     try:
         starter = read_starter(harness_root)
@@ -729,6 +975,68 @@ def initialize(target: Path, test_command: str | None = None,
         config_text = written_config(starter, written)
         config = harness_config.config_from_text(config_text)
 
+    already = written_tracker(config_text) if existing else []
+    notes: list[str] = []
+    answered = ""
+    chosen = ""
+    if already:
+        if tracker_answer is not None:
+            current = _set_up_as(config)
+            if tracker_answer != current:
+                print(f"--tracker {tracker_answer} is refused: {config_file} already "
+                      f"sets a tracker up ({', '.join(already)}), and l5-init never "
+                      "changes a setting or switches a repository from one tracker to "
+                      "another, because items already filed stay on the tracker they "
+                      "were filed on. To switch, edit the tracker block or the command "
+                      "keys in that file yourself. Nothing was written.",
+                      file=sys.stderr)
+                return 1
+            notes.append(f"--tracker {tracker_answer}: this repository's tracker is "
+                         "already set up that way, so nothing about it changed.")
+    else:
+        answer = tracker_answer
+        if answer is None:
+            import plan_run_offer
+
+            if plan_run_offer.can_prompt(stdin):
+                try:
+                    answer = _ask(stdin, offered)
+                except Interrupted:
+                    import plan_approval
+
+                    print("\nl5-init was interrupted at the question of which tracker "
+                          "this repository uses, so nothing was written.",
+                          file=sys.stderr)
+                    return plan_approval.INTERRUPTED_EXIT_CODE
+                if answer is None:
+                    answer = NO_TRACKER
+                    notes.append("The end of input answered which tracker this "
+                                 "repository uses as none, so no tracker is set up: "
+                                 f"{_how_to_choose(offered)}.")
+            else:
+                answer = NO_TRACKER
+                notes.append("No tracker is set up: there was no terminal to ask "
+                             "which tracker this repository uses at, so the answer "
+                             f"was none; {_how_to_choose(offered)}.")
+        answered = answer
+        if answer not in (OWN_COMMANDS, NO_TRACKER):
+            chosen = answer
+
+    if chosen and not existing:
+        config_text = with_block(config_text, _block_for(chosen))
+        config = harness_config.config_from_text(config_text)
+    elif chosen:
+        # The configuration's own bytes, its line endings among them, are
+        # kept; only the block, written with Unix line endings, is added.
+        original = config_file.read_bytes().decode("utf-8")
+        config_file.write_bytes(with_block(original, _block_for(chosen)).encode("utf-8"))
+        config_text = config_file.read_text(encoding="utf-8")
+        config = harness_config.load_config(target)
+        placed = ("beneath its tracker marker line" if BLOCK_MARKER in original
+                  else "at its end, beneath a tracker marker line")
+        notes.append(f"Wrote the {chosen} tracker block into {CONFIG_PATH.as_posix()}, "
+                     f"{placed}, every setting at its default.")
+
     directories: list[Path] = []
     standards: list[Path] = []
     if not existing:
@@ -740,6 +1048,7 @@ def initialize(target: Path, test_command: str | None = None,
         standards = _install(templates / "standards", "*.md",
                              harness_dir / "standards")
     brief_list = install_brief_categories(target, harness_root, config)
+    offered_files = install_offered(target, harness_root, config)
     if not existing:
         # Written last, and whole or not at all through the harness's one
         # temporary-and-replace write: its existence is what says a setup
@@ -750,10 +1059,21 @@ def initialize(target: Path, test_command: str | None = None,
         atomic_write.write_text(config_file, config_text)
 
     installed = [*directories, *([] if existing else [config_file]),
-                 *standards, *([] if brief_list is None else [brief_list])]
+                 *standards, *([] if brief_list is None else [brief_list]),
+                 *(path for path, _ in offered_files)]
     _say_installed(target, installed, existing)
+    for note in notes:
+        print(note)
+    if answered == OWN_COMMANDS:
+        print(_own_commands_said(config_text))
+    for path, file in offered_files:
+        print(_offered_said(target, path, file))
     print()
-    print(said(left_to_fill_in(config, config_text, starter=starter)))
+    print(said(left_to_fill_in(config, config_text, harness_root, starter=starter)))
+    report = setup_report(target, config, live=not chosen)
+    if report:
+        print()
+        print(report)
     if not existing:
         print()
         print(
@@ -762,6 +1082,114 @@ def initialize(target: Path, test_command: str | None = None,
             "repository files different ones, then plan a story with l5-plan."
         )
     return 0
+
+
+def _own_commands_said(config_text: str) -> str:
+    """What to fill in where the repository's own commands are its tracker:
+    each command key's line."""
+    lines = []
+    for key in tracker.COMMAND_KEYS.values():
+        found = line_for(config_text, key)
+        where = (f"line {found[0]}{', commented out there' if found[1] else ''}"
+                 if found else "no line yet: add one")
+        lines.append(f"  {key} ({CONFIG_PATH.as_posix()} {where})")
+    return ("This repository's own commands are its tracker, so nothing was "
+            "written for it: fill in each command key, whose contract is written "
+            "above it in the configuration.\n" + "\n".join(lines))
+
+
+def install_offered(target: Path, harness_root: Path | None,
+                    config: dict) -> list[tuple[Path, adapters.Offered]]:
+    """Install each file the configured adapter offers where nothing is at its
+    path, and answer each path installed with what was offered there.
+
+    A tracker adapter offers files for closing merged briefs, so nothing is
+    installed where `close_merged_briefs` reads no, where the configuration
+    names no usable adapter, or where the adapter offers nothing. A file is
+    copied byte for byte, so it keeps the template's Unix line endings, and a
+    path already holding anything is left as it is.
+    """
+    harness_root = harness_root or HARNESS_ROOT
+    chosen = tracker.choose(config).chosen
+    if chosen is None or (chosen.settings.get(tracker_jobs.CLOSE_MERGED_BRIEFS_KEY)
+                          != tracker_jobs.CLOSE_ON):
+        return []
+    installed = []
+    for offered in chosen.adapter.offers:
+        path = target.joinpath(*offered.installs_to.split("/"))
+        if path.exists() or path.is_symlink():
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(harness_root.joinpath(*offered.template.split("/")).read_bytes())
+        installed.append((path, offered))
+    return installed
+
+
+def _offered_said(target: Path, path: Path, offered: adapters.Offered) -> str:
+    """What l5-init says of an offered file it installed: the file, what it
+    does and what it needs."""
+    shown = harness_config.relative_text(path, target)
+    needs_nothing = (offered.needs_nothing_where and
+                     target.joinpath(*offered.needs_nothing_where.split("/")).is_file())
+    needs = ("This repository holds the harness itself, so it needs nothing more."
+             if needs_nothing else offered.needs)
+    return " ".join(one for one in (f"Installed {shown}.", offered.does, needs) if one)
+
+
+def setup_report(target: Path, config: dict, *, live: bool) -> str:
+    """What the configured tracker still needs, as l5-init prints it, or "".
+
+    Asked of the adapter's setup job where the configuration names a usable
+    adapter, from its settings alone or, with `live`, checked against the
+    live tracker; said in one line where the job fails, cannot start or
+    passes its bound. Under command keys, a line saying the harness has no
+    list for such a tracker; with no tracker or a refused one, nothing, since
+    the list of what is left to fill in says so.
+    """
+    name = tracker.adapter_named(config)
+    if not name:
+        if not tracker.problems(config) and any(
+                tracker.configured(config, job) for job in tracker.JOBS):
+            return ("This repository reaches its tracker through commands of its own, "
+                    "so the harness has no list of what that tracker still needs.")
+        return ""
+    carrier, problem = tracker.carrier(config, tracker.SETUP)
+    base = config.get("base_branch")
+    question = {tracker_jobs.SETUP_LIVE: live,
+                tracker_jobs.SETUP_BASE_BRANCH: base if isinstance(base, str) else ""}
+    cannot = f"What the {name} tracker still needs could not be said: "
+    if carrier is None:
+        return cannot + (problem or "no adapter carries the setup job")
+    answer = carrier.run(json.dumps(question).encode("utf-8"),
+                         tracker.SETUP_TIMEOUT_SECONDS, cwd=tracker.cwd_of(target),
+                         env=tracker.environment())
+    told = " ".join(answer.stderr.decode("utf-8", "replace").split())
+    if answer.launch_problem:
+        return cannot + answer.launch_problem
+    if answer.timed_out:
+        return cannot + (f"its setup job ran past its bound of "
+                         f"{tracker.SETUP_TIMEOUT_SECONDS:g} seconds and was stopped")
+    if answer.returncode != 0:
+        return cannot + (tracker.tail(told) or
+                         f"its setup job exited {answer.returncode} and said nothing")
+    try:
+        needed, unchecked = tracker_jobs.read_setup_answer(
+            answer.stdout.decode("utf-8", "replace"))
+    except ValueError as error:
+        return cannot + f"its setup job's answer could not be read: {error}"
+    how = ("checked against the live tracker" if live
+           else "read from its settings; l5-init checks it against the live tracker "
+                "on its next run")
+    if not needed:
+        lines = [f"The {name} tracker needs nothing more that its adapter can see "
+                 f"({how})."]
+    else:
+        lines = [f"What the {name} tracker still needs ({how}):"]
+        lines += [f"  - {one.what}: {one.why}. Where: {one.where}." for one in needed]
+    if unchecked:
+        lines.append("Not checked, so neither met nor unmet:")
+        lines += [f"  - {one.what}: {one.why}" for one in unchecked]
+    return "\n".join(lines)
 
 
 def _test_command_refusal(config_file: Path) -> str:

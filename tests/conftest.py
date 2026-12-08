@@ -1807,8 +1807,9 @@ tests_dir: tests/
 L5_INIT = HARNESS_ROOT / "scripts" / "l5-init"
 
 
-def initialise(target: Path, *arguments: str,
-               script: Path = L5_INIT) -> subprocess.CompletedProcess:
+def initialise(target: Path, *arguments: str, script: Path = L5_INIT,
+               reply: str | None = None,
+               env: dict | None = None) -> subprocess.CompletedProcess:
     """Run l5-init in `target` as a developer runs it there, making `target`
     first where it does not exist, and answer what it printed and exited.
 
@@ -1816,10 +1817,22 @@ def initialise(target: Path, *arguments: str,
     change to how it is started is made once. `script` names a copy of it in a
     harness a test built, where a test needs l5-init to read that harness's
     templates rather than this repository's.
+
+    l5-init asks which tracker a repository uses only where it finds a
+    terminal, so it is handed none — the null device on its standard input —
+    unless a test gives it one with `reply`: then it runs at a terminal
+    (`run_at_a_terminal`) with `reply` typed and the end of input after it, so
+    a question nothing answers meets the end of input rather than waiting.
+    `env` is its environment, this process's where None. What it prints is
+    read as UTF-8, which is what every harness entry point writes.
     """
     target.mkdir(parents=True, exist_ok=True)
-    return subprocess.run([sys.executable, str(script), *arguments],
-                          cwd=target, capture_output=True, text=True)
+    command = [sys.executable, str(script), *arguments]
+    if reply is not None:
+        return run_at_a_terminal(command, reply=reply, cwd=target,
+                                 capture_output=True, text=True, env=env)
+    return subprocess.run(command, cwd=target, capture_output=True, text=True,
+                          encoding="utf-8", stdin=subprocess.DEVNULL, env=env)
 
 
 def harness_for_l5_init(root: Path) -> Path:
@@ -4053,8 +4066,18 @@ DEPENDENCY_READ_CALL = "dependency-read"
 DEPENDENCY_ADD_CALL = "dependency-add"
 #: The read of the address of the repository a bare number resolves against.
 REPOSITORY_READ_CALL = "browse"
-#: The read of a repository's current address, named by an address of it.
-REPOSITORY_ADDRESS_READ_CALL = "repo-view"
+#: Closing one issue of the repository the fake stands for.
+ISSUE_CLOSE_CALL = "issue-close"
+#: The read of a board's automations, by the board's node id.
+WORKFLOWS_READ_CALL = "workflows-read"
+#: The read of the repository's Actions variables.
+VARIABLE_LIST_CALL = "variable-list"
+#: The read of the organization's Actions variables shared with the repository.
+ORGANIZATION_VARIABLES_CALL = "organization-variables"
+#: The read of a repository through `gh repo view`: its default branch, asked
+#: with no repository named, or a repository's current address, named by an
+#: address of it. One call, told apart by what is asked.
+REPOSITORY_VIEW_CALL = REPOSITORY_ADDRESS_READ_CALL = "repo-view"
 
 #: The address of the repository the fake stands for, which each issue's
 #: address begins with.
@@ -4114,9 +4137,13 @@ implementation:
   project view / field-list / item-add / item-edit
                       the project's id, its fields, an item added (or the one
                       already there) and one single-select value set by ids.
+  issue close         closes one issue of the repository the fake stands
+                      for, by number or URL, whatever its state.
   api graphql         an item's field values by its node id, an issue's
                       blockers by its node id, both paged with an `after`
-                      cursor, and addBlockedBy; any other query is refused.
+                      cursor, addBlockedBy, and a board's automations (its
+                      `workflows`, each a name and whether it is enabled)
+                      by the board's node id; any other query is refused.
   api (statuses)      a commit's statuses read newest first, and one status
                       posted, created by POSTS_AS or the stub's account.
   browse --no-browser the address of the repository the fake stands for,
@@ -4124,7 +4151,19 @@ implementation:
                       repository has a former address, that one, as gh
                       prints the address the clone's remote names, which
                       keeps a name GitHub has since replaced.
-  repo view --json url
+  variable list       the repository's Actions variables, by name.
+  api (organization variables)
+                      the organization's Actions variables shared with the
+                      repository, by name, as GitHub pages them: per_page at
+                      a time (10 where none is asked, 30 at most), each page
+                      a document of total_count and variables. Without
+                      --paginate only the first page is answered; with it,
+                      every page, one document after another with nothing
+                      between them, as gh writes them.
+  repo view --json defaultBranchRef
+                      the repository's default branch, asked with no
+                      repository named.
+  repo view <address> --json url
                       the current address of the repository the fake stands
                       for, named by that address or by its former address,
                       case ignored, as GitHub redirects a former name; a
@@ -4226,6 +4265,24 @@ def status_call(argv):
     return None
 
 
+ORGANIZATION_VARIABLES = re.compile(
+    r"^repos/[^/]+/[^/]+/actions/organization-variables(?:[?](?P<query>.*))?$")
+
+
+def organization_variables_asked(argv):
+    """The endpoint's match where argv reads the organization variables
+    shared with the repository, else None."""
+    if argv[:1] != ["api"] or argv[1:2] == ["graphql"]:
+        return None
+    if (flag(argv, "--method", "GET") or "GET").upper() != "GET":
+        return None
+    for word in argv[1:]:
+        found = ORGANIZATION_VARIABLES.match(word)
+        if found is not None:
+            return found
+    return None
+
+
 def graphql_call(argv):
     asked = variables(argv)
     if "blocking" in asked and "addBlockedBy" in asked.get("query", ""):
@@ -4234,6 +4291,8 @@ def graphql_call(argv):
         return "@DEPENDENCY_READ@"
     if "item" in asked and "fieldValues" in asked.get("query", ""):
         return "@GRAPHQL@"
+    if "project" in asked and "workflows" in asked.get("query", ""):
+        return "@WORKFLOWS_READ@"
     return "a graphql query the stub does not answer"
 
 
@@ -4243,13 +4302,17 @@ def call_name(argv):
         return status[0]
     if argv[:2] == ["api", "graphql"]:
         return graphql_call(argv)
+    if organization_variables_asked(argv) is not None:
+        return "@ORGANIZATION_VARIABLES@"
     named = {
         ("issue", "create"): "@ISSUE_CREATE@",
         ("issue", "view"): "@ISSUE_VIEW@",
         ("issue", "edit"): "@LABEL_ADD@",
         ("issue", "list"): "@ISSUE_LIST@",
+        ("issue", "close"): "@ISSUE_CLOSE@",
         ("label", "create"): "@LABEL_CREATE@",
         ("label", "list"): "@LABEL_LIST@",
+        ("variable", "list"): "@VARIABLE_LIST@",
         ("repo", "view"): "@REPO_VIEW@",
     }
     if argv[:1] == ["project"] and len(argv) > 1:
@@ -4488,6 +4551,40 @@ elif argv[:2] == ["issue", "list"]:
     save()
     print(json.dumps([{one: issue.get(one) for one in fields}
                       for issue in matched]))
+elif argv[:2] == ["issue", "close"]:
+    record_issue_call("@ISSUE_CLOSE@")
+    if told_to_fail("@ISSUE_CLOSE@"):
+        refuse("the stub was told to fail at issue close")
+    found = issue_by(argv[2]) if len(argv) > 2 else None
+    if found is None or found not in issues:
+        refuse("GraphQL: Could not resolve to an issue or pull request with "
+               "the number of %s." % (argv[2] if len(argv) > 2 else ""))
+    found["state"] = "CLOSED"
+    found["stateReason"] = "COMPLETED"
+    save()
+    print("Closed issue #%d (%s)" % (found["number"], found["title"]))
+elif argv[:2] == ["variable", "list"]:
+    if told_to_fail("@VARIABLE_LIST@"):
+        refuse("the stub was told to fail at variable list")
+    fields = [one for one in (flag(argv, "--json", "") or "").split(",") if one]
+    if fields != ["name"]:
+        refuse("the stub was asked for something it does not do: %s"
+               % " ".join(argv))
+    print(json.dumps([{"name": one} for one in state["variables"]]))
+elif name == "@ORGANIZATION_VARIABLES@":
+    if told_to_fail(name):
+        refuse("the stub was told to fail at the organization variables read")
+    query = organization_variables_asked(argv).group("query") or ""
+    asked_size = re.search(r"(?:^|&)per_page=([0-9]+)(?:&|$)", query)
+    size = min(int(asked_size.group(1)) if asked_size else 10, 30) or 10
+    held = state["organization_variables"]
+    pages = [held[at:at + size] for at in range(0, len(held), size)] or [[]]
+    if "--paginate" not in argv:
+        pages = pages[:1]
+    sys.stdout.write("".join(
+        json.dumps({"total_count": len(held),
+                    "variables": [{"name": one} for one in shown]})
+        for shown in pages))
 elif argv[:2] == ["api", "graphql"]:
     asked = variables(argv)
     if name == "@GRAPHQL@":
@@ -4533,6 +4630,17 @@ elif argv[:2] == ["api", "graphql"]:
                 held.append(blocking["url"])
             save()
             print(json.dumps({"data": {"addBlockedBy": {"clientMutationId": None}}}))
+    elif name == "@WORKFLOWS_READ@":
+        if told_to_fail(name):
+            refuse("the stub was told to fail at %s" % name)
+        held = [project for project in projects.values()
+                if project["id"] == asked.get("project")]
+        if not held:
+            print(json.dumps({"data": {"node": None}}))
+        else:
+            nodes = [{"name": one["name"], "enabled": one["enabled"]}
+                     for one in held[0].get("workflows", [])]
+            print(json.dumps({"data": {"node": {"workflows": {"nodes": nodes}}}}))
     else:
         refuse("the stub was asked for a graphql query it does not answer: %s"
                % " ".join(argv))
@@ -4570,6 +4678,9 @@ elif argv[:1] == ["browse"]:
 elif argv[:2] == ["repo", "view"]:
     if told_to_fail("@REPO_VIEW@"):
         refuse("the stub was told to fail at repo view")
+    if argv[2:] == ["--json", "defaultBranchRef"]:
+        print(json.dumps({"defaultBranchRef": {"name": state["default_branch"]}}))
+        sys.exit(0)
     named = argv[2] if len(argv) > 2 else ""
     if not named or named.startswith("-") or argv[3:] != ["--json", "url"]:
         refuse("the stub was asked for something it does not do: %s"
@@ -4653,6 +4764,10 @@ _FAKE_GH_NAMES = {
     "@DEPENDENCY_READ@": DEPENDENCY_READ_CALL,
     "@DEPENDENCY_ADD@": DEPENDENCY_ADD_CALL,
     "@BROWSE@": REPOSITORY_READ_CALL,
+    "@ISSUE_CLOSE@": ISSUE_CLOSE_CALL,
+    "@WORKFLOWS_READ@": WORKFLOWS_READ_CALL,
+    "@VARIABLE_LIST@": VARIABLE_LIST_CALL,
+    "@ORGANIZATION_VARIABLES@": ORGANIZATION_VARIABLES_CALL,
     "@REPO_VIEW@": REPOSITORY_ADDRESS_READ_CALL,
     "@INVALID_ISSUE_FORMAT@": TRACKER_INVALID_ISSUE_FORMAT,
 }
@@ -4699,7 +4814,17 @@ def empty_tracker_state(projects: dict | None = None) -> dict:
         "attempts": [], "invocations": [],
         # How many times each named call has already been refused.
         "refusals": {},
+        # The repository's Actions variables, by name, the organization's
+        # shared with it, by name, and its default branch.
+        "variables": [], "organization_variables": [],
+        "default_branch": BASE_BRANCH_FALLBACK,
     }
+
+
+def board_automations(enabled: dict[str, bool]) -> list[dict]:
+    """A board's automations as the fake holds them under a project's
+    `workflows`: each name the test gives, on or off as it says."""
+    return [{"name": name, "enabled": on} for name, on in enabled.items()]
 
 
 def fake_tracker(tmp_path: Path, *, projects: dict | None = None,
@@ -5094,6 +5219,10 @@ GLAB_DIRECT_MEMBER_LIST = "direct-member-list"
 #: The read of the account glab is logged in as, whose web address tells
 #: where the GitLab serves its web pages.
 GLAB_USER_READ = "user-read"
+#: The listing of a project's issue boards, each with its lists.
+GLAB_BOARD_LIST = "board-list"
+#: An edit of one issue carrying `state_event`: its close or its reopening.
+GLAB_ISSUE_STATE = "issue-state"
 GLAB_UNANSWERED = "something-the-fake-glab-does-not-do"
 
 FAKE_GLAB = '''
@@ -5120,7 +5249,12 @@ answered.
                                            label the project lacks is made
   PUT  projects/P/issues/N                 title, description, labels,
                                            remove_labels, add_labels; Premium
-                                           holds one label per scope
+                                           holds one label per scope. A body
+                                           carrying state_event is recorded
+                                           as STATE: close closes the issue,
+                                           reopen opens it
+  GET  projects/P/boards                   the project's boards, each with its
+                                           lists, each list by its label
   GET  projects/P/issues/N/links           linked issues, link_type from N's side
   POST projects/P/issues/N/links           one link between two issues; a
                                            blocking one only on Premium
@@ -5206,7 +5340,8 @@ def read_request(words):
     return asked, ""
 
 
-LITERAL = ("issues", "links", "statuses", "repository", "commits", "members", "all")
+LITERAL = ("issues", "links", "statuses", "repository", "commits", "members", "all",
+           "boards")
 
 
 def route(asked):
@@ -5231,6 +5366,7 @@ def route(asked):
         ("GET", ("repository", "commits", "*", "statuses")): "@STATUS_LIST@",
         ("GET", ("members",)): "@DIRECT_MEMBER_LIST@",
         ("GET", ("members", "all")): "@MEMBER_LIST@",
+        ("GET", ("boards",)): "@BOARD_LIST@",
     }
     return names.get((asked["method"], shape), "@UNANSWERED@"), parts[1], rest, query
 
@@ -5366,6 +5502,8 @@ if asked and asked["input"] is not None:
             body = json.loads(given) if given.strip() else {}
         except ValueError:
             problem = problem or "the body on stdin is not JSON"
+if name == "@ISSUE_EDIT@" and isinstance(body, dict) and "state_event" in body:
+    name = "@ISSUE_STATE@"
 record = {"call": name, "argv": argv, "host": asked["host"] if asked else "",
           "method": asked["method"] if asked else "",
           "endpoint": asked["endpoint"] if asked else "", "body": body}
@@ -5449,6 +5587,18 @@ elif name == "@ISSUE_EDIT@":
     remove_labels(issue, listed(body.get("remove_labels")))
     add_labels(issue, listed(body.get("add_labels")))
     answer = shown(issue)
+elif name == "@ISSUE_STATE@":
+    issue = issue_at(project, rest[1])
+    if issue is None:
+        refuse("404 Not found")
+    states = {"close": "closed", "reopen": "opened"}
+    if body.get("state_event") not in states:
+        refuse("400 Bad request - state_event does not have a valid value")
+    issue["state"] = states[body["state_event"]]
+    answer = shown(issue)
+elif name == "@BOARD_LIST@":
+    answer = page_of([{"id": one["id"], "name": one["name"], "lists": one["lists"]}
+                      for one in state["boards"] if one["project"] == project], query)
 elif name == "@LINK_LIST@":
     issue = issue_at(project, rest[1])
     if issue is None:
@@ -5557,6 +5707,8 @@ _FAKE_GLAB_NAMES = {
     "@MEMBER_LIST@": GLAB_MEMBER_LIST,
     "@DIRECT_MEMBER_LIST@": GLAB_DIRECT_MEMBER_LIST,
     "@USER_READ@": GLAB_USER_READ,
+    "@BOARD_LIST@": GLAB_BOARD_LIST,
+    "@ISSUE_STATE@": GLAB_ISSUE_STATE,
     "@UNANSWERED@": GLAB_UNANSWERED,
 }
 
@@ -5590,6 +5742,8 @@ def empty_glab_state(*, tier: str = GITLAB_FREE, projects: Sequence[str] = (),
         "root": root, "servers": servers,
         "projects": {path: GLAB_FIRST_PROJECT_ID + index for index, path in enumerate(held)},
         "issues": [], "links": [], "statuses": [], "members": [],
+        # Each project's issue boards, each with its lists by label.
+        "boards": [],
         # Each user's id by name, given the first time the fake names one.
         "users": {},
         # One entry per request of any kind, in order, whatever it answered.
@@ -5722,6 +5876,20 @@ def seed_glab_status(ledger: Path, sha: str, *, name: str, author: str, descript
             "name": name, "status": state, "description": description,
             "target_url": None, "author": author,
             "created_at": "2025-12-31T00:00:00Z"})
+    rewrite_glab_ledger(ledger, give)
+
+
+def seed_glab_board(ledger: Path, labels: Sequence[str], *,
+                    project: str = GLAB_REMOTE_PROJECT) -> None:
+    """Give the fake `glab`'s `project` one more issue board, holding one list
+    for each of `labels`, in order."""
+    def give(held: dict) -> None:
+        number = len(held["boards"]) + 1
+        held["boards"].append({
+            "project": project, "id": number, "name": f"board {number}",
+            "lists": [{"id": number * 100 + index, "position": index,
+                       "label": {"id": number * 1000 + index, "name": label}}
+                      for index, label in enumerate(labels)]})
     rewrite_glab_ledger(ledger, give)
 
 

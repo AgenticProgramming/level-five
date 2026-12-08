@@ -1,0 +1,67 @@
+# Close the brief of every story a push to the default branch brings there.
+#
+# l5-init installs this where a repository's tracker is GitHub and its tracker
+# block does not write close_merged_briefs: no. It never overwrites it, so
+# this copy is yours to edit, and with close_merged_briefs: no written a
+# deleted copy is not installed again.
+#
+# What it decides is decided by l5-tracker close, from a checkout of the
+# harness: the stories whose plan the push brought, read from the commits
+# before and after it, and for each the brief its plan records, closed where it
+# is an issue of this repository that is still open. So a story merged into
+# another story's branch closes nothing until that branch reaches the default
+# branch, and a merge carrying several stories closes each one's brief.
+# Nothing is written on an issue but the close: no comment, no closing keyword,
+# no link from a pull request, because a linked pull request drives a board
+# card's Status and fights the harness's own moves.
+#
+# It needs the harness: the L5_HARNESS_REPOSITORY Actions variable names the
+# harness's repository as owner/name, and where it is unset this repository is
+# checked out as the harness, which is right only for the harness itself. The
+# L5_HARNESS_TOKEN secret, where set, is the token that harness checkout uses,
+# for a private harness; otherwise the job's own token is.
+name: close the briefs a push to the default branch merged
+
+on:
+  push:
+
+# Reading the repository to check it out, and writing issues to close them:
+# nothing here needs more.
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  close-merged-briefs:
+    # A push to any other branch runs nothing, so a story merged into another
+    # story's branch closes no brief until that branch is merged here. Where
+    # this repository's base_branch is not its default branch, name that
+    # branch here instead.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    steps:
+      # The pushed commit with its whole history, so the commit before the
+      # push can be read too.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.L5_HARNESS_REPOSITORY || github.repository }}
+          token: ${{ secrets.L5_HARNESS_TOKEN || github.token }}
+          path: .l5-harness
+      - name: check that the harness was checked out
+        run: |
+          if [ ! -f .l5-harness/scripts/l5-tracker ]; then
+            echo "::error::The checkout of the harness holds no scripts/l5-tracker: set the L5_HARNESS_REPOSITORY Actions variable to the harness's repository, as owner/name, and the L5_HARNESS_TOKEN secret where it is private."
+            exit 1
+          fi
+      # The push's commits go through the environment rather than into the
+      # command line, so nothing in them is ever run.
+      - name: close the brief of every story this push brought
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: .l5-harness/scripts/l5-tracker close --before "$BEFORE" --after "$AFTER"

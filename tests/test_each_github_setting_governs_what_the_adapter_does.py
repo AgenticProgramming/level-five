@@ -33,6 +33,7 @@ import conftest
 import github_tracker
 import item_update
 import tracker
+import tracker_jobs
 
 DECLARED = github_tracker.ADAPTER.declared()
 DEFAULTS = github_tracker.ADAPTER.defaults()
@@ -232,6 +233,14 @@ def searches_for_a_scope(directory, block, monkeypatch):
     return len(fake.held()["searches"])
 
 
+def state_after_a_close(directory, block, monkeypatch):
+    """The state of an open issue once the close job is asked about it."""
+    fake = a_fake(directory, issues=[an_issue(1)])
+    run = fake.ask(tracker.CLOSE, {"key": "1"}, block)
+    assert run.returncode == 0, run.stderr
+    return fake.held()["issues"][0]["state"]
+
+
 def attempts_at_a_refused_read(directory, block, monkeypatch):
     fake = a_fake(directory, issues=[an_issue(1)], refused=conftest.ISSUE_VIEW_CALL)
     run = fake.ask(tracker.QUERY, {"key": "1"}, block)
@@ -372,6 +381,11 @@ SCENARIOS: dict[str, Scenario] = {
     "search_batch": Scenario(
         changed="1", observe=searches_for_a_scope,
         expected=lambda value: -(-len(SEARCHED) // value)),
+    tracker_jobs.CLOSE_MERGED_BRIEFS_KEY: Scenario(
+        changed=next(one for one in BY_NAME[tracker_jobs.CLOSE_MERGED_BRIEFS_KEY].choices
+                     if one != DEFAULTS[tracker_jobs.CLOSE_MERGED_BRIEFS_KEY]),
+        observe=state_after_a_close,
+        expected=lambda value: "CLOSED" if value == tracker_jobs.CLOSE_ON else "OPEN"),
     "read_attempts": Scenario(
         changed="5", observe=attempts_at_a_refused_read,
         expected=lambda value: (1, value)),

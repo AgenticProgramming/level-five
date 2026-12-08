@@ -606,6 +606,14 @@ def main() -> None:
             argv = []
     target_root = harness_config.find_target_root(Path.cwd())
     config = harness_config.load_config(target_root)
+    # A list setting written as one value on its line would be read letter by
+    # letter, so it is refused first, above everything below, on the same
+    # terms as the tracker beneath.
+    one_value = harness_config.list_setting_problems(config, HARNESS_ROOT)
+    if one_value:
+        sys.exit(story_coordinator.refuse_list_settings_written_as_one_value(
+            target_root, one_value
+        ))
     # A list of brief kinds the target names has to load before the planner is
     # told the kinds or a brief is fetched and held to them, and nothing stands
     # in for it. Above the fetch and the id reservation, so a refusal here
@@ -999,6 +1007,11 @@ def resume_session(
         )
     target_root = harness_config.find_target_root(Path.cwd())
     config = harness_config.load_config(target_root)
+    one_value = harness_config.list_setting_problems(config, HARNESS_ROOT)
+    if one_value:
+        return story_coordinator.refuse_list_settings_written_as_one_value(
+            target_root, one_value
+        )
     kinds_problems = harness_config.brief_categories_problems(
         target_root, config, HARNESS_ROOT
     )
