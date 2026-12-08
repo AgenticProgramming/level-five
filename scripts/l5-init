@@ -4,13 +4,18 @@
 Usage: l5-init [--test-command "<command>"] [--tracker <answer>]
 Run from the root of the repository you want the harness to work on.
 In a repository with no .harness/config.yaml it sets the repository up:
-.harness/ with a starter config written with the test command, starter
-standards, a copy of the harness's list of the kinds a brief may be filed
-under at the path the starter config names, and the stories, runs, and logs
-directories. Run again in a repository already set up, it brings it up to
-date: every file the harness ships that the repository lacks is installed,
-nothing it has is overwritten, and no setting is changed, so --test-command
-is refused there; edit the config's test_command line instead. Each file
+.harness/ with the harness's directories, starter standards, a copy of the
+harness's list of the kinds a brief may be filed under at the path the
+starter config names, and, written last, a
+starter config carrying the test command exactly as given and every number
+the harness declares filled in from the harness. A setup that stops partway
+leaves no config, so the next run sets the repository up again. Run again in
+a repository already set up, it installs only the list of kinds, where the
+config names one and it is missing, and the workflow its tracker adapter
+offers (below): no starter standard and no directory,
+since the repository's standards and folders are its own once it is set up.
+Nothing it has is overwritten and no setting is changed, so --test-command is
+refused there; edit the config's test_command line instead. Each file
 installed is named.
 Where the config sets no tracker up, it asks first, at a terminal, which
 tracker the repository uses: an adapter the harness ships (github, gitlab),

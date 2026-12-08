@@ -1,0 +1,9 @@
+{"story_id": "story-300", "operation": "implementer", "duration_seconds": 481.292, "timestamp": "2026-12-07 09:33:50"}
+{"story_id": "story-300", "operation": "tester", "duration_seconds": 1055.361, "timestamp": "2026-12-07 09:51:25"}
+{"story_id": "story-300", "operation": "documenter", "duration_seconds": 146.375, "timestamp": "2026-12-07 09:53:52"}
+{"story_id": "story-300", "operation": "clean-clone", "duration_seconds": 4661.209, "timestamp": "2026-12-07 11:11:33"}
+{"story_id": "story-300", "operation": "inspection", "duration_seconds": 484.64, "timestamp": "2026-12-07 11:19:38"}
+{"story_id": "story-300", "operation": "verifier", "duration_seconds": 990.117, "timestamp": "2026-12-07 11:36:08"}
+{"story_id": "story-300", "operation": "documenter", "duration_seconds": 47.463, "timestamp": "2026-12-07 11:36:56"}
+{"story_id": "story-300", "operation": "clean-clone", "duration_seconds": 7801.294, "timestamp": "2026-12-07 13:47:00"}
+{"story_id": "story-300", "operation": "verifier", "duration_seconds": 665.854, "timestamp": "2026-12-07 13:58:06"}

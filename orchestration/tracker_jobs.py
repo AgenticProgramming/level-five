@@ -8,10 +8,18 @@ about a service is here, once, and both adapters use it:
 - **the markers** an item's body carries (`l5-sync-key: `, `l5-path: `,
   `l5-payload: `, and the `l5-story-begin`/`l5-story-end` projection region),
   how a filed body is composed from an entry and how a recorded payload and a
-  filed item are read back out of one;
+  filed item are read back out of one. A marker is read only where it is a
+  line of its own outside every fenced code block (`markdown_fences`), since
+  GitHub and GitLab show one quoted in a fenced block, a code span or an
+  indented code block as code, and none of those is a marker line of its own
+  outside a fence; and before the markers are
+  written, a fence the brief's body or a story's copy leaves open is closed,
+  so the markers written are read back;
 - **the issue filed under a key**: of the issues a search for the key
   answered, the earliest filed whose body carries the key's marker as a line
-  of its own (`issue_filed_under`);
+  of its own (`issue_filed_under`). An issue carrying the marker whose number
+  is not a whole number is never chosen: where one is among them, which
+  issue is the earliest is not known, and the lookup fails;
 - **how each job's question is read**, with the words a malformed one is
   refused in;
 - **the key a fetch answers**: a key written as a number, or as `#` and a
@@ -22,18 +30,33 @@ about a service is here, once, and both adapters use it:
   moment to its column;
 - **the pass text** a passing suite run is recorded under, and the reading of
   it back;
-- **the reading of a remote URL** into the host and path it names, and of
-  the server a push address reaches: for an address git reaches over SSH,
-  the server ssh says it would connect to for that host, as gh and glab read
-  the same addresses, with each adapter's own server for SSH over port 443
-  read as its main server. `run_ssh` is the one place ssh is started, found
-  by `launching.ssh_command` and run through `process_tree.run_bounded`
-  inside the time the job has left, and only ever asked to print the
-  settings it would use, never to connect;
+- **the reading of a remote URL** into the host and the repository path it
+  names, the way git reads it, an address with which git would reach no
+  server — a path on this machine, a drive path, a `file://` address, or one
+  handing the push to a helper program — read as naming none; and of the
+  server a push address reaches: for an address git reaches over SSH, the
+  server ssh says it would connect to for that host, as gh and glab read the
+  same addresses, and each adapter's own server for SSH over port 443 read
+  as its main server however the server was read. `run_ssh` is the one place
+  ssh is started, found by `launching.ssh_command` and run through
+  `process_tree.run_bounded` inside the time the job has left, and only ever
+  asked to print the settings it would use, never to connect;
 - **the frame a job runs in**: its bound, a read asked again up to
   `read_attempts` times and a write made once, the failure vocabulary — exit
-  75 for a sync, so the entry stays pending, and 1 for every other job — and
-  the bounded tail of what the service's tool said;
+  75 for a sync, so the entry stays pending, and 1 for every other job — the
+  bounded tail of what the service's tool said, cut by `tracker.tail`, and
+  the line naming the item a sync already made, printed on every transient
+  answer it gives once its item exists (`command_transport.ITEM_MADE_PREFIX`);
+- **what a job prints on stderr carries no user information**: the user name,
+  password or token an address written with a scheme carries before its host
+  (`https://user:token@host/...`) is removed (`without_user_information`)
+  from a tool's words before they are cut to their tail, so a cut falling
+  inside an address leaves no part of a secret, and from every line a job
+  prints on stderr however the job ends — answered, failed, raised or past
+  its bound — so neither an adapter's own words nor the tool's quoted in them
+  print it. The address itself is still named, without it. This is the one
+  place either adapter removes it, and what a job answers on stdout is left
+  as it is;
 - **the setup answer's shape**: what the tracker still needs set up, each
   with what goes wrong until it is done and where to do it, and the checks
   the adapter could not make (`setup_answer`, `read_setup_answer`), and the
@@ -58,6 +81,7 @@ from dataclasses import dataclass
 
 import adapters
 import launching
+import markdown_fences
 import process_tree
 import tracker
 
@@ -72,7 +96,9 @@ STORY_END_PREFIX = "l5-story-end: "
 
 PASS_CONTEXT = "l5/suite-pass"
 PASS_TEXT_LIMIT = 140
-ERROR_TAIL_LENGTH = 2048
+#: The bound a failure's words are cut to, held by reference: it is declared
+#: once, in `tracker`, and named here for the callers that reach it here.
+ERROR_TAIL_LENGTH = tracker.ERROR_TAIL_LENGTH
 TRANSIENT = 75
 JOB_NAMES = (tracker.SYNC, tracker.QUERY, tracker.ITEM, tracker.PASS, tracker.LOOKUP,
              tracker.SETUP, tracker.CLOSE)
@@ -190,17 +216,35 @@ class Expired(Exception):
     """The job's bound passed."""
 
 
-def tail(text: str) -> str:
-    """The last of what a tool said, bounded, with the bound made visible."""
-    text = (text or "").strip()
-    if len(text) <= ERROR_TAIL_LENGTH:
-        return text
-    return "…" + text[-ERROR_TAIL_LENGTH:]
+#: The user information an address written with a scheme carries: everything
+#: after its `://` up to the last `@` before its path, query or fragment
+#: begins. A character no address may hold unencoded — white space, a
+#: quotation mark, an angle bracket, a backtick and the like — ends it, and so
+#: do the square brackets, which may stand around a host and never in user
+#: information, so an `@` beyond the address, in the text around it, is not
+#: read as one. An `@` after the host, in the path, query or fragment, follows
+#: a `/`, `?` or `#` and is left alone, as is the scp-like `user@host:path`,
+#: which carries no `://`.
+_USER_INFORMATION = re.compile(r"://(?:[^/?#@\s\"<>`\[\]{}|\\^]*@)+")
+
+
+def without_user_information(text: str) -> str:
+    """`text` with the user information removed from every address in it
+    written with a scheme, so `https://user:token@host/path` reads
+    `https://host/path`; text carrying none is answered as it was."""
+    return _USER_INFORMATION.sub("://", text)
+
+
+def _cut(text: str) -> str:
+    """A tool's words cut to their end (`tracker.tail`), the user information
+    any address in them carries removed before the cut, so a cut falling
+    inside an address leaves no part of a secret."""
+    return tracker.tail(without_user_information(text or ""))
 
 
 def said(result: ToolResult) -> str:
     """What a tool said on stderr, as a clause a failure ends with."""
-    words = tail(result.stderr)
+    words = _cut(result.stderr)
     return f": {words}" if words else ""
 
 
@@ -208,7 +252,7 @@ def said_or_printed(result: ToolResult) -> str:
     """What a tool said on stderr, or where it said nothing there, what it printed."""
     if result.stderr.strip() or not result.stdout.strip():
         return said(result)
-    return f": {tail(result.stdout)}"
+    return f": {_cut(result.stdout)}"
 
 
 def text(value) -> str:
@@ -238,11 +282,11 @@ def marker_line(marker: str) -> str:
 
 
 def recorded_payload(body: str, marker: str):
-    """The payload last recorded under `marker`, None where none; raises if undecodable."""
+    """The payload last recorded under `marker` on a line outside every fenced
+    code block, None where none is; raises if undecodable."""
     start, end = f"<!-- {marker}", " -->"
     found = None
-    for line in body.split("\n"):
-        line = line.rstrip("\r")
+    for line in markdown_fences.unfenced_lines(body):
         if line.startswith(start) and line.endswith(end):
             found = line[len(start):-len(end)]
     if found is None:
@@ -251,38 +295,81 @@ def recorded_payload(body: str, marker: str):
 
 
 def carries_key_marker(body: str, key: str) -> bool:
-    """Whether `body` carries the key marker for `key` as a line of its own."""
+    """Whether `body` carries the key marker for `key` as a line of its own,
+    outside every fenced code block."""
     wanted = marker_line(f"{KEY_MARKER_PREFIX}{key}")
-    return any(line.rstrip() == wanted for line in (body or "").split("\n"))
+    return any(line.rstrip() == wanted
+               for line in markdown_fences.unfenced_lines(body or ""))
 
 
-def _issue_number(value) -> int:
-    """An issue's number as a whole number to order by; one that is not a
-    whole number orders first, as the GitLab adapter's lookup always took it."""
-    return int(value) if str(value).isdigit() else 0
+#: An issue's number written as a whole number: decimal digits alone.
+_WHOLE_NUMBER = re.compile(r"[0-9]+")
+
+
+def issue_number(value) -> int | None:
+    """An issue's number as a whole number, or None where it is not one.
+
+    Decimal digits alone are a whole number. Anything else is not: a number
+    a service answered as a word, a fraction or a sign, and digits that are
+    not decimal, such as a superscript, which `str.isdigit` accepts and
+    `int` refuses.
+    """
+    if isinstance(value, bool):
+        return None
+    written = str(value) if value is not None else ""
+    return int(written) if _WHOLE_NUMBER.fullmatch(written) else None
+
+
+class UnreadableNumber(Exception):
+    """An issue carrying a key's marker whose number is not a whole number.
+
+    Its number cannot be ordered, so whether it is the earliest issue filed
+    under the key is not known, and the lookup is a failure to know rather
+    than an answer. `value` is the number as the service answered it.
+    """
+
+    def __init__(self, value):
+        super().__init__(f"an issue carrying its marker answered the number {value!r}, "
+                         "which is not a whole number")
+        self.value = value
+
+    def words(self, searched: str) -> str:
+        """The failure a sync reports, `searched` naming the search."""
+        return (f"{searched} answered an issue carrying its marker whose number could "
+                f"not be read ({self.value!r}), so which issue it is filed under is not "
+                "known and nothing was created")
 
 
 def issue_filed_under(issues, key: str, *, body: str, number: str) -> dict | None:
     """The issue filed under `key` among `issues`, the issues a search for
     the key answered: the lowest-numbered of those whose body carries the
-    key's marker as a line of its own (`carries_key_marker`), or None where
-    none does.
+    key's marker as a line of its own outside every fenced code block
+    (`carries_key_marker`), or None where none does.
 
     A tracker's search over-matches — it may answer an issue that carries the
-    key elsewhere, in its title, its comments, its prose or a longer key's
-    marker — so an
-    issue is taken as filed under the key only where its body carries the
-    marker itself. Where several do, the earliest filed is the one, and it is
-    chosen by number rather than by the order the search answered in, which
-    need not be the order the issues were filed in. `body` and `number` name
-    the fields of an issue holding its body and its number in the service's
-    answer; an item that is not an issue is passed over.
+    key elsewhere, in its title, its comments, its prose, a longer key's
+    marker or a code block quoting the marker — so an issue is taken as filed
+    under the key only where its body carries the marker itself. Where several
+    do, the earliest filed is the one, and it is chosen by number rather than
+    by the order the search answered in, which need not be the order the
+    issues were filed in. `body` and `number` name the fields of an issue
+    holding its body and its number in the service's answer; an item that is
+    not an issue is passed over.
+
+    An issue carrying the marker whose number is not a whole number
+    (`issue_number`) is never chosen. Where one is among them, the lookup
+    raises `UnreadableNumber`: that issue may be the earliest, and dropping it
+    would land the entry on a later one, or file a second issue where it is
+    the only one carrying the marker.
     """
     held = [one for one in issues if isinstance(one, dict)
             and carries_key_marker(str(one.get(body) or ""), key)]
     if not held:
         return None
-    return min(held, key=lambda one: _issue_number(one.get(number, "")))
+    for one in held:
+        if issue_number(one.get(number)) is None:
+            raise UnreadableNumber(one.get(number))
+    return min(held, key=lambda one: issue_number(one.get(number)))
 
 
 # --- the frame a job runs in ---------------------------------------------
@@ -294,6 +381,11 @@ class Job:
     the adapter's tool once under the time the job has left; every call the
     job makes goes through `call`, or through `read` for one that only asks.
     `clock` is the module the job reads the time from and pauses through.
+
+    `made` is the reference of the item a sync has found or created for its
+    entry, set by the adapter's sync the moment it is known: a sync that
+    answers transiently after that names it on stdout, so the queue records
+    where the entry's item already is.
     """
 
     def __init__(self, settings: dict, timeout: float, cwd, env, *, clock=time):
@@ -305,6 +397,7 @@ class Job:
         self.err: list[str] = []
         self.out: list[str] = []
         self.fail_code = 1
+        self.made = ""
 
     def say(self, line: str) -> None:
         self.err.append(line)
@@ -344,6 +437,23 @@ def _bytes(lines: list[str]) -> bytes:
     return "".join(f"{line}\n" for line in lines).encode("utf-8")
 
 
+def _within(out: bytes, err: bytes, stdout_limit, stderr_limit) -> tuple[bytes, bytes]:
+    """What a job printed, held to the limits it was given, as a configured
+    command's read holds it: stdout's first bytes and stderr's last, a limit
+    of zero keeping nothing and no limit keeping all."""
+    if stdout_limit is not None:
+        out = out[:max(0, stdout_limit)]
+    if stderr_limit is not None:
+        err = err[max(0, len(err) - max(0, stderr_limit)):]
+    return out, err
+
+
+def _printed(lines: list[str]) -> bytes:
+    """`lines` as a job prints them on stderr, each without the user
+    information an address in it carries."""
+    return _bytes([without_user_information(line) for line in lines])
+
+
 def run(name: str, question: bytes, make_job, jobs: dict, *,
         stdout_limit=None, stderr_limit=None) -> tracker.Outcome:
     """Carry out one job as a command would: an exit status, stdout and stderr.
@@ -353,12 +463,28 @@ def run(name: str, question: bytes, make_job, jobs: dict, *,
     stdout, or None where it prints nothing. A job past its bound answers as
     a command killed at it; a failure answers with its code and its words; and
     anything else a job raises answers 75 for a sync and 1 for the others.
+    Every answer, one stopped at its bound among them, is held to the limits
+    given, as a configured command's output is read.
+
+    A sync that answers transiently — a failure with 75, a raise, or its
+    bound passing — after its item was found or created (`Job.made`) prints
+    one line on stdout naming that item, in the form
+    `command_transport.item_made` reads, so the queue records where the
+    pending entry's item already is.
+
+    Every line printed on stderr, on each of those endings, is printed without
+    the user information an address in it carries (`without_user_information`),
+    so a key, a blocker or a push address a job names, and the tool's words a
+    failure quotes, never print a secret; stdout is printed as answered.
     """
+    from command_transport import item_made_line
+
     if name not in JOB_NAMES:
-        return tracker.Outcome(1, stderr=_bytes([
+        return tracker.Outcome(1, stderr=_within(b"", _printed([
             f"the job {name} is not one this adapter answers to; it answers to one of: "
-            + ", ".join(JOB_NAMES)]))
+            + ", ".join(JOB_NAMES)]), stdout_limit, stderr_limit)[1])
     state = None
+    timed_out = False
     try:
         state = make_job()
         code = 0
@@ -366,8 +492,9 @@ def run(name: str, question: bytes, make_job, jobs: dict, *,
         if answered is not None:
             state.out.append(answered)
     except Expired:
-        return tracker.Outcome(None, _bytes(state.out) if state else b"",
-                               _bytes(state.err) if state else b"", timed_out=True)
+        code, timed_out = None, True
+        if state is None:
+            return tracker.Outcome(None, timed_out=True)
     except Failure as failure:
         code = failure.code
         state.say(failure.message)
@@ -375,14 +502,14 @@ def run(name: str, question: bytes, make_job, jobs: dict, *,
     except Exception as error:  # noqa: BLE001 - a job answers; it never raises
         code = TRANSIENT if name == tracker.SYNC else 1
         if state is None:
-            return tracker.Outcome(code, stderr=_bytes([f"{type(error).__name__}: {error}"]))
+            return tracker.Outcome(code, stderr=_within(
+                b"", _printed([f"{type(error).__name__}: {error}"]),
+                stdout_limit, stderr_limit)[1])
         state.say(f"{name} failed: {type(error).__name__}: {error}")
-    out, err = _bytes(state.out), _bytes(state.err)
-    if stdout_limit is not None:
-        out = out[:stdout_limit]
-    if stderr_limit is not None:
-        err = err[-stderr_limit:]
-    return tracker.Outcome(code, out, err)
+    if name == tracker.SYNC and state.made and (timed_out or code == TRANSIENT):
+        state.out = [item_made_line(state.made)]
+    out, err = _within(_bytes(state.out), _printed(state.err), stdout_limit, stderr_limit)
+    return tracker.Outcome(code, out, err, timed_out=timed_out)
 
 
 # --- sync ----------------------------------------------------------------
@@ -422,7 +549,12 @@ class Entry:
 
 
 def read_entry(job: Job, question: bytes) -> Entry:
-    """The entry on stdin, read and composed for filing, or the reason it cannot be."""
+    """The entry on stdin, read and composed for filing, or the reason it cannot be.
+
+    The body filed is the brief's body, with any fenced code block it leaves
+    open closed, followed by the key marker, a marker per path and the
+    payload marker.
+    """
     entry = parsed(question.decode("utf-8", "replace"))
     if not isinstance(entry, dict):
         raise Failure(1, "the entry on stdin is not a JSON document")
@@ -437,6 +569,12 @@ def read_entry(job: Job, question: bytes) -> Entry:
     classification = {name: text(payload.get(name)) for name in CLASSIFICATION}
 
     marker = f"{KEY_MARKER_PREFIX}{key}"
+    # A fence the brief's body leaves open is closed first, so the markers
+    # below stand outside it and a later sync reads them; a body leaving none
+    # open is filed exactly as before.
+    closing = markdown_fences.closing_fence(body)
+    if closing:
+        body += f"\n{closing}"
     body += f"\n\n{marker_line(marker)}"
     raw_paths = payload.get("paths")
     paths = [one for one in (text(p) for p in raw_paths) if one] \
@@ -554,15 +692,26 @@ def fetched(job: Job, key: str, number: str, body: str, *, address: str,
 
 def filed_item(key: str, title: str, body: str, asked) -> dict:
     """One item of the dedupe answer: the asked paths it carries, its body without
-    path or payload markers, and its kind from the recorded payload."""
+    path or payload markers, and its kind from the recorded payload.
+
+    A path is attributed only where its marker is a line of its own, trailing
+    whitespace aside, outside every fenced code block, as the kind is read
+    only from a payload on such a line, so a brief quoting another's markers
+    in a fenced block, a code span or an indented code block is not
+    attributed its paths. The summary drops every line carrying a path or
+    payload marker wherever it sits, which only shortens what the inspector
+    reads.
+    """
     kept = [line for line in body.split("\n")
             if f"<!-- {PATH_MARKER_PREFIX}" not in line
             and f"<!-- {PAYLOAD_MARKER_PREFIX}" not in line]
+    unfenced = {line.rstrip() for line in markdown_fences.unfenced_lines(body)}
     item = {
         "key": key,
         "title": title,
         "summary": "\n".join(kept),
-        "paths": [one for one in asked if marker_line(PATH_MARKER_PREFIX + one) in body],
+        "paths": [one for one in asked
+                  if marker_line(PATH_MARKER_PREFIX + one) in unfenced],
     }
     try:
         kind = recorded_payload(body, PAYLOAD_MARKER_PREFIX).get("category")
@@ -613,20 +762,35 @@ def with_projection(body: str, story_id: str, projection: str) -> str:
 
     Every line outside the region is kept as it was, so the markers the sync
     and query jobs depend on are not disturbed; a body with no region gains
-    one at its end.
+    one at its end. A region's marker is read only where it is a line of its
+    own, trailing whitespace aside, outside every fenced code block, so a
+    copy of one quoted in a fenced block, a code span or an indented code
+    block is never taken for the region. Before the begin marker, a fence the kept body leaves open is
+    closed, and before the end marker, one the projection leaves open, so
+    both markers stand outside a fence and the next publish finds the
+    region; a body and a projection leaving none open are written exactly
+    as before.
     """
     begin = marker_line(f"{STORY_BEGIN_PREFIX}{story_id}")
     end = marker_line(f"{STORY_END_PREFIX}{story_id}")
+    lines = body.rstrip("\n").split("\n") if body.strip("\n") else []
+    fenced = markdown_fences.fenced_lines("\n".join(lines)) if lines else []
     kept, skipping = [], False
-    for line in body.rstrip("\n").split("\n") if body.strip("\n") else []:
-        if begin in line:
+    for line, inside in zip(lines, fenced):
+        if not inside and line.rstrip() == begin:
             skipping = True
-        elif end in line:
+        elif not inside and line.rstrip() == end:
             skipping = False
         elif not skipping:
             kept.append(line)
-    return ("\n".join(kept).rstrip("\n") + "\n" + f"\n{begin}\n\n" + projection
-            + f"\n\n{end}\n")
+    head = "\n".join(kept).rstrip("\n")
+    closing = markdown_fences.closing_fence(head)
+    if closing:
+        head += f"\n{closing}"
+    closing = markdown_fences.closing_fence(projection)
+    if closing:
+        projection += f"\n{closing}"
+    return head + "\n" + f"\n{begin}\n\n" + projection + f"\n\n{end}\n"
 
 
 def moment_column(job: Job, status: str, key: str) -> str:
@@ -642,42 +806,144 @@ def moment_column(job: Job, status: str, key: str) -> str:
 
 # --- pass and lookup -----------------------------------------------------
 
-#: A remote URL with a scheme, `scheme://[user@]host[:port]/path`, and the
-#: scp-like form git reaches over SSH, `[user@]host:path`.
-_SCHEME_FORM = re.compile(
-    r"^([A-Za-z][A-Za-z0-9+.-]*)://(?:[^@/]+@)?([^/:]+)(?::[0-9]+)?/(.+)$")
-_SCP_FORM = re.compile(r"^(?:[^@/:]+@)?([^/:]+):([^/].*)$")
+#: An address that hands the push to a helper program, `<helper>::<address>`,
+#: the helper's name written as git reads one.
+_HELPER_FORM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+.-]*::")
+
+#: A drive path, a letter, a colon and then a slash or a backslash, which is
+#: a folder on Windows and is read as one on every system.
+_DRIVE_FORM = re.compile(r"^[A-Za-z]:[/\\]")
+
+#: An address with a scheme, `scheme://` and what follows it, the scheme
+#: written as git reads one.
+_URL_FORM = re.compile(r"^([A-Za-z0-9][A-Za-z0-9+.-]*)://(.*)$", re.DOTALL)
+
+#: A port as git reads one after a host: digits, or none at all.
+_PORT = re.compile(r"[0-9]*")
 
 #: The schemes git reaches a remote over SSH by.
 SSH_SCHEMES = ("ssh", "git+ssh", "ssh+git")
 
+#: The scheme of an address naming a folder on this machine, whatever host
+#: it names.
+FILE_SCHEME = "file"
+
+#: The highest port git reads as one; a larger number is kept in the host.
+_HIGHEST_PORT = 65535
+
+
+def _is_port(written: str) -> bool:
+    """Whether `written`, what follows a host's colon, is a port as git reads
+    one: digits no higher than `_HIGHEST_PORT`, or nothing, which git drops."""
+    return bool(_PORT.fullmatch(written)) and (not written or int(written) <= _HIGHEST_PORT)
+
+
+def _bracket_end(text: str, start: int) -> int:
+    """Where the host beginning at `start` in `text` ends, read as git reads
+    it: at its closing bracket where it is written in brackets, so the colons
+    inside the brackets are not read as ending it, and otherwise at `start`."""
+    if text[start:start + 1] == "[":
+        close = text.find("]", start + 1)
+        if close >= 0:
+            return close
+    return start
+
+
+def _url_host_and_path(rest: str) -> tuple[str, str]:
+    """The host and path of an address with a scheme, `rest` being what
+    follows `scheme://`; ("", "") where it names no host, or no path.
+
+    The host ends at the first slash after it, a slash inside brackets apart.
+    User information, everything before the last @ ahead of the host, is not
+    the host. A port is dropped, an empty one included, and a host followed
+    by anything git would not read as a port names no host."""
+    first_slash = rest.find("/")
+    start = rest.rfind("@", 0, first_slash if first_slash >= 0 else len(rest)) + 1
+    slash = rest.find("/", _bracket_end(rest, start))
+    if slash < 0:
+        return "", ""
+    written, path = rest[start:slash], rest[slash:]
+    end = _bracket_end(written, 0)
+    if end:
+        host, after = written[:end + 1], written[end + 1:]
+    else:
+        host, colon, port = written.partition(":")
+        after = colon + port
+    if after and not (after.startswith(":") and _is_port(after[1:])):
+        return "", ""
+    return host, path
+
+
+def _scp_host_and_path(url: str) -> tuple[str, str]:
+    """The host and path of the scp-like form, `[user@]host:path`, read as
+    git reads it: the path follows the first colon after the host, which is
+    after its closing bracket where the host is written in brackets, so the
+    path may begin with a slash or not; the host is what precedes that colon
+    without the user information before its last @. ("", "") where no colon
+    follows a bracketed host, as git finds no path there."""
+    bracketed = url.find("@[")
+    start = bracketed + 1 if bracketed >= 0 else 0
+    end = _bracket_end(url, start)
+    colon = url.find(":", end)
+    if colon < 0:
+        return "", ""
+    written = url[:colon]
+    host = written[start:] if end != start else written.rpartition("@")[2]
+    return host, url[colon + 1:]
+
 
 def _url_parts(url: str) -> tuple[str, str, bool]:
     """The host and path a remote URL names, and whether git reaches it over
-    SSH; ("", "", False) where it names no host."""
+    SSH; ("", "", False) where git would reach no server with it.
+
+    It is read in git's order. An address handing the push to a helper
+    program (`<helper>::<address>`) names no server, because what follows the
+    :: need not be an address at all. A drive path names none, on every
+    system. A URL names the host it carries, except a `file://` one, whatever
+    host it names and however its scheme is written, which git reads as a
+    folder on this machine; git reaches it over SSH where its scheme is one of
+    `SSH_SCHEMES`. An address with no colon, or with a slash before its first
+    colon, is a path on this machine. Anything else is the scp-like form, git
+    reaches it over SSH, and its path may begin with a slash or not. A host
+    written in brackets is answered with them, as the address writes it.
+    """
     url = url.strip()
-    found = _SCHEME_FORM.match(url)
+    if not url or _HELPER_FORM.match(url) or _DRIVE_FORM.match(url):
+        return "", "", False
+    found = _URL_FORM.match(url)
     if found:
-        return found.group(2), found.group(3), found.group(1).lower() in SSH_SCHEMES
-    found = _SCP_FORM.match(url)
-    if found:
-        return found.group(1), found.group(2), True
-    return "", "", False
+        scheme = found.group(1).lower()
+        if scheme == FILE_SCHEME:
+            return "", "", False
+        host, path = _url_host_and_path(found.group(2))
+        if not host:
+            return "", "", False
+        return host, path, scheme in SSH_SCHEMES
+    colon, slash = url.find(":"), url.find("/")
+    if colon < 0 or 0 <= slash < colon:
+        return "", "", False
+    host, path = _scp_host_and_path(url)
+    if not host:
+        return "", "", False
+    return host, path, True
 
 
 def repository_of_url(url: str) -> tuple[str, str]:
-    """The host and repository path a remote URL names, as written, or ("", "")
-    where it names no host, as a local or relative path does.
+    """The host and repository path a remote URL names, or ("", "") where git
+    would reach no server with it, as with a path on this machine, a drive
+    path, a `file://` address or one handing the push to a helper program.
 
-    The host is the one the address carries. Where the server a push landed
-    on is about to be used, `server_of_url` reads it instead, through SSH for
-    an address git reaches over SSH.
+    The host is the one the address carries, in brackets where it is written
+    in them. The repository path is the path git would ask that server for,
+    with no slash at its start or end and no final .git. Where the server a
+    push landed on is about to be used, `server_of_url` reads it instead,
+    through ssh for an address git reaches over SSH.
     """
     host, path, _ = _url_parts(url)
     if not host:
         return "", ""
-    path = re.sub(r"\.git$", "", path)
-    return host, re.sub(r"/$", "", path)
+    path = re.sub(r"\.git$", "", path.strip("/"))
+    return host, path.strip("/")
 
 
 # --- the server an SSH push address reaches ------------------------------
@@ -689,18 +955,19 @@ SSH_SERVER_OPTION = "hostname"
 @dataclass(frozen=True)
 class Server:
     """The server a pass is posted on or looked for on, and, where it came
-    from a push address git reaches over SSH and SSH either gave no answer
+    from a push address git reaches over SSH and ssh either gave no answer
     for its host or was not asked because the host begins with - and could
-    be read as an option, why: a clause a failure of the job carries beside
-    the tool's own words; empty where SSH answered, or where the server did
-    not come from an address git reaches over SSH."""
+    be read as an option, why, naming the server used instead: a clause a
+    failed post or a lookup that finds no pass carries beside the tool's own
+    words; empty where ssh answered, or where the server did not come from an
+    address git reaches over SSH."""
 
     host: str
     unanswered: str = ""
 
     @property
     def said(self) -> str:
-        """Why SSH gave no answer for the host, or was not asked, as a clause
+        """Why ssh gave no answer for the host, or was not asked, as a clause
         a failure ends with, or ""."""
         return f"; {self.unanswered}" if self.unanswered else ""
 
@@ -735,51 +1002,117 @@ def _printed_server(printed: str) -> str:
     return ""
 
 
+def _main_server(server: str, port_443: dict[str, str]) -> str:
+    """The main server `server` stands for where `port_443`, an adapter's
+    declaration of its provider's server for SSH over port 443, names it,
+    and `server` itself otherwise."""
+    for port_443_server, main_server in port_443.items():
+        if server.casefold() == port_443_server.casefold():
+            return main_server
+    return server
+
+
+def _bracketed(host: str) -> tuple[str, str] | None:
+    """A host written in brackets split as git splits it: the text inside
+    the brackets, cut at its first colon where what follows is a non-empty
+    port as `_is_port` reads one (`[name:port]`), and that port, "" where the
+    brackets hold none. None where `host` is not written in brackets."""
+    end = _bracket_end(host, 0)
+    if not end:
+        return None
+    unbracketed = host[1:end] + host[end + 1:]
+    name, colon, port = unbracketed.partition(":")
+    if colon and port and _is_port(port):
+        return name, port
+    return unbracketed, ""
+
+
+def _ssh_host(host: str) -> str:
+    """The host as git hands it to ssh: without the brackets it is written
+    in, and without a port written inside them (`[host:port]`), which git
+    hands ssh apart from the host."""
+    split = _bracketed(host)
+    return split[0] if split else host
+
+
+def _host_used(host: str) -> str:
+    """The host used where ssh gave no answer for `host`, or was not asked:
+    one writing a port inside its brackets (`[host:port]`) without that port
+    and those brackets, as an address writing its port outside its host is
+    used without the port; any other host exactly as written, so a host in
+    brackets with no port inside them keeps its brackets."""
+    split = _bracketed(host)
+    return split[0] if split and split[1] else host
+
+
+def _unanswered(host: str, port_443: dict[str, str], why: str, reason: str = "") -> Server:
+    """The server used where ssh gave no answer for `host`, or was not asked:
+    the host `_host_used` answers — the host as written, a port written
+    inside its brackets dropped with them — or the main server it stands for
+    where `port_443` names it. The clause a failure carries is `why`, the
+    server used, and then `reason`, what ssh itself said, where there is any."""
+    used_host = _host_used(host)
+    server = _main_server(used_host, port_443)
+    used = (f"{used_host} was used as written" if server == used_host
+            else f"{server} was used, the server {used_host} stands for over port 443")
+    return Server(server, f"{why}, so {used}{reason}")
+
+
 def server_of_url(job: Job, url: str, port_443: dict[str, str]) -> Server:
     """The server a push address reaches, read the way gh and glab read it.
 
-    For an address git reaches over SSH — `[user@]host:path`, or an `ssh://`
-    one — ssh is asked which server it would connect to for the address's
-    host, as `ssh -G` prints it, so a nickname from the developer's SSH
-    settings reads as the real server. It is only asked to print its
-    settings, never to connect, and is started inside the time the job has
-    left; where that passes, the job answers as one that ran past its bound.
-    `port_443` is the adapter's declaration of its provider's server for SSH
-    over port 443 and the main server it stands for, and where ssh names the
-    first, the second is answered.
+    For an address git reaches over SSH — `[user@]host:path`, with or without
+    a slash after the colon, or an `ssh://` one — ssh is asked which server
+    it would connect to for the address's host, as git hands it the host, as
+    `ssh -G` prints it, so a nickname from the developer's SSH settings reads
+    as the real server. It is only asked to print its settings, never to
+    connect, and is started inside the time the job has left; where that
+    passes, the job answers as one that ran past its bound.
 
     An address reached any other way starts nothing and its host is answered
     as written. So is one whose host ssh could read as an option, which is
     never handed to it, and one ssh gives no answer for — it cannot be
-    started, exits non-zero or prints no server — and each of those keeps
-    why, without the address, which can carry a credential.
+    started, exits non-zero or prints no server — except that, for those two,
+    a host writing a port inside its brackets (`git@[host:port]:path`) is
+    used without the port and the brackets, as `ssh://git@host:port/path`
+    is, while a host in brackets with no port inside them keeps its
+    brackets. Each of those two keeps why, naming the server used, without
+    the address, which can carry a credential. An address naming no server
+    answers an empty host.
+
+    `port_443` is the adapter's declaration of its provider's server for SSH
+    over port 443 and the main server it stands for. Whichever way the server
+    was read — ssh's answer, or the host used as written — where it is the
+    first, the second is answered, because a push that landed on the port-443
+    name landed on the main server.
     """
     host, _, over_ssh = _url_parts(url)
-    if not host or not over_ssh:
-        return Server(host)
-    if host.startswith("-"):
-        return Server(host, f"ssh was not asked which server {host} stands for, because "
-                            "it begins with - and would be read as an option, so it was "
-                            "used as written")
+    if not host:
+        return Server("")
+    if not over_ssh:
+        return Server(_main_server(host, port_443))
+    asked = _ssh_host(host)
+    if asked.startswith("-"):
+        return _unanswered(host, port_443, f"ssh was not asked which server {asked} stands "
+                                           "for, because it begins with - and would be "
+                                           "read as an option")
     left = job.deadline - job.clock.monotonic()
     if left <= 0:
         raise Expired()
-    answer = run_ssh(["-G", host], timeout=left, cwd=job.cwd, env=job.env)
+    answer = run_ssh(["-G", asked], timeout=left, cwd=job.cwd, env=job.env)
     if answer.timed_out:
         raise Expired()
-    unanswered = (f"ssh gave no answer for which server {host} stands for, so it was "
-                  "used as written")
+    unanswered = f"ssh gave no answer for which server {asked} stands for"
     if answer.returncode is None:
-        return Server(host, f"{unanswered}{said(answer)}")
+        return _unanswered(host, port_443, unanswered, said(answer))
     if answer.returncode != 0:
-        return Server(host, f"{unanswered}: ssh exited {answer.returncode}{said(answer)}")
+        return _unanswered(host, port_443, unanswered,
+                           f": ssh exited {answer.returncode}{said(answer)}")
     server = _printed_server(answer.stdout)
     if not server:
-        return Server(host, f"{unanswered}: ssh printed no {SSH_SERVER_OPTION}")
-    for port_443_server, main_server in port_443.items():
-        if server.casefold() == port_443_server.casefold():
-            return Server(main_server)
-    return Server(server)
+        return _unanswered(host, port_443, unanswered,
+                           f": ssh printed no {SSH_SERVER_OPTION}")
+    return Server(_main_server(server, port_443))
 
 
 def pass_text(tree: str, runner: str) -> str:
@@ -846,8 +1179,12 @@ def found_pass(commit: str, creator, description, created_at, url) -> str:
                     "created_at": created_at, "url": url})
 
 
-def no_pass(job: Job, tree: str, repo: str, unread: list[tuple[str, str]]):
-    """Fail the lookup: no trusted pass, naming each commit whose statuses could not be read."""
+def no_pass(job: Job, tree: str, repo: str, unread: list[tuple[str, str]],
+            ssh_said: str = ""):
+    """Fail the lookup: no trusted pass, naming each commit whose statuses
+    could not be read. `ssh_said` is the clause saying why ssh gave no answer
+    for the server looked on (`Server.said`), or "", and ends the failure
+    either way, as it ends a failed post."""
     if unread:
         # Each unread commit carries the tail of what the tool said when its
         # read was refused, so the failure says why and not only which.
@@ -855,8 +1192,9 @@ def no_pass(job: Job, tree: str, repo: str, unread: list[tuple[str, str]]):
                         if said_there)
         job.fail(f"no trusted pass names tree {tree} in {repo}; the statuses of "
                  f"{' '.join(commit for commit, _ in unread)} could not be read, "
-                 f"which is no pass either{words}")
-    job.fail(f"no trusted pass names tree {tree} on the commits asked about in {repo}")
+                 f"which is no pass either{words}{ssh_said}")
+    job.fail(f"no trusted pass names tree {tree} on the commits asked about in {repo}"
+             f"{ssh_said}")
 
 
 # --- setup ---------------------------------------------------------------

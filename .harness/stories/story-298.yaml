@@ -1,0 +1,200 @@
+story:
+  id: story-298
+  title: Markers quoted in code blocks are never read, an issue with no readable number is never picked, a waiting outbox entry says why and keeps its issue's address, and a tracker command's long error keeps its end
+  description: |
+    When the harness files a brief on a tracker, it writes hidden marker lines into the issue: one naming the brief's key, one for each file the brief is about, one holding the brief itself, and a marked region for each planned story's copy. It reads those markers back to find the issue again on a retry, to tell the inspector what is already filed, to fetch a brief for planning, and to replace a story's copy. Today a marker someone has quoted inside a code block counts as a real one. A quotation could land a brief on the wrong issue, make a brief look filed against a file it only mentions, fetch the wrong brief, or delete the issue's own markers the next time a story's copy is published. Choosing the earliest issue carrying a key treats one whose number cannot be read as earlier than all of them. And when filing cannot finish, the outbox entry it leaves waiting says why only inside its own file: no screen shows the reason, an entry whose issue was already created records nowhere that the issue exists, and a failed tracker command a target configured reports a middle stretch of a long error rather than its last words.
+
+    This story makes every reader of the markers ignore one inside a code block, the way GitHub and GitLab display it, and makes the harness close any code block a brief or a story's copy leaves open before it writes its own markers. An issue whose number cannot be read is never chosen: the filing waits and says why. A search whose page is full says it will hold the entry on every later attempt, and which setting to raise. l5-sync, l5-status and the sweeps inside a run show why each waiting entry is waiting, or that it has not been tried yet, and an entry whose issue already exists keeps and shows that issue's address. A failed tracker command's error is kept by its end, through one shortening rule instead of a copy in each module, and the outbox's description of a broken file names every folder such a file can be in.
+
+    It leaves alone the markers' format, the rule that the lowest-numbered issue carrying a key's marker is the one it was filed under, the check that refuses to trust a search page that may have been cut short, and what a waiting entry means: still an entry a later sync finishes, not a new kind of state.
+
+    This story was planned from the brief filed under 656. It also carries the briefs filed under 289, which already carried 28, 52 and level-five-private#51, and 626, both folded in during planning and closed as superseded by this story.
+
+    Decisions the developer approved. An issue carrying a key's marker whose number cannot be read makes the filing wait rather than being dropped, as 656 proposed: dropping it would file a second issue where it is the only issue carrying the marker, which is the mistake the story planned from 635 fixed for an issue naming no address. A code block is a fenced block as CommonMark defines one, which is how GitHub and GitLab display it, and a block left open runs to the end of the text. The cost falls on issues filed before this change whose brief text left a block open: their markers sit inside that block, so their key no longer finds them, dedupe no longer counts their paths, and a fetch finds no brief. On this repository's tracker none of the 506 filed briefs contains a code block at all, measured on 2026-12-07. A half-filed entry is an ordinary pending entry that also carries its item's reference, as level-five-private#51 recommended, rather than a new state. A sweep inside a run lists reasons only for the entries it offered and left pending, which bounds its line by its own attempt limit.
+
+    Marker readers and writers. A new module, `orchestration/markdown_fences.py`, answers which lines of a markdown text lie inside fenced code blocks, as CommonMark defines one: a fence opened by a run of three or more backticks or tildes indented by at most three spaces, a backtick fence's remainder holding no backtick, closed by a run of the same character at least as long with only trailing spaces after it, and running to the end of the text where nothing closes it. It also answers what closes a fence a text leaves open. `tracker_jobs.carries_key_marker`, `recorded_payload`, `filed_item`'s path attribution, `with_projection`'s region markers, and GitLab's `_query` and `_with_blocked_by` read only lines outside fences; GitLab's `_query` stops testing for path markers itself and reports what `filed_item`'s attribution gives, as GitHub's `_query` already does. `tracker_jobs.read_entry` closes a fence the brief's body leaves open before the key marker, and `with_projection` closes one the kept body leaves open before a region's begin marker and one the projection leaves open before its end marker. The dedupe summary in `filed_item` still drops every line carrying a path or payload marker wherever it sits, which only shortens what the inspector reads.
+
+    Issue numbers. `tracker_jobs.issue_filed_under` replaces `_issue_number`'s reading of a number that is not a whole number as one that orders first. Such an issue is never chosen, and where one is among the issues carrying the marker the lookup is a failure to know, for both adapters through the shared rule; GitHub's and GitLab's `_filed_under` fail with words naming the search and saying an issue's number could not be read. Today a number written in digits that are not decimal, such as a superscript, passes `isdigit` and then makes `int` raise, so the job fails with a bare ValueError; that case falls under the same reading.
+
+    Full pages, on GitHub alone, since GitLab reads every page until one comes back short. `github_tracker._filed_under`'s full-page failure, for the entry's key and each alias, keeps its refusal and adds that the full page is what holds the entry, that every later sync meets the same page until it no longer fills, and what changes that: while `search_limit` is below `SEARCH_RESULT_CAP` it says to raise it, naming both values, and once it is there it says the limit cannot be raised further. `_query_batch`'s single-path full-page failure names the same remedy, through one composition.
+
+    Why an entry waits, from 52. `outbox.Summary` carries, for each pending entry, its recorded `last_error`, or that it has not yet been offered to the tracker where its `attempts` is 0, and the reference of any item an attempt already made. One composition in `orchestration/outbox_sweep.py` turns that into what a pending entry says, each reason cut to a display bound declared once, through the shared shortening helper, with the cut marked. `scripts/l5-sync` prints it beneath each pending key; `run_status.format_queue`, the l5-status queue section, prints it for each pending entry and prints the item's reference beside a failed entry's error too; `outbox_sweep.render`, a pre-flight sweep's events.log line, and the completion sweep's terminal lines through `notes_to` carry it for each entry that sweep offered and left pending, keeping one line where one line is written. `outbox_sweep.replace_notes` carries the records across, and a summary carrying none renders exactly as today.
+
+    An item already made, from level-five-private#51. `command_transport` declares a marker, beside `WEAK_DEPENDENCY_PREFIX`, for a stdout line naming the item a sync already made, and reads that line from a transient answer and from one stopped at its bound, through one reading shared with the weak-dependency line. A marked line is never taken for the reference a landing answer names, and a reference longer than `REFERENCE_MAX_LENGTH` is not recorded. `outbox.Filing` carries the item's reference on an answer that does not land, while whether an entry lands is decided exactly as today; `outbox._file_one` writes it as the entry's `reference`, and every later write of the entry keeps it until the entry lands with the reference its landing names. A re-enqueue, which writes a whole new entry, clears it as it clears `last_error`. `tracker_jobs.run` names the item on stdout on every transient answer a sync makes after its item exists, whether a failure, a raise or its bound passing, and both adapters' `_sync` record the item as soon as it is known. `outbox.landed_reference` still answers only a landed entry's reference, and the reason it gives for a pending entry names the item already made. `schemas/outbox-entry.schema.json`'s `reference` description says a reference may sit on a pending or failed entry and what it means there; `schemas/harness-config.schema.json`'s `sync_command` description states the marked line in the words a target's script author reads, and that a command naming none behaves as before.
+
+    Broken files, from 28. `schemas/outbox-entry.schema.json`'s top-level description names the queue, the in-flight folder beneath it and the receipt index as places a poisoned file can be, and says a sweep names and counts what it meets in the queue and in flight, l5-status names what is in the queue and in the index, and the local index counts what it cannot read in all three and indexes the rest.
+
+    A tracker command's error, from 626. The bound on how much of a tracker job's error is kept is written once, with one helper that shortens text to its end and marks the cut, proposed in `orchestration/tracker.py`, which every tracker module already imports, in place of the copies of `ERROR_TAIL_LENGTH` and `_tail` or `tail` in `command_transport`, `filed_query`, `item_update` and `tracker_jobs`; other modules may keep the name by reference. `process_tree`'s read-back of a stderr read under a limit keeps its last bytes, so a configured query, item or pass command's long error reaches the reason by its end, while stdout is still read from its start. `tracker_jobs.run` reads a zero limit as nothing, as a configured command's read does, and applies its limits when its bound passes too. `item_update`'s comment saying the middle of what a command said is carried is rewritten.
+
+    What the change would break. A second implementation: copies were found, and each is folded in. The error-tail bound and helper are written separately in `command_transport`, `filed_query`, `item_update` and `tracker_jobs`, and become one, held by a check; the suite's document-section reader in `tests/conftest.py` keeps a fence rule of its own, a line opening with three backticks or tildes toggling, and reads through the shared one instead, which planning found yields the same headings in every one of the 83 tracked markdown files. The search for any other code reading fenced blocks or shortening a tracker job's error covered the system, in `orchestration/`, `scripts/`, `hooks/`, `schemas/`, `prompts/` and `templates/`, and the machinery that validates it, in `tests/conftest.py`'s helpers, the test modules' own helpers and `tests/history-fixtures/`; nothing else turned up. The new reason display uses the shared helper rather than adding a copy, the marked stdout line is read the way the weak-dependency line already is, and GitLab's `_query` gives up its own substring test for `filed_item`'s attribution.
+
+    Another path doing the same job: both adapters' lookups move together through `issue_filed_under`; the full-page wording is GitHub's alone, on its key search and its dedupe search, since GitLab reads every page; every reader and writer of the markers moves in step; the places that report the outbox, l5-sync, l5-status, the pre-flight sweep's log line and the completion sweep's terminal lines, share one composition; and a target's own sync command, the other path filing an entry, gains the optional marked line in its contract. Planning looked in the sweep's places, the source directories, `tests/` and both architecture documents, and beyond them: the 506 issue bodies on this repository's tracker, `.github/` and `.harness/scripts/close-brief.sh`, which read a story's brief key rather than markers, the file-a-brief skill under `plugin/`, `README.md` and `templates/config.yaml`.
+
+    The second time through: filing closes a fence the brief's body leaves open, so a retried sync finds the issue it filed; the story's copy closes fences, so the next publish finds its region; an item's reference survives every later attempt that names none; and a full page or an unnumbered issue gives the same answer on every sweep, which is why each error now says what changes it. Issues filed before this change whose brief text left a block open are the one cost, recorded under the decisions above.
+
+    Validation that cannot fail: the existing decoy tests pass whether or not fenced quotes are skipped, so a fenced decoy is added beside the same marker outside a fence, which is landed on; and the existing long-error test for the item command writes only one repeated character, so it passes whichever part is kept, which is why the new tests plant distinct first and last words. Each other new test sits beside the control the verification requirements name.
+
+    An absent, unwritable or unreadable value: an unreadable issue number is a failure to know and the entry's error says so; an attempted entry with no recorded reason says none was recorded; a marked line with nothing after the marker, or a reference too long to record, records nothing and leaves the entry pending with its error; and a reason holding several lines stays one line in an events.log line.
+
+    Written statements the change makes untrue: in `.harness/docs/ARCHITECTURE.md`, the `outbox-entry.schema.json` paragraph, which holds a reference only on a landed entry and poison only in the queue; the `outbox.py`, `outbox_sweep.py` and `run_status.py` module entries; "The outbox never blocks a run" and its `l5-sync` paragraph; the transport's paragraph on the transient code; "A planned story is published onto the item it was planned from"; "The filing lands only on an issue carrying its key marker" and its bullets; GitLab's key search, filing and dedupe paragraphs; the shared-module paragraph; and wherever the middle of a configured command's error is described. Also the docstrings and comments of every module the story changes, among them `tracker_jobs`' account of the issue filed under a key, both `_filed_under` docstrings, `outbox.Filing`'s three answers decided by presence, `Summary`, `render`, `format_queue`, `l5-sync`'s docstring, `landed_reference` and `item_update`'s `ERROR_TAIL_LENGTH` comment; the two schema descriptions above; and the promise bullets atop the two adapter test modules. `README.md`, `templates/config.yaml`, `schemas/story-brief.schema.json` and `plugin/skills/file-a-brief/SKILL.md` stay true and are left alone.
+  workflow: story-workflow
+
+tasks:
+  - Add `orchestration/markdown_fences.py`, which answers which lines of a markdown text lie inside fenced code blocks as CommonMark defines one, a fence left open running to the end of the text, and what closes a fence a text leaves open.
+  - Make every reader of the harness's issue markers skip lines inside fenced code blocks - `tracker_jobs.carries_key_marker` for both adapters' key lookups under the entry's own key and its aliases, `recorded_payload` for a fetch and the dedupe kind, `filed_item`'s path attribution, GitLab's `_query` deciding what to report by `filed_item`'s attribution, GitLab's `_with_blocked_by` placing lines above the first key marker outside fences and counting a Blocked-by line as written only outside fences, and `with_projection`'s region markers.
+  - Make every writer of markers keep them outside fenced code blocks - `read_entry` closes a fence the brief's body leaves open before the key marker, and `with_projection` closes one the kept body leaves open before a region's begin marker and one the projection leaves open before its end marker.
+  - In `issue_filed_under`, never choose an issue carrying the marker whose number is not a whole number, and make the presence of one among the carriers a failure to know for both adapters, with words naming the search.
+  - Give GitHub's full-page failures their remedy - the key search, under the entry's own key and each alias, says the full page holds the entry, that every later sync meets it until it no longer fills, and to raise `search_limit` while it is below `SEARCH_RESULT_CAP`, naming both, or that it cannot be raised further; `_query_batch`'s single-path full page names the same remedy, through one composition.
+  - Carry each pending entry's reason, its never-offered state and any item's reference in `outbox.Summary`, and show them through one composition in `outbox_sweep` - beneath each pending key in `l5-sync`, for each pending entry in the l5-status queue section with the item's reference beside a failed entry too, and for each entry a sweep offered and left pending in the pre-flight sweep's events.log line and the completion sweep's terminal lines - each reason cut to a display bound declared once, through the shared shortening helper.
+  - Let a sync's transient answer name the item it already made on a marked stdout line - declare the marker in `command_transport`, read it from transient and bound-stopped answers through the reading shared with the weak-dependency line, record it on the entry through `outbox.Filing` and `_file_one`, keep it until the entry lands, have `tracker_jobs.run` and both adapters' `_sync` name the item once it exists, have `landed_reference`'s reason name it, and state it in `schemas/outbox-entry.schema.json`'s `reference` description and `schemas/harness-config.schema.json`'s `sync_command` description.
+  - State in `schemas/outbox-entry.schema.json`'s top-level description every folder a poisoned file can be in and where each is reported.
+  - Write the tracker job error-tail bound once, with one shortening helper, proposed in `orchestration/tracker.py`, in place of the copies in `command_transport`, `filed_query`, `item_update` and `tracker_jobs`; make `process_tree` keep the last bytes of a stderr read under a limit; make `tracker_jobs.run` read a zero limit as nothing and apply its limits when its bound passes; and rewrite `item_update`'s comment about the middle being carried.
+  - (tester) Write the validation the verification requirements list, reading every bound, marker and setting from its declaration, and add a check that the tail bound's number and the tail helper are each written once in `orchestration/` and `scripts/`, shown able to fail by a planted copy it reports.
+  - (tester) Make `tests/conftest.py`'s document-section reader decide fences through the shared reading, and adapt the tests the change moves - the classification in `tests/test_a_report_of_what_git_said_leads_with_its_reason.py` where a classified read of a command's error output changes, any test naming a removed bound or helper copy, and the promise bullets atop the two adapter test modules.
+  - (documenter) Bring `.harness/docs/ARCHITECTURE.md` in step with every behaviour above where it describes the code it changes, and add a section for this story.
+
+acceptance_criteria:
+  - A marker line inside a fenced code block, whether the block is closed or left open to the end of the body, is never read as one the body carries. Neither adapter's key lookup, under the entry's own key or an alias, lands on an issue whose only marker line is fenced. A fetch reads the payload recorded outside fences. On both adapters, the dedupe answer attributes no path whose only marker is fenced and reports no issue on that account. GitLab writes Blocked-by lines above the first key marker outside fences and counts a fenced Blocked-by line as not written. A story's region markers inside a fence are not taken for its region.
+  - A filing whose brief body leaves a fence open writes every marker outside a fence, so a later sync of the same entry finds the issue it filed and files no second one. A story's copy is found and replaced on its next publish where the body or the projection left a fence open. A body or projection that leaves no fence open is written exactly as before.
+  - Of the issues carrying a key's marker, one whose number is not a whole number is never chosen and never read as nothing filed. Wherever such an issue is among them, on either adapter, the sync leaves the entry pending, writes nothing, and its error names the search and says an issue's number could not be read.
+  - A GitHub key search, under the entry's own key or an alias, whose page fills still leaves the entry pending with nothing written. Its error says the full page is what holds the entry and that every later sync meets the same page until it no longer fills, and it names `search_limit` with its value and, while that is below the most GitHub's search answers, that most; at that most, it says the limit cannot be raised further. A single-path dedupe page that fills names the same remedy in its failure.
+  - Every pending entry is reported with why it waits. `l5-sync` prints, beneath each pending key, its recorded reason or that it has not yet been offered to the tracker, and the reference of any item an earlier attempt made. The l5-status queue section prints the same for each pending entry. A sweep's events.log line, and the completion sweep's lines on the terminal, carry it for each entry that sweep offered and left pending. Each reason is cut to a bound declared once, and a cut says so. An entry the transport failed to answer at all is reported in a sweep's line by the note already counting that failure, not again per entry. An events.log line stays one line whatever a reason holds.
+  - A sync that made its item and then answered transiently, by a failure, a raise or its bound passing, names the item on a marked line. The queue records it as the pending entry's reference, keeps it through later attempts that name none, shows it wherever the entry is reported, and lands the entry with the reference its landing names. Any other stdout on a transient exit is never recorded, a marked line is never taken for the reference a landing answer names, and a command that names no item leaves its entry exactly as today.
+  - `outbox.landed_reference` answers a reference only for a landed entry, and the reason it gives for a pending entry carrying an item's reference names that reference.
+  - A configured tracker command's error output longer than what is read of it reaches the reason by its end, its last words, as an adapter's already does. A zero limit keeps nothing on both carriers. An adapter job stopped at its bound returns output within the limits it was given.
+  - The tracker job error-tail bound's number and the helper shortening to it are each written once. A check reports a module elsewhere in `orchestration/` or `scripts/` that writes either again, and reports a planted copy.
+  - `schemas/outbox-entry.schema.json` says a reference may sit on a pending or failed entry and what it means there, and names every folder a poisoned file can be in and where each is reported. `schemas/harness-config.schema.json`'s `sync_command` contract states the marked line a transient answer may name its item on, and that a command naming none behaves as before.
+  - `tests/conftest.py`'s document-section reader decides fences through the shared reading and keeps no fence rule of its own.
+  - `.harness/docs/ARCHITECTURE.md` describes each of these behaviours where it describes the code they change, and no sentence there still says otherwise.
+
+technical_plan:
+  implementation_steps:
+    - Write `orchestration/markdown_fences.py`, then switch `carries_key_marker`, `recorded_payload`, `filed_item`, `with_projection` and GitLab's `_query` and `_with_blocked_by` to it, and make `read_entry` and `with_projection` close a fence their text leaves open before each marker they write.
+    - Replace `_issue_number` with the unnumbered rule in `issue_filed_under`, and give each adapter's `_filed_under` its failure words.
+    - Add the full-page remedy composition to `github_tracker` and use it in `_filed_under` and `_query_batch`.
+    - Write the one error-tail bound and helper, move `command_transport`, `filed_query`, `item_update` and `tracker_jobs` onto it, make `process_tree` keep a limited stderr's end, and fix `tracker_jobs.run`'s zero and expired limits.
+    - Declare the item marker in `command_transport`, read it on transient and bound-stopped answers, carry it through `outbox.Filing` and `_file_one`, emit it from `tracker_jobs.run` once an adapter's `_sync` knows its item, and update `landed_reference`'s reason.
+    - Add each pending entry's record to `outbox.Summary`, write the composition and display bound in `outbox_sweep`, and use it in `render`, the completion sweep's lines, `replace_notes`, `run_status.format_queue` and `scripts/l5-sync`.
+    - Update the two schema descriptions, the docstrings and comments the change makes untrue, and `item_update`'s comment.
+  likely_file_changes:
+    - file: orchestration/markdown_fences.py
+      stage: implementer
+      reason: The shared reading of which lines lie inside fenced code blocks, and of what closes a fence a text leaves open.
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: Fence-aware readers, closing writers, the unnumbered rule, the item named on a transient answer, the frame's zero and expired limits, and its tail copy removed.
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: The unnumbered failure's words, the full-page remedy on both searches, and the item recorded once known.
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: The unnumbered failure's words, `_query` through the shared attribution, a fence-aware `_with_blocked_by`, and the item recorded once known.
+    - file: orchestration/tracker.py
+      stage: implementer
+      reason: The one statement of the tracker job error-tail bound and its shortening helper.
+    - file: orchestration/command_transport.py
+      stage: implementer
+      reason: The item marker declared and read on transient and bound-stopped answers, never as a landing reference, and its tail copy removed.
+    - file: orchestration/outbox.py
+      stage: implementer
+      reason: `Filing` carrying an item's reference, `_file_one` recording and keeping it, `Summary` carrying each pending entry's record, and `landed_reference`'s reason.
+    - file: orchestration/outbox_sweep.py
+      stage: implementer
+      reason: The one composition of what a pending entry says and its display bound, used by `render`, the completion sweep's lines and `replace_notes`.
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: The l5-status queue section shows each pending entry's reason and any item's reference.
+    - file: orchestration/filed_query.py
+      stage: implementer
+      reason: Its tail copy removed in favour of the shared helper.
+    - file: orchestration/item_update.py
+      stage: implementer
+      reason: Its tail copy removed, and the comment saying the middle of a command's error is carried rewritten.
+    - file: orchestration/process_tree.py
+      stage: implementer
+      reason: A stderr read under a limit keeps its last bytes.
+    - file: scripts/l5-sync
+      stage: implementer
+      reason: Each pending entry's reason and item printed beneath its key.
+    - file: schemas/outbox-entry.schema.json
+      stage: implementer
+      reason: A reference on a pending or failed entry, and every folder a poisoned file can be in with where each is reported.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The `sync_command` contract's optional marked line naming an item already made.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The document-section reader decides fences through the shared reading.
+    - file: tests/test_the_github_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: Fenced decoys, the unnumbered case, the full-page remedy, the item named on a transient answer, and its promise bullets.
+    - file: tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: Fenced decoys, the unnumbered case, fenced path and Blocked-by cases, the item named on a transient answer, and its promise bullets.
+    - file: tests/test_a_marker_quoted_in_a_code_block_is_not_read_as_one.py
+      stage: tester
+      reason: The shared fence reading, the payload, path and region readers, and both closing writers.
+    - file: tests/test_a_waiting_outbox_entry_says_why_and_where_its_item_is.py
+      stage: tester
+      reason: Reasons in l5-sync, l5-status and the sweeps' lines, the item's reference recorded, kept and shown, the marked line's limits, and `landed_reference`'s reason.
+    - file: tests/test_a_tracker_commands_long_error_keeps_its_end.py
+      stage: tester
+      reason: A configured command's error kept by its end, the zero and expired limits, and the written-once check with its planted copy.
+    - file: tests/test_a_report_of_what_git_said_leads_with_its_reason.py
+      stage: tester
+      reason: The classification of reads of a command's error output, where a classified read moves.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: Every section the description lists among the written statements the change makes untrue, and a section for this story.
+
+scope:
+  modify:
+    - orchestration/markdown_fences.py
+    - orchestration/tracker_jobs.py
+    - orchestration/github_tracker.py
+    - orchestration/gitlab_tracker.py
+    - orchestration/tracker.py
+    - orchestration/command_transport.py
+    - orchestration/outbox.py
+    - orchestration/outbox_sweep.py
+    - orchestration/run_status.py
+    - orchestration/filed_query.py
+    - orchestration/item_update.py
+    - orchestration/process_tree.py
+    - scripts/l5-sync
+    - schemas/outbox-entry.schema.json
+    - schemas/harness-config.schema.json
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - templates/config.yaml (its comment on `search_limit` stays true - a key search whose page fills still leaves the entry pending, and the limit is still refused above GitHub's cap)
+    - README.md (its `l5-sync` row and tracker sections stay true; nothing in it states the lookup rule, the error-tail rule or what a pending entry shows)
+    - schemas/story-brief.schema.json (its statement that a sync writes one marker per path and the query looks for a bare path's marker stays true, and is why paths carry no line number)
+    - plugin/skills/file-a-brief/SKILL.md (its warning that a path carrying a line number is filed under a marker no query asks for stays true)
+    - orchestration/own_brief.py (it records a story's own brief key only from a landed entry's reference, which this story keeps; the reason it passes on comes from `landed_reference` and gains the item's reference there)
+    - tests/history-fixtures/outbox_sweep.render.at-story-229-baseline.py.txt (it is `render` as story-229 found it, the evidence the comparison beside it is made against)
+
+verification_requirements:
+  - Each new behaviour has a test that fails without the change, beside a control - a fenced decoy for the key, an alias, the payload, a path, a Blocked-by line and a region marker beside the same marker outside a fence, which is read; the retried filing beside the issue the first attempt filed; the unnumbered issue beside the same issue numbered, which is landed on; the full page at a limit below the most GitHub answers and at that most, both read from `search_limit`'s declaration; a pending entry never offered beside one with a recorded reason; a command printing ordinary stdout on a transient exit, with nothing recorded, beside one printing the marked line; a long error planted with distinct first and last words; and the written-once check beside its planted copy.
+  - No test types a declared value - bounds, markers, setting names and limits are read from where they are declared.
+  - The existing promises of both adapters, the outbox, the sweeps and l5-status still hold, and `render`'s comparison with story-229's baseline still passes, since a summary carrying no pending entry's record renders as before.
+  - The verification confirms from the diff that `tests/conftest.py`'s reader uses the shared fence reading, that `item_update`'s comment was rewritten, that no new copy of the tail helper was added, and that `.harness/docs/ARCHITECTURE.md` matches the code.
+
+constraints:
+  - The markers' format, the lowest-number rule, the full-page refusal and the meaning of pending are unchanged, and so are GitHub's search, with its phrase, `--state all` and fields, and GitLab's paging.
+  - Exit codes keep their meanings. A command that prints no marked line, and a body or projection that leaves no fence open, behave and are written exactly as today.
+  - A transport failing to answer at all is reported once with a count, as today.
+  - Every sweep stays total - nothing added can raise out of it or make it refuse - and l5-status stays read-only and offline.
+  - A configured command's stdout is still read from its start; only a stderr read under a limit keeps its end.
+  - `schemas/harness-config.schema.json` changes only in `sync_command`'s description.
+  - If this story's change to `render` moves the comparison with story-229's baseline, that comparison is rewritten to hold story-229's own revisions, as the testing standard asks, rather than retyped.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-07 09:52:22
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 656
+brief_label: #656

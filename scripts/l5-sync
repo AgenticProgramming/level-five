@@ -14,7 +14,10 @@ is why this script and not they is where a bad configuration is refused.
 
 It exits zero for a queue it drained and for one left holding only pending
 entries a later sync will retry, and non-zero for a queue holding a failed
-or a poisoned entry, naming each one. A poisoned file — one that is not an
+or a poisoned entry, naming each one. Each pending entry is named with why
+it waits — the reason its last attempt recorded, or that it has not yet been
+offered to the tracker — and the item an earlier attempt already made, where
+one is recorded. A poisoned file — one that is not an
 entry — is named and left exactly as it is: the harness cannot know what a
 human meant by it.
 
@@ -53,7 +56,10 @@ def report(summary, queue: Path) -> int:
 
     The module collects; this decides how to say it and what it is worth. A
     failed or poisoned entry is what a later sweep cannot resolve on its own,
-    so those and only those are worth a non-zero status.
+    so those and only those are worth a non-zero status. Beneath each pending
+    key is why it waits — its recorded reason, or that it has not yet been
+    offered to the tracker — and the item an earlier attempt already made,
+    in the words every report of a pending entry shares.
     """
     print(f"outbox: {queue}")
     if not summary.transport:
@@ -64,6 +70,9 @@ def report(summary, queue: Path) -> int:
     )
     for key in summary.pending_keys:
         print(f"  pending: {key}")
+        said = outbox_sweep.why_waiting(summary, key)
+        if said:
+            print(f"      {said}")
     for key in summary.failed_keys:
         print(f"  failed:  {key}")
     for poisoned in summary.poisoned_files:

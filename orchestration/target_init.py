@@ -3,22 +3,36 @@
 What `scripts/l5-init` does, held here so the script parses its arguments and
 hands control over, which is what the architecture standard asks of scripts/.
 
-**Setting up and bringing up to date are one install path.** Every file the
-harness ships is installed where the repository lacks it and left alone where
-it has it, and each one installed is named: the starter configuration; the
-starter standards; the harness's own
-list of the kinds a brief may be filed under, copied to the path the
-repository's configuration names, so a new repository starts with a list of
-its own to edit rather than one it cannot; the harness's directories; and a
-file the repository's tracker adapter offers, where closing merged briefs is
-on. So the first run installs everything, a later run installs only what a
-newer harness ships that the repository lacks, and a run that finds nothing
-missing installs nothing and changes no file. A file the developer deleted on
-purpose comes back and is named, so it can be deleted again — except an
-adapter's offered file, which `close_merged_briefs: no` keeps away for good.
-Nothing a repository has is overwritten and no setting in an existing
-configuration is changed. No tracker script is installed and no
-.harness/scripts/ is made.
+**A first setup installs everything; a re-run installs only what the
+repository's own configuration names and lacks.** A repository holding no
+configuration is set up: the harness's directories, the starter standards,
+the harness's own list of the kinds a brief may be filed under, copied to the
+path the new configuration names so the repository starts with a list of its
+own to edit, the file the chosen tracker adapter offers, and the starter
+configuration, carrying the chosen adapter's block where one was chosen (see
+the question below). The configuration is written last, and
+whole or not at all, so its existence means a setup finished: a setup that
+raised partway, on a file it could not write or on the configuration's own
+write, leaves no configuration, and the next run is a first setup again and
+installs whatever that one did not.
+
+Once a configuration exists, the repository's standards and folders are its
+own. A re-run installs no starter standard, whether the repository deleted
+one, replaced the starters with its own or reads its standards from another
+folder, so the harness keeps one reader of the standards folder and a
+starter a later harness ships reaches only repositories set up after it. It
+makes none of the harness's directories either: whatever writes into one makes
+it, so a fresh clone that lacks the ones git keeps no record of loses nothing,
+and a re-run makes a folder only as the parent of a file it installs. What a
+re-run does install is the list of brief kinds, where the configuration names
+one of its own and nothing is there, and the file the repository's tracker
+adapter offers, where its tracker block is written and closing merged briefs
+is on; `close_merged_briefs: no` keeps that file away for good. A run that installs nothing changes no
+file and says the repository is up to date. Nothing a repository has is
+overwritten and no setting in an existing configuration is changed. No
+tracker script is installed and no .harness/scripts/ is made: a repository
+reaches GitHub or GitLab through the adapter the harness ships for it, named
+in its tracker block, and any other tracker through commands of its own.
 
 **Which tracker is a question asked before anything is written.** Where the
 configuration writes no tracker block and none of the four command keys, for
@@ -48,18 +62,29 @@ start or passes `tracker.SETUP_TIMEOUT_SECONDS` is one line, and l5-init
 still exits zero. Under command keys it says the harness has no list for such
 a tracker.
 
-Starter standards go where the first run has always put them, whatever the
-configuration names as its standards folder, so the harness keeps one reader
-of that folder; a repository that moved its standards elsewhere is told the
-file landed where nothing reads it.
+**The starter configuration states no number it did not read from the
+harness.** Every number it states that the harness declares is a figure — a
+name in braces — in the harness's own copy, and l5-init fills each one in
+when it writes a repository's copy, through `FIGURES` and `_figure`, the same
+map and the same statement of a figure the list below uses. Each is resolved
+for the configuration being written. A repository's copy is a snapshot: a
+later harness that changes a default leaves that copy's number as it was. The
+starter configuration is read whole at the start of every run, before
+anything is installed, and a braced name the harness resolves nothing for,
+other than the braces written as they stand (`LITERAL_BRACES` and a workflow
+token), is refused naming its line, as a mark that cannot be read is. Which
+braces are figures is read by one rule (`_figures_on`) wherever a figure is
+looked for, in a mark's words as on any other line, so a brace written as it
+stands is accepted in a mark and printed as it stands.
 
-The test command is written into a new starter configuration through
-`harness_config.written_value`, the one writer of a configured value, so the
-configuration reads back exactly the command given. A command no
-configuration line can hold is refused before anything is created. A command
-given where the configuration already exists is refused before anything is
-written, naming the line to edit instead, and a configuration that exists and
-cannot be read is reported with nothing installed.
+The test command is written into a new configuration through
+`harness_config.written_value`, the one writer of a configured value, after
+the figures are filled, so the configuration reads back exactly the command
+given, braces and all. A command no configuration line can hold is refused
+before anything is created. A command given where the configuration already
+exists is refused before anything is written, naming the line to edit
+instead, and a configuration that exists and cannot be read is reported with
+nothing installed.
 
 **Every run ends by saying what is left to fill in.** The settings a
 repository has to fill in before a feature works are listed, grouped by
@@ -89,11 +114,16 @@ name stands for the value the harness resolves for that setting in the
 repository, and any other name for a value the harness declares that is no
 setting's, such as the cap that switches the inspection off. Each is read
 through `story_inspection`'s own readers, so this module never imports
-`inspection`, which only `story_inspection` and `l5-inspect` may, and resolves
-no figure a second time, and no figure is typed into the template.
+`inspection`, which only `story_inspection` and `l5-inspect` may, nor the
+filed query, which only its declared callers may, and no figure is typed into
+the template. So is each figure on the starter line an entry tells a
+repository to add, where its configuration has no line for the setting: the
+entry states it as a number, since the line it points at carries the figure's
+name.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import sys
@@ -101,18 +131,31 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import adapters
+import atomic_write
+import command_transport
 import harness_config
+import outbox_sweep
 import per_system_config
+import story_coordinator
 import story_inspection
+import suite_pass
 import tracker
 import tracker_jobs
 
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 
+#: The item update's module, whose declarations figures read. Only the
+#: callers the suite declares may import it, and l5-init publishes nothing, so
+#: it is reached through the coordinator, a declared caller that already holds
+#: it: a figure reads the declaration where it is, and no caller is added.
+#: The filed query's declarations are under the same rule and are read through
+#: `story_inspection.filed_query_defaults`.
+ITEM_UPDATE = story_coordinator.item_update
+
 #: The test command a repository is initialised with when it names none.
 DEFAULT_TEST_COMMAND = "echo 'no test command configured'"
 
-#: The directories every initialised repository's .harness/ holds.
+#: The directories a first setup makes in a repository's .harness/.
 HARNESS_SUBDIRECTORIES = ("standards", "docs", "stories", "runs", "logs")
 
 #: A repository's configuration, from its root.
@@ -122,6 +165,13 @@ CONFIG_PATH = Path(".harness") / "config.yaml"
 #: test command is written into.
 TEMPLATE_PATH = Path("templates") / "config.yaml"
 TEST_COMMAND_SLOT = "{test_command}"
+
+#: The braces the starter configuration writes as they stand, which no figure
+#: fills: the test command's slot, replaced by the command exactly as given,
+#: and the test-selection command's substitution point, which the harness
+#: replaces with a nominated test. A workflow token — a name the workflow
+#: declarations may reference, in double braces — is written as it stands too.
+LITERAL_BRACES = (TEST_COMMAND_SLOT, story_coordinator.TEST_SUBSTITUTION)
 
 #: The line opening a mark in the starter configuration: the feature the
 #: marked setting belongs to, in parentheses, then the first of the words
@@ -136,8 +186,14 @@ MARK_CONTINUES = re.compile(r"^#\s{2,}(?P<words>\S.*)$")
 #: setting written out or commented out by one hash and a space.
 MARKED_SETTING = re.compile(r"^(?:# )?(?P<key>[a-z_][a-z0-9_]*):")
 
-#: A figure in a mark's words: a name in braces, which `FIGURES` resolves.
-FIGURE =re.compile(r"\{(?P<key>[a-z_][a-z0-9_]*)\}")
+#: A line setting a value, once the hash and space commenting it out are
+#: taken off: the marked setting's own line, or a line of the block it opens,
+#: indented past it. `value` is what the line writes after the key's colon.
+OFFERED_SETTING = re.compile(r"^\s*(?P<key>[a-z_][a-z0-9_]*):(?P<value>.*)$")
+
+#: A figure in the starter configuration: a name in braces, which `FIGURES`
+#: resolves.
+FIGURE = re.compile(r"\{(?P<key>[a-z_][a-z0-9_]*)\}")
 
 #: A top-level setting's line in a repository's configuration, written out or
 #: commented out, under its plain key or a key written for one system:
@@ -183,12 +239,17 @@ REFUSED_FEATURE = "Settings every harness command refuses"
 REFUSED_UNTIL_CORRECTED = (
     "every harness command refuses this configuration until it is corrected")
 
+#: The kinds of tracker adapter setting a number is declared for.
+NUMBER_KINDS = (adapters.POSITIVE_INTEGER, adapters.NON_NEGATIVE_NUMBER)
+
 
 class MarkProblem(ValueError):
-    """A mark in the starter configuration that cannot be read as one.
+    """A starter configuration l5-init cannot read: a mark it cannot read as
+    one, or a braced name it resolves no figure for.
 
-    Raised rather than the mark being dropped, because a mark silently
-    dropped is a setting silently left off the list.
+    Raised rather than the mark or the name being passed over, because a mark
+    silently dropped is a setting silently left off the list, and a name
+    passed over is a number left unfilled in a repository's configuration.
     """
 
 
@@ -197,12 +258,18 @@ class Mark:
     """One marked setting of the starter configuration.
 
     `line` is the setting's own line in the starter configuration, from 1.
+    `offered` holds `(setting, value)` for each line, of the setting's own
+    and the block it opens, that writes a figure in its value: the name the
+    line sets and its value as the starter configuration writes it, figures
+    braced, so an entry telling a repository to add the line can state each
+    figure resolved for that repository.
     """
 
     feature: str
     key: str
     words: str
     line: int
+    offered: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -213,6 +280,20 @@ class Entry:
     key: str
     where: str
     consequence: str
+
+
+@dataclass(frozen=True)
+class Starter:
+    """The harness's starter configuration, read whole at the start of a run.
+
+    `text` is the harness's own copy as written, figures and the test
+    command's slot included; `marks` the marks it carries; and `values` the
+    values it gives a repository when l5-init is given no options.
+    """
+
+    text: str
+    marks: tuple[Mark, ...]
+    values: dict
 
 
 def _cap(config: dict):
@@ -232,31 +313,192 @@ def _switched_off(config: dict):
     return story_inspection.SWITCHED_OFF, ""
 
 
-#: How each figure a mark may state is resolved, by the name the mark writes
-#: in braces: a setting's name for the value the harness resolves for that
-#: setting in the repository, and any other name for a value the harness
-#: declares that is no setting's. Each resolver takes the repository's
-#: configuration and answers `(value, problem)`, the value None where the
-#: harness resolves none, with the problem saying why. Every figure is read
-#: from where the harness declares or resolves it when l5-init runs, through
-#: the story inspection's own readers, so none is resolved a second time here
-#: and none is typed into the template. These are the figures, not the
-#: settings the list can name: those are the marks'.
+def _lowest_severity(config: dict):
+    """`(severity, "")`: the lowest severity the inspection's scale defines."""
+    return story_inspection.severity_scale()[0], ""
+
+
+def _highest_severity(config: dict):
+    """`(severity, "")`: the highest severity the inspection's scale defines."""
+    return story_inspection.severity_scale()[1], ""
+
+
+def _mandate_depth(config: dict):
+    """`(depth, "")`: the bound the coordinator's own reading of the setting
+    resolves for `config`, which falls back to its declared default itself."""
+    return story_coordinator.mandate_max_depth(config), ""
+
+
+def _pause_wait_when_unset(config: dict):
+    """`(seconds, "")`: the bound on an unattended wait the coordinator's own
+    reading resolves where the setting is unset. It is no setting's value, so
+    the starter's own line setting one does not change it."""
+    return story_coordinator.pause_wait_bound({}), ""
+
+
+def _transient_exit_code(config: dict):
+    """`(code, "")`: the exit code a configured command reports a transient
+    failure with, as the transport declares it."""
+    return command_transport.TRANSIENT_EXIT_CODE, ""
+
+
+def _written_or_default(key: str, default):
+    """A resolver for a setting whose module exposes no reading of it that
+    takes a configuration: `(value, "")`, the value being what the
+    configuration writes for `key`, as written, or, where it writes none,
+    what `default` answers — the declaration, read when l5-init runs, so a
+    replaced declaration is followed."""
+    def resolve(config: dict):
+        written = config.get(key)
+        return (default() if written is None else written), ""
+    return resolve
+
+
+def _adapter_number(adapter: str, setting: str, field: str):
+    """A resolver for a number a shipped tracker adapter declares for one of
+    its settings: `field` is `default` or `maximum`. The declaration is read
+    through the tracker seam each time, so a replaced one is followed."""
+    def resolve(config: dict):
+        make = tracker.shipped().get(adapter)
+        found = [one for one in make().settings
+                 if one.name == setting] if make else []
+        if not found:
+            return None, f"the {adapter} adapter declares no {setting}"
+        return getattr(found[0], field), ""
+    return resolve
+
+
+def _adapter_figures() -> dict:
+    """A figure for each number a shipped tracker adapter declares: its
+    name and a numeric setting's, joined by an underscore, for the setting's
+    default, and that name with `_maximum` after it for the most the setting
+    may be, where the adapter declares a most."""
+    figures = {}
+    for name, make in tracker.shipped().items():
+        for setting in make().settings:
+            if setting.kind not in NUMBER_KINDS:
+                continue
+            figures[f"{name}_{setting.name}"] = _adapter_number(
+                name, setting.name, "default")
+            if setting.maximum is not None:
+                figures[f"{name}_{setting.name}_maximum"] = _adapter_number(
+                    name, setting.name, "maximum")
+    return figures
+
+
+#: How each figure the starter configuration may state is resolved, by the
+#: name it writes in braces, whether in a mark's words or anywhere else, and
+#: read as a figure by `_figures_on` alone. A
+#: top-level setting's name stands for the value the harness resolves for
+#: that setting in the configuration it is resolved for — its default where
+#: that configuration leaves it unset — read through the harness's own reading
+#: of the setting where one takes a configuration, and otherwise as the
+#: configuration writes it or from the default its module declares. A shipped
+#: tracker adapter's name joined to one of its numeric settings' names stands
+#: for that setting's declared default, and with `_maximum` after it for the
+#: most it may be. Any other name stands for a value the harness declares that
+#: is no setting's, such as the cap that switches the inspection off.
+#:
+#: Each resolver takes the configuration and answers `(value, problem)`, the
+#: value None where the harness resolves none, with the problem saying why.
+#: Every figure is read from where the harness declares or resolves it when
+#: l5-init runs, the inspection's through the story inspection's own readers,
+#: so none is typed here or into the starter configuration. A figure in a mark
+#: is resolved for the repository each time the list is made; a figure
+#: anywhere in the starter configuration is resolved for the new
+#: configuration when a first setup writes it; and a figure on a starter line
+#: an entry tells a repository to add is resolved for the repository too.
+#: These are the figures, not the settings the list can name: those are the
+#: marks'.
 FIGURES = {
     story_inspection.MAX_FILES_KEY: _cap,
     story_inspection.MAX_COST_KEY: story_inspection.allowance,
+    story_inspection.MAX_FINDINGS_KEY: story_inspection.findings_limit,
+    story_inspection.MIN_SEVERITY_KEY: story_inspection.severity_floor,
     "inspection_switched_off": _switched_off,
+    "inspection_lowest_severity": _lowest_severity,
+    "inspection_highest_severity": _highest_severity,
+    outbox_sweep.TIMEOUT_KEY: _written_or_default(
+        outbox_sweep.TIMEOUT_KEY,
+        lambda: command_transport.DEFAULT_TIMEOUT_SECONDS),
+    outbox_sweep.LIMIT_KEY: outbox_sweep.sweep_limit,
+    **{key: _written_or_default(
+        key, lambda key=key: story_inspection.filed_query_defaults()[key])
+       for key in story_inspection.filed_query_defaults()},
+    ITEM_UPDATE.TIMEOUT_KEY: _written_or_default(
+        ITEM_UPDATE.TIMEOUT_KEY, lambda: ITEM_UPDATE.DEFAULT_TIMEOUT_SECONDS),
+    suite_pass.TIMEOUT_KEY: _written_or_default(
+        suite_pass.TIMEOUT_KEY, lambda: suite_pass.DEFAULT_TIMEOUT_SECONDS),
+    story_coordinator.MANDATE_MAX_DEPTH_KEY: _mandate_depth,
+    "pause_wait_when_unset": _pause_wait_when_unset,
+    "transient_exit_code": _transient_exit_code,
+    **_adapter_figures(),
 }
 
 
 def _figure(key: str, config: dict) -> str:
     """The figure `FIGURES` resolves for `key` under `config`, as an entry
-    states it; where the harness resolves none, the problem it names, in
-    brackets, stands in its place."""
+    states it and as a written configuration carries it; where the harness
+    resolves none, the problem it names, in brackets, stands in its place."""
     value, problem = FIGURES[key](config)
     if value is None:
         return f"[{problem}]"
     return f"{value:g}" if isinstance(value, float) else str(value)
+
+
+def _figures_on(line: str):
+    """Each figure `line` writes, as a match of `FIGURE`: every braced name
+    but the braces written as they stand, a `LITERAL_BRACES` entry or a
+    workflow token in double braces.
+
+    The one reading of which braces are figures, for a mark's words, for a
+    line of the starter configuration and for a value it offers alike, so a
+    brace accepted in one is accepted in every one and filled in none."""
+    tokens = harness_config.workflow_token_values({})
+    for found in FIGURE.finditer(line):
+        if found.group(0) in LITERAL_BRACES:
+            continue
+        doubled = (line[found.start() - 1:found.start()] == "{"
+                   and line[found.end():found.end() + 1] == "}")
+        if doubled and found.group("key") in tokens:
+            continue
+        yield found
+
+
+def unresolved_figures(text: str) -> None:
+    """Raise `MarkProblem` naming the first line of the starter
+    configuration's `text` that writes a braced name `FIGURES` resolves
+    nothing for, outside the braces written as they stand."""
+    for number, line in enumerate(text.splitlines(), start=1):
+        unresolved = sorted({found.group("key") for found in _figures_on(line)
+                             if found.group("key") not in FIGURES})
+        if unresolved:
+            raise MarkProblem(
+                f"{TEMPLATE_PATH.as_posix()} line {number} names "
+                f"{', '.join(unresolved)} in braces, and the harness resolves "
+                "no figure for it")
+
+
+def filled_in(text: str, config: dict) -> str:
+    """The starter configuration's `text` with every figure replaced as
+    `_figure` states it for `config`, and every other character, the braces
+    written as they stand among them, as it was."""
+    return "".join(
+        _fill_line(line, config) for line in text.splitlines(keepends=True))
+
+
+def _fill_line(line: str, config: dict) -> str:
+    """`line` with each figure on it replaced as `_figure` states it for
+    `config`, and the braces written as they stand left as they are. Each
+    figure the list states — in a mark's words, or on a line it tells a
+    repository to add — is filled here too."""
+    pieces, at = [], 0
+    for found in _figures_on(line):
+        pieces.append(line[at:found.start()])
+        pieces.append(_figure(found.group("key"), config))
+        at = found.end()
+    pieces.append(line[at:])
+    return "".join(pieces)
 
 
 def marks(text: str, declared) -> tuple[Mark, ...]:
@@ -266,7 +508,9 @@ def marks(text: str, declared) -> tuple[Mark, ...]:
     is tied to the setting on the line after them. A mark tied to no setting
     the harness reads (`declared`), saying nothing, naming a figure `FIGURES`
     cannot resolve, or marking a setting already marked raises `MarkProblem`
-    naming its line.
+    naming its line. Its words are read for figures as every line is
+    (`_figures_on`), so a brace written as it stands is no figure there
+    either, and is printed as it stands.
     """
     lines = text.splitlines()
     found: list[Mark] = []
@@ -293,8 +537,8 @@ def marks(text: str, declared) -> tuple[Mark, ...]:
             raise MarkProblem(
                 f"{where} marks {setting.group('key')} and says nothing about "
                 "what goes wrong until it is filled in")
-        unresolved = sorted({one for one in FIGURE.findall(said)
-                             if one not in FIGURES})
+        unresolved = sorted({one.group("key") for one in _figures_on(said)
+                             if one.group("key") not in FIGURES})
         if unresolved:
             raise MarkProblem(
                 f"{where} names {', '.join(unresolved)} in braces, and the "
@@ -304,9 +548,33 @@ def marks(text: str, declared) -> tuple[Mark, ...]:
                 f"{where} marks {setting.group('key')}, which an earlier mark "
                 "already marks")
         found.append(Mark(feature=opened.group("feature").strip(),
-                          key=setting.group("key"), words=said, line=at + 1))
+                          key=setting.group("key"), words=said, line=at + 1,
+                          offered=_offered(lines, at)))
         index = at + 1
     return tuple(found)
+
+
+def _offered(lines: list[str], at: int) -> tuple[tuple[str, str], ...]:
+    """`(setting, value)` for each line, of the setting at index `at` of the
+    starter configuration's `lines` and the block it opens, whose value
+    writes a figure: the name the line sets and its value as written.
+
+    The block is the lines beneath the setting indented past it and commented
+    out as it is — the tracker's block beneath its commented `tracker:` line,
+    say — so a line a repository is told to add is read whole."""
+    hashed = "# " if lines[at].startswith("# ") else ""
+
+    def in_block(line: str) -> bool:
+        return line.startswith(hashed) and line[len(hashed):][:1].isspace()
+
+    block = itertools.takewhile(in_block, lines[at + 1:])
+    offered = []
+    for line in [lines[at], *block]:
+        setting = OFFERED_SETTING.match(line[len(hashed):])
+        if setting and any(_figures_on(setting.group("value"))):
+            offered.append((setting.group("key"),
+                            setting.group("value").strip()))
+    return tuple(offered)
 
 
 def starter_values(text: str) -> dict:
@@ -316,6 +584,35 @@ def starter_values(text: str) -> dict:
     written = harness_config.written_value(DEFAULT_TEST_COMMAND)
     return harness_config.config_from_text(
         text.replace(TEST_COMMAND_SLOT, written))
+
+
+def read_starter(harness_root: Path | None = None) -> Starter:
+    """The harness's starter configuration, read whole: its text, its marks
+    and the values it gives a repository.
+
+    Raises `MarkProblem` naming the line where a mark cannot be read as one
+    (`marks`) or a braced name outside the braces written as they stand is
+    one the harness resolves no figure for (`unresolved_figures`). The marks
+    are read first, so a mark naming a figure nothing resolves is named as
+    the mark it is.
+    """
+    harness_root = harness_root or HARNESS_ROOT
+    text = (harness_root / TEMPLATE_PATH).read_text(encoding="utf-8")
+    found = marks(text, harness_config.declared_config_keys(harness_root))
+    unresolved_figures(text)
+    return Starter(text=text, marks=found, values=starter_values(text))
+
+
+def written_config(starter: Starter, written_command: str) -> str:
+    """The configuration a first setup writes: the starter configuration with
+    each figure filled in for the configuration being written, and then the
+    test command's slot replaced by `written_command`, the command as
+    `harness_config.written_value` writes it. The figures are filled first,
+    so a brace in the command is written exactly as given."""
+    config = harness_config.config_from_text(
+        starter.text.replace(TEST_COMMAND_SLOT, written_command))
+    return filled_in(starter.text, config).replace(
+        TEST_COMMAND_SLOT, written_command)
 
 
 def _test_command(value, config: dict, starter_value):
@@ -440,50 +737,62 @@ def _governing(written, key: str) -> str | None:
         {name: name for name in written}).get(key)
 
 
-def _where(mark: Mark, config_text: str) -> str:
-    """Where in the repository's configuration `mark`'s setting is changed."""
-    return _where_key(mark.key, config_text, mark.line)
+def _where(mark: Mark, config_text: str, config: dict) -> str:
+    """Where in the repository's configuration `mark`'s setting is changed.
+
+    Where the configuration has no line for it, the entry names the starter
+    configuration's line to add, and states each figure that line, or the
+    block it opens, writes in a value as the number resolved for the
+    repository (`config`), as the mark's words are stated: the line pointed
+    at carries the figure's name, which no repository can use as it stands.
+    """
+    if line_for(config_text, mark.key) is None:
+        filled = [f"{setting} at {_fill_line(value, config)}"
+                  for setting, value in mark.offered]
+        return (f"{CONFIG_PATH.as_posix()} has no line for it: add a {mark.key} "
+                "line, written as the harness's starter configuration writes it at "
+                f"{TEMPLATE_PATH.as_posix()} line {mark.line}"
+                + (f", with {_joined(filled)}" if filled else ""))
+    return _where_key(mark.key, config_text)
 
 
-def _where_key(key: str, config_text: str, template_line: int | None = None) -> str:
-    """Where in the repository's configuration `key` is changed;
-    `template_line` is its line in the starter configuration, where it has
-    one there."""
-    config = CONFIG_PATH.as_posix()
+def _where_key(key: str, config_text: str) -> str:
+    """Where in the repository's configuration `key` is changed, for a key
+    the starter configuration marks or not."""
+    path = CONFIG_PATH.as_posix()
     found = line_for(config_text, key)
     if found is None:
-        if template_line is None:
-            return f"{config} has no line for it: add a {key} line"
-        return (f"{config} has no line for it: add a {key} line, written "
-                "as the harness's starter configuration writes it at "
-                f"{TEMPLATE_PATH.as_posix()} line {template_line}")
+        return f"{path} has no line for it: add a {key} line"
     number, commented = found
     if commented:
-        return (f"{config} line {number}, commented out there: uncomment it "
+        return (f"{path} line {number}, commented out there: uncomment it "
                 "and fill it in")
-    return f"{config} line {number}"
+    return f"{path} line {number}"
 
 
-def _figures_in(words: str, config: dict) -> str:
-    """`words` with each figure replaced as `_figure` states it for `config`."""
-    return FIGURE.sub(lambda found: _figure(found.group("key"), config), words)
+def _joined(items: list[str]) -> str:
+    """`items` as ordinary English: one is itself, two are "A and B", and
+    more are "A, B and C"."""
+    if len(items) <= 1:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} and {items[-1]}"
 
 
 def left_to_fill_in(config: dict, config_text: str,
-                    harness_root: Path | None = None) -> list[Entry]:
+                    harness_root: Path | None = None, *,
+                    starter: Starter | None = None) -> list[Entry]:
     """What a repository whose configuration is `config`, written as
     `config_text`, still has to fill in.
 
     Grouped by feature, the features in the order the starter configuration
     first marks each, and within one feature in the order its marks are
     written — so a feature keeps its place however much of the list is
-    filled in. Raises `MarkProblem` where a mark in the starter configuration
-    cannot be read as one.
+    filled in. `starter` is the starter configuration already read, and it is
+    read from `harness_root` where none is given, raising `MarkProblem` where
+    it cannot be read.
     """
-    harness_root = harness_root or HARNESS_ROOT
-    template = (harness_root / TEMPLATE_PATH).read_text(encoding="utf-8")
-    starter = starter_values(template)
-    offered = starter.get("allowed_tools") or []
+    starter = starter or read_starter(harness_root)
+    offered = starter.values.get("allowed_tools") or []
     beyond = sorted(set(offered) - READ_ONLY_GRANTS) if isinstance(offered, list) else []
     if beyond:
         raise MarkProblem(
@@ -491,15 +800,16 @@ def left_to_fill_in(config: dict, config_text: str,
             "and READ_ONLY_GRANTS in orchestration/target_init.py does not hold it, "
             "so a repository keeping the starter's list would leave the list of what "
             "is left to fill in")
-    found = marks(template, harness_config.declared_config_keys(harness_root))
+    found = starter.marks
     features = list(dict.fromkeys(mark.feature for mark in found))
     entries = []
     for mark in sorted(found, key=lambda one: features.index(one.feature)):
-        left, problem = unfilled(mark, config, starter, harness_root)
+        left, problem = unfilled(mark, config, starter.values, harness_root)
         if left:
             entries.append(Entry(
-                feature=mark.feature, key=mark.key, where=_where(mark, config_text),
-                consequence=problem or _figures_in(mark.words, config)))
+                feature=mark.feature, key=mark.key,
+                where=_where(mark, config_text, config),
+                consequence=problem or _fill_line(mark.words, config)))
     marked = {mark.key for mark in found}
     for key, value in config.items():
         if key in marked:
@@ -623,23 +933,42 @@ def initialize(target: Path, test_command: str | None = None,
     where none was given. `tracker_answer` answers which tracker the
     repository uses, None where `--tracker` was not given; `stdin` is where
     the question is asked, `sys.stdin` by default. An answer that is not one
-    of `answers()` is refused, exit one, before anything is written. Where
-    `target` holds no configuration, everything the harness ships is
-    installed, the configuration written with the test command or with
-    `DEFAULT_TEST_COMMAND`; a test command no configuration line can hold is
-    refused, exit one, named with the reason on stderr, before anything is
-    created. Where it holds one, a test command given is refused before
-    anything is written, naming the line to edit, and a configuration that
-    cannot be read is reported with nothing installed, both exit one;
-    otherwise every shipped file the repository lacks is installed. Where no
-    tracker is written the question is asked before anything is written, as
-    the module says, and an interrupt there exits
+    of `answers()` is refused, exit one, before anything is written. Then the
+    starter configuration is read whole, and one it cannot read — a mark it
+    cannot read as one, or a braced name it resolves no figure for — is
+    refused, exit one, naming the line on stderr, before anything is
+    installed.
+
+    Where no tracker is written the question is asked before anything is
+    written, as the module says, and an interrupt there exits
     `plan_approval.INTERRUPTED_EXIT_CODE` with nothing written; where one is
     written, a `tracker_answer` naming anything else is refused, exit one,
-    with nothing written. Either way each file and directory installed is
-    named, the list of what is left to fill in is printed for the repository
-    as it then stands, and so is what its tracker still needs. A file that
-    cannot be written raises, exiting non-zero naming it, as it always has.
+    with nothing written.
+
+    Where `target` holds no configuration, it is set up: the configuration's
+    text is worked out first, its figures filled in, the test command, or
+    `DEFAULT_TEST_COMMAND`, placed and the chosen adapter's block written
+    beneath `BLOCK_MARKER`, and a test command no configuration line can hold
+    is refused, exit one, named with the reason on stderr, before anything is
+    created. Then the harness's directories, the starter standards, the list
+    of brief kinds and the file the chosen adapter offers are installed where
+    each is missing, and the configuration is written last, whole or not at
+    all (`atomic_write.write_text`), so a setup that raises partway, its own
+    write included, leaves none and the next run sets the repository up
+    again.
+
+    Where it holds one, a test command given is refused before anything is
+    written, naming the line to edit, and a configuration that cannot be read
+    is reported with nothing installed, both exit one; otherwise a chosen
+    adapter's block is written into it, every other byte kept, and the list
+    of brief kinds, where the configuration names one of its own and nothing
+    is there, and the file its adapter offers, where closing merged briefs is
+    on, are installed, and nothing else is.
+
+    Either way each file and directory installed is named, the list of what
+    is left to fill in is printed for the repository as it then stands, and
+    so is what its tracker still needs. A file that cannot be written raises,
+    exiting non-zero naming it, as it always has.
     """
     harness_root = harness_root or HARNESS_ROOT
     stdin = sys.stdin if stdin is None else stdin
@@ -653,6 +982,13 @@ def initialize(target: Path, test_command: str | None = None,
         print(f"--tracker {tracker_answer!r} is refused: it is none of the answers "
               f"l5-init takes, which are {', '.join(offered)}. Nothing was written.",
               file=sys.stderr)
+        return 1
+
+    try:
+        starter = read_starter(harness_root)
+    except MarkProblem as problem:
+        print(f"The harness's starter configuration cannot be read, so "
+              f"nothing was installed: {problem}", file=sys.stderr)
         return 1
 
     if existing:
@@ -673,6 +1009,8 @@ def initialize(target: Path, test_command: str | None = None,
         except harness_config.UnwritableValue as refusal:
             print(f"The test command is refused: {refusal}", file=sys.stderr)
             return 1
+        config_text = written_config(starter, written)
+        config = harness_config.config_from_text(config_text)
 
     already = written_tracker(config_text) if existing else []
     notes: list[str] = []
@@ -721,23 +1059,9 @@ def initialize(target: Path, test_command: str | None = None,
         if answer not in (OWN_COMMANDS, NO_TRACKER):
             chosen = answer
 
-    installed: list[Path] = []
-    for sub in HARNESS_SUBDIRECTORIES:
-        directory = harness_dir / sub
-        if not directory.exists():
-            directory.mkdir(parents=True)
-            installed.append(directory)
-
-    if not existing:
-        config_text = (templates / TEMPLATE_PATH.name).read_text(
-            encoding="utf-8").replace(TEST_COMMAND_SLOT, written)
-        if chosen:
-            config_text = with_block(config_text, _block_for(chosen))
-        # Unix line endings on every system, so the configuration a Windows
-        # developer initializes is the file a Mac developer would have.
-        config_file.write_text(config_text, encoding="utf-8", newline="\n")
-        installed.append(config_file)
-        config = harness_config.load_config(target)
+    if chosen and not existing:
+        config_text = with_block(config_text, _block_for(chosen))
+        config = harness_config.config_from_text(config_text)
     elif chosen:
         # The configuration's own bytes, its line endings among them, are
         # kept; only the block, written with Unix line endings, is added.
@@ -750,19 +1074,31 @@ def initialize(target: Path, test_command: str | None = None,
         notes.append(f"Wrote the {chosen} tracker block into {CONFIG_PATH.as_posix()}, "
                      f"{placed}, every setting at its default.")
 
-    standards = _install(templates / "standards", "*.md",
-                         harness_dir / "standards")
-    installed.extend(standards)
+    directories: list[Path] = []
+    standards: list[Path] = []
+    if not existing:
+        for sub in HARNESS_SUBDIRECTORIES:
+            directory = harness_dir / sub
+            if not directory.exists():
+                directory.mkdir(parents=True)
+                directories.append(directory)
+        standards = _install(templates / "standards", "*.md",
+                             harness_dir / "standards")
     brief_list = install_brief_categories(target, harness_root, config)
-    if brief_list is not None:
-        installed.append(brief_list)
     offered_files = install_offered(target, harness_root, config)
-    installed.extend(path for path, _ in offered_files)
+    if not existing:
+        # Written last, and whole or not at all through the harness's one
+        # temporary-and-replace write: its existence is what says a setup
+        # finished, so a write cut off partway must leave no file rather than
+        # an empty or a partial one. That write puts Unix line endings on
+        # every system, so the configuration a Windows developer initializes
+        # is the file a Mac developer would have.
+        atomic_write.write_text(config_file, config_text)
 
+    installed = [*directories, *([] if existing else [config_file]),
+                 *standards, *([] if brief_list is None else [brief_list]),
+                 *(path for path, _ in offered_files)]
     _say_installed(target, installed, existing)
-    unread = _standards_nothing_reads(target, config, standards)
-    if unread:
-        print(unread)
     for note in notes:
         print(note)
     if answered == OWN_COMMANDS:
@@ -770,7 +1106,7 @@ def initialize(target: Path, test_command: str | None = None,
     for path, file in offered_files:
         print(_offered_said(target, path, file))
     print()
-    print(said(left_to_fill_in(config, config_text, harness_root)))
+    print(said(left_to_fill_in(config, config_text, harness_root, starter=starter)))
     report = setup_report(target, config, live=not chosen)
     if report:
         print()
@@ -925,23 +1261,6 @@ def _say_installed(target: Path, installed: list[Path], existing: bool) -> None:
               "nothing was installed.")
 
 
-def _standards_nothing_reads(target: Path, config: dict,
-                             standards: list[Path]) -> str:
-    """What to say where a starter standard was installed into a folder this
-    repository's configuration does not read its standards from, or ""."""
-    declared = config.get("standards_dir")
-    if not standards or not isinstance(declared, str) or not declared:
-        return ""
-    reads = (target / declared).resolve()
-    if reads == standards[0].parent.resolve():
-        return ""
-    names = ", ".join(harness_config.relative_text(one, target)
-                      for one in standards)
-    return (f"This repository's configuration reads its standards from "
-            f"{declared}, so nothing reads {names}: move or delete "
-            f"{'it' if len(standards) == 1 else 'them'}.")
-
-
 def _install(source: Path, pattern: str, destination: Path,
              mode: int | None = None) -> list[Path]:
     """Copy every template under `source` matching `pattern` into
@@ -976,7 +1295,8 @@ def install_brief_categories(target: Path, harness_root: Path | None = None,
     and moving it there moves where the copy lands with no other edit. A
     configuration naming no list of its own reads the harness's, and nothing
     is copied for it. A file already at the named path is this repository's
-    own and is left as it is.
+    own and is left as it is. The folder it goes in is made where it is
+    missing, the one folder a re-run makes.
     """
     harness_root = harness_root or HARNESS_ROOT
     if config is None:

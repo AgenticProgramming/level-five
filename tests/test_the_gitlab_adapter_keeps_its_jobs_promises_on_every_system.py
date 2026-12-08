@@ -17,20 +17,31 @@ label of a scope rather than dropping the others.
     declared choices is refused before any work, naming it and, for a choice,
     every choice.
   * **Sync.** One entry filed twice lands on one issue, also where the answer
-    to the request that created the issue was lost; an issue carrying the key
-    anywhere but in its key marker is never landed on; where several issues
-    carry the key marker, the earliest filed is landed on; an entry whose key
-    finds nothing lands on the issue one of its aliases finds and changes
-    nothing on it; an entry whose blockers are not a list of issue references
-    is refused before glab is asked anything, whether its key is new, already
-    filed, or filed under an alias, with the refusal the outbox marks failed.
-    A new issue carries every label it is filed with in the one request
-    that creates it; an issue found under its own key gains, in one edit, only
-    the labels it lacks, none in a scope it already holds one in, and nothing
-    is written where nothing is missing.
+    to the request that created the issue was lost, and where the brief's
+    body leaves a code block open; an issue carrying the key
+    anywhere but in its key marker on a line of its own outside every fenced
+    code block is never landed on, under the entry's own key or an alias, a
+    marker quoted in a block closed or left open among them; where several
+    issues carry the key marker, the earliest filed is landed on, and where
+    one of them answers a number that cannot be read the entry waits, nothing
+    is written, and the failure names the search and the number; an entry
+    whose key finds nothing lands on the issue one of its aliases finds and
+    changes nothing on it; an entry whose blockers are not a list of issue
+    references is refused before glab is asked anything, whether its key is
+    new, already filed, or filed under an alias, with the refusal the outbox
+    marks failed. A new issue carries every label it is filed with in the
+    one request that creates it; an issue found under its own key gains, in
+    one edit, only the labels it lacks, none in a scope it already holds one
+    in, and nothing is written where nothing is missing. A Blocked-by line
+    quoted in a code block is not counted as written, and the line is
+    written above the key marker that stands outside every block. A sync
+    that found its issue and then answered transiently names the issue on
+    the line a filing command marks an item already made with.
   * **Query.** The dedupe answer reads the open briefs and the rejected closed
     ones rather than searching, attributes exactly the asked paths each
-    carries, reads every page until one comes back short, and fails rather than
+    carries on a line of its own outside every fenced code block and reports
+    no brief whose only marker for a path is quoted in one, reads every page
+    until one comes back short, and fails rather than
     shortening where a page cannot be read. A fetch answers the key that
     names the issue when handed back, its label and the brief recorded on it:
     the issue's number, by any form of reference, where it is in the project
@@ -44,17 +55,28 @@ label of a scope rather than dropping the others.
     it lands in the project its push address names rather than the project
     the tracker block names; the question's own project comes first, and the
     configured project, then glab's, serve a question with no push address.
-    A push address naming no GitLab project is refused before anything is
-    started, in one line naming the commit, and no line a pass prints carries
-    a credential the address held. The server is the question's, else the
-    configured one, else the one the push address reaches, and only the last
-    asks ssh: a nickname reaches the server ssh names, GitLab's server for SSH
-    over port 443 reads as the main server it stands for, a host ssh could
-    read as an option is never handed to it, and where ssh gives no answer the
-    host is used as written and only a failed post says why.
+    A push address naming no GitLab project — a folder on this machine, a
+    file:// address whatever host it names, a drive path, a push handed to a
+    helper program, or a path no project could have — is refused before
+    anything is started, in one line naming the commit, and no line a pass
+    prints carries a credential the address held. A pass pushed to a form git
+    reads as asking the same server for the same project — a slash after the
+    colon or at the end, an empty port — is posted, and found by a lookup,
+    where one pushed to the plain scp-like form is, and a host in brackets is
+    read whole. The server is the question's, else the configured one, else
+    the one the push address reaches, and only the last asks ssh, about the
+    host as git hands it, without brackets: a nickname reaches the server ssh
+    names, a host ssh could read as an option is never handed to it,
+    bracketed or not, and GitLab's server for SSH over port 443 reads as the
+    main server it stands for however it was read — ssh's answer, an HTTPS
+    address's host, or the host as written where ssh gives no answer. Where
+    ssh gives no answer the host is otherwise used as written, and a failed
+    post, or a lookup that finds no pass, says why, naming the server used;
+    a lookup where ssh answered, whose question names its server, or which
+    finds a pass says nothing about ssh.
   * **The seam.** Every glab call goes through the one bounded run with the
     time its job has left, and so does ssh; nothing but glab is started, and
-    ssh only for a pass whose server comes from an SSH push address; a job
+    ssh only for a job whose server comes from an SSH push address; a job
     past its bound answers as a command killed at it, ssh's wait included; a
     refused read is asked again up to the configured attempts and a refused
     write is made once; a failure carries a bounded tail of what glab said; an
@@ -83,6 +105,7 @@ import gitlab_tracker
 import harness_config
 import item_update
 import launching
+import markdown_fences
 import outbox
 import outbox_sweep
 import process_tree
@@ -135,6 +158,7 @@ ANOTHER_PROJECT = "xyzzy-elsewhere/xyzzy-other"
 ANOTHER_HOST = "gitlab.elsewhere.invalid"
 COMMIT = "c0ffee" * 6 + "c0ff"
 TREE = "7ee5" * 10
+ANOTHER_TREE = "b0b5" * 10
 RUNNER = "xyzzy-runner 9.8.7"
 #: A nickname a developer's SSH settings give a server, the server it stands
 #: for, and a push address naming the nickname.
@@ -373,13 +397,51 @@ def test_a_filing_whose_answer_was_lost_after_the_issue_was_created_lands_on_it_
     assert len(conftest.glab_requests(ledger, conftest.GLAB_ISSUE_CREATE)) == 1
 
 
-#: Descriptions that carry the key, each somewhere other than in its marker.
+#: A brief whose body leaves a code block open, so a marker written straight
+#: after it would stand inside the block.
+OPEN_BRIEF = {**A_BRIEF, "body": "What the brief says, with code:\n\n```\nunclosed()"}
+
+
+def test_a_brief_leaving_a_code_block_open_is_found_again_by_the_next_sync_on_gitlab(
+        tmp_path):
+    environment, ledger = conftest.fake_glab(tmp_path)
+
+    first = address_of(run(tracker.SYNC, an_entry(KEY, OPEN_BRIEF), environment, tmp_path))
+    (filed,) = conftest.glab_issues(ledger)
+    again = address_of(run(tracker.SYNC, an_entry(KEY, OPEN_BRIEF), environment, tmp_path))
+
+    assert again == first
+    assert len(conftest.glab_issues(ledger)) == 1
+    assert len(conftest.glab_requests(ledger, conftest.GLAB_ISSUE_CREATE)) == 1
+    assert filed["description"].startswith(OPEN_BRIEF["body"])
+    # The control: the same issue with its key marker written straight after
+    # the brief's open block is not found, and the next sync files a second.
+    change_issue(ledger, filed["iid"],
+                 description=f"{OPEN_BRIEF['body']}\n\n{key_marker(KEY)}")
+    assert address_of(run(tracker.SYNC, an_entry(KEY, OPEN_BRIEF), environment,
+                          tmp_path)) != first
+    assert len(conftest.glab_issues(ledger)) == 2
+
+
+def quoted(line: str, *, left_open: bool = False) -> str:
+    """A description quoting `line` inside a fenced code block, closed or left
+    open to the end of the description."""
+    if left_open:
+        return f"Another issue's description, quoted:\n\n~~~\n{line}"
+    return f"Another issue's description, quoted:\n\n```\n{line}\n```"
+
+
+#: Descriptions that carry the key, each somewhere other than in its marker
+#: on a line of its own outside every fenced code block: two of them carry
+#: that very line, quoted in a block closed and in one left open.
 DECOYS = {
     "in-prose": f"This issue mentions {KEY} in passing.",
     "in-a-longer-key": key_marker(f"{KEY}-and-more"),
     "in-a-url": f"See https://xyzzy.invalid/threads/{KEY}/latest for the thread.",
     "not-written-as-a-comment": f"{tracker_jobs.KEY_MARKER_PREFIX}{KEY}",
     "with-more-on-its-line": f"{key_marker(KEY)} and a sentence after it",
+    "in-a-closed-code-block": quoted(key_marker(KEY)),
+    "in-a-code-block-left-open": quoted(key_marker(KEY), left_open=True),
 }
 
 
@@ -401,6 +463,141 @@ def test_an_issue_carrying_the_key_anywhere_but_in_its_key_marker_is_never_lande
     assert filed != conftest.glab_issue_address(seeded)
     assert len(conftest.glab_issues(ledger)) == 2
     assert conftest.glab_issue(ledger, seeded) == before
+
+
+@pytest.mark.parametrize("left_open", [False, True], ids=["closed", "left-open"])
+def test_an_issue_carrying_an_alias_marker_only_in_a_code_block_is_never_landed_on(
+        left_open, tmp_path):
+    environment, ledger = conftest.fake_glab(tmp_path)
+    seeded = conftest.seed_glab_issue(ledger, description=quoted(key_marker(ALIAS),
+                                                                 left_open=left_open),
+                                      labels=[DEFAULTS[LABEL]])
+    before = conftest.glab_issue(ledger, seeded)
+
+    filed = address_of(run(tracker.SYNC, an_entry(KEY, aliases=[ALIAS]), environment,
+                           tmp_path))
+
+    # The control: the search for the alias answered the issue.
+    searches = conftest.glab_requests(ledger, conftest.GLAB_ISSUE_SEARCH)
+    assert any(seeded in one.get("answered", []) for one in searches), searches
+    # The absence: it was not landed on and nothing on it changed.
+    assert filed != conftest.glab_issue_address(seeded)
+    assert len(conftest.glab_issues(ledger)) == 2
+    assert conftest.glab_issue(ledger, seeded) == before
+
+
+@pytest.mark.parametrize("under", [KEY, ALIAS], ids=["its-own-key", "an-alias"])
+def test_an_issue_carrying_the_marker_outside_a_block_beside_a_quoted_copy_is_landed_on(
+        under, tmp_path):
+    """The control for the fenced decoys above: the same quoted copy, with
+    the marker also on a line of its own outside the block, is landed on."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    seeded = conftest.seed_glab_issue(
+        ledger, description=f"{quoted(key_marker(under))}\n\n{key_marker(under)}",
+        labels=[DEFAULTS[LABEL]])
+
+    landed = address_of(run(tracker.SYNC, an_entry(KEY, aliases=[ALIAS]), environment,
+                            tmp_path))
+
+    assert landed == conftest.glab_issue_address(seeded)
+    assert len(conftest.glab_issues(ledger)) == 1
+
+
+#: Numbers glab could answer that are not whole numbers: a word, and a
+#: superscript digit, which `str.isdigit` accepts and `int` refuses.
+UNREADABLE_NUMBERS = github_promises.UNREADABLE_NUMBERS
+
+
+def the_key_search_renumbers(monkeypatch, iid: int, to) -> None:
+    """Every page a key search reads is answered as the fake answers it, with
+    the issue numbered `iid` answered as numbered `to`."""
+    paged = gitlab_tracker._Job.pages
+
+    def renumbering(self, endpoint, query, **given):
+        found, why = paged(self, endpoint, query, **given)
+        if found is not None and query.get("search"):
+            found = [{**one, "iid": to} if one.get("iid") == iid else one for one in found]
+        return found, why
+
+    monkeypatch.setattr(gitlab_tracker._Job, "pages", renumbering)
+
+
+@pytest.mark.parametrize("unreadable", sorted(UNREADABLE_NUMBERS))
+@pytest.mark.parametrize("under", [KEY, ALIAS], ids=["its-own-key", "an-alias"])
+def test_an_issue_carrying_the_marker_whose_number_cannot_be_read_leaves_the_entry_pending_on_gitlab(
+        under, unreadable, tmp_path, monkeypatch):
+    """Two issues carry the marker, and the later is answered with a number
+    that cannot be read, so it may be the earliest. The entry waits, nothing
+    is written, and the failure names the search and the number."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    earlier, later = conftest.seed_glab_issues(
+        ledger, [f"filed first\n\n{key_marker(under)}", f"filed again\n\n{key_marker(under)}"],
+        labels=[DEFAULTS[LABEL]])
+    value = UNREADABLE_NUMBERS[unreadable]
+    the_key_search_renumbers(monkeypatch, later, value)
+    count = len(conftest.glab_requests(ledger))
+
+    answer = run(tracker.SYNC, an_entry(KEY, aliases=[ALIAS]), environment, tmp_path)
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    assert under in answer.stderr and repr(value) in answer.stderr, answer.stderr
+    # The premise: the search answered both issues.
+    searches = requests_since(ledger, count, conftest.GLAB_ISSUE_SEARCH)
+    assert any({earlier, later} <= set(one.get("answered", [])) for one in searches), searches
+    # The absence: nothing was written and no issue was created.
+    assert writes(requests_since(ledger, count)) == []
+    assert len(conftest.glab_issues(ledger)) == 2
+
+
+@pytest.mark.parametrize("under", [KEY, ALIAS], ids=["its-own-key", "an-alias"])
+def test_the_same_issues_numbered_land_the_entry_on_the_earliest_on_gitlab(under, tmp_path):
+    """The control for the case above: both numbered, the entry lands on the
+    earlier one; under its own key the landing adds the brief's label, which
+    the same reading of writes sees."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    earlier, _later = conftest.seed_glab_issues(
+        ledger, [f"filed first\n\n{key_marker(under)}", f"filed again\n\n{key_marker(under)}"],
+        labels=[DEFAULTS[LABEL]])
+    count = len(conftest.glab_requests(ledger))
+
+    landed = address_of(run(tracker.SYNC, an_entry(KEY, aliases=[ALIAS]), environment,
+                            tmp_path))
+
+    assert landed == conftest.glab_issue_address(earlier)
+    assert len(conftest.glab_issues(ledger)) == 2
+    if under == KEY:
+        assert writes(requests_since(ledger, count))
+
+
+def test_a_sync_that_found_its_issue_and_then_failed_names_the_issue(tmp_path):
+    """The issue is found under the key and the label it lacks cannot be
+    added, so the entry waits; the answer names the issue it already has, on
+    the line a filing command marks an item already made with."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    iid = conftest.seed_glab_issue(ledger, description=f"filed earlier\n\n{key_marker(KEY)}",
+                                   labels=[DEFAULTS[LABEL]])
+
+    answer = run(tracker.SYNC, an_entry(KEY), environment, tmp_path,
+                 extra={conftest.GLAB_FAIL_VARIABLE: conftest.GLAB_ISSUE_EDIT})
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    assert conftest.glab_requests(ledger, conftest.GLAB_ISSUE_EDIT)
+    assert command_transport.item_made(answer.stdout) == conftest.glab_issue_address(iid)
+
+
+def test_a_sync_that_failed_before_it_knew_its_issue_names_none(tmp_path):
+    """The control for the case above: the key search itself refused, the
+    same transient answer prints no marked line."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    conftest.seed_glab_issue(ledger, description=f"filed earlier\n\n{key_marker(KEY)}",
+                             labels=[DEFAULTS[LABEL]])
+
+    answer = run(tracker.SYNC, an_entry(KEY), environment, tmp_path,
+                 extra={conftest.GLAB_FAIL_VARIABLE: conftest.GLAB_ISSUE_SEARCH})
+
+    assert answer.returncode == command_transport.TRANSIENT_EXIT_CODE, answer
+    assert command_transport.ITEM_MADE_PREFIX not in answer.stdout
+    assert command_transport.item_made(answer.stdout) == ""
 
 
 def test_where_several_issues_carry_the_key_marker_the_earliest_filed_is_landed_on(tmp_path):
@@ -749,6 +946,95 @@ def test_a_page_that_cannot_be_read_fails_the_dedupe_answer_rather_than_shorteni
     assert knows_nothing(answer), answer
 
 
+def path_marker(path: str) -> str:
+    return tracker_jobs.marker_line(tracker_jobs.PATH_MARKER_PREFIX + path)
+
+
+@pytest.mark.parametrize("left_open", [False, True], ids=["closed", "left-open"])
+def test_a_brief_whose_only_path_marker_is_in_a_code_block_is_not_reported(
+        left_open, tmp_path):
+    """Two open briefs carry an asked path's marker: one only quoted in a
+    code block, which is neither reported nor attributed the path, and one on
+    a line of its own outside every block, the control, which is."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    quoting, carrying = conftest.seed_glab_issues(
+        ledger, [quoted(path_marker(PATH_A), left_open=left_open),
+                 f"a brief about the path\n\n{path_marker(PATH_A)}"],
+        labels=[DEFAULTS[LABEL]])
+
+    items = answer_items(run(tracker.QUERY, {"paths": [PATH_A]}, environment, tmp_path))
+
+    assert items[conftest.glab_issue_address(carrying)]["paths"] == [PATH_A]
+    assert conftest.glab_issue_address(quoting) not in items
+
+
+# ===========================================================================
+# Sync: Blocked-by lines stand outside every code block
+# ===========================================================================
+
+def a_blocker_and_an_issue_filed_under_the_key(ledger: Path, description) -> tuple[str, int]:
+    """The fake holding an issue the entry waits on, and an issue filed under
+    the key, holding every label the filing writes, whose description
+    `description` composes from the Blocked-by line naming the blocker."""
+    blocker = conftest.glab_issue_address(
+        conftest.seed_glab_issue(ledger, description="xyzzy: an issue the entry waits on"))
+    line = f"{gitlab_tracker.BLOCKED_BY} {blocker}"
+    iid = conftest.seed_glab_issue(ledger, description=description(line),
+                                   labels=every_label_filed({}, A_BRIEF))
+    return blocker, iid
+
+
+def quoting_the_line_and_the_marker(line: str) -> str:
+    """A description quoting a Blocked-by line and a key marker inside a code
+    block, above the key marker the filing wrote."""
+    return (f"filed earlier, quoting another issue's lines:\n\n"
+            f"```\n{line}\n{key_marker(KEY)}\n```\n\n{key_marker(KEY)}")
+
+
+def test_a_blocked_by_line_quoted_in_a_code_block_is_written_above_the_marker_outside_it(
+        tmp_path):
+    environment, ledger = conftest.fake_glab(tmp_path)
+    blocker, iid = a_blocker_and_an_issue_filed_under_the_key(
+        ledger, quoting_the_line_and_the_marker)
+    line = f"{gitlab_tracker.BLOCKED_BY} {blocker}"
+    before = conftest.glab_issue(ledger, iid)["description"]
+
+    address_of(run(tracker.SYNC, an_entry(KEY, blockers=[blocker]), environment, tmp_path))
+
+    after = conftest.glab_issue(ledger, iid)["description"]
+    # The quoted lines are kept as they were.
+    assert after.startswith(before[:before.index("```\n\n")])
+    # The line is written once outside every block, directly above the key
+    # marker that stands outside one.
+    rows = after.split("\n")
+    fenced = markdown_fences.fenced_lines(after)
+    outside = [index for index, (row, inside) in enumerate(zip(rows, fenced))
+               if row == line and not inside]
+    assert len(outside) == 1, after
+    assert rows[outside[0] + 2] == key_marker(KEY)
+    assert not fenced[outside[0] + 2]
+
+
+def quoting_and_writing_the_line(line: str) -> str:
+    """The same description with the Blocked-by line also written above the
+    key marker outside the block, as the case above leaves it."""
+    return (f"filed earlier, quoting another issue's lines:\n\n"
+            f"```\n{line}\n{key_marker(KEY)}\n```\n\n{line}\n\n{key_marker(KEY)}")
+
+
+def test_a_blocked_by_line_already_outside_a_block_is_not_written_again(tmp_path):
+    """The control for the case above: the same description with the line
+    also outside the block counts it as written, and is left as it was."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    blocker, iid = a_blocker_and_an_issue_filed_under_the_key(
+        ledger, quoting_and_writing_the_line)
+    before = conftest.glab_issue(ledger, iid)["description"]
+
+    address_of(run(tracker.SYNC, an_entry(KEY, blockers=[blocker]), environment, tmp_path))
+
+    assert conftest.glab_issue(ledger, iid)["description"] == before
+
+
 # ===========================================================================
 # Query: one brief, by its key
 # ===========================================================================
@@ -1088,6 +1374,8 @@ NO_PROJECT = [
     pytest.param(f"git@{A_HOST}:xyzzy-project.git", id="no-namespace-over-ssh"),
     pytest.param(f"https://{A_HOST}/xyzzy-project.git", id="no-namespace-over-https"),
     pytest.param(f"https://{A_HOST}/xyzzy-group//xyzzy-project.git", id="an-empty-segment"),
+    *[pytest.param(address, id=form)
+      for form, address in conftest.push_addresses_naming_no_server(NESTED).items()],
 ]
 
 
@@ -1095,9 +1383,14 @@ NO_PROJECT = [
 def test_a_pass_pushed_to_no_gitlab_project_is_refused_in_one_line_before_anything_starts(
         address, tmp_path):
     """A push to something that is not a GitLab project — a folder on this
-    machine, or a path no project could have — is refused rather than sent to
-    the configured project, where the commit cannot be, and before glab or ssh
-    is started. The control is the same question pushed to a project, under
+    machine, whatever host a file:// address names and however its scheme is
+    written, a drive path on every system, a push handed to a helper program,
+    or a path no project could have — is refused rather than sent to the
+    configured project, where the commit cannot be, or to a server named by
+    part of the address, and before glab or ssh is started. A drive path with
+    a slash after its colon is among them because a slash after the colon is
+    read: without the drive path read first, it would be a server named by
+    its letter. The control is the same question pushed to a project, under
     the same block, which reaches both."""
     environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED, ANOTHER_PROJECT])
     block = {PROJECT: ANOTHER_PROJECT}
@@ -1291,6 +1584,255 @@ def test_a_host_ssh_could_read_as_an_option_is_never_handed_to_ssh(form, tmp_pat
     run(tracker.PASS, a_pass(remote_url=form.format(host=NICKNAME, project=NESTED)),
         environment, tmp_path)
     assert conftest.ssh_hosts_asked(environment) == [NICKNAME]
+
+
+#: An account a block names as trusted, who posts the passes a lookup below
+#: is to find.
+POSTER = "xyzzy-trusted-poster"
+TRUSTING = {TRUSTED_ACCOUNTS: [POSTER]}
+POSTING = {conftest.GLAB_POSTS_AS_VARIABLE: POSTER}
+
+
+def a_lookup(**question) -> dict:
+    """A lookup question for this module's tree on its commit, carrying
+    `question` besides, asking for a pass of any runner."""
+    return {"tree": TREE, "commits": [COMMIT], **question}
+
+
+def read_on(ledger: Path) -> list[str]:
+    """The host each status read the fake was asked for named, in order."""
+    return [one["host"] for one in conftest.glab_requests(ledger, conftest.GLAB_STATUS_LIST)]
+
+
+#: The forms a push address reaching the nickname for the nested project is
+#: written in, keyed as `tests/conftest.py` keys them: the plain one, and
+#: those whose path git reads as the plain form's though it is written
+#: otherwise.
+REACHING = conftest.push_addresses_reaching(NICKNAME, NESTED)
+
+
+@pytest.mark.parametrize("form", conftest.PUSH_FORMS_READ_AS_THE_PLAIN_ONE)
+def test_a_pass_pushed_to_any_form_git_reads_as_the_same_project_is_posted_and_found_where_the_plain_form_is(
+        form, tmp_path):
+    """git asks the same server for the same project whichever of these forms
+    the address is written in, so the pass is posted where the same pass
+    pushed to the plain scp-like form is — the same request, on the server
+    ssh named for the same host, which is asked about each time — and a
+    lookup asked with the form finds the pass, reading on that server."""
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+    connects = conftest.ssh_connects({NICKNAME: REAL_SERVER})
+
+    for address in (REACHING[conftest.PLAIN_PUSH_FORM], REACHING[form]):
+        posted = run(tracker.PASS, a_pass(remote_url=address), environment, tmp_path,
+                     extra={**connects, **POSTING})
+        assert posted.returncode == 0, (address, posted.stderr)
+
+    first, second = conftest.glab_requests(ledger, conftest.GLAB_STATUS_CREATE)
+    assert (second["host"], second["endpoint"]) == (first["host"], first["endpoint"])
+    assert posted_in(ledger) == [NESTED, NESTED]
+    assert posted_on(ledger) == [REAL_SERVER, REAL_SERVER]
+    assert conftest.ssh_hosts_asked(environment) == [NICKNAME, NICKNAME]
+
+    found = run(tracker.LOOKUP, a_lookup(remote_url=REACHING[form]), environment, tmp_path,
+                block=TRUSTING, extra=connects)
+
+    assert found.returncode == 0, found.stderr
+    assert json.loads(found.stdout)["creator"] == POSTER
+    assert read_on(ledger) == [REAL_SERVER]
+
+
+#: Each form of a push address writing a host in brackets, for the nested
+#: project.
+BRACKETED = conftest.push_addresses_in_brackets(conftest.BRACKETED_HOST, NESTED)
+
+
+@pytest.mark.parametrize("form", sorted(BRACKETED))
+def test_a_host_written_in_brackets_is_read_whole_and_handed_to_ssh_without_them(
+        form, tmp_path):
+    """The colons inside the brackets are the host's, so the project is the
+    one git asks for, and ssh is asked about the host as git hands it,
+    without the brackets; the pass is posted on the server ssh names."""
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+
+    posted = run(tracker.PASS, a_pass(remote_url=BRACKETED[form]), environment, tmp_path,
+                 extra=conftest.ssh_connects({conftest.BRACKETED_HOST: REAL_SERVER}))
+
+    assert posted.returncode == 0, posted.stderr
+    assert posted_in(ledger) == [NESTED]
+    assert posted_on(ledger) == [REAL_SERVER]
+    assert conftest.ssh_hosts_asked(environment) == [conftest.BRACKETED_HOST]
+
+
+@pytest.mark.parametrize("form", sorted(BRACKETED))
+def test_a_host_in_brackets_ssh_could_read_as_an_option_is_never_handed_to_ssh(
+        form, tmp_path):
+    """What git would hand ssh is the host without its brackets, which here
+    begins with -, so ssh is never started. The control is the same form with
+    a host that is not an option, which ssh is asked about without its
+    brackets."""
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+
+    run(tracker.PASS, a_pass(remote_url=conftest.push_addresses_in_brackets(
+        OPTION_HOST, NESTED)[form]), environment, tmp_path)
+
+    assert conftest.ssh_starts(environment) == []
+    run(tracker.PASS, a_pass(remote_url=conftest.push_addresses_in_brackets(
+        NICKNAME, NESTED)[form]), environment, tmp_path)
+    assert conftest.ssh_hosts_asked(environment) == [NICKNAME]
+
+
+def test_gitlabs_server_for_ssh_over_port_443_in_an_https_address_is_read_as_the_main_server(
+        tmp_path):
+    """Read from the adapter's own declaration: a push that landed on the
+    port-443 name landed on the main server, so a pass pushed to it over HTTPS
+    is posted where a pass naming the main server is, and ssh is asked
+    nothing. The control for that absence is the same server in an scp-like
+    address, which ssh is asked about."""
+    declared = gitlab_tracker.SSH_PORT_443_SERVERS
+    assert declared, "the GitLab adapter declares no server for SSH over port 443"
+    for port_443, main in declared.items():
+        environment, ledger = conftest.fake_glab(tmp_path / port_443, projects=[NESTED])
+
+        over_https = run(tracker.PASS, a_pass(remote_url=f"https://{port_443}/{NESTED}.git"),
+                         environment, tmp_path)
+        named = run(tracker.PASS, a_pass(repo=NESTED, host=main), environment, tmp_path)
+
+        assert over_https.returncode == 0, over_https.stderr
+        assert named.returncode == 0, named.stderr
+        written, by_name = posted_on(ledger)
+        assert written == by_name, (port_443, posted_on(ledger))
+        assert posted_in(ledger) == [NESTED, NESTED]
+        assert conftest.ssh_starts(environment) == []
+        over_ssh = run(tracker.PASS, a_pass(remote_url=f"git@{port_443}:{NESTED}.git"),
+                       environment, tmp_path)
+        assert over_ssh.returncode == 0, over_ssh.stderr
+        assert conftest.ssh_hosts_asked(environment) == [port_443]
+
+
+@pytest.mark.parametrize("how", conftest.SSH_NO_ANSWER)
+def test_where_ssh_gives_no_answer_gitlabs_port_443_server_is_read_as_the_main_server_and_a_failure_names_it(
+        how, tmp_path):
+    """The port-443 server written in the address, and ssh giving no answer
+    for it: the pass is posted where a pass naming the main server is. The
+    same pass failing says why ssh gave no answer, naming the server it was
+    asked about, the main server used, standing as a name of its own, and
+    ssh's own words where there are any. Its clause is not the one a host
+    used as written carries: that one is the clause the same failure carries
+    for the nickname, with the port-443 server put in its place."""
+    declared = gitlab_tracker.SSH_PORT_443_SERVERS
+    assert declared, "the GitLab adapter declares no server for SSH over port 443"
+    silenced, words = conftest.ssh_giving_no_answer(how, tmp_path)
+    refusing = {conftest.GLAB_FAIL_VARIABLE: conftest.GLAB_STATUS_CREATE}
+    for port_443, main in declared.items():
+        environment, ledger = conftest.fake_glab(tmp_path / port_443, projects=[NESTED])
+        addresses = conftest.push_addresses_over_port_443(port_443, NESTED)
+        for address in addresses:
+            posted = run(tracker.PASS, a_pass(remote_url=address), environment, tmp_path,
+                         extra=silenced)
+            assert posted.returncode == 0, (address, posted.stderr)
+        named = run(tracker.PASS, a_pass(repo=NESTED, host=main), environment, tmp_path)
+        assert named.returncode == 0, named.stderr
+        *written, by_name = posted_on(ledger)
+        assert written == [by_name] * len(addresses), (port_443, posted_on(ledger))
+
+        failed = run(tracker.PASS, a_pass(remote_url=addresses[0]), environment, tmp_path,
+                     extra={**silenced, **refusing})
+
+        assert failed.returncode not in (0, None), failed
+        (line,) = lines_said(failed)
+        assert COMMIT in line
+        assert conftest.GLAB_TOLD_TO_REFUSE in line
+        assert port_443 in line, line
+        assert conftest.names_host_alone(line, main), line
+        assert words is None or words in line, line
+        assert addresses[0] not in line
+
+        as_written = run(tracker.PASS, a_pass(remote_url=REACHING[conftest.PLAIN_PUSH_FORM]),
+                         environment, tmp_path, extra={**silenced, **refusing})
+        (ordinary,) = lines_said(as_written)
+        assert NICKNAME in ordinary, ordinary
+        assert line != ordinary.replace(NICKNAME, port_443), line
+
+
+@pytest.mark.parametrize("unread", [
+    pytest.param(True, id="statuses-that-could-not-be-read"),
+    pytest.param(False, id="statuses-holding-no-pass"),
+])
+@pytest.mark.parametrize("how", conftest.SSH_NO_ANSWER)
+def test_a_lookup_finding_no_pass_on_a_server_ssh_gave_no_answer_for_says_why(
+        how, unread, tmp_path):
+    """A lookup whose server came from a push address ssh gave no answer for
+    ends its failure with why, naming the host ssh was asked about and ssh's
+    own words where there are any, after the lookup's own words, as a failed
+    post does; whether the statuses could not be read or were read and held
+    no trusted pass. Where ssh answered, and where the question names its
+    server, the same failure says nothing about ssh; the failure above is
+    both absences' control."""
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+    silenced, words = conftest.ssh_giving_no_answer(how, tmp_path)
+    about_ssh = [NICKNAME, *([words] if words else [])]
+    reads = {conftest.GLAB_FAIL_VARIABLE: conftest.GLAB_STATUS_LIST} if unread else {}
+
+    missed = run(tracker.LOOKUP, a_lookup(remote_url=NICKNAMED), environment, tmp_path,
+                 extra={**silenced, **reads})
+
+    assert missed.returncode not in (0, None), missed
+    assert missed.stdout.strip() == "", missed.stdout
+    (line,) = lines_said(missed)
+    assert TREE in line
+    assert all(one in line for one in about_ssh), line
+    # The lookup's own words come first: glab's refusal where the statuses
+    # could not be read, the tree where they held no pass.
+    own = line.rindex(conftest.GLAB_TOLD_TO_REFUSE if unread else TREE)
+    assert own < min(line.index(one) for one in about_ssh), line
+    assert NICKNAMED not in line
+    assert read_on(ledger)[-1] == NICKNAME
+
+    answered = run(tracker.LOOKUP, a_lookup(remote_url=NICKNAMED), environment, tmp_path,
+                   extra={**conftest.ssh_connects({NICKNAME: REAL_SERVER}), **reads})
+
+    assert answered.returncode not in (0, None), answered
+    (plain,) = lines_said(answered)
+    assert TREE in plain
+    assert [one for one in about_ssh if one in plain] == [], plain
+
+    started = len(conftest.ssh_starts(environment))
+    named = run(tracker.LOOKUP, a_lookup(remote_url=NICKNAMED, host=A_HOST), environment,
+                tmp_path, extra={**silenced, **reads})
+
+    assert named.returncode not in (0, None), named
+    (plain,) = lines_said(named)
+    assert TREE in plain
+    assert [one for one in about_ssh if one in plain] == [], plain
+    assert len(conftest.ssh_starts(environment)) == started
+    assert read_on(ledger)[-1] == A_HOST
+
+
+@pytest.mark.parametrize("how", conftest.SSH_NO_ANSWER)
+def test_a_lookup_that_finds_a_pass_says_nothing_about_ssh(how, tmp_path):
+    """A pass found on the host a push address ssh gave no answer for names,
+    used as written, is answered with nothing about ssh. The control is the
+    same lookup asked about another tree, which finds none and says why."""
+    environment, ledger = conftest.fake_glab(tmp_path, projects=[NESTED])
+    conftest.seed_glab_status(ledger, COMMIT, name=tracker_jobs.PASS_CONTEXT, author=POSTER,
+                              description=tracker_jobs.pass_text(TREE, RUNNER), project=NESTED)
+    silenced, words = conftest.ssh_giving_no_answer(how, tmp_path)
+    about_ssh = [NICKNAME, *([words] if words else [])]
+
+    found = run(tracker.LOOKUP, a_lookup(remote_url=NICKNAMED), environment, tmp_path,
+                block=TRUSTING, extra=silenced)
+
+    assert found.returncode == 0, found.stderr
+    assert json.loads(found.stdout)["creator"] == POSTER
+    assert read_on(ledger) == [NICKNAME]
+    assert [line for line in lines_said(found) if any(one in line for one in about_ssh)] == []
+
+    missed = run(tracker.LOOKUP, a_lookup(remote_url=NICKNAMED, tree=ANOTHER_TREE),
+                 environment, tmp_path, block=TRUSTING, extra=silenced)
+
+    assert missed.returncode not in (0, None), missed
+    (line,) = lines_said(missed)
+    assert all(one in line for one in about_ssh), line
 
 
 # ===========================================================================

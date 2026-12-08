@@ -32,10 +32,23 @@ acts on the decoy, and the cases below see it.
     and writes nothing. A pass whose HTTPS push address carries a user name
     and password, or a token as its user name, fails naming that address
     without them.
+  * **In any capitals.** An address writing the sub-path in other capitals
+    is read beneath it, in the fetch, the item job's publish and moves, a
+    blocker and a pass's HTTPS push address, each acting on the issue or
+    project it names and not on the decoy. An address whose first segment
+    runs on past the sub-path is beneath no web page whatever its capitals,
+    and the job fails naming the address before anything is written.
   * **Read sparingly.** Where the web pages start is read at most once in a
     job however many addresses it reads, again in the next job, never for a
     number, and never for a pass whose project is named or whose push address
     is over SSH.
+  * **User information in an issue's address.** An issue's address carrying
+    a user name and password, or a token as its user name, names the issue
+    the same address without it names, in the fetch, the item job's publish
+    and a blocker. No argument handed to glab carries the user information,
+    the server reaches glab as the address writes it, capitals included, and
+    addresses with and without user information share one read of where the
+    web pages start.
 
 Every absence asserted here sits beside its control, named where it stands.
 """
@@ -88,6 +101,15 @@ SUB_PATH = "/xyzzy-gitlab"
 #: read as part of the project's path. On a GitLab at the root of its server
 #: it is a project whose first group is named like that sub-path.
 DECOY = f"{SUB_PATH.lstrip('/')}/{HOME}"
+
+#: `SUB_PATH` written in other capitals, as a person may type it.
+SUB_PATH_IN_CAPITALS = SUB_PATH.upper()
+
+#: A first segment that begins with the sub-path in other capitals and runs
+#: on past it, so it is beneath no web page of that GitLab whatever its
+#: capitals: a match that ignored the end of the segment would take it for
+#: the sub-path.
+RUN_ON = f"{SUB_PATH_IN_CAPITALS}-xyzzy"
 
 
 def under_a_sub_path(tmp_path: Path) -> tuple[dict, Path]:
@@ -247,6 +269,85 @@ def test_under_a_sub_path_a_pass_pushed_over_https_goes_past_the_configured_proj
 
 
 # ===========================================================================
+# Every job that reads an address, the sub-path written in other capitals
+# ===========================================================================
+
+@pytest.mark.parametrize("project", [HOME, OTHER_PROJECT],
+                         ids=["where-a-bare-number-resolves", "in-another-project"])
+def test_under_a_sub_path_a_fetch_by_an_address_in_other_capitals_reads_the_issue_it_names(
+        project, tmp_path):
+    """The decoy's issue of the same number records no brief, so an answer
+    carrying the brief was read from the issue the address names."""
+    assert SUB_PATH_IN_CAPITALS != SUB_PATH
+    environment, ledger = under_a_sub_path(tmp_path)
+    decoy = conftest.seed_glab_issue(ledger, description=A_PERSONS_TEXT, project=DECOY)
+    address = address_of(on_gitlab(tracker.SYNC, an_entry(KEY), environment, tmp_path,
+                                   block={PROJECT: project}))
+    (filed,) = conftest.glab_issues(ledger, project)
+    assert filed["iid"] == decoy
+    assert address == under(project, decoy)
+
+    fetched = on_gitlab(tracker.QUERY, {"key": under(project, decoy, SUB_PATH_IN_CAPITALS)},
+                        environment, tmp_path)
+
+    assert fetched.returncode == 0, fetched.stderr
+    key = str(decoy) if project == HOME else address
+    assert json.loads(fetched.stdout) == {"key": key, "label": f"#{decoy}", "brief": A_BRIEF}
+
+
+def test_under_a_sub_path_an_address_in_other_capitals_publishes_onto_and_moves_its_issue(
+        tmp_path):
+    environment, ledger = under_a_sub_path(tmp_path)
+    decoy = conftest.seed_glab_issue(ledger, description=A_PERSONS_TEXT, project=DECOY)
+    number = conftest.seed_glab_issue(ledger, description=A_PERSONS_TEXT)
+    assert number == decoy
+    decoy_before = conftest.glab_issue(ledger, decoy, DECOY)
+
+    hand_back_to_gitlab(under(HOME, number, SUB_PATH_IN_CAPITALS), environment, tmp_path)
+
+    issue = conftest.glab_issue(ledger, number)
+    assert carries_the_story(issue["description"]), issue["description"]
+    assert in_the_scope(issue) == [conftest.gitlab_scoped(A_SCOPE, column_of(LAST))]
+    assert conftest.glab_issue(ledger, decoy, DECOY) == decoy_before
+
+    # The control for the decoy being left as it was: its own address, under
+    # the sub-path, does publish onto it, and the same comparison sees that.
+    hand_back_to_gitlab(under(DECOY, decoy), environment, tmp_path, statuses=())
+    assert conftest.glab_issue(ledger, decoy, DECOY) != decoy_before
+
+
+def test_under_a_sub_path_a_blocker_named_by_an_address_in_other_capitals_is_recorded_on_its_issue(
+        tmp_path):
+    """The Blocked by line names the blocker as GitLab answers it, so a line
+    naming the decoy's address would show the decoy was read."""
+    environment, ledger = under_a_sub_path(tmp_path)
+    decoy = conftest.seed_glab_issue(ledger, description=A_PERSONS_TEXT, project=DECOY)
+    blocker = conftest.seed_glab_issue(ledger, description=A_PERSONS_TEXT)
+    assert blocker == decoy
+
+    filed = on_gitlab(tracker.SYNC,
+                      an_entry(KEY, blockers=[under(HOME, blocker, SUB_PATH_IN_CAPITALS)]),
+                      environment, tmp_path)
+
+    assert filed.returncode == 0, filed.stderr
+    new = conftest.glab_issues(ledger, HOME)[-1]
+    assert links(ledger) == [sorted([[HOME, new["iid"]], [HOME, blocker]])]
+    assert f"{gitlab_tracker.BLOCKED_BY} {under(HOME, blocker)}" in \
+        new["description"].split("\n")
+
+
+def test_under_a_sub_path_a_pass_pushed_to_an_address_in_other_capitals_is_posted_in_its_project(
+        tmp_path):
+    environment, ledger = under_a_sub_path(tmp_path)
+
+    posted = on_gitlab(tracker.PASS, a_pass(remote_url=https_push(HOME, SUB_PATH_IN_CAPITALS)),
+                       environment, tmp_path)
+
+    assert posted.returncode == 0, posted.stderr
+    assert (the_status(ledger)["project"], the_status(ledger)["sha"]) == (HOME, COMMIT)
+
+
+# ===========================================================================
 # At the root of its server
 # ===========================================================================
 
@@ -396,6 +497,26 @@ def test_under_a_sub_path_an_address_outside_it_fails_the_job_naming_the_address
     is_carried_out(name, on_gitlab(job, question, environment, tmp_path), ledger, count)
 
 
+@pytest.mark.parametrize("name", list(ADDRESS_READING_JOBS))
+def test_under_a_sub_path_an_address_beneath_no_sub_path_in_any_capitals_fails_naming_it(
+        name, tmp_path):
+    """The address's first segment is `RUN_ON`: the sub-path in other
+    capitals, run on past it, which names no web page of that GitLab."""
+    environment, ledger = under_a_sub_path(tmp_path)
+    job, question, address = ADDRESS_READING_JOBS[name](ledger, RUN_ON)
+    count = len(conftest.glab_requests(ledger))
+
+    outside = on_gitlab(job, question, environment, tmp_path)
+
+    fails_before_writing(outside, address, ledger, count)
+
+    # The control: the same job, given the address beneath the sub-path
+    # written in the same capitals.
+    job, question, _address = ADDRESS_READING_JOBS[name](ledger, SUB_PATH_IN_CAPITALS)
+    count = len(conftest.glab_requests(ledger))
+    is_carried_out(name, on_gitlab(job, question, environment, tmp_path), ledger, count)
+
+
 #: The user information a push address can carry, each part the test's own.
 USER = "xyzzy-user"
 SECRET = "xyzzy-secret"
@@ -512,3 +633,80 @@ def test_under_a_sub_path_no_root_is_read_for_an_issue_named_by_its_number(
     by_address = on_gitlab(*REFERRING_JOBS[name](under(HOME, iid)), environment, tmp_path)
     assert by_address.returncode == 0, by_address.stderr
     assert len(root_reads(ledger, count)) == 1
+
+
+# ===========================================================================
+# An issue's address carrying user information
+# ===========================================================================
+
+def carrying(address: str, credentials: str) -> str:
+    """`address` carrying `credentials` before its server, as a person may
+    paste an address copied with them."""
+    scheme, separator, rest = address.partition("://")
+    return f"{scheme}{separator}{credentials}{rest}"
+
+
+def on_the_server(address: str, server: str) -> str:
+    """`address` with its server written as `server`."""
+    return address.replace(f"://{SERVER}/", f"://{server}/", 1)
+
+
+#: What each job that can be handed an issue's address did with the issue
+#: `iid` of the project a bare number names, read from its answer and the
+#: fake: the fetch answers its number, the publish writes the story onto it,
+#: and the filing links the new issue to it as a blocker.
+DONE_TO_THE_ISSUE = {
+    "fetch": lambda answer, ledger, iid: json.loads(answer.stdout) == {"key": str(iid),
+                                                                       "label": f"#{iid}"},
+    "publish": lambda answer, ledger, iid: carries_the_story(
+        conftest.glab_issue(ledger, iid)["description"]),
+    "filing": lambda answer, ledger, iid: links(ledger) == [
+        sorted([[HOME, conftest.glab_issues(ledger, HOME)[-1]["iid"]], [HOME, iid]])],
+}
+
+#: How the address writes its server: as the fake's addresses do, and in
+#: other capitals, which reach glab as written.
+SERVERS = {"as-the-fake-writes-it": SERVER, "in-other-capitals": SERVER.upper()}
+
+
+@pytest.mark.parametrize("server", list(SERVERS))
+@pytest.mark.parametrize("name", list(REFERRING_JOBS))
+@pytest.mark.parametrize("credentials", CREDENTIALS)
+def test_an_issue_address_carrying_user_information_names_its_issue_and_glab_gets_none_of_it(
+        credentials, name, server, tmp_path):
+    written = SERVERS[server]
+    environment, ledger = under_a_sub_path(tmp_path)
+    iid = conftest.seed_glab_issue(ledger, description=A_PERSONS_TEXT)
+    address = carrying(on_the_server(under(HOME, iid), written), credentials)
+    count = len(conftest.glab_requests(ledger))
+
+    answered = on_gitlab(*REFERRING_JOBS[name](address), environment, tmp_path)
+
+    assert answered.returncode == 0, answered.stderr
+    assert DONE_TO_THE_ISSUE[name](answered, ledger, iid), answered
+    asked = requests_since(ledger, count)
+    assert [word for one in asked for word in one["argv"] if user_information_in(word)] == []
+    assert {one["host"] for one in asked if one["host"]} == {written}
+
+    # The control for that absence: the scan read the words the server was
+    # handed to glab in, and that server written with the user information
+    # before it, as the address carried it, holds what the scan looks for, so
+    # a server handed over that way is one the same scan reports.
+    handed = [word for one in asked for word in one["argv"] if word == written]
+    assert handed
+    assert user_information_in(f"{credentials}{handed[0]}")
+
+
+def test_addresses_with_and_without_user_information_share_one_read_of_the_root(tmp_path):
+    """Two blockers on the same server, one named by an address carrying a
+    user name and password: where the web pages start is read once."""
+    environment, ledger = under_a_sub_path(tmp_path)
+    first, second = (conftest.seed_glab_issue(ledger, description=A_PERSONS_TEXT)
+                     for _ in range(2))
+    blockers = [carrying(under(HOME, first), f"{USER}:{SECRET}@"), under(HOME, second)]
+
+    filed = on_gitlab(tracker.SYNC, an_entry(KEY, blockers=blockers), environment, tmp_path)
+
+    assert filed.returncode == 0, filed.stderr
+    assert len(links(ledger)) == len(blockers)
+    assert len(root_reads(ledger, 0)) == 1

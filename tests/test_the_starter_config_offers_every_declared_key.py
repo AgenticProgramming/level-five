@@ -1,8 +1,10 @@
 """The configuration a new repository is given offers every setting the harness
 understands.
 
-`l5-init` writes `templates/config.yaml` into every repository it sets up, and
-that file is where a team first learns which settings exist. Several declared
+`l5-init` writes its copy of `templates/config.yaml` into every repository it
+sets up, the test command placed in its slot and the figures its comments
+carry filled in, and that file is where a team first learns which settings
+exist. Several declared
 settings used to be missing from it, so a new repository could not discover
 them at all. Every key `schemas/harness-config.schema.json` declares is now in
 the template, either set or commented out with the contract that governs it
@@ -16,8 +18,10 @@ What it holds:
     commented-out key, uncommented, loads as that key;
   * every key commented out has prose directly above it, so a reader meets
     what the key means before the line that would set it;
-  * what l5-init writes is the template, so what the template offers is what
-    a new repository is given.
+  * what l5-init writes offers what the template offers, in the same form —
+    each key the template sets is set to the same value, and each key it
+    comments out is commented out — so what the template offers is what a
+    new repository is given, whatever l5-init fills in as it writes the file.
 
 A commented-out key is recognised as a declared key's name at the head of a
 comment, so prose that happens to open with a word and a colon is read as
@@ -39,6 +43,7 @@ from pathlib import Path
 
 import conftest
 import harness_config
+import target_init
 
 REPO_ROOT = conftest.HARNESS_ROOT
 TEMPLATE = REPO_ROOT / "templates" / "config.yaml"
@@ -46,8 +51,11 @@ TEMPLATE_TEXT = TEMPLATE.read_text(encoding="utf-8")
 SCHEMA = REPO_ROOT / "schemas" / f"{harness_config.CONFIG_SCHEMA_NAME}.schema.json"
 DECLARED = harness_config.declared_config_keys(REPO_ROOT)
 
-#: The one substitution l5-init makes in the template before writing it.
-TEST_COMMAND_SLOT = "{test_command}"
+#: The slot l5-init writes the test command into, which `loaded` fills with a
+#: command of its own so the template reads as a configuration. It is the one
+#: brace on a line the loader reads as a setting: the figures l5-init fills in
+#: sit only in comments, which the loader passes over.
+TEST_COMMAND_SLOT = target_init.TEST_COMMAND_SLOT
 
 #: A comment opening with a name and its colon, in the form the loader reads
 #: once the marker is gone. It is a commented-out key only where the name is a
@@ -69,8 +77,8 @@ def commented_keys(text: str, declared) -> list[str]:
 
 
 def loaded(text: str, tmp_path: Path, name: str) -> dict:
-    """`text` as the harness loads a configuration file, with the one
-    substitution l5-init makes."""
+    """`text` as the harness loads a configuration file, a command of this
+    module's own in the test command's slot where `text` still carries it."""
     root = tmp_path / name
     (root / ".harness").mkdir(parents=True, exist_ok=True)
     (root / ".harness" / "config.yaml").write_text(
@@ -194,10 +202,25 @@ def test_a_commented_out_key_without_its_contract_is_reported():
 
 
 def test_l5_init_writes_what_the_template_offers(tmp_path):
-    """What a new repository is given is the template, so every key offered
-    there reaches it."""
+    """What a new repository is given offers every key the template offers,
+    so every key offered there reaches it — without assuming the file is the
+    template with one substitution, since l5-init fills in the figures the
+    template's comments carry as it writes it.
+
+    The written file offers every declared key, read the way the template is
+    read above; the keys it sets are the template's, each at the template's
+    value, the command given in the test command's; and the keys it comments
+    out are the template's, in the same order. A key l5-init dropped, set
+    where the template comments it out, or wrote with another value fails one
+    of these."""
     target = tmp_path / "fresh"
     result = conftest.initialise(target, "--test-command", "echo tests-ok")
     assert result.returncode == 0, result.stderr
     written = (target / ".harness" / "config.yaml").read_text(encoding="utf-8")
-    assert written == TEMPLATE_TEXT.replace(TEST_COMMAND_SLOT, "echo tests-ok")
+
+    assert offering_problems(DECLARED, written, tmp_path) == []
+    as_written = loaded(written, tmp_path, "written")
+    assert as_written, "the written configuration sets nothing to compare"
+    assert as_written == loaded(TEMPLATE_TEXT, tmp_path, "as-the-template-sets")
+    assert commented_keys(written, DECLARED) == commented_keys(
+        TEMPLATE_TEXT, DECLARED)

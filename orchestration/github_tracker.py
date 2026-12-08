@@ -12,8 +12,13 @@ pass's server comes from a push address git reaches over SSH: ssh is asked
 which server that address's host stands for, as gh itself asks it, so a
 nickname from the developer's SSH settings reaches the real server, and
 `SSH_PORT_443_SERVERS` reads GitHub's server for SSH over port 443 as
-github.com. Where ssh gives no answer the host is used as written, and a
-pass that then fails says why beside gh's own words. It writes the
+github.com, whether ssh named it or the address did. Where ssh gives no
+answer the host is used as written, or github.com where the host is that
+port-443 server, and a pass that then fails, or a lookup that then finds no
+pass, says why beside gh's own words. A push address with which git would
+reach no server — a path on this machine, a drive path, a `file://` address
+or one handing the push to a helper program — names no repository, and is
+refused before anything is started. It writes the
 markers the issues have always carried (`l5-sync-key: `, `l5-path: `,
 `l5-payload: `, and the `l5-story-begin`/`l5-story-end` regions), so an issue
 filed by an earlier command and one filed by this adapter are one body of issues.
@@ -80,7 +85,7 @@ GITHUB_SERVER = "github.com"
 #: GitHub's server for SSH over port 443, and the main server it stands for,
 #: a setup GitHub documents ("Using SSH over the HTTPS port"). gh reads the
 #: first as the second for its own commands, and so does the reading of a
-#: push address's server.
+#: push address's server, whichever way that server was read.
 SSH_PORT_443_SERVERS = {"ssh.github.com": GITHUB_SERVER}
 
 CATEGORY_LABEL_COLOR = "ededed"
@@ -94,6 +99,10 @@ LABEL_READ_LIMIT = 1000
 #: fewer issues than a larger search_limit, so it would read as complete;
 #: search_limit is therefore refused above it when the configuration is read.
 SEARCH_RESULT_CAP = 1000
+
+#: The setting bounding how many issues one search reads, named here for the
+#: failures that tell a developer to raise it.
+SEARCH_LIMIT = "search_limit"
 
 _T = adapters.TEXT
 
@@ -119,7 +128,7 @@ SETTINGS: tuple[adapters.Setting, ...] = (
                      "Accounts whose recorded suite pass CI trusts, beside the "
                      "repository's owner and GitHub's Actions bot "
                      "(github-actions[bot])."),
-    adapters.Setting("search_limit", adapters.POSITIVE_INTEGER, 500,
+    adapters.Setting(SEARCH_LIMIT, adapters.POSITIVE_INTEGER, 500,
                      "How many issues one search for what is filed may return. A "
                      "single path whose page fills is reported as nothing known rather "
                      "than as a partial answer. A filing's search for an entry's key "
@@ -365,6 +374,18 @@ class _Job(tracker_jobs.Job):
 # sync
 # ==========================================================================
 
+def _raise_the_limit(limit: int) -> str:
+    """What changes a search page that fills: raising `SEARCH_LIMIT` while it
+    is below `SEARCH_RESULT_CAP`, naming both, and at the cap, nothing — it
+    cannot be raised further. The one composition of that remedy, for the
+    key search and the dedupe search alike."""
+    if limit < SEARCH_RESULT_CAP:
+        return (f"raising {SEARCH_LIMIT}, now {limit}, toward {SEARCH_RESULT_CAP}, the "
+                "most GitHub's search answers, lets the page hold more")
+    return (f"{SEARCH_LIMIT} is {limit}, the most GitHub's search answers, so it cannot "
+            "be raised further")
+
+
 def _filed_under(job: _Job, key: str, marker: str, searched: str) -> str:
     """The URL of the issue filed under `key`, or "" where none is.
 
@@ -388,10 +409,16 @@ def _filed_under(job: _Job, key: str, marker: str, searched: str) -> str:
     pending with nothing written to the tracker: a search refused after its
     attempts, a page holding `search_limit` issues, which may have been cut
     short and may lack the earliest issue carrying the marker, an answer
-    that is not a list of issues, and an issue chosen under the key that
-    names no URL, which would otherwise read as nothing filed.
+    that is not a list of issues, an issue carrying the marker whose number
+    could not be read, which may be the earliest, and an issue chosen under
+    the key that names no URL, which would otherwise read as nothing filed.
+
+    A full page gives the same answer on every later sync until it no longer
+    fills, so its failure says so and says what changes it: raising
+    `search_limit` while it is below `SEARCH_RESULT_CAP`, and at the cap,
+    that it cannot be raised further (`_raise_the_limit`).
     """
-    limit = int(job.settings["search_limit"])
+    limit = int(job.settings[SEARCH_LIMIT])
     result = job.read(["issue", "list", "--search", f'"{marker}"', "--state", "all",
                        "--limit", str(limit), "--json", "number,url,body"])
     if result.returncode != 0:
@@ -404,8 +431,13 @@ def _filed_under(job: _Job, key: str, marker: str, searched: str) -> str:
     if len(page) >= limit:
         job.fail(f"{searched} filled its page of {limit} and may be truncated, so whether "
                  "an issue is filed under it is not known and nothing was created"
-                 f"{_said(result)}")
-    issue = tracker_jobs.issue_filed_under(page, key, body="body", number="number")
+                 f"{_said(result)}. That full page is what holds the entry: every later "
+                 "sync meets the same page until it no longer fills, and "
+                 f"{_raise_the_limit(limit)}")
+    try:
+        issue = tracker_jobs.issue_filed_under(page, key, body="body", number="number")
+    except tracker_jobs.UnreadableNumber as unread:
+        job.fail(f"{unread.words(searched)}{_said(result)}")
     if issue is None:
         return ""
     url = str(issue.get("url") or "").strip()
@@ -550,6 +582,7 @@ def _sync(job: _Job, question: bytes) -> str:
     existing = _filed_under(job, key, f"{KEY_MARKER_PREFIX}{key}", f"the search for {key}")
     if existing:
         url = existing
+        job.made = url
     else:
         landed_on = ""
         for alias in entry.aliases:
@@ -583,6 +616,9 @@ def _sync(job: _Job, question: bytes) -> str:
         if not urls:
             job.fail("the issue was created but named no URL")
         url = urls[-1]
+        # Recorded the moment it is known, so a transient answer from here
+        # on names the issue the entry already has.
+        job.made = url
 
     if category:
         label = f"{settings['category_label_prefix']}{category}"
@@ -637,7 +673,7 @@ def _sync(job: _Job, question: bytes) -> str:
 
 def _search_issues(job: _Job, search: str) -> GhResult:
     return job.read(["issue", "list", "--search", search, "--state", "all",
-                     "--limit", str(job.settings["search_limit"]),
+                     "--limit", str(job.settings[SEARCH_LIMIT]),
                      "--json", "number,title,body,url,state,stateReason"])
 
 
@@ -649,7 +685,7 @@ def _page(result: GhResult):
 
 
 def _query_batch(job: _Job, batch: list[str], found: list) -> None:
-    limit = int(job.settings["search_limit"])
+    limit = int(job.settings[SEARCH_LIMIT])
     search = " OR ".join(f'"{PATH_MARKER_PREFIX}{one}"' for one in batch)
     job.say(f"searching for {len(batch)} path marker(s) in one search")
     result = _search_issues(job, search)
@@ -676,7 +712,7 @@ def _query_batch(job: _Job, batch: list[str], found: list) -> None:
         if len(page) >= limit:
             job.fail(f"the page for {one} filled its limit of {limit} and may be truncated, "
                      "and there is no narrower search to fall back to, so what is filed "
-                     "is not known")
+                     f"is not known; {_raise_the_limit(limit)}")
         found.extend(page)
 
 
@@ -697,6 +733,17 @@ def _at_home(job: _Job, key: str, url: str, number: str) -> bool:
     is not a number. The issue's repository is its address less its
     `/issues/<number>`, and the two are compared with case ignored, as GitHub
     ignores it in an owner's and a repository's names.
+
+    browse prints the repository as the clone's remote names it, which is
+    the name it had when the clone was made, while gh answers an issue's
+    address under the repository's current name. So where the two differ,
+    `gh repo view` is asked for the current address of the repository browse
+    printed, named by that address, and the issue's repository is compared
+    with that: a home renamed or moved since keeps its issues' numbers. That
+    read is made only where the names differ — for an issue genuinely
+    elsewhere, or a home under a former name — and is asked again as every
+    read is; where it is refused after its attempts, or answers no address,
+    whether the issue is at home cannot be established and the fetch fails.
     """
     read = job.read(["browse", "--no-browser"])
     home = read.stdout.strip().rstrip("/") if read.returncode == 0 else ""
@@ -707,7 +754,18 @@ def _at_home(job: _Job, key: str, url: str, number: str) -> bool:
     if not url.casefold().endswith(tail):
         tracker_jobs.uncompared(job, key, HOME,
                                 "; gh answered no address naming the issue's repository")
-    return url[:-len(tail)].casefold() == home.casefold()
+    repository = url[:-len(tail)].casefold()
+    if repository == home.casefold():
+        return True
+    viewed = job.read(["repo", "view", home, "--json", "url"])
+    document = _json(viewed.stdout) if viewed.returncode == 0 else None
+    current = document.get("url") if isinstance(document, dict) else None
+    current = current.strip().rstrip("/") if isinstance(current, str) else ""
+    if not current:
+        tracker_jobs.uncompared(job, key, HOME,
+                                f"; the current address of {home}, the repository's address "
+                                f"as gh names it, could not be read{_said(viewed)}")
+    return repository == current.casefold()
 
 
 def _fetch(job: _Job, key: str) -> str:
@@ -826,9 +884,11 @@ def _repository(job: _Job, question: dict) -> tuple[tracker_jobs.Server, str] | 
     """The server and the repository a pass is posted in or looked for in.
 
     The question's `repo` on its `host`; otherwise the repository its push
-    address names, on the server that address reaches, read through SSH for
-    an address git reaches over SSH. None where neither names a repository,
-    decided before SSH is asked anything.
+    address names, on the server that address reaches, read through ssh for
+    an address git reaches over SSH, with `SSH_PORT_443_SERVERS` read as
+    github.com however that server was read. None where neither names a
+    repository, as a push address with which git would reach no server
+    names none, decided before ssh is asked anything.
     """
     repo = _text(question.get("repo"))
     if repo:
@@ -896,7 +956,8 @@ def _lookup(job: _Job, question: bytes) -> str:
     where = _repository(job, asked.document)
     if where is None:
         job.fail("the question names no repository to look for a pass in")
-    host, repo = where[0].host, where[1]
+    server, repo = where
+    host = server.host
     owner = repo.split("/")[0]
     trusted = {owner, "github-actions[bot]", *job.settings["trusted_accounts"]}
     unread: list[tuple[str, str]] = []
@@ -920,7 +981,7 @@ def _lookup(job: _Job, question: bytes) -> str:
                 return tracker_jobs.found_pass(
                     commit, creator.get("login"), status.get("description"),
                     status.get("created_at"), status.get("url"))
-    tracker_jobs.no_pass(job, tree, repo, unread)
+    tracker_jobs.no_pass(job, tree, repo, unread, server.said)
 
 
 # ==========================================================================

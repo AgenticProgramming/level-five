@@ -956,8 +956,9 @@ def test_the_template_carries_both_keys_commented_out(tmp_path):
     """The same claim at the template l5-init copies, loaded as a config.
 
     Read through the real loader against a throwaway target, because the
-    template becomes a target's configuration verbatim but for one
-    substitution.
+    settings the template writes become a target's settings as they stand:
+    l5-init places the test command in its slot and fills in the figures its
+    comments carry, and changes no setting's line otherwise.
     """
     target = tmp_path / "from-template"
     (target / ".harness").mkdir(parents=True)

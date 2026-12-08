@@ -23,7 +23,11 @@ where neither the question nor the configuration names a host: ssh is asked
 which server that address's host stands for, never to connect, so a nickname
 from the developer's SSH settings reaches the real server, and
 `SSH_PORT_443_SERVERS` reads gitlab.com's server for SSH over port 443 as
-gitlab.com. It calls only `glab api`, naming the method,
+gitlab.com, whether ssh named it or the address did. Where ssh gives no
+answer the address's host is used as written, or gitlab.com where it is
+that port-443 server, and a pass that then fails, or a lookup that then
+finds no pass, says why beside glab's own words. It calls only `glab api`,
+naming the method,
 the host where one is known (`--hostname`) and a body on stdin (`--input -`),
 never on the command line. It reads a listing page by page itself, by `page`
 and `per_page`, until a page comes back short, rather than through
@@ -47,7 +51,9 @@ dependency was recorded only weakly.
 **A pass goes where the push landed.** A pass a completed run hands over
 carries the push address and names no project, and is posted in the project
 that address names, whatever project the tracker block names for filing; a
-push address naming no GitLab project, such as a local path, is refused
+push address naming no GitLab project — a path on this machine, a drive
+path, a `file://` address whatever host it names, or one handing the push to
+a helper program, with none of which git would reach a server — is refused
 before anything is started. `_place` holds the whole order.
 
 **A fetched issue is named by its number at home and by its address
@@ -72,12 +78,20 @@ which is the root followed by its username. It is read at most once per server
 in a job, and only in a job that reads an address — an issue's address in a
 fetch, an item job or a filing's blocker, or a pass's HTTPS push address — so
 such a job costs one more read on every GitLab, root-hosted ones included, and
-no setting has to be kept in step with glab's. A push address over SSH carries
-no web root, and its path is read as it is. The server handed to glab is
-still the address's server alone: glab reaches a sub-path through its own
-setting, which the harness neither configures nor reads. An address that is
-not beneath its server's root, or a root that cannot be read, fails the job
-before anything is written.
+no setting has to be kept in step with glab's. The root is matched with case
+ignored, as the server and the username it is read beside are, so an address
+writing the sub-path in other capitals is read beneath it: it can name nothing
+else on that server, and GitLab finds a project's path in any capitals. A push
+address over SSH carries no web root, and its path is read as it is. The
+server handed to glab is still the address's server alone, written as the
+address writes it: glab reaches a sub-path through its own setting, which the
+harness neither configures nor reads. An issue's address is read after any
+user information it carries, a user name and password or a token, so it names
+the issue the same address without it names, glab is handed none of it, and
+the two share one read of the root; what a job prints never carries it,
+because `tracker_jobs` removes it from every line a job prints on stderr. An
+address that is not beneath its server's root, or a root that cannot be read,
+fails the job before anything is written.
 
 **A pass is trusted by role or by name.** A recorded pass is trusted where
 its author is named in `trusted_accounts` or is a member of the project,
@@ -102,10 +116,11 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import adapters
 import launching
+import markdown_fences
 import process_tree
 import tracker
 import tracker_jobs
-from tracker_jobs import KEY_MARKER_PREFIX, PASS_CONTEXT, PATH_MARKER_PREFIX, TRANSIENT
+from tracker_jobs import KEY_MARKER_PREFIX, PASS_CONTEXT, PATH_MARKER_PREFIX, TRANSIENT  # noqa: F401
 from tracker_jobs import ToolResult as GlabResult  # what one glab call answered
 
 NAME = "gitlab"
@@ -129,9 +144,9 @@ IS_BLOCKED_BY = "is_blocked_by"
 BLOCKED_BY = "Blocked by"
 
 #: gitlab.com's server for SSH over port 443, and the main server it stands
-#: for, a setup GitLab documents ("Alternative SSH connections"). Where ssh
-#: says a push address's host connects to the first, a pass is posted on the
-#: second.
+#: for, a setup GitLab documents ("Alternative SSH connections"). Whichever
+#: way a push address's server is read — ssh's answer, or the host as the
+#: address writes it — where it is the first, a pass is posted on the second.
 SSH_PORT_443_SERVERS = {"altssh.gitlab.com": "gitlab.com"}
 
 #: How many items one page of a listing asks for: the most GitLab answers.
@@ -288,10 +303,14 @@ class Where:
         return f"projects/{self.project}/issues/{self.iid}"
 
 
-#: An issue's address: its server, and its path from the first `/` to the
-#: issue's number, the web root of a GitLab under a sub-path included.
+#: An issue's address: its server, read after any user information the
+#: address carries up to the last `@` before its path, as
+#: `tracker_jobs.repository_of_url` reads a push address's host, and its path
+#: from the first `/` to the issue's number, the web root of a GitLab under a
+#: sub-path included.
 _ADDRESS = re.compile(
-    r"^https?://([^/?#]+)(/.+?(?:/-)?/(?:issues|work_items)/[0-9]+)/?(?:[?#].*)?$")
+    r"^https?://(?:[^/?#]*@)?([^/?#@]+)"
+    r"(/.+?(?:/-)?/(?:issues|work_items)/[0-9]+)/?(?:[?#].*)?$")
 
 #: The path of an issue beneath its GitLab's web root: the project's full
 #: path and the issue's number in it.
@@ -439,12 +458,16 @@ class _Job(tracker_jobs.Job):
     def beneath_root(self, address: str, server: str, path: str) -> str:
         """The part of `path`, the path `address` names on `server`, beneath
         the web root of the GitLab there, starting with `/`; the whole of it
-        on a GitLab at the root of its server. Where it is not beneath that
-        root, the job fails naming the address before anything is written."""
+        on a GitLab at the root of its server. The root is matched with case
+        ignored, as the server and the username it is read beside are: a
+        path whose sub-path differs from the root only in capitals can name
+        nothing else on that server, and GitLab finds a project's path in any
+        capitals. Where it is not beneath that root, the job fails naming the
+        address before anything is written."""
         root = self.web_root(server, address)
         if not root:
             return path
-        if path.startswith(f"{root}/"):
+        if path[:len(root) + 1].casefold() == f"{root}/".casefold():
             return path[len(root):]
         self.fail(f"the address {address} is not beneath {root}, where the GitLab on "
                   f"{server} serves its web pages, so it names nothing there and nothing "
@@ -477,8 +500,11 @@ class _Job(tracker_jobs.Job):
         on a GitLab under a sub-path such as https://example.com/gitlab the
         project is the path after the sub-path, and on one at the root of its
         server it is the whole path, as it always was. The server handed to
-        glab is the address's server alone; glab reaches a sub-path through
-        its own setting."""
+        glab is the address's server alone, read after any user information
+        the address carries and written as the address writes it, so an
+        address carrying a user name and password, or a token, names the
+        issue the same address without it names, and glab is handed none of
+        it; glab reaches a sub-path through its own setting."""
         reference = reference.strip()
         number = tracker_jobs.number_form(reference)
         if number is not None:
@@ -512,9 +538,10 @@ def _address(job: _Job, issue: dict, what: str) -> str:
 # sync
 # ==========================================================================
 
-def _filed_under(job: _Job, key: str, unknown: str) -> dict | None:
+def _filed_under(job: _Job, key: str, searched: str) -> dict | None:
     """The issue filed under `key`: the one whose description carries the
-    key's marker as a line of its own, or None.
+    key's marker as a line of its own outside every fenced code block, or
+    None.
 
     GitLab is searched for the key alone, restricted to descriptions. Its
     search is token based, and a term standing alone, as the key stands in its
@@ -531,13 +558,21 @@ def _filed_under(job: _Job, key: str, unknown: str) -> dict | None:
     never lands an entry on the wrong issue. Every page is read; where more
     than one issue carries the marker, the earliest filed is the one, by the
     rule both adapters share (`tracker_jobs.issue_filed_under`).
+
+    `searched` names the search in each failure, which leaves the entry
+    pending with nothing written: a page that could not be read, and an
+    issue carrying the marker whose number could not be read, which may be
+    the earliest.
     """
     issues, why = job.pages(f"projects/{job.project()}/issues",
                             {"search": key, "in": "description",
                              "order_by": "created_at", "sort": "asc"})
     if issues is None:
-        job.fail(f"{unknown}{why}")
-    return tracker_jobs.issue_filed_under(issues, key, body="description", number="iid")
+        job.fail(f"{searched} failed, so nothing was created{why}")
+    try:
+        return tracker_jobs.issue_filed_under(issues, key, body="description", number="iid")
+    except tracker_jobs.UnreadableNumber as unread:
+        job.fail(unread.words(searched))
 
 
 def _wanted_labels(job: _Job, entry: tracker_jobs.Entry) -> list[tuple[str, str]]:
@@ -599,17 +634,26 @@ def _add_missing_labels(job: _Job, entry: tracker_jobs.Entry, issue: dict,
 
 def _with_blocked_by(description: str, lines: list[str]) -> str | None:
     """`description` with each of `lines` it lacks written above its key
-    marker, outside the markers and the projection; None where it lacks none."""
+    marker, outside the markers and the projection; None where it lacks none.
+
+    Only lines outside every fenced code block count: a line quoted in a
+    block is not written, and the first key marker outside a block is the
+    one the lines go above. A description carrying none has them appended,
+    after closing any fence it leaves open, so the next filing reads them as
+    written."""
     rows = description.split("\n")
-    held = {row.rstrip() for row in rows}
+    fenced = markdown_fences.fenced_lines(description)
+    held = {row.rstrip() for row, inside in zip(rows, fenced) if not inside}
     missing = [line for line in lines if line not in held]
     if not missing:
         return None
     added = [row for line in missing for row in (line, "")]
     opening = f"<!-- {KEY_MARKER_PREFIX}"
-    at = next((index for index, row in enumerate(rows) if row.startswith(opening)), None)
+    at = next((index for index, (row, inside) in enumerate(zip(rows, fenced))
+               if not inside and row.startswith(opening)), None)
     if at is None:
-        return "\n".join(rows + [""] + added).rstrip("\n")
+        closing = markdown_fences.closing_fence(description)
+        return "\n".join(rows + ([closing] if closing else []) + [""] + added).rstrip("\n")
     return "\n".join(rows[:at] + added + rows[at:])
 
 
@@ -687,13 +731,12 @@ def _sync(job: _Job, question: bytes) -> str:
     job.fail_code = TRANSIENT
     entry = tracker_jobs.read_entry(job, question)
     blockers = tracker_jobs.wanted_blockers(entry)
-    issue = _filed_under(job, entry.key,
-                         f"the search for {entry.key} failed, so nothing was created")
+    issue = _filed_under(job, entry.key, f"the search for {entry.key}")
     if issue is None:
         for alias in entry.aliases:
             landed = _filed_under(job, alias,
                                   f"the search for {alias}, a key {entry.key} may already "
-                                  "be filed under, failed, so nothing was created")
+                                  "be filed under,")
             if landed is not None:
                 return _address(job, landed, f"the issue filed under {alias}")
     # Where each blocker is, an address's web root among it, is read before
@@ -703,8 +746,12 @@ def _sync(job: _Job, question: bytes) -> str:
     if issue is None:
         issue = _create(job, entry)
         address = _address(job, issue, "the issue was created but")
+        # Recorded the moment it is known, so a transient answer from here
+        # on names the issue the entry already has.
+        job.made = address
     else:
         address = _address(job, issue, f"the issue filed under {entry.key}")
+        job.made = address
         _add_missing_labels(job, entry, issue, address)
     if blockers:
         _record_blockers(job, issue, address, blockers, places)
@@ -785,16 +832,19 @@ def _query(job: _Job, question: bytes) -> str:
         return _fetch(job, asked.key)
     if not asked.paths:
         return tracker_jobs.NO_ITEMS
-    markers = [tracker_jobs.marker_line(PATH_MARKER_PREFIX + one) for one in asked.paths]
+    # A brief is reported only where `filed_item` attributes it an asked
+    # path, as the GitHub adapter's query reports, so a path marker quoted
+    # in a fenced code block reports nothing.
     wanted: dict[str, dict] = {}
     for issue in _briefs(job):
-        body = str(issue.get("description") or "")
-        if any(marker in body for marker in markers):
-            wanted.setdefault(str(issue.get("web_url") or issue.get("iid")), issue)
-    items = [tracker_jobs.filed_item(key, str(wanted[key].get("title") or ""),
-                                     str(wanted[key].get("description") or ""), asked.asked)
-             for key in sorted(wanted)]
-    return tracker_jobs.items_answer(items)
+        key = str(issue.get("web_url") or issue.get("iid"))
+        if key in wanted:
+            continue
+        item = tracker_jobs.filed_item(key, str(issue.get("title") or ""),
+                                       str(issue.get("description") or ""), asked.asked)
+        if any(item["paths"]):
+            wanted[key] = item
+    return tracker_jobs.items_answer([wanted[key] for key in sorted(wanted)])
 
 
 # ==========================================================================
@@ -852,7 +902,8 @@ class Place:
     """Where a pass is posted or looked for: the host (empty for glab's own),
     the project's segment of an API path and the project as a reader names it;
     and, where the host came from a push address ssh gave no answer for, why,
-    as a clause a failure ends with."""
+    naming the host used, as a clause a failed post and a lookup that finds no
+    pass end with."""
 
     host: str
     project: str
@@ -878,13 +929,13 @@ def _pushed_to(job: _Job, url: str, host: str, path: str) -> str:
     address's, read beneath the web root of the GitLab on its host as `where`
     reads an issue's address, so a GitLab under a sub-path is read past it;
     over SSH it carries no web root, and its path is the project's as it is.
-    A failure names the HTTPS address without any user information it
-    carries, so a user name, password or token kept there is never printed."""
+    A failure names the HTTPS address as it was handed over; a user name,
+    password or token kept there is never printed, because
+    `tracker_jobs.run` removes the user information from every line a job
+    prints on stderr."""
     if not path or not _WEB_ADDRESS.match(url):
         return path
-    parts = urlsplit(url)
-    named = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}"
-    return job.beneath_root(named, host, f"/{path}")[1:]
+    return job.beneath_root(url, host, f"/{path}")[1:]
 
 
 def _place(job: _Job, question: dict) -> Place | None:
@@ -898,16 +949,19 @@ def _place(job: _Job, question: dict) -> Place | None:
     glab resolves from the target's git remote. An HTTPS push address's path
     is read beneath the web root of the GitLab on its host (`_pushed_to`),
     which is read for it then and only then, so a GitLab under a sub-path is
-    read past it; an SSH one's path is the project's as it is. A push address
-    that names no server, as a local or relative path does, or whose path no
+    read past it; an SSH one's path is the project's as it is, a slash after
+    the colon or not. A push address with which git would reach no server —
+    a local or relative path, a drive path, a `file://` address whatever host
+    it names, or one handing the push to a helper program — or whose path no
     project could have, gives no place, and neither does a `repo` no project
     could have — each decided before anything is started.
 
     The host is the question's `host`, else the configured host, else the
     server the push address reaches, read through ssh for an address git
     reaches over SSH (`tracker_jobs.server_of_url`), with `SSH_PORT_443_SERVERS`
-    read as gitlab.com; ssh is asked nothing where the question or the
-    configuration names a host. Empty leaves the host to glab.
+    read as gitlab.com however that server was read; ssh is asked nothing
+    where the question or the configuration names a host. Empty leaves the
+    host to glab.
     """
     url = tracker_jobs.text(question.get("remote_url"))
     project = tracker_jobs.text(question.get("repo"))
@@ -1017,7 +1071,7 @@ def _lookup(job: _Job, question: bytes) -> str:
                 return tracker_jobs.found_pass(
                     commit, author.get("username"), status.get("description"),
                     status.get("created_at"), status.get("target_url"))
-    tracker_jobs.no_pass(job, asked.tree, place.named, unread)
+    tracker_jobs.no_pass(job, asked.tree, place.named, unread, place.ssh_said)
 
 
 # ==========================================================================

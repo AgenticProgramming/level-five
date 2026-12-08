@@ -467,11 +467,13 @@ NOT_GIT = {
 #: back whole, to a caller or to the rule, deciding nothing from what the
 #: command said.
 FINISHED_COMMAND = {
+    # story-298: a limited read of the error output keeps its last bytes, so
+    # the read names the end it is taken from.
     ("orchestration/process_tree.py", "run_bounded",
-     "_read_back(err, stderr_limit)"):
+     "_read_back(err, stderr_limit, from_end=True)"):
         "the bounded run's read of the anonymous file its command's error "
-        "output was kept in, handed back whole in the run it returns to the "
-        "caller that ran the command",
+        "output was kept in, its end where the caller named a limit, handed "
+        "back in the run it returns to the caller that ran the command",
     ("orchestration/git_process.py", "bounded", "run.stderr"):
         "git's error output carried into the answer to a remote command, "
         "which `_bounded_remote` copies into the outcome `_remote_detail` "
