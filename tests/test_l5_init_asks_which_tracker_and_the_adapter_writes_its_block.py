@@ -114,10 +114,20 @@ def starter_text() -> str:
     """The configuration l5-init writes into a new repository given no test
     command and no tracker: the starter configuration with the default test
     command in its slot, written as the harness's one writer of a configured
-    value writes it."""
-    template = (HARNESS / target_init.TEMPLATE_PATH).read_bytes().decode("utf-8")
-    return template.replace(target_init.TEST_COMMAND_SLOT, harness_config.written_value(
-        target_init.DEFAULT_TEST_COMMAND))
+    value writes it, and every figure filled in as a first setup fills it
+    (`target_init.written_config`)."""
+    return target_init.written_config(
+        target_init.read_starter(HARNESS),
+        harness_config.written_value(target_init.DEFAULT_TEST_COMMAND))
+
+
+def restored_by_a_rerun(target: Path) -> Path:
+    """The file a run in a repository already set up installs where it is
+    missing: the list of brief kinds, at the path the repository's own
+    configuration names. A re-run installs no starter standard, so a
+    repository missing one gives a refused run nothing to have installed."""
+    return harness_config.brief_categories_file(
+        target, harness_config.load_config(target), HARNESS)
 
 
 def snapshot(root: Path) -> dict[str, bytes | None]:
@@ -560,15 +570,14 @@ def test_an_interrupt_at_the_question_exits_as_the_harness_interrupted_prompts_d
 def test_an_answer_that_is_none_of_them_is_refused_listing_them_with_nothing_written(
         when, tmp_path, fakes):
     """`--tracker` given a word no answer is exits non-zero, naming the word
-    and every answer, and writes nothing, even where a starter standard is
-    missing. The same repository run with an answer it takes is set up, or
-    has the missing standard put back, which is the control."""
+    and every answer, and writes nothing, even where the list of brief kinds
+    is missing. The same repository run with an answer it takes is set up, or
+    has the missing list put back, which is the control."""
     target = tmp_path / "refused"
     target.mkdir()
     if when == "a-later-run":
         set_up_with(fakes, target, target_init.NO_TRACKER)
-        standard = next(path for path in target.rglob("*.md") if path.is_file())
-        standard.unlink()
+        restored_by_a_rerun(target).unlink()
     before = snapshot(target)
 
     refused = run(fakes, target, "--tracker", NO_SUCH_ANSWER)
@@ -659,16 +668,16 @@ OTHER = [(case, answer) for case, same in SAME.items()
 @pytest.mark.parametrize("case,answer", OTHER)
 def test_tracker_naming_anything_else_is_refused_saying_what_to_edit_with_nothing_written(
         case, answer, tmp_path, fakes):
-    """Refused, exiting non-zero, before anything is written: a starter
-    standard taken away stays missing and no byte changes. What l5-init says
-    names the configuration, the setting already written there, and that
+    """Refused, exiting non-zero, before anything is written: the list of
+    brief kinds taken away stays missing and no byte changes. What l5-init
+    says names the configuration, the setting already written there, and that
     items already filed stay where they were filed. The same repository run
-    with no option puts the standard back, so there was something the
-    refused run could have installed."""
+    with no option puts the list back, so there was something the refused
+    run could have installed."""
     target = tmp_path / "other"
     already_set_up(fakes, target, case)
-    standard = next(path for path in target.rglob("*.md") if path.is_file())
-    standard.unlink()
+    restored = restored_by_a_rerun(target)
+    restored.unlink()
     before = snapshot(target)
 
     refused = run(fakes, target, "--tracker", answer)
@@ -683,7 +692,7 @@ def test_tracker_naming_anything_else_is_refused_saying_what_to_edit_with_nothin
 
     allowed = run(fakes, target)
     assert allowed.returncode == 0, allowed.stderr
-    assert standard.is_file()
+    assert restored.is_file()
 
 
 # ==========================================================================
