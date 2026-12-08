@@ -30,6 +30,7 @@ import github_tracker
 import harness_config
 import operating_system
 import per_system_config
+import story_coordinator
 import story_parser
 import target_init
 import tracker
@@ -281,6 +282,32 @@ INITIAL_COMMANDS = {
 @pytest.mark.parametrize("command", list(INITIAL_COMMANDS.values()),
                          ids=list(INITIAL_COMMANDS))
 def test_l5_init_writes_the_test_command_so_it_reads_back_exactly(tmp_path, command):
+    assert target_init.initialize(tmp_path, command) == 0
+    assert harness_config.load_config(tmp_path)["test_command"] == command
+
+
+#: Test commands carrying braces, by what the braces are elsewhere in the
+#: starter configuration: a name l5-init fills in there as a figure, the
+#: test-selection command's substitution point, the slot the command itself is
+#: written into, and names nothing resolves, single and doubled.
+BRACED_COMMANDS = {
+    "a-figure-s-name": f"pytest -k {{{next(iter(target_init.FIGURES))}}}",
+    "the-substitution-point": f"pytest {story_coordinator.TEST_SUBSTITUTION}",
+    "the-command-s-own-slot": f"echo {target_init.TEST_COMMAND_SLOT}",
+    "names-nothing-resolves": "echo {zzz_nothing_resolves} {{zzz_nor_this}}",
+}
+
+
+@pytest.mark.parametrize("command", list(BRACED_COMMANDS.values()),
+                         ids=list(BRACED_COMMANDS))
+def test_l5_init_writes_a_test_command_carrying_braces_exactly_as_given(
+        tmp_path, command):
+    """The figures are filled in before the command is placed, so a brace in
+    the command is the command's: a figure's name is not filled in, the
+    substitution point and the slot are not replaced, and a name nothing
+    resolves is not refused, since the refusal holds the starter
+    configuration rather than what a developer hands l5-init. The
+    configuration reads back exactly the command given."""
     assert target_init.initialize(tmp_path, command) == 0
     assert harness_config.load_config(tmp_path)["test_command"] == command
 

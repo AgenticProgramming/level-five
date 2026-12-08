@@ -4,13 +4,30 @@
 # indented comment lines beneath it, mark the setting on the line after them:
 # they say what goes wrong until that setting is filled in. l5-init reads these
 # marks from the harness's own copy of this file and, each time it runs, lists
-# every marked setting this repository still leaves unset or at the value this
-# file gives it, with the line to change. A name in braces in a mark is a figure
-# l5-init reads from the harness each time it runs, so no figure is written
-# here: a setting's name stands for the value the harness resolves for that
-# setting in this repository, and any other name for a value the harness
-# declares that is no setting's, such as the cap that switches the inspection
-# off.
+# every marked setting this repository leaves unset or at the value the
+# harness's own copy of this file gives it, with the line to change. The
+# tracker is the exception: it is listed while no tracker is set up, by a
+# tracker block or by the command keys, whatever its own line says.
+#
+# No number the harness declares is typed into the harness's own copy of this
+# file. Each is written there as a figure, a name in braces, and l5-init fills
+# every figure in from the harness when it writes a repository's copy, which it
+# does once, at the first setup. A setting's name stands for the value the
+# harness resolves for that setting in the configuration being written: its
+# default, since the harness's own copy leaves every setting a figure names
+# unset. A tracker adapter's name joined to one of its settings' names stands
+# for that setting's default as the adapter declares it, and with _maximum
+# after it for the most the setting may be. Any other name stands for a value
+# the harness declares that is no setting's, such as the cap that switches the
+# inspection off. A repository's copy keeps the numbers it was written with: a later
+# harness that changes one leaves them as they are, while the list states the
+# figures in its marks as the harness resolves them for the repository each
+# time l5-init runs there.
+#
+# These braces are written as they stand in every copy, and are no figures:
+# {test} in the test-selection command, which the harness replaces with a
+# nominated test; {{tests_dir}}, the workflow token tests_dir resolves; and any
+# brace in the test command, which is written into its line exactly as given.
 workflow: story-workflow
 branch_prefix: story/
 # The branch a story branch is cut from, and the branch l5-plan commits a plan
@@ -48,13 +65,13 @@ permission_mode: acceptEdits
 # named, so whatever the developer's own default is applies.
 # model: <a model name>
 # How long a run refused for a usage limit waits in place, with nobody
-# answering, before the process stops, in seconds — eight hours here. At a
-# terminal the run offers to wait for the reset, stop now or restart now, and
-# waits this long for whichever comes first of the reset and an answer; an
-# answer of wait waits for the reset however far off it is. With no terminal it
-# restarts at a reset within this bound and otherwise stops at once, and a
-# refusal naming no reset time never waits unattended. Delete the key and the
-# bound is zero, which asks nothing and never waits.
+# answering, before the process stops, in seconds. At a terminal the run offers
+# to wait for the reset, stop now or restart now, and waits this long for
+# whichever comes first of the reset and an answer; an answer of wait waits for
+# the reset however far off it is. With no terminal it restarts at a reset
+# within this bound and otherwise stops at once, and a refusal naming no reset
+# time never waits unattended. Delete the key and the bound is
+# {pause_wait_when_unset} seconds, which asks nothing and never waits.
 max_pause_wait_seconds: 28800
 stories_dir: .harness/stories
 runs_dir: .harness/runs
@@ -85,8 +102,11 @@ brief_categories_file: .harness/brief-categories.vocabulary.json
 # reads where no line names it, and a suffix naming neither system is refused
 # on every system. A block may be written for one system the same way: a
 # tracker@windows block takes the place of the tracker block whole.
-# Left to fill in (Checking a story's work): while this is the starter's
-#   placeholder, every suite check a run makes runs it and tests nothing.
+# Left to fill in (Checking a story's work): until this names the command that
+#   runs this repository's tests, no suite check a run makes tests anything:
+#   with no test_command line the checks that run the whole suite cannot run
+#   and stop the run, and with the starter's placeholder every suite check runs
+#   it and tests nothing.
 test_command: {test_command}
 # The executable the clean-clone and revert checks run the test command under:
 # it replaces the command's first word, and every other word is the command's
@@ -174,13 +194,14 @@ test_command: {test_command}
 #   # nothing known rather than as a partial answer. A filing's search for an
 #   # entry's key reads up to the same limit, and one whose page fills leaves
 #   # the entry pending rather than filing it. The limit is refused above
-#   # 1000, the most results one GitHub search answers.
-#   search_limit: 500
-#   search_batch: 20
+#   # {github_search_limit_maximum}, the most results one GitHub search
+#   # answers.
+#   search_limit: {github_search_limit}
+#   search_batch: {github_search_batch}
 #   # How many times a read GitHub refused is asked, and how many seconds
 #   # apart. A write is made exactly once.
-#   read_attempts: 3
-#   read_retry_seconds: 1
+#   read_attempts: {github_read_attempts}
+#   read_retry_seconds: {github_read_retry_seconds}
 #
 # GITLAB'S BLOCK takes the place of GitHub's for a project on gitlab.com or a
 # self-managed GitLab. It needs the GitLab CLI (glab), logged in with "glab
@@ -255,8 +276,8 @@ test_command: {test_command}
 #   trusted_accounts:
 #   # How many times a read GitLab refused is asked, and how many seconds
 #   # apart. A write is made exactly once.
-#   read_attempts: 3
-#   read_retry_seconds: 1
+#   read_attempts: {gitlab_read_attempts}
+#   read_retry_seconds: {gitlab_read_retry_seconds}
 #
 # A TRACKER BLOCK NAMING AN ADAPTER IS REFUSED BESIDE ANY OF sync_command,
 # filed_query_command, item_update_command OR suite_pass_command, naming each
@@ -273,10 +294,10 @@ test_command: {test_command}
 # sync_command files one outbox entry per invocation. The entry goes to it on
 # stdin as JSON and its key is in the environment as L5_SYNC_KEY; the last
 # non-empty line of stdout is the reference, recorded and never parsed; exit 0
-# lands the entry, exit 75 leaves it pending for a later sync, and any other
-# non-zero code fails it terminally. It must be idempotent given the key — it
-# searches by that key before it creates — which is what makes a lost
-# response safe to retry, and it must not commit. An entry may also carry, as
+# lands the entry, exit {transient_exit_code} leaves it pending for a later
+# sync, and any other non-zero code fails it terminally. It must be idempotent
+# given the key — it searches by that key before it creates — which is what
+# makes a lost response safe to retry, and it must not commit. An entry may also carry, as
 # "aliases", the keys of the other identities its item may already be filed
 # under; a command that searches them where its own key finds nothing lands a
 # renamed kind's brief on the item it already has, leaving that item as
@@ -289,9 +310,9 @@ test_command: {test_command}
 # How long filing one entry may take before it is stopped, in seconds, for
 # the adapter and the command alike. The stop reaches every process the
 # command started — its process group on macOS and Linux, its job object on
-# Windows. Delete the key and the bound is 60 seconds — a real one, because a
-# bound of zero would be no bound at all.
-# sync_timeout_seconds: 60
+# Windows. Delete the key and the bound is {sync_timeout_seconds} seconds — a
+# real one, because a bound of zero would be no bound at all.
+# sync_timeout_seconds: {sync_timeout_seconds}
 # How many pending entries one sweep of the outbox attempts to file. It counts
 # filing attempts, not entries read, so a queue of landed, failed or poisoned
 # entries is fully reported however small this is. What the bound leaves is
@@ -299,8 +320,8 @@ test_command: {test_command}
 # case of one sweep is this multiplied by sync_timeout_seconds, and the
 # opportunistic sweeps sit in front of a run and after its completion commit —
 # so raise one only having considered the other. Delete the key and the bound
-# is 20.
-# sweep_max_entries: 20
+# is {sweep_max_entries}.
+# sweep_max_entries: {sweep_max_entries}
 # filed_query_command answers what is already filed. ONE COMMAND ANSWERING TWO
 # QUESTIONS, invoked once per question, told which by what the question on
 # stdin carries. Carrying "paths" it is the dedupe question, answered in the
@@ -324,12 +345,13 @@ test_command: {test_command}
 # and a payload are recorded in a tracker item, or dedupe finds nothing.
 # filed_query_command: ./ask-what-is-filed
 # How long one question may take before it is stopped, in seconds. Delete
-# the key and the bound is 30 seconds.
-# filed_query_timeout_seconds: 30
+# the key and the bound is {filed_query_timeout_seconds} seconds.
+# filed_query_timeout_seconds: {filed_query_timeout_seconds}
 # How many items the harness reads out of one answer. Excess items are dropped
 # keeping the answer's own order, and what was dropped is named in the answer
-# rather than truncated silently. Delete the key and the bound is 50.
-# filed_query_max_items: 50
+# rather than truncated silently. Delete the key and the bound is
+# {filed_query_max_items}.
+# filed_query_max_items: {filed_query_max_items}
 # item_update_command publishes a planned story onto the tracker item it was
 # planned from, and moves that item as the story is being planned, planned,
 # run and finished. WHAT GOES ONTO THE ITEM IS A PROJECTION AND NOT A MOVE —
@@ -348,8 +370,9 @@ test_command: {test_command}
 # item_update_command: ./publish-onto-the-item
 # How long one publish or move may take before it is stopped, in seconds. A
 # value that is not a positive number is named as the reason nothing was
-# published, and refuses nothing. Delete the key and the bound is 60 seconds.
-# item_update_timeout_seconds: 60
+# published, and refuses nothing. Delete the key and the bound is
+# {item_update_timeout_seconds} seconds.
+# item_update_timeout_seconds: {item_update_timeout_seconds}
 # suite_pass_command records the passing whole-suite run a completed run
 # already made, so the target's CI can trust it instead of running the suite
 # again on the same files. It is invoked once, after the run's push, and only
@@ -367,8 +390,9 @@ test_command: {test_command}
 # suite_pass_command: ./record-the-pass
 # How long recording one pass may take before it is stopped, in seconds. A
 # value that is not a positive number is named as the reason nothing was
-# published, and refuses nothing. Delete the key and the bound is 60 seconds.
-# suite_pass_timeout_seconds: 60
+# published, and refuses nothing. Delete the key and the bound is
+# {suite_pass_timeout_seconds} seconds.
+# suite_pass_timeout_seconds: {suite_pass_timeout_seconds}
 # The parts of this repository's own source l5-inspect covers when you name no
 # scope on the command line, and what the inspection of a story's change takes
 # in as source. One agent invocation is made per entry, so declaring them is
@@ -390,24 +414,28 @@ test_command: {test_command}
 # How many briefs one whole inspection may file, across every scope it covered.
 # What the cap excludes is reported with how many were dropped and the severity
 # of each, and the ones kept are the highest-severity rather than the first
-# written. Delete the key and the bound is 10.
-# inspect_max_findings: 10
+# written. Delete the key and the bound is {inspect_max_findings}.
+# inspect_max_findings: {inspect_max_findings}
 # What one Inspector invocation may spend, in US dollars. It is handed to the
 # invocation so the invocation stops itself rather than being stopped after the
 # fact, and it is per scope rather than per inspection — an inspection over
 # four scopes may spend four of these, and the report says how many invocations
-# it made. Delete the key and the allowance is 5.0.
-# inspect_max_cost_usd: 5.0
-# The lowest severity an inspection files, as 1, 2 or 3. Delete the key and the
-# floor is 2, because the severity scale defines 1 as worth fixing the next time
-# somebody has the file open — which by that definition is not a story, and a
-# backlog that fills with them is one nobody reads. Set it to 1 for no floor at
-# all, or to 3 to file only what produces wrong behaviour. It decides what is
-# filed and never what a rating means: the scale is unchanged, a finding beneath
-# the floor is still rated honestly, and the report names each one it excluded
-# with its severity. It is applied before inspect_max_findings, so a finding the
-# floor excluded is never reported as having been crowded out by the cap.
-# inspect_min_severity: 2
+# it made. Delete the key and the allowance is {inspect_max_cost_usd}.
+# inspect_max_cost_usd: {inspect_max_cost_usd}
+# The lowest severity an inspection files, as a whole number from
+# {inspection_lowest_severity} through {inspection_highest_severity}. Delete the
+# key and the floor is {inspect_min_severity}, because the severity scale
+# defines {inspection_lowest_severity} as worth fixing the next time somebody
+# has the file open — which by that definition is not a story, and a backlog
+# that fills with them is one nobody reads. Set it to
+# {inspection_lowest_severity} for no floor at all, or to
+# {inspection_highest_severity} to file only what produces wrong behaviour. It
+# decides what is filed and never what a rating means: the scale is unchanged,
+# a finding beneath the floor is still rated honestly, and the report names
+# each one it excluded with its severity. It is applied before
+# inspect_max_findings, so a finding the floor excluded is never reported as
+# having been crowded out by the cap.
+# inspect_min_severity: {inspect_min_severity}
 # How many files a run's inspection of what its story changed may take into
 # scope, and whether that inspection is made at all. It governs both of a run's
 # inspections, and which one a run makes is the workflow's to say: where a
@@ -420,8 +448,9 @@ test_command: {test_command}
 # Delete the key and every run still inspects, in either position, at the
 # harness's default cap — and every inspection spends up to the
 # inspect_max_cost_usd allowance above, whether or not anyone chose it. Set it
-# to 0 to switch the inspection off: no inspection is made, nothing is filed,
-# and the stage that judges the work is told the inspection is switched off.
+# to {inspection_switched_off} to switch the inspection off: no inspection is
+# made, nothing is filed, and the stage that judges the work is told the
+# inspection is switched off.
 # The inspection covers the files the run's stages recorded as changed plus
 # the files the tree holds directly beside them — one level, so that
 # duplication and parity gaps, which live in the file the story did not
@@ -437,7 +466,7 @@ test_command: {test_command}
 #   inspection may spend up to {inspect_max_cost_usd} US dollars whether or not
 #   anyone chose it. Set a cap of your own, or {inspection_switched_off} to
 #   switch the inspection off.
-# inspect_after_story_max_files: 60
+# inspect_after_story_max_files: {inspect_after_story_max_files}
 # How long a cross-run history record is kept, in days. Unset keeps the whole
 # history. Set, a run rewrites nothing: it counts the records past the bound
 # at its start and reports them at its end, naming the files and the counts,
@@ -448,8 +477,8 @@ test_command: {test_command}
 # it gives up, as a count of hops. A chain that has not reached a person within
 # it is refused, naming this bound. Raising it makes no unresolvable chain
 # resolvable; it only decides how long finding that out takes. Delete the key
-# and the bound is 8.
-# mandate_max_depth: 8
+# and the bound is {mandate_max_depth}.
+# mandate_max_depth: {mandate_max_depth}
 # Where this repository's tests live, as a path prefix ending in a slash. It is
 # what the workflow's {{tests_dir}} token resolves to: the stage restricted from
 # creating tests is restricted here, and the stage that writes them is told to
@@ -465,9 +494,11 @@ tests_dir: tests/
 # run, not by this list. Mutation is denied by hooks/bash_guard.py, which
 # ships with the harness and is passed to every stage invocation, rather
 # than by these entries happening to omit it.
-# Left to fill in (Checking a story's work): while this is the starter's
-#   read-only list, stages cannot run the test command or the build tools to
-#   check their own work; add a grant for each command they need.
+# Left to fill in (Checking a story's work): until this grants the commands
+#   stages need, they cannot run the test command or the build tools to check
+#   their own work: with no allowed_tools list a stage is granted only its own
+#   output check, and the starter's list grants read-only commands alone; add a
+#   grant for each command they need.
 allowed_tools:
   - "Bash(git status:*)"
   - "Bash(git diff:*)"
