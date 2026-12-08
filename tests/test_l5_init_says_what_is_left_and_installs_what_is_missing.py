@@ -1,4 +1,4 @@
-"""story-294 validation: l5-init says what is left to fill in, and installs what is missing.
+"""story-294 and story-303 validation: l5-init says what is left to fill in, and installs what is missing.
 
 A repository set up with l5-init used to be told nothing about the settings it
 still had to fill in before a feature worked, and running l5-init a second
@@ -7,9 +7,18 @@ l5-init ends with a list of what is left, grouped by feature, each entry
 naming the setting, the line of the repository's own configuration to change
 and what goes wrong until it is changed. Which settings the list can name is
 said in one place only: a mark beside each such setting in the starter
-configuration. Running l5-init again in a repository already set up installs
-whatever the harness ships that the repository lacks, names each file it
-installs, and changes nothing the repository already has.
+configuration.
+
+Running l5-init again in a repository already set up installs only what the
+repository's own configuration names and lacks — its list of brief kinds —
+names it, and changes nothing the repository already has. Its standards and
+folders are its own once it is set up, so a re-run installs no starter
+standard and makes none of the harness's folders, and a first setup writes
+its configuration last, so one that stops partway is begun again by the next
+run. The configuration a first setup writes states each number the harness
+declares as the harness declares it when l5-init runs, filled in where the
+starter configuration writes a figure, and a starter configuration carrying a
+braced name the harness resolves nothing for is refused.
 
 This module drives l5-init the way a developer does — the real script, run in
 a repository under the test's temporary directory — and reads what it printed
@@ -27,49 +36,88 @@ The subjects:
     two harness copies plant the case each way: a mark added is listed, a
     mark removed is not. A mark that cannot be tied to a setting the harness
     declares, or that names a figure it resolves nothing for, is refused
-    naming its line rather than dropped.
+    naming its line rather than dropped; a brace the starter configuration
+    writes as it stands is no figure in a mark, and is printed as it stands.
 
   * **an entry.** Each names the line of the repository's configuration to
     change, or says the configuration has no line for it and where the
-    starter configuration writes one, and says what goes wrong until it is
-    filled in. Where the configuration names a setting on more than one line,
-    the line named is the one the harness reads the setting's value from on
-    the system l5-init runs on, and the refusal of a test command names the
-    same line. A figure an entry states is the one the harness declares or
-    resolves for the repository, never one typed into the template.
+    starter configuration writes one, stating as a number each figure that
+    line or the block it opens offers a setting at, and says what goes wrong
+    until it is filled in. Where the configuration names a setting on more
+    than one line, the line named is the one the harness reads the setting's
+    value from on the system l5-init runs on, and the refusal of a test
+    command names the same line. A figure an entry states is the one the
+    harness declares or resolves for the repository, never one typed into
+    the template.
 
   * **what fills a setting in.** Any value other than the starter's takes a
     setting off the list, and the tracker leaves it once any of its jobs
     would be carried out; with nothing left, l5-init says so.
 
-  * **the re-run.** It installs what is missing and names it, leaves every
-    file that existed before byte for byte as it was, picks up a file a later
-    harness ships, changes nothing the second time, and refuses a test
-    command or a configuration it cannot read before installing anything.
+  * **the re-run.** It installs a missing list of brief kinds and names it,
+    making a folder only as that list's parent, leaves every file that
+    existed before byte for byte as it was, changes nothing the second time,
+    and refuses a test command or a configuration it cannot read before
+    installing anything. It installs no starter standard, whether the
+    repository deleted one, replaced the starters or moved its standards
+    folder, nor one a later harness ships, and names no standards folder; and
+    it makes none of the folders a fresh clone lacks.
+
+  * **the first setup.** One that stops partway leaves no configuration,
+    whether it stops on a starter standard or on the configuration's own
+    write, and the next run leaves the repository as a setup that never
+    stopped would.
+
+  * **the numbers written.** Every declaration the starter configuration
+    states, replaced by a number nothing else carries, is what the written
+    configuration carries in place of its figure; no figure is left unfilled,
+    and none sits on a line the configuration reader reads as a setting. A
+    braced name nothing resolves, planted outside any mark, is refused on a
+    first setup and on a re-run, naming its line, with nothing installed.
 
 Every absence asserted here sits beside a reading that finds the thing present:
 a setting missing from the list beside the same list carrying it before it was
-filled in; nothing new on disk beside the file a re-run did install; nothing
-installed by a refused run beside the run that then installs it.
+filled in; nothing new on disk beside the file a re-run did install; a starter
+standard a re-run did not install beside a first setup of the same harness
+installing it; nothing installed by a refused run beside the run that then
+installs it; no configuration left by a stopped setup beside the one the next
+run writes; no figure in an entry beside the figures on the starter line it
+sends the developer to. A mark's braces written as they stand are accepted
+beside the same mark refused for a name nothing resolves.
 
 Nothing here reaches a model, and nothing reads this repository's history:
 each repository is one l5-init set up for the test, and each harness that
-differs from this one is a copy the test built.
+differs from this one is a copy the test built or, where the numbers written
+are the subject, this harness with its declarations replaced for the test in
+the process that sets the repository up.
 """
 from __future__ import annotations
 
+import contextlib
+import dataclasses
+import io
+import itertools
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
+import adapters
 import conftest
+import command_transport
+import disk_faults
+import filed_query
 import harness_config
 import inspection
+import item_update
 import operating_system
+import outbox_sweep
 import schema_validator
+import story_coordinator
 import story_inspection
+import suite_pass
 import target_init
 import tracker
 from test_a_config_key_can_be_written_per_system import line_for as written_for
@@ -508,12 +556,7 @@ def test_a_mark_that_cannot_be_read_as_one_is_refused_naming_its_line(
 
     harness = tmp_path / "harness"
     script = harness_with_template(harness, plant)
-    copied = (harness / target_init.TEMPLATE_PATH).read_text(
-        encoding="utf-8").splitlines()
-    (mark_line,) = [
-        number for number, line in enumerate(copied, start=1)
-        if (opened := target_init.MARK.match(line))
-        and opened.group("feature").strip() == PLANTED_FEATURE]
+    mark_line = planted_mark_number(harness)
 
     with pytest.raises(target_init.MarkProblem) as refused:
         target_init.left_to_fill_in(config, text, harness)
@@ -526,6 +569,61 @@ def test_a_mark_that_cannot_be_read_as_one_is_refused_naming_its_line(
     result = conftest.initialise(target, script=script)
     assert result.returncode != 0, result.stdout
     assert said in result.stdout + result.stderr, result.stderr
+
+
+def planted_mark_number(harness: Path) -> int:
+    """The line, from 1, of the one mark with the planted feature in the
+    starter configuration of the harness copy at `harness`."""
+    copied = (harness / target_init.TEMPLATE_PATH).read_text(
+        encoding="utf-8").splitlines()
+    (number,) = [
+        number for number, line in enumerate(copied, start=1)
+        if (opened := target_init.MARK.match(line))
+        and opened.group("feature").strip() == PLANTED_FEATURE]
+    return number
+
+
+def test_a_brace_written_as_it_stands_is_no_figure_in_a_mark_and_is_printed_as_it_stands(
+        tmp_path):
+    """The braces the starter configuration writes as they stand are no
+    figures in a mark's words any more than on any other line: the test
+    command's slot, the test-selection command's substitution point, and each
+    workflow token in double braces, each named from where the harness
+    declares it. A mark carrying every one of them, planted in a harness
+    copy, is read without a refusal, and the entry l5-init run from that copy
+    prints for the marked setting carries each brace exactly as written.
+
+    The control is the same mark with a braced name the harness resolves
+    nothing for written beside them, which is still refused, naming the
+    template, the mark's line and that name — so the braces are accepted for
+    what they are, and not because a mark's braces have stopped being read."""
+    braces = [target_init.TEST_COMMAND_SLOT, story_coordinator.TEST_SUBSTITUTION,
+              *("{{" + token + "}}"
+                for token in harness_config.workflow_token_values({}))]
+    words = " ".join([PLANTED_WORDS, *braces])
+
+    harness = tmp_path / "harness"
+    script = harness_with_template(harness, lambda lines: above_an_unmarked_setting(
+        lines, planted_mark_line(words)))
+    (planted,) = [mark for mark in target_init.read_starter(harness).marks
+                  if mark.feature == PLANTED_FEATURE]
+    target = tmp_path / "planted"
+    result = conftest.initialise(target, script=script)
+    assert result.returncode == 0, result.stderr
+    said = listing(result.stdout).entries[planted.key].said
+    for brace in braces:
+        assert brace in said, (brace, said)
+
+    refused_harness = tmp_path / "refused"
+    harness_with_template(refused_harness, lambda lines: above_an_unmarked_setting(
+        lines, planted_mark_line(f"{words} {{{UNRESOLVED_FIGURE}}}")))
+    with pytest.raises(target_init.MarkProblem) as refused:
+        target_init.read_starter(refused_harness)
+    refusal = str(refused.value)
+    assert target_init.TEMPLATE_PATH.as_posix() in refusal, refusal
+    assert LINE_NUMBER.findall(refusal) == [
+        str(planted_mark_number(refused_harness))], refusal
+    assert UNRESOLVED_FIGURE in refusal, refusal
 
 
 # ==========================================================================
@@ -820,15 +918,49 @@ def test_with_every_marked_setting_filled_in_l5_init_says_nothing_is_left(
 # ==========================================================================
 
 
+def up_to_date_words() -> str:
+    """What l5-init says when a run installs nothing, as the harness composes
+    it, from just past the folder it names: so it is found in what a run
+    printed whatever path that run was started in, and no word of it is
+    typed here."""
+    placeholder = Path("zzz-placeholder")
+    composed = io.StringIO()
+    with contextlib.redirect_stdout(composed):
+        target_init._say_installed(placeholder, [], True)
+    said = composed.getvalue().strip()
+    folder = str(placeholder / harness_directory(placeholder).name)
+    assert said.startswith(folder) and said[len(folder):].strip(), said
+    return said[len(folder):]
+
+
+def kinds_list(target: Path) -> Path:
+    """Where `target`'s configuration names its list of brief kinds, read
+    through the one resolver of that setting."""
+    return harness_config.brief_categories_file(
+        target, harness_config.load_config(target))
+
+
+def shown(path: Path, target: Path) -> str:
+    """`path` as l5-init names it, and as `snapshot` keys it: from `target`."""
+    return harness_config.relative_text(path, target)
+
+
 def test_a_rerun_installs_what_is_missing_names_it_and_changes_nothing_else(
         tmp_path):
     """In a repository already set up — its configuration edited, a starter
-    standard rewritten as its own, a file of its own added — with a starter
-    standard, the list of brief kinds and a directory of the harness's taken
-    away, l5-init exits zero, puts back exactly what was taken, names each,
-    leaves every file that was there byte for byte as it was, and prints the
-    list for the repository as it stands. Run once more, with nothing
-    missing, it changes nothing and names none of them."""
+    standard rewritten as its own, a file of its own added — with its list of
+    brief kinds taken away, l5-init exits zero, puts the list back as the
+    harness ships it, names it, leaves every file that was there byte for
+    byte as it was, and prints the list of what is left for the repository
+    as it stands.
+
+    The list of brief kinds is the one thing a re-run installs: a starter
+    standard and a folder of the harness's taken away in the same repository
+    stay away and are not named, which the tests below hold case by case.
+    The list being named is what shows the reading of what was named can see
+    a path. Run once more, with nothing missing, l5-init changes nothing,
+    names nothing and says the repository is up to date, which the first
+    re-run, having installed the list, did not say."""
     target = set_up(tmp_path)
     harness_dir = harness_directory(target)
     write_config(target, config_text(target) + "# a note of this repository's own\n")
@@ -838,9 +970,9 @@ def test_a_rerun_installs_what_is_missing_names_it_and_changes_nothing_else(
     rewritten.write_bytes(b"# Our own standard\n- ours\n")
     (harness_dir / "zzz-ours.md").write_bytes(b"# Ours\n")
     (target / "zzz-ours.md").write_bytes(b"# Ours too\n")
-    kinds = harness_config.brief_categories_file(
-        target, harness_config.load_config(target))
+    kinds = kinds_list(target)
     shipped_kinds = harness_config.brief_categories_file(target, {})
+    assert kinds != shipped_kinds, "the configuration names no list of its own"
     removed.unlink()
     kinds.unlink()
     emptied = next(harness_dir / sub for sub in target_init.HARNESS_SUBDIRECTORIES
@@ -853,35 +985,39 @@ def test_a_rerun_installs_what_is_missing_names_it_and_changes_nothing_else(
     after = snapshot(target)
     for path, held in before.items():
         assert after.get(path) == held, path
-    put_back = {removed, kinds, emptied}
-    assert set(after) - set(before) == {
-        harness_config.relative_text(one, target) for one in put_back}
-    assert removed.read_bytes() == STARTER_STANDARDS[-1].read_bytes()
+    assert set(after) - set(before) == {shown(kinds, target)}
     assert kinds.read_bytes() == shipped_kinds.read_bytes()
-    assert emptied.is_dir()
-    for path in put_back:
-        assert harness_config.relative_text(path, target) in result.stdout, path
+    assert shown(kinds, target) in result.stdout, result.stdout
+    for path in (removed, emptied):
+        assert not path.exists(), path
+        assert shown(path, target) not in result.stdout, (path, result.stdout)
     assert sorted(listing(result.stdout).entries) == sorted(
         mark.key for mark in SHIPPED_MARKS)
+    assert up_to_date_words() not in result.stdout, result.stdout
 
     again = conftest.initialise(target)
     assert again.returncode == 0, again.stderr
     assert snapshot(target) == after
-    for path in put_back:
-        assert harness_config.relative_text(path, target) not in again.stdout, \
-            path
+    assert shown(kinds, target) not in again.stdout, again.stdout
+    assert up_to_date_words() in again.stdout, again.stdout
 
 
 #: A starter standard a later harness ships and this one does not.
 ADDED_STANDARD = "zzz-added-by-a-later-harness.md"
 
 
-def test_a_file_a_later_harness_ships_is_installed_by_the_next_rerun(tmp_path):
+def test_a_starter_standard_a_later_harness_ships_reaches_only_a_first_setup(
+        tmp_path):
     """A repository set up by this harness, run again by a copy of it that
-    ships one more starter standard and differs in nothing else, gets that
-    standard, byte for byte, named — and every file it already had is as it
-    was. Nothing beyond the one standard is new, and that standard being new
-    is what shows the reading of what is new can see a file appear."""
+    ships one more starter standard and differs in nothing else, is left
+    exactly as it was: the standard is not installed and not named, and
+    l5-init says the repository is up to date. Once a repository is set up its
+    standards are its own, so a starter a later harness ships reaches only
+    repositories set up after it.
+
+    The control is a first setup by that same later harness, which installs
+    the standard byte for byte and names it — so the copy does ship it, and
+    the reading of what was installed can see it appear."""
     target = set_up(tmp_path)
     script = conftest.harness_for_l5_init(tmp_path / "later-harness")
     shipped = tmp_path / "later-harness" / "templates" / "standards" / ADDED_STANDARD
@@ -890,26 +1026,28 @@ def test_a_file_a_later_harness_ships_is_installed_by_the_next_rerun(tmp_path):
 
     result = conftest.initialise(target, script=script)
     assert result.returncode == 0, result.stderr
-    after = snapshot(target)
-    installed = installed_standard(target, STARTER_STANDARDS[0]).parent / \
-        ADDED_STANDARD
-    assert set(after) - set(before) == {
-        harness_config.relative_text(installed, target)}
+    assert snapshot(target) == before
+    assert ADDED_STANDARD not in result.stdout + result.stderr, result.stdout
+    assert up_to_date_words() in result.stdout, result.stdout
+
+    fresh = tmp_path / "set-up-by-the-later-harness"
+    first = conftest.initialise(fresh, script=script)
+    assert first.returncode == 0, first.stderr
+    installed = installed_standard(fresh, shipped)
     assert installed.read_bytes() == shipped.read_bytes()
-    assert harness_config.relative_text(installed, target) in result.stdout
-    for path, held in before.items():
-        assert after[path] == held, path
+    assert shown(installed, fresh) in first.stdout, first.stdout
 
 
 def test_a_test_command_given_where_the_configuration_exists_is_refused_naming_the_line(
         tmp_path):
-    """Refused before anything is written: a starter standard the repository
-    lacks stays missing and no file changes, and what l5-init says names the
-    test command's setting and the line of the configuration that sets it.
-    The same repository run again without the option installs that standard,
-    which shows there was something the refused run could have installed."""
+    """Refused before anything is written: the list of brief kinds the
+    repository lacks stays missing and no file changes, and what l5-init says
+    names the test command's setting and the line of the configuration that
+    sets it. The same repository run again without the option installs that
+    list, which shows there was something the refused run could have
+    installed."""
     target = set_up(tmp_path)
-    missing = installed_standard(target, STARTER_STANDARDS[0])
+    missing = kinds_list(target)
     missing.unlink()
     key = key_of_the_test_command()
     line = line_of(config_text(target), key)
@@ -930,12 +1068,12 @@ def test_a_test_command_given_where_the_configuration_exists_is_refused_naming_t
 def test_a_configuration_that_cannot_be_read_is_reported_and_nothing_is_installed(
         tmp_path):
     """A configuration whose bytes are not text: l5-init exits non-zero naming
-    the file, a starter standard the repository lacks stays missing, and no
-    file changes. With the configuration readable again, the same run
-    installs that standard, which is the control for the absence."""
+    the file, the list of brief kinds the repository lacks stays missing, and
+    no file changes. With the configuration readable again, the same run
+    installs that list, which is the control for the absence."""
     target = set_up(tmp_path)
     readable = config_file(target).read_bytes()
-    missing = installed_standard(target, STARTER_STANDARDS[0])
+    missing = kinds_list(target)
     missing.unlink()
     config_file(target).write_bytes(b"\xff\xfe\xfa not text\n")
     before = snapshot(target)
@@ -950,34 +1088,180 @@ def test_a_configuration_that_cannot_be_read_is_reported_and_nothing_is_installe
     assert missing.is_file()
 
 
-#: A standards folder a repository moved its standards to.
+#: A standards folder a repository moved its standards to, and a standard of
+#: its own it keeps there or in place of the starter standards.
 MOVED_STANDARDS = "zzz-our-standards"
+OUR_STANDARD = "zzz-our-own-standard.md"
 
 
-def test_a_starter_standard_goes_where_the_first_run_put_it_and_the_move_is_named(
-        tmp_path):
-    """A repository whose configuration reads its standards from a folder of
-    its own still gets a missing starter standard where l5-init has always put
-    it, so the harness keeps one reader of the standards folder; nothing is
-    written into the folder the repository moved to, and what l5-init prints
-    names that folder beside the standard it installed."""
-    target = set_up(tmp_path)
-    missing = installed_standard(target, STARTER_STANDARDS[0])
-    key = standards_key(target, missing.parent)
-    (target / MOVED_STANDARDS).mkdir()
+def deleted_a_starter(target: Path) -> None:
+    """The repository deleted one starter standard."""
+    installed_standard(target, STARTER_STANDARDS[0]).unlink()
+
+
+def replaced_the_starters(target: Path) -> None:
+    """The repository replaced the starter standards with one of its own, in
+    the folder l5-init put them in, as l5-init's own advice says to."""
+    folder = installed_standard(target, STARTER_STANDARDS[0]).parent
+    for template in STARTER_STANDARDS:
+        installed_standard(target, template).unlink()
+    (folder / OUR_STANDARD).write_bytes(b"# Our own standard\n- ours\n")
+
+
+def moved_the_standards_folder(target: Path) -> None:
+    """The repository reads its standards from a folder of its own, holding a
+    standard of its own, and took away the folder l5-init put the starters
+    in."""
+    folder = installed_standard(target, STARTER_STANDARDS[0]).parent
+    key = standards_key(target, folder)
+    moved = target / MOVED_STANDARDS
+    moved.mkdir()
+    (moved / OUR_STANDARD).write_bytes(b"# Our own standard\n- ours\n")
     write_config(target, without_setting(config_text(target), key)
                  + f"{key}: {MOVED_STANDARDS}\n")
     assert harness_config.load_config(target)[key] == MOVED_STANDARDS
-    missing.unlink()
+    shutil.rmtree(folder)
+
+
+#: What a repository already set up did with the starter standards: each a
+#: change of the repository after its first setup.
+STANDARDS_CASES = {case.__name__: case for case in (
+    deleted_a_starter,
+    replaced_the_starters,
+    moved_the_standards_folder,
+)}
+
+
+def folders_named(output: str, target: Path, folders) -> list[str]:
+    """Each of `folders` that `output` names, as l5-init names a path."""
+    return [text for text in (shown(folder, target) for folder in folders)
+            if text in output]
+
+
+@pytest.mark.parametrize("case", sorted(STANDARDS_CASES))
+def test_a_rerun_installs_no_starter_standard_and_names_no_standards_folder(
+        case, tmp_path):
+    """Once a repository is set up its standards are its own: whether it
+    deleted a starter standard, replaced the starters with its own, or reads
+    its standards from another folder, l5-init run again installs no starter
+    standard anywhere, leaves the disk exactly as it found it, names no
+    starter standard, names neither the folder the starters were put in nor
+    the one the repository moved to, and says the repository is up to date.
+
+    The control is a first setup by the same harness, which installs every
+    starter standard byte for byte and names each, and whose output the same
+    reading of folders finds naming the folder they went in — so the absences
+    above are not a harness that ships nothing, or a reading that cannot see a
+    folder named."""
+    target = set_up(tmp_path)
+    folders = (installed_standard(target, STARTER_STANDARDS[0]).parent,
+               target / MOVED_STANDARDS)
+    STANDARDS_CASES[case](target)
+    before = snapshot(target)
+
+    result = conftest.initialise(target)
+    assert result.returncode == 0, result.stderr
+    assert snapshot(target) == before
+    said = result.stdout + result.stderr
+    for template in STARTER_STANDARDS:
+        assert template.name not in said, (template.name, said)
+    assert folders_named(said, target, folders) == [], said
+    assert up_to_date_words() in result.stdout, result.stdout
+
+    fresh = tmp_path / "first-setup"
+    first = conftest.initialise(fresh)
+    assert first.returncode == 0, first.stderr
+    for template in STARTER_STANDARDS:
+        installed = installed_standard(fresh, template)
+        assert installed.read_bytes() == template.read_bytes(), installed
+        assert shown(installed, fresh) in first.stdout, first.stdout
+    assert folders_named(first.stdout, fresh, (
+        installed_standard(fresh, STARTER_STANDARDS[0]).parent,)), first.stdout
+
+
+def folders_holding_no_file(root: Path) -> list[Path]:
+    """Every folder under `root` with no file anywhere beneath it, deepest
+    first: the folders a fresh clone of a repository that committed every file
+    lacks, since git keeps a record of files alone."""
+    return sorted((path for path in root.rglob("*")
+                   if path.is_dir()
+                   and not any(one.is_file() for one in path.rglob("*"))),
+                  key=lambda path: len(path.parts), reverse=True)
+
+
+def as_a_fresh_clone(target: Path) -> list[Path]:
+    """`target` with the folders a fresh clone of it lacks taken away, among
+    them the run and log folders a first setup leaves empty; answers them."""
+    lacking = folders_holding_no_file(harness_directory(target))
+    for folder in lacking:
+        folder.rmdir()
+    return lacking
+
+
+def test_a_rerun_makes_none_of_the_folders_a_fresh_clone_lacks(tmp_path):
+    """In a fresh clone of a repository already set up, which lacks every
+    folder git keeps no record of, l5-init creates none of them, names none,
+    leaves the disk as it found it and says the repository is up to date:
+    whatever writes into one of those folders makes it.
+
+    The control is the same clone with its list of brief kinds deleted as
+    well: the same re-run restores the list and names it, so the snapshot
+    taken around a run does see a path appear, and l5-init does not say the
+    repository is up to date when it installed something."""
+    target = set_up(tmp_path)
+    lacking = as_a_fresh_clone(target)
+    assert lacking, "a first setup left no folder empty, so a clone lacks none"
+    before = snapshot(target)
+
+    result = conftest.initialise(target)
+    assert result.returncode == 0, result.stderr
+    assert snapshot(target) == before
+    for folder in lacking:
+        assert shown(folder, target) not in result.stdout, (folder, result.stdout)
+    assert up_to_date_words() in result.stdout, result.stdout
+
+    kinds = kinds_list(target)
+    kinds.unlink()
+    before = snapshot(target)
+    restored = conftest.initialise(target)
+    assert restored.returncode == 0, restored.stderr
+    assert set(snapshot(target)) - set(before) == {shown(kinds, target)}
+    assert shown(kinds, target) in restored.stdout, restored.stdout
+    assert up_to_date_words() not in restored.stdout, restored.stdout
+
+
+#: Where a repository's configuration moves its list of brief kinds to: into
+#: a folder nothing has made.
+KINDS_IN_A_NEW_FOLDER = "zzz-a-new-folder/zzz-our-kinds.json"
+
+
+def test_a_rerun_makes_a_folder_only_as_the_parent_of_a_file_it_installs(
+        tmp_path):
+    """A configuration naming its list of brief kinds in a folder that does
+    not exist gets that folder made and the list installed in it, as the
+    harness ships it, and the list is named. In the same run, in a repository
+    lacking every folder a fresh clone lacks, nothing else is made: the
+    folder made is the list's parent and no other."""
+    target = set_up(tmp_path)
+    key = harness_config.BRIEF_CATEGORIES_FILE_KEY
+    write_config(target, without_setting(config_text(target), key)
+                 + f"{key}: {KINDS_IN_A_NEW_FOLDER}\n")
+    named = kinds_list(target)
+    assert not named.parent.exists(), named
+    lacking = as_a_fresh_clone(target)
+    assert lacking, "a first setup left no folder empty, so a clone lacks none"
     before = snapshot(target)
 
     result = conftest.initialise(target)
     assert result.returncode == 0, result.stderr
     after = snapshot(target)
-    assert set(after) - set(before) == {
-        harness_config.relative_text(missing, target)}
-    assert MOVED_STANDARDS in result.stdout, result.stdout
-    assert harness_config.relative_text(missing, target) in result.stdout
+    assert set(after) - set(before) == {shown(named.parent, target),
+                                        shown(named, target)}
+    for path, held in before.items():
+        assert after[path] == held, path
+    assert named.read_bytes() == harness_config.brief_categories_file(
+        target, {}).read_bytes()
+    assert shown(named, target) in result.stdout, result.stdout
 
 
 def standards_key(target: Path, folder: Path) -> str:
@@ -989,3 +1273,542 @@ def standards_key(target: Path, folder: Path) -> str:
               if isinstance(value, str) and value.strip()
               and (target / value).resolve() == folder.resolve()]
     return key
+
+
+# ==========================================================================
+# A first setup that stops partway
+# ==========================================================================
+
+
+def test_a_first_setup_that_stops_partway_leaves_no_configuration_and_the_next_run_finishes_it(
+        tmp_path):
+    """A first setup that cannot write a starter standard — a file stands
+    where the folder for them goes — exits non-zero and leaves no
+    configuration, so the repository is not taken for one already set up. With
+    the obstacle gone, the next run is a first setup again: it writes the
+    configuration, which the check for its absence then finds, names it, each
+    starter standard and the list of brief kinds, and leaves the repository
+    exactly as a first setup that never stopped leaves one, byte for byte.
+
+    Where that folder goes is read off a first setup made beside it rather
+    than written here, and that setup is what the finished one is held to."""
+    complete = set_up(tmp_path, "never-stopped")
+    folder = installed_standard(complete, STARTER_STANDARDS[0]).parent
+    target = tmp_path / "stopped"
+    obstacle = target / folder.relative_to(complete)
+    obstacle.parent.mkdir(parents=True)
+    obstacle.write_bytes(b"a file where l5-init puts the starter standards\n")
+
+    stopped = conftest.initialise(target)
+    assert stopped.returncode != 0, stopped.stdout
+    assert not config_file(target).exists()
+
+    obstacle.unlink()
+    finished = conftest.initialise(target)
+    assert finished.returncode == 0, finished.stderr
+    assert config_file(target).is_file()
+    assert snapshot(target) == snapshot(complete)
+    named = [config_file(target), kinds_list(target),
+             *(installed_standard(target, one) for one in STARTER_STANDARDS)]
+    for path in named:
+        assert shown(path, target) in finished.stdout, (path, finished.stdout)
+
+
+def test_a_first_setup_whose_configuration_write_is_refused_leaves_no_configuration_and_the_next_run_writes_it(
+        tmp_path, monkeypatch):
+    """The configuration's existence is what says a first setup finished, so
+    the configuration's own write, the last thing a first setup does, leaves
+    no file when the disk refuses it, rather than an empty or a cut-off one
+    the next run would take for a finished setup.
+
+    The disk refuses every write made on the configuration's path, whatever
+    route the write takes there, the way a full disk refuses it, and takes
+    every other write; a write refused partway keeps the first half of what it
+    was handed, as a disk filling partway does. The first setup raises that
+    refusal, the disk records refusing a write on the configuration's path,
+    and afterwards nothing is at that path. Every other path a first setup
+    leaves — its folders, the starter standards and the list of brief kinds —
+    is there byte for byte, and nothing else is, so the refusal met the
+    configuration's write after the rest and left no temporary beside it.
+
+    The next run, with nothing refused, is a first setup again: it writes the
+    configuration, names it, and leaves the repository byte for byte as a
+    first setup made beside it with nothing refused leaves one, which is the
+    control showing a first setup does write a configuration at that path."""
+    complete = set_up(tmp_path, "never-refused")
+    configuration = shown(config_file(complete), complete)
+    assert snapshot(complete)[configuration], "the setup beside it wrote nothing"
+    target = tmp_path / "refused"
+    target.mkdir()
+
+    disk = disk_faults.Disk(disk_faults.on(config_file(target)))
+    with disk.installed(monkeypatch):
+        with pytest.raises(OSError) as refused:
+            target_init.initialize(target)
+    assert refused.value.errno == disk_faults.FULL, refused.value
+    assert [one.path for one in disk.refused] == [
+        disk_faults.absolute(config_file(target))], disk.refused
+    assert not config_file(target).exists()
+    assert snapshot(target) == {path: held for path, held
+                                in snapshot(complete).items()
+                                if path != configuration}
+
+    finished = conftest.initialise(target)
+    assert finished.returncode == 0, finished.stderr
+    assert shown(config_file(target), target) in finished.stdout, finished.stdout
+    assert snapshot(target) == snapshot(complete)
+
+
+# ==========================================================================
+# The numbers a new configuration is written with
+# ==========================================================================
+
+
+def figures_on(line: str) -> list[re.Match]:
+    """Each figure `line` writes, read by this module's own walk: a name in
+    braces, in the shape the harness states a figure takes (`FIGURE`), other
+    than the braces the starter configuration writes as they stand — an entry
+    of `LITERAL_BRACES`, or a name in double braces, the form a workflow token
+    takes."""
+    return [found for found in target_init.FIGURE.finditer(line)
+            if found.group(0) not in target_init.LITERAL_BRACES
+            and not (line[max(found.start() - 1, 0):found.start()] == "{"
+                     and line[found.end():found.end() + 1] == "}")]
+
+
+def unfilled(text: str) -> list[str]:
+    """Every figure `text` still writes, by the line it is on."""
+    return [line for line in text.splitlines() if figures_on(line)]
+
+
+def filled_figures(template: str, written: str,
+                   command: str) -> list[tuple[str, str]]:
+    """`(figure, number)` for each figure of `template`, the starter
+    configuration, and what `written`, the configuration a first setup wrote
+    from it with the test command written as `command`, carries in its place.
+
+    Read line against line: a line carrying no figure must be written exactly
+    as it stands — the test command's slot holding the command — and a line
+    carrying figures must match it with something in place of each.
+    """
+    template_lines, written_lines = template.splitlines(), written.splitlines()
+    assert len(template_lines) == len(written_lines)
+    filled = []
+    for number, (line, wrote) in enumerate(
+            zip(template_lines, written_lines), start=1):
+        found = figures_on(line)
+        if not found:
+            assert wrote == line.replace(target_init.TEST_COMMAND_SLOT, command), \
+                (number, line, wrote)
+            continue
+        pattern, at = "", 0
+        for figure in found:
+            pattern += re.escape(line[at:figure.start()]) + "(.+?)"
+            at = figure.end()
+        pattern += re.escape(line[at:])
+        matched = re.fullmatch(pattern, wrote)
+        assert matched, (number, line, wrote)
+        filled.extend((figure.group("key"), value)
+                      for figure, value in zip(found, matched.groups()))
+    return filled
+
+
+#: Where the numbers this module puts in place of the harness's declarations
+#: start. The figures test checks that the starter configuration carries none
+#: of them before it relies on that.
+REPLACEMENTS_FROM = 7301
+
+
+@dataclass
+class Replaced:
+    """The declarations replaced for one test, each by a number nothing else
+    carries. `stated` holds each replacement as a written configuration
+    states it; `by_setting` the one each setting's default was replaced by,
+    by the setting's name; and `by_adapter_setting` the one each shipped
+    tracker adapter's numeric setting's default was replaced by, by the
+    adapter's name and the setting's."""
+
+    stated: set[str] = field(default_factory=set)
+    by_setting: dict[str, str] = field(default_factory=dict)
+    by_adapter_setting: dict[tuple[str, str], str] = field(default_factory=dict)
+
+
+def replacement(original, number: int):
+    """`(value, stated)`: a value of `original`'s type made from `number`, and
+    how a written configuration states it. A float gets a fraction, so a
+    replacement that lost it, or a figure written as some other number, does
+    not pass for it."""
+    if isinstance(original, float):
+        stated = f"{number}.5"
+        return float(stated), stated
+    if isinstance(original, str):
+        return str(number), str(number)
+    return number, str(number)
+
+
+def replace_every_declaration(monkeypatch) -> Replaced:
+    """Replace, for this test, every value the harness declares that the
+    starter configuration states: each by a number nothing else carries.
+
+    Each is replaced where it is declared, beside the module that reads it:
+    the inspection's bounds and the scale of its severities; the file cap and
+    the value that switches the inspection off; the bounds on syncing,
+    sweeping, filed queries, item updates and suite passes; the mandate
+    depth and the bound on an unattended wait when unset; the exit code a
+    transient failure is reported with; and the numbers each shipped tracker
+    adapter declares for its settings, replaced in what the tracker seam
+    answers. A setting's own default is recorded by the setting's name, the
+    name a figure standing for it is written under, and an adapter setting's
+    default by the adapter's name and the setting's.
+    """
+    numbers = itertools.count(REPLACEMENTS_FROM)
+    replaced = Replaced()
+
+    def replace(module, name: str, setting: str | None = None) -> None:
+        value, stated = replacement(getattr(module, name), next(numbers))
+        monkeypatch.setattr(module, name, value)
+        replaced.stated.add(stated)
+        if setting is not None:
+            replaced.by_setting[setting] = stated
+
+    replace(story_inspection, "DEFAULT_MAX_FILES", story_inspection.MAX_FILES_KEY)
+    replace(story_inspection, "SWITCHED_OFF")
+    replace(inspection, "DEFAULT_MAX_FINDINGS", inspection.MAX_FINDINGS_KEY)
+    replace(inspection, "DEFAULT_MAX_COST_USD", inspection.MAX_COST_KEY)
+    # The floor's default has to lie on the scale, or the harness resolves no
+    # floor at all: the lowest, the floor and the highest, in that order.
+    lowest, floor, highest = next(numbers), next(numbers), next(numbers)
+    monkeypatch.setattr(inspection, "MIN_SEVERITY_RANGE", (lowest, highest))
+    monkeypatch.setattr(inspection, "DEFAULT_MIN_SEVERITY", floor)
+    replaced.stated |= {str(lowest), str(floor), str(highest)}
+    replaced.by_setting[inspection.MIN_SEVERITY_KEY] = str(floor)
+    replace(command_transport, "DEFAULT_TIMEOUT_SECONDS", outbox_sweep.TIMEOUT_KEY)
+    replace(command_transport, "TRANSIENT_EXIT_CODE")
+    replace(outbox_sweep, "DEFAULT_MAX_ENTRIES", outbox_sweep.LIMIT_KEY)
+    replace(filed_query, "DEFAULT_TIMEOUT_SECONDS", filed_query.TIMEOUT_KEY)
+    replace(filed_query, "DEFAULT_MAX_ITEMS", filed_query.MAX_ITEMS_KEY)
+    replace(item_update, "DEFAULT_TIMEOUT_SECONDS", item_update.TIMEOUT_KEY)
+    replace(suite_pass, "DEFAULT_TIMEOUT_SECONDS", suite_pass.TIMEOUT_KEY)
+    replace(story_coordinator, "DEFAULT_MANDATE_MAX_DEPTH",
+            story_coordinator.MANDATE_MAX_DEPTH_KEY)
+    replace(story_coordinator, "NO_PAUSE_WAIT")
+
+    shipped = {}
+    for name, make in tracker.shipped().items():
+        adapter = make()
+        settings = []
+        for setting in adapter.settings:
+            if isinstance(setting.default, (int, float)) and not isinstance(
+                    setting.default, bool):
+                # The default first and the most after it, so the most a
+                # setting may be stays above its default.
+                default, stated = replacement(setting.default, next(numbers))
+                changed = {"default": default}
+                replaced.stated.add(stated)
+                replaced.by_adapter_setting[(name, setting.name)] = stated
+                if setting.maximum is not None:
+                    changed["maximum"], stated = replacement(
+                        setting.maximum, next(numbers))
+                    replaced.stated.add(stated)
+                setting = dataclasses.replace(setting, **changed)
+            settings.append(setting)
+        shipped[name] = dataclasses.replace(adapter, settings=tuple(settings))
+    monkeypatch.setattr(tracker, "shipped", lambda: {
+        name: (lambda adapter=adapter: adapter)
+        for name, adapter in shipped.items()})
+    return replaced
+
+
+#: A test command of this module's own.
+OUR_COMMAND = "zzz-run-our-tests"
+
+
+def test_each_figure_written_into_a_new_configuration_follows_its_declaration(
+        tmp_path, monkeypatch):
+    """Every value the harness declares that the starter configuration states
+    is replaced, for this test, by a number nothing else carries, and a
+    repository is set up. The configuration written carries, in place of
+    every figure, one of those replacements, and every replacement is stated
+    somewhere — so no figure is filled from a number typed into the harness or
+    the template, and no declaration the template states is left typed. A
+    figure standing for a setting carries that setting's replaced default
+    wherever it is written. Every line carrying no figure is written exactly
+    as it stands, and the file carries no figure left unfilled, where the
+    same reading finds figures in the starter configuration."""
+    replaced = replace_every_declaration(monkeypatch)
+    template = TEMPLATE.read_text(encoding="utf-8")
+    for stated in replaced.stated:
+        assert not re.search(rf"(?<![\w.]){re.escape(stated)}(?![\w.])",
+                             template), (stated, "the template carries it")
+
+    target = tmp_path / "fresh"
+    target.mkdir()
+    assert target_init.initialize(target, OUR_COMMAND) == 0
+    written = config_text(target)
+    filled = filled_figures(template, written,
+                            harness_config.written_value(OUR_COMMAND))
+    assert filled, "the starter configuration states no figure to follow"
+
+    stated = {number for _figure, number in filled}
+    assert stated - replaced.stated == set(), [
+        (figure, number) for figure, number in filled
+        if number not in replaced.stated]
+    assert replaced.stated - stated == set(), "a declaration stated nowhere"
+    for setting, number in replaced.by_setting.items():
+        assert {value for figure, value in filled if figure == setting} == {
+            number}, (setting, number)
+
+    assert unfilled(written) == []
+    assert unfilled(template), "the starter configuration carries no figure"
+
+
+def starter_settings(text: str) -> dict:
+    """What the configuration reader takes from a starter configuration's
+    `text`, a command of this module's own in the test command's slot."""
+    return harness_config.config_from_text(text.replace(
+        target_init.TEST_COMMAND_SLOT, harness_config.written_value(OUR_COMMAND)))
+
+
+def figures_in_values(value) -> list[str]:
+    """Every figure written in a value the configuration reader took, however
+    deep in a block or a list it sits."""
+    if isinstance(value, dict):
+        return [one for item in value.values() for one in figures_in_values(item)]
+    if isinstance(value, (list, tuple)):
+        return [one for item in value for one in figures_in_values(item)]
+    if isinstance(value, str):
+        return [found.group(0) for found in figures_on(value)]
+    return []
+
+
+#: A setting commented out by one hash and a space, as the starter
+#: configuration offers one.
+COMMENTED_OUT_SETTING = re.compile(r"^# [a-z_][a-z0-9_]*: ")
+
+
+def test_no_figure_sits_on_a_line_the_configuration_reader_reads_as_a_setting():
+    """A figure is filled in only in a repository's copy, so in the harness's
+    own copy every figure sits where the configuration reader reads nothing.
+    Otherwise the starter's values, which the list compares a repository's
+    settings with, would carry a brace no repository's copy carries, and a
+    setting still at the starter's value would be taken for filled in. No
+    value the reader takes from the starter configuration carries a figure.
+
+    The control is the same starter configuration with one commented-out
+    setting carrying a figure uncommented, in whose values the same reading
+    finds that figure."""
+    template = TEMPLATE.read_text(encoding="utf-8")
+    assert starter_settings(template), "the reader takes nothing to look in"
+    assert figures_in_values(starter_settings(template)) == []
+
+    lines = template.splitlines(keepends=True)
+    at = next(index for index, line in enumerate(lines)
+              if COMMENTED_OUT_SETTING.match(line) and figures_on(line))
+    uncommented = [*lines[:at], lines[at][2:], *lines[at + 1:]]
+    assert figures_in_values(starter_settings("".join(uncommented))) == [
+        found.group(0) for found in figures_on(lines[at])]
+
+
+def offered(lines: list[str], mark: Marked) -> tuple[list[str], dict]:
+    """The lines of the starter configuration's `lines` an entry for `mark`
+    sends a repository with no line for its setting to — the setting's own
+    line and the block it opens — and what they set, read by the
+    configuration reader as a repository adding them uncommented would.
+
+    Read by this module's own walk: the block is the lines beneath the
+    setting indented past it and commented out the way it is."""
+    at = mark.line - 1
+    hashed = "# " if lines[at].startswith("# ") else ""
+    taken = [lines[at]]
+    for line in lines[at + 1:]:
+        if not (line.startswith(hashed) and line[len(hashed):][:1].isspace()):
+            break
+        taken.append(line)
+    return taken, harness_config.config_from_text(
+        "".join(line[len(hashed):] + "\n" for line in taken))
+
+
+def offered_defaults(values: dict, replaced: Replaced) -> list[tuple[str, str]]:
+    """`(setting, number)` for each value in `values`, what a starter line and
+    its block set, that writes a figure, the number being the default this
+    test replaced that setting's declaration with. A starter line offers a
+    setting at its default, so that is the number a repository adding the
+    line is to write: a top-level setting's own, and in a tracker block the
+    default the block's adapter declares for the setting."""
+    found = []
+    for key, value in values.items():
+        if isinstance(value, dict):
+            adapter = value[adapters.ADAPTER_KEY]
+            found.extend((setting, replaced.by_adapter_setting[(adapter, setting)])
+                         for setting, one in value.items()
+                         if figures_in_values(one))
+        elif figures_in_values(value):
+            found.append((key, replaced.by_setting[key]))
+    return found
+
+
+#: A number standing on its own in an entry: not part of a word, a path or a
+#: longer number, though a full stop or a comma may follow it.
+STATED_NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?!\w|\.\d)")
+
+
+def test_an_entry_sending_a_repository_to_a_starter_line_states_each_figure_on_it_as_the_number_resolved(
+        tmp_path, monkeypatch):
+    """Where a repository's configuration has no line for a marked setting,
+    its entry sends the developer to the starter configuration's line for it,
+    and that line, or the block it opens, may offer a setting at a figure — a
+    name in braces, which no repository can write as it stands. The entry
+    states, for each setting so offered, the number the harness resolves for
+    the repository, so no figure is left for the developer to resolve.
+
+    A repository is set up, and every declaration the starter configuration
+    states is then replaced, for this test, by a number nothing else carries,
+    so the numbers an entry states cannot have been read off the repository's
+    own copy, which carries the declarations as they were. With every line for
+    each setting whose starter line offers a figure taken out of its
+    configuration, the entry for each names the template and the starter
+    line, names each setting offered at a figure, and states the replaced
+    default of each, a top-level setting's own and a tracker block's setting
+    as the block's adapter declares it. Every other number it states is a
+    replacement too, and it carries no figure. The settings offered, and the
+    defaults expected, are read by this module's own walk of the template.
+
+    The control is the template: the cap on a story's inspection and the
+    tracker are among the settings whose starter lines offer a figure, and the
+    same reading of figures that finds none in an entry finds them on the
+    lines it sends the developer to — so an entry naming the starter line
+    without the numbers fails here."""
+    target = set_up(tmp_path)
+    replaced = replace_every_declaration(monkeypatch)
+    lines = TEMPLATE.read_text(encoding="utf-8").splitlines()
+    expected = {}
+    for mark in SHIPPED_MARKS:
+        sent_to, values = offered(lines, mark)
+        defaults = offered_defaults(values, replaced)
+        if defaults:
+            expected[mark] = (sent_to, defaults)
+    assert {story_inspection.MAX_FILES_KEY, tracker.TRACKER_KEY} <= {
+        mark.key for mark in expected}, expected
+
+    text = config_text(target)
+    for mark in expected:
+        text = without_setting(text, mark.key, commented_too=True)
+    entries = {entry.key: entry for entry in target_init.left_to_fill_in(
+        harness_config.config_from_text(text), text)}
+
+    for mark, (sent_to, defaults) in expected.items():
+        assert any(figures_on(line) for line in sent_to), sent_to
+        where = entries[mark.key].where
+        assert target_init.TEMPLATE_PATH.as_posix() in where, where
+        stated = STATED_NUMBER.findall(where)
+        assert str(mark.line) in stated, (mark.line, where)
+        stated.remove(str(mark.line))
+        for setting, number in defaults:
+            assert setting in where, (setting, where)
+            assert number in stated, (setting, number, where)
+            stated.remove(number)
+        assert set(stated) <= replaced.stated, (stated, where)
+        assert figures_on(where) == [], where
+
+
+# ==========================================================================
+# A braced name the harness resolves nothing for
+# ==========================================================================
+
+
+#: What this module adds to a figure's name to misspell it, and a name in
+#: double braces that no workflow token is.
+MISSPELLING = "_zzz"
+UNKNOWN_TOKEN = "zzz_not_a_token"
+
+
+def misspelled(lines: list[str], at: int):
+    """`lines` with the first figure on the line at index `at` misspelled;
+    answers them, that line's number and the misspelled name."""
+    line = lines[at]
+    figure = figures_on(line)[0]
+    wrong = figure.group("key") + MISSPELLING
+    changed = line[:figure.start("key")] + wrong + line[figure.end("key"):]
+    return [*lines[:at], changed, *lines[at + 1:]], at + 1, wrong
+
+
+def misspelled_in_prose(lines: list[str]):
+    """A figure in a comment's prose, outside any mark, misspelled."""
+    return misspelled(lines, next(
+        index for index, line in enumerate(lines)
+        if figures_on(line) and not target_init.MARK.match(line)
+        and not target_init.MARK_CONTINUES.match(line)
+        and not target_init.MARKED_SETTING.match(line)))
+
+
+def misspelled_on_a_commented_out_setting(lines: list[str]):
+    """The figure a commented-out setting is offered at, misspelled."""
+    return misspelled(lines, next(
+        index for index, line in enumerate(lines)
+        if COMMENTED_OUT_SETTING.match(line) and figures_on(line)))
+
+
+def an_unknown_name_in_double_braces(lines: list[str]):
+    """A comment naming, in double braces, a name no workflow token is."""
+    planted = at_the_end(lines, "# {{" + UNKNOWN_TOKEN + "}}\n")
+    return planted, len(planted), UNKNOWN_TOKEN
+
+
+#: Braced names nothing resolves, planted outside any mark: each a function
+#: of the starter configuration's lines answering the changed lines, the
+#: planted line's number and the name planted.
+UNRESOLVED_CASES = {case.__name__: case for case in (
+    misspelled_in_prose,
+    misspelled_on_a_commented_out_setting,
+    an_unknown_name_in_double_braces,
+)}
+
+
+@pytest.mark.parametrize("case", sorted(UNRESOLVED_CASES))
+def test_a_braced_name_nothing_resolves_is_refused_naming_its_line_before_anything_is_installed(
+        case, tmp_path):
+    """A starter configuration carrying, outside any mark, a braced name the
+    harness resolves no figure for is refused on every run, rather than the
+    name being written into a repository's configuration. Reading it raises
+    `MarkProblem` naming the template, the planted line and the name; a first
+    setup from a harness copy carrying it exits non-zero saying so and leaves
+    the repository empty; and a re-run of a repository already set up exits
+    non-zero saying so and changes nothing, though the repository lacks its
+    list of brief kinds.
+
+    The control is the shipped starter configuration: reading it raises
+    nothing, and the same runs from it set the empty repository up and
+    restore the other one's list — so the refusal is the planted name's, and
+    each run had something it would have installed."""
+    shipped = TEMPLATE.read_text(encoding="utf-8").splitlines(keepends=True)
+    planted, number, culprit = UNRESOLVED_CASES[case](shipped)
+    harness = tmp_path / "harness"
+    script = harness_with_template(harness, lambda _lines: planted)
+
+    with pytest.raises(target_init.MarkProblem) as refused:
+        target_init.read_starter(harness)
+    said = str(refused.value)
+    assert target_init.TEMPLATE_PATH.as_posix() in said, said
+    assert LINE_NUMBER.findall(said) == [str(number)], (number, said)
+    assert culprit in said, said
+
+    fresh = tmp_path / "first-setup"
+    first = conftest.initialise(fresh, script=script)
+    assert first.returncode != 0, first.stdout
+    assert said in first.stderr, first.stderr
+    assert list(fresh.iterdir()) == []
+
+    target = set_up(tmp_path)
+    kinds = kinds_list(target)
+    kinds.unlink()
+    before = snapshot(target)
+    rerun = conftest.initialise(target, script=script)
+    assert rerun.returncode != 0, rerun.stdout
+    assert said in rerun.stderr, rerun.stderr
+    assert snapshot(target) == before
+
+    assert target_init.read_starter(REPO_ROOT).marks
+    assert conftest.initialise(fresh).returncode == 0
+    assert config_file(fresh).is_file()
+    assert conftest.initialise(target).returncode == 0
+    assert kinds.is_file()

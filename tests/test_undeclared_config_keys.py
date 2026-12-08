@@ -621,7 +621,9 @@ def test_this_repositorys_own_configuration_carries_no_undeclared_key():
 
 def test_the_template_carries_no_undeclared_key(tmp_path):
     """Read through the real loader against a throwaway target, because the
-    template becomes a target's config verbatim but for one substitution."""
+    settings the template writes become a target's settings as they stand:
+    l5-init places the test command in its slot and fills in the figures its
+    comments carry, and changes no setting's line otherwise."""
     target = tmp_path / "from-template"
     (target / ".harness").mkdir(parents=True)
     text = (REPO_ROOT / "templates" / "config.yaml").read_text(encoding="utf-8")
@@ -634,12 +636,13 @@ def test_the_template_carries_no_undeclared_key(tmp_path):
         {**config, "project": "sample"}, REPO_ROOT)
 
 
-def test_the_template_carries_no_substitution_placeholder_but_the_command(
+def test_the_template_carries_no_project_placeholder(
     tmp_path,
 ):
     """`{project}` left the template, so l5-init has nothing to substitute
-    for it. Its control is `{test_command}`, the placeholder that remains:
-    the same search over the same text finds that one."""
+    for it. Its control is `{test_command}`, the test command's slot, which
+    remains beside the figures l5-init fills in: the same search over the
+    same text finds that one."""
     text = (REPO_ROOT / "templates" / "config.yaml").read_text(encoding="utf-8")
     assert "{project}" not in text
     assert "{test_command}" in text

@@ -347,12 +347,27 @@ def max_files(config: dict):
     return cap, ""
 
 
-#: The setting bounding what one Inspector invocation may spend. Declared in
-#: the inspection module beside the rest of an invocation's bounds, and reached
-#: through here so a module outside the two that may reach the inspection
-#: module — `l5-init`'s list of what is left to fill in — names it without
-#: importing that module or respelling the key.
+#: The settings bounding what one Inspector invocation may spend, how many
+#: briefs one whole inspection may file, and the lowest severity it files.
+#: Declared in the inspection module beside the rest of an invocation's
+#: bounds, and reached through here so a module outside the two that may reach
+#: the inspection module — `l5-init`, which states these bounds in its list of
+#: what is left to fill in and in the configuration it writes — names them
+#: without importing that module or respelling the keys.
 MAX_COST_KEY = inspection.MAX_COST_KEY
+MAX_FINDINGS_KEY = inspection.MAX_FINDINGS_KEY
+MIN_SEVERITY_KEY = inspection.MIN_SEVERITY_KEY
+
+
+def _bound(config: dict, name: str):
+    """`(value, problem)`: the bound called `name` of the ones
+    `inspection.bounds` resolves for `config`, or, where they are refused,
+    the problem a run records, which makes no inspection.
+    """
+    bound, problem = inspection.bounds(config)
+    if bound is None:
+        return None, problem
+    return getattr(bound, name), ""
 
 
 def allowance(config: dict):
@@ -367,10 +382,53 @@ def allowance(config: dict):
     refused, this setting or another of them unusable, there is no amount and
     the problem is the one a run records, which makes no inspection.
     """
-    bound, problem = inspection.bounds(config)
-    if bound is None:
-        return None, problem
-    return bound.max_cost_usd, ""
+    return _bound(config, "max_cost_usd")
+
+
+def findings_limit(config: dict):
+    """How many briefs one whole inspection may file under `config`, or why
+    none is resolved.
+
+    Returns `(max_findings, problem)` from `inspection.bounds`, on
+    `allowance`'s terms, so whatever states the figure — the configuration
+    `l5-init` writes among them — states the limit an inspection is held to.
+    """
+    return _bound(config, "max_findings")
+
+
+def severity_floor(config: dict):
+    """The lowest severity an inspection files under `config`, or why none is
+    resolved.
+
+    Returns `(min_severity, problem)` from `inspection.bounds`, on
+    `allowance`'s terms.
+    """
+    return _bound(config, "min_severity")
+
+
+def severity_scale() -> tuple[int, int]:
+    """The lowest and the highest severity the scale defines, as the
+    inspection module declares them when this is asked, so a figure stating
+    an end of the scale reads it from that declaration.
+    """
+    lowest, highest = inspection.MIN_SEVERITY_RANGE
+    return lowest, highest
+
+
+def filed_query_defaults() -> dict:
+    """The bounds the filed query declares for a target that sets neither,
+    by the setting each is the default of: how long one question may take,
+    and how many items one answer may carry.
+
+    The inspection's dedupe question is asked under them, and the inspection
+    is the declared caller reached here: only the callers the suite declares
+    may import the filed query, so a module outside them — `l5-init`, which
+    states these defaults in the configuration it writes — reads them here,
+    from the declarations as they stand when this is asked.
+    """
+    declared = inspection.filed_query
+    return {declared.TIMEOUT_KEY: declared.DEFAULT_TIMEOUT_SECONDS,
+            declared.MAX_ITEMS_KEY: declared.DEFAULT_MAX_ITEMS}
 
 
 # --------------------------------------------------------------------------

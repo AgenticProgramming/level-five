@@ -1634,8 +1634,9 @@ RETIRED_INSTALL = "scripts"
 
 def test_l5_init_installs_everything_it_installed_before(tmp_path):
     """Every directory the pre-story script created, every template it copied
-    byte for byte with executables still executable, the configuration with
-    the same default test command — and beside them exactly one file more,
+    byte for byte with executables still executable, the configuration setting
+    what the template sets, with the same default test command — and beside
+    them exactly one file more,
     the list — except the tracker script and the directory made for it, which
     the adapter running inside the harness retired.
 
@@ -1666,9 +1667,15 @@ def test_l5_init_installs_everything_it_installed_before(tmp_path):
         assert (harness_dir / directory).is_dir(), directory
 
     expected = {harness_dir / "config.yaml"}
-    config = TEMPLATE.read_text(encoding="utf-8").replace("{test_command}",
-                                                          default)
-    assert (harness_dir / "config.yaml").read_text(encoding="utf-8") == config
+    # The settings written are the template's, the test command the same
+    # default. The settings rather than the text, because l5-init fills in the
+    # figures the template's comments carry as it writes the file.
+    written = harness_config.config_from_text(
+        (harness_dir / "config.yaml").read_text(encoding="utf-8"))
+    assert written, "the written configuration sets nothing to compare"
+    assert written == harness_config.config_from_text(
+        TEMPLATE.read_text(encoding="utf-8").replace(
+            target_init.TEST_COMMAND_SLOT, default))
     for directory, pattern, executable in copied:
         for template in sorted((REPO_ROOT / "templates" / directory).glob(
                 pattern)):
