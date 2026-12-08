@@ -4312,6 +4312,7 @@ def call_name(argv):
         ("issue", "close"): "@ISSUE_CLOSE@",
         ("label", "create"): "@LABEL_CREATE@",
         ("label", "list"): "@LABEL_LIST@",
+        ("variable", "list"): "@VARIABLE_LIST@",
         ("repo", "view"): "@REPO_VIEW@",
     }
     if argv[:1] == ["project"] and len(argv) > 1:
