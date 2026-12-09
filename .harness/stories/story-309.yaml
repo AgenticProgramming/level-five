@@ -1,0 +1,215 @@
+story:
+  id: story-309
+  title: Each stage checks its own words before the verifier does, the verifier's first look finds everything and raises a wrong statement everywhere it is made, later looks send back only what is wrong, and the two verifier prompts state their shared text once
+  description: |
+    A finished story often goes back several times for small things, and each trip costs a whole suite run and another verification, over an hour on the machine this was planned on. Much of that is avoidable. The stages that write documents and comments are never asked to check what they say against the code, so the verifier finds the wrong sentences, and only after the suite has run. It reports the one place it noticed, so the next trip finds the next copy. Nothing stops it sending a sound story back for one more missing test. And its own instructions exist twice, once per workflow, nearly nine tenths of them word for word the same.
+
+    After this story each writing stage checks its own sentences before its turn ends, and the documenter gets more effort and a higher spending limit to do it. The verifier is told that its first look is the time to find everything, and to raise a wrong statement everywhere it is made. Once a story has come back from a fix, only wrong behaviour, a false statement, something the fix broke, or a fix that was asked for and not made sends it back again; a missing test first noticed then is listed in the completion report instead. A test the story's own change made pointless is removed when the verifier asks for it, and pointless tests a run may not remove are filed together in one brief. The text the two verifier prompts share is written once, and whatever each keeps for itself says why.
+
+    It leaves alone what counts as a wording fix or a code fix, the one file each finding lets a stage change, how many passes a run may take, the evidence documents are held to, and which fixes go back together, which the story planned from #679 changes.
+
+    Planned from the brief filed under 681. It folds in #380, #383, #376, #373 and #471, and a stopping rule the developer asked for on 2026-12-09 that no brief carries. #381 and #382 are now one brief, #684.
+
+    When this merges, no run should be in progress. A run already going keeps the code it started with and reads prompt files as it goes, so its verifier would be handed a prompt with its instructions missing and the run would stop without a verdict. "Prompts held from the start" below ends that for later merges.
+
+    The evidence. Over stories 270 to 307 the fresh-clone suite averaged 56 minutes and a verification 16. Of the 36 wording fixes in the 122 older runs on this machine whose verdicts survive, 25 were in the architecture document, 5 in code comments and docstrings and 3 in test comments, and story-086 corrected one copy of a claim and met the second on its next verification. Story-304's fourth and fifth repair passes carried only gaps in the tests and stale wording in them; the fourth took 85 minutes.
+
+    The shared verifier text. prompts/verifier-layer.md holds every sentence both verifier prompts state, opening with their evidence rules under [Harness Layer] and ending with the runtime state. It is named once in orchestration/context_assembler.py beside the other shared texts, resolved through resolved_partial in build_context, and injected under {{verifier_layer}}. A trial split on fecd4ff left each template a few hundred words of its own. Each keeps its opening line, {{prose_layer}}, {{section_status_layer}}, and a role, a workflow and a stage layer of its own; the story template also keeps the two records of the tester's that only its workflow has. Each passage of a workflow layer opens on what its workflow declares that makes it true there. For story-workflow that is a stage whose work is validation: a defect in a test belongs to the category for the tests themselves, an assertion a fix needs is written in this run and asked for beside the fix, and a removal can be carried. For refactor-workflow it is that no such stage is declared, so a defect in a test is a defect in the change; that a census is taken, with what it cannot see; and that no removal is carried. Where the two prompts say one thing in different words for no such reason (how a retry is routed, the rule on copied values, the rule on tests not needed, the suite run and what a red one means, the fresh-clone and changed-files introductions, the acceptance criteria's) the shared text says it once, pointing at the workflow layer for whose a defect in a test is and which removals are accepted.
+
+    Checking words. prompts/harness-layer.md, which already reaches both implementers, the tester and the documenter, says that before its turn ends a stage checks each sentence it wrote or changed about how the code behaves, against the code opened and read and against what the same file says of it elsewhere; brings into line the docstrings, comments and descriptions of what it changed; and makes true each statement the story names as made untrue or to be made true in a file it changes, saying in its summary or report what became of each. It says why: the verifier checks the same words, but behind a run of the whole suite. prompts/documenter.md adds that the documents are searched for the names a sentence uses, that where another passage says otherwise whichever the code contradicts is corrected, and that on a pass the words the pass has it write are checked and any other place making the same statement is named in documentation-report.md rather than changed. The documenter runs at its workflow's implementer effort, and its max_execution_cost_usd goes to 20. Priced from 29 invocations of story-304 whose cost was recorded, the 238 documenter turns of stories 249 to 307 had a median of about $0.65 and the dearest cost about $8, at the lower effort; the run ceiling stays above a whole attempt in which every stage spends its allowance.
+
+    What the verifier is told. On the first verification of an attempt, everything is looked for, because a finding left for a later one costs a suite run and a verification more. A sentence the code contradicts is raised in the same verdict everywhere it is made, the places found by the names it uses, one finding per file sharing one slug: a correctable finding wherever words alone fix it, whatever file it is in, leaving out paths blocked for every stage, which hold records of what was true when written. The bounds sentence saying a fix spanning files is recorded as repairable findings contradicts the path rule before it and what correction_pass_grants does, and is narrowed to a fix that is not to the words alone. On a verification a correction or repair pass returned to, the story goes back again only for behaviour that is wrong, a statement that is false, something the pass broke, or a fix an earlier verdict asked for that the tree does not hold, postponed or missed. What fails a verdict fails it on every verification, as before. A gap in the tests first noticed there, where the code is right and no acceptance criterion asks for the test, neither fails the verdict nor goes back: it is named to be listed. Anything else first noticed there is named to be listed, or filed where it is worth a story.
+
+    Tests that are not needed. A test this run wrote is taken out. An existing test this run's own edit made so has the edit undone. An existing test the story's change made so is removed, where the workflow layer says its stages may carry a removal, by a repairable finding naming the test, the criterion it meets and what made it so. Any other the run may not remove: one that met a criterion already, one under a workflow carrying no removal, one first noticed after a pass. All of those go in one finding raised only to be filed, so a run files one brief for them, with a slug drawn from what those tests check and severity 2, because such a test costs whoever reads the suite a right understanding of what it holds. Both testing standards let a run remove an existing test on the finding of a verification that passed, because the run then has nothing left to get through.
+
+    Findings raised only to be left. Today a declined_findings entry naming a slug no finding carries is recorded nowhere. An entry may now carry `finding`, the finding in full where no entry of the verdict raises it, with `paths` and a `classification`. Its presence is the signal: with not_worth_filing the finding is listed, with a classification it is filed, with neither it is reported as one nothing can be filed for, as a raised finding is. On a slug the run already holds it changes nothing, so a decline goes on reading as it does. The accounting keeps it among the checking stage's own, whichever attempt or stretch named it, unless a later verdict acts on it or decides it otherwise. Its brief says its words once, carries its paths, has no correction line, and is filed under the workflow the configuration names, marked as supplied, because the run's own may carry no removal.
+
+    Prompts held from the start. A run reads each of its stages' templates and each shared text a template names once, before it creates anything, and renders every stage from what it read. One that cannot be read refuses the run, naming the stage and the file, beside the other definition checks. A harness root a test builds carries the shared texts its templates name. The Inspector's prompt is read as it is now.
+
+    Consequence answers. A second implementation: the words rule is stated once, in the shared text its readers already have; the shared verifier text uses resolved_partial; listing and filing reuse the accounting's own leftovers, own_left_brief and the completion filing; in the machinery that validates the system, tests read a prompt through one reader in tests/conftest.py, the two modules about one-workflow statements take their helpers from one place, and the new checks use the paragraph and sentence readers the suite has. One copy is accepted: the classification's shape is written a third time in the verdict schema, because the validator has no reference between parts of a schema; the test holding the others to the brief's scales covers it, and #674 is the brief for stating the scales once. No check for a third copy of the two modules' helpers is added, as #376 asked, because a new one-workflow statement then needs only its reason and leaves nothing to copy. Another path doing the same job: both workflow definitions, both verifier templates, both standards, every attempt and stretch of a run, and the Inspector's own report of a test not needed move together. The second time through: the limits bind a verification a pass returned to, so one after a retry looks at everything; a listing survives a retry and a resume; a resume reads the prompts again. Validation that would pass either way: the sharing check is shown reporting a planted copy and a planted passage with no reason, reach is read off rendered prompts, and each accounting case is driven beside the same run without the entry. No test can hold whether an agent obeys a prompt. An absent value: an unreadable prompt refuses the run naming it; standards saying nothing of tests not needed leave nothing to act on; a finding with neither drop nor classification is reported. Statements made untrue: the effort, spending and run-ceiling reasons in both definitions and the verifier's, which names a prompt file that no longer exists; the docstrings and schema descriptions saying a finding of the checking stage's own is one it raised in an entry; removed_tests_section's opening and the removed_tests description; the removal sentences in prompts/story-tester.md, prompts/story-implementer.md, prompts/inspector.md and both standards; prompts/assist.md on what a dropped finding is; README.md's steps on repairing and filing; the reasons in DECLARED_LIVE_ARTIFACT_READERS and the docstrings that say the two prompts agree; and every passage of ARCHITECTURE.md saying the two verifier prompts copy one text or that a comparison holds them alike, that the documenter is the stage not bought up, or that only a plan's call removes a test. The sweep covered the source directories, both architecture documents, README.md, the standards and tests/, and beyond them plugin/, .github/ and rules/, where nothing states these rules.
+  workflow: story-workflow
+
+tasks:
+  - Move the verifiers' shared text into prompts/verifier-layer.md, resolve it in build_context, and settle each difference between the two prompts, as the description's "The shared verifier text" says.
+  - State the words rule in prompts/harness-layer.md and the documenter's additions in prompts/documenter.md, and raise the documenter's effort and spending limit in both workflow definitions with true reasons, as "Checking words" says.
+  - Tell the verifier what "What the verifier is told" and "Tests that are not needed" say, and narrow the bounds sentence on a fix that spans files.
+  - Let a declined entry raise the finding it names, and account, report, log and file it, as "Findings raised only to be left" says.
+  - Change both testing standards, and the removal sentences of the tester's, the implementer's, the Inspector's and the assistant's prompts, the removed_tests description and the completion report's sentence, to the rule on removal "Tests that are not needed" states.
+  - Read every stage's prompt and shared texts once at a run's start and refuse a run that cannot read one, as "Prompts held from the start" says.
+  - Correct the other statements the consequence answers name, and bring README.md's "How a story runs" steps on repairing and filing into line.
+  - Give tests/conftest.py the one reader of a prompt as its stage is given it, move every existing test of what a verifier prompt states to it, adapt those whose passage moved or was reworded, and have the modules test_a_verdict_asks_for_the_assertion_its_repair_needs and test_a_verdict_repairs_a_finding_needing_new_validation take their reading and planting helpers from one place. The implementer does this, because it can run them.
+  - Tester - write the new behaviours' tests and the standing check on shared and unexplained text; have the scan in tests/test_baseline_honesty.py report a module that reads a shipped prompt directly, through the shared reader or through another test module's function, and declare each module it then reports with its reason.
+  - Tester - remove the tests whose only claim is that the two verifier prompts read alike, with their controls, recording each under removed_tests with the criterion "when it can no longer fail"; where one also holds that a statement is present, keep that half. They are, in test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision, test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it and test_what_became_of_a_finding_is_true_on_every_path, test_this_storys_sentences_read_the_same_in_both_prompts and test_the_comparison_tells_a_prompt_whose_sentence_drifted_apart; in test_a_gap_in_the_storys_own_code_is_finished_under_a_recorded_decision, test_both_verifier_prompts_state_the_exception_in_the_same_words and test_the_comparison_tells_a_prompt_whose_exception_drifted_apart; in test_a_repair_reaches_outside_the_storys_scope_within_bounds, test_the_rewritten_passages_read_identically_between_the_shipped_prompts, test_the_judgement_reads_identically_between_the_shipped_prompts and test_the_parity_walk_tells_a_prompt_that_drifted_apart; in test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run, test_the_new_statements_read_the_same_in_both_prompts and test_the_same_comparison_tells_a_reworded_statement_apart; in test_a_routed_finding_is_repaired_unless_the_verdict_says_why, test_the_passages_are_identical_between_the_shipped_prompts, test_the_parity_check_tells_two_passages_apart and test_the_narrowed_walk_still_reports_a_shared_sentence_reworded; in test_a_small_finding_is_repaired_or_dropped_never_filed, test_the_two_rewritten_passages_are_identical_between_the_prompts and test_the_parity_reading_tells_two_triage_paragraphs_apart; in test_a_verdict_asks_for_the_assertion_its_repair_needs, test_the_parity_walk_reports_the_instruction_missing_where_it_belongs and test_the_parity_walk_reports_the_instruction_in_the_prompt_it_is_false_of; in test_a_verdict_repairs_a_finding_needing_new_validation, test_the_parity_guard_reports_the_statement_missing_where_it_belongs and test_the_parity_guard_reports_the_statement_in_the_prompt_it_is_false_of; in test_defective_retry_guidance, test_both_verifier_prompts_carry_the_passage_identically; and in test_pass_grants_expire_with_the_pass, test_the_two_shipped_repairable_sections_read_identically and test_the_comparison_still_reports_a_sentence_the_two_prompts_share_reworded.
+  - Documenter - add an ARCHITECTURE.md section for the shared verifier text, the words rule, what each look sends back, findings raised only to be left, removal on a verification's finding and prompts held from a run's start; and correct every passage the consequence answers name, references to the removed tests among them.
+
+acceptance_criteria:
+  - The prompt every writing stage is given, under both workflows, carries the words rule as "Checking words" states it, and one file states it.
+  - The documenter's prompt also has it look for its sentence's fact across every document it maintains and correct whichever statement the code contradicts, and on a pass check what the pass has it write, report another place making the same statement, and change only what the pass names.
+  - Each shipped workflow runs its documenter at its implementer's effort, with a spending limit at least twice the dearest documenter turn the description measures, and no reason in either definition contradicts a value it declares.
+  - Each verifier's prompt says the first verification of an attempt is the time to find everything, and what a finding left for a later one costs.
+  - Each verifier's prompt says a statement the code contradicts is raised in the same verdict everywhere it is made, one finding per file under one slug, as a correctable finding wherever words alone fix it, and nothing else in the prompt or the verdict schema sends such a place to another kind of finding.
+  - Each verifier's prompt says what sends a story back on a verification a pass returned to, a fix an earlier verdict asked for that the tree does not hold among them, that what fails a verdict still fails it there, and that a gap in the tests first noticed there is named to be listed.
+  - Each verifier's prompt and both testing standards agree on what becomes of a test that is not needed - written by the run, broken by the run's edit, made so by the story's change, or any other - and only a plan's call or the finding of a verification that passed removes a test the suite held before the run.
+  - The tests a run may not remove are named in one finding raised only to be filed, and the run files one brief for them, under the workflow the configuration names, that the shipped severity floor does not drop.
+  - A finding a verdict raises only to leave is accounted whichever attempt or stretch named it, unless a later verdict acts on it or decides it otherwise; one it drops is named in the completion line, the completion report and the committed judgement log and nothing is filed for it; one it classifies is filed once; and an entry naming a slug nothing in the run holds, raising no finding, is recorded nowhere, as before.
+  - The completion report's account of removed tests is true of a removal the story called for and of one a verification asked for.
+  - No sentence is stated by both verifier templates apart from what every stage prompt states, and each passage of a verifier template's workflow layer says what its workflow declares that makes it true there; a standing check reports a sentence added to both, and a passage added without its reason, shown by planting each.
+  - Each verifier's rendered prompt gives every instruction it gave before, apart from those this story changes, every "above" and "below" in it points the right way, and implementation-summary.md lists each sentence whose words changed with what it became.
+  - A run refuses to start, creating nothing and naming the stage and the file, where a stage's prompt or a shared text it names cannot be read; a prompt file changed while a run goes changes nothing its later stages are given; and a resume reads them again.
+  - The tests the tasks name are gone, each listed with the criterion it meets, and every other test of what a verifier prompt states still makes its claim of the prompt as its stage is given it.
+  - A test module that reads a shipped prompt directly, through the shared reader or through another test module is reported by the scan and declared with its reason, shown by a planted module for each route.
+  - No statement in scope says what the consequence answers list as made untrue.
+
+technical_plan:
+  likely_file_changes:
+    - file: prompts/verifier-layer.md
+      stage: implementer
+      reason: New. Everything both verifier prompts say, with the new instructions.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: Its own role, workflow and stage layers, and the tester's two records.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: Its own role, workflow and stage layers.
+    - file: prompts/harness-layer.md
+      stage: implementer
+      reason: The words rule, for every stage that writes into the tree.
+    - file: prompts/documenter.md
+      stage: implementer
+      reason: The search across its documents, and what a pass has it check and report.
+    - file: prompts/story-tester.md
+      stage: implementer
+      reason: When an existing test may be removed.
+    - file: prompts/story-implementer.md
+      stage: implementer
+      reason: When an existing test may be removed.
+    - file: prompts/inspector.md
+      stage: implementer
+      reason: Where the removal of a test that is not needed belongs.
+    - file: prompts/assist.md
+      stage: implementer
+      reason: What a dropped finding in the judgement log may be.
+    - file: workflows/story-workflow.json
+      stage: implementer
+      reason: The documenter's effort and spending limit, and the reasons made untrue.
+    - file: workflows/refactor-workflow.json
+      stage: implementer
+      reason: The same for its documenter.
+    - file: orchestration/context_assembler.py
+      stage: implementer
+      reason: The shared verifier text, and reading a run's prompts once.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The refusal of an unreadable prompt, rendering from what was read, and the removed-tests sentence.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: Accounting, reporting and filing a finding raised only to be left, whichever attempt named it.
+    - file: schemas/verification-result.schema.json
+      stage: implementer
+      reason: The declined entry's finding, paths and classification, and what the entry is for.
+    - file: schemas/decisions-record.schema.json
+      stage: implementer
+      reason: What the checking stage's own left findings may be.
+    - file: schemas/test-results.schema.json
+      stage: implementer
+      reason: The removed_tests description.
+    - file: .harness/standards/testing.md
+      stage: implementer
+      reason: When a run may remove an existing test.
+    - file: templates/standards/testing.md
+      stage: implementer
+      reason: The same in the starter, naming no language, tool or directory.
+    - file: README.md
+      stage: implementer
+      reason: The steps on repairing and filing.
+    - file: tests/conftest.py
+      stage: implementer
+      reason: The one reader of a prompt as its stage is given it.
+      reverting_breaks_the_suite: Every module moved to the shared reader imports it, so without it those modules fail.
+    - file: tests/
+      stage: implementer
+      reason: The existing modules that read a verifier prompt from its file, moved to the shared reader and adapted to the passages that moved or were reworded. A trial split broke cases in 29 modules.
+      reverting_breaks_the_suite: The text these modules look for leaves the two verifier templates, so read as they were, they fail.
+    - file: tests/test_the_verifier_prompts_state_shared_text_once.py
+      stage: tester
+      reason: New. No sentence in both templates, a reason on each passage either keeps, and a planted violation of each.
+    - file: tests/test_each_stage_checks_the_words_it_writes.py
+      stage: tester
+      reason: New. The words rule in every writing stage's rendered prompt, the documenter's additions, and what each verifier is told of the first look, every place and later looks.
+    - file: tests/test_a_finding_raised_only_to_be_left_is_listed_or_filed.py
+      stage: tester
+      reason: New. Listing and filing across passes, retries and resumes, a later fix outranking either, and the one brief for tests a run may not remove.
+    - file: tests/test_a_run_holds_its_prompts_from_its_start.py
+      stage: tester
+      reason: New. The refusal, a prompt changed while a run goes, and a resume reading it again.
+    - file: tests/test_harness_layer_extraction.py
+      stage: tester
+      reason: The shared verifier text's reach, read off rendered prompts.
+    - file: tests/test_which_tests_are_not_needed_is_the_standards_to_say.py
+      stage: tester
+      reason: The widened rule on removal in both standards and each prompt.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: The scan's routes to a shipped prompt, each module it then reports, and the reasons made untrue.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The new section and the passages made untrue.
+
+scope:
+  modify:
+    - prompts/verifier-layer.md
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - prompts/harness-layer.md
+    - prompts/documenter.md
+    - prompts/story-tester.md
+    - prompts/story-implementer.md
+    - prompts/inspector.md
+    - prompts/assist.md
+    - workflows/story-workflow.json
+    - workflows/refactor-workflow.json
+    - orchestration/context_assembler.py
+    - orchestration/story_coordinator.py
+    - orchestration/story_inspection.py
+    - schemas/verification-result.schema.json
+    - schemas/decisions-record.schema.json
+    - schemas/test-results.schema.json
+    - .harness/standards/testing.md
+    - templates/standards/testing.md
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - the correction_pass and repair_pass budgets in both workflow definitions (they guard against a run that keeps finding more; this work is meant to need fewer passes, not to allow fewer)
+    - the item shapes of correctable_findings and repairable_findings in schemas/verification-result.schema.json (the coordinator grants a stage exactly the one file a finding's path names, and what makes a finding one kind or the other decides where its pass enters)
+    - which findings one pass carries and which it postpones, in orchestration/story_coordinator.py and the verifier prompts (the story planned from #679 changes it beside this one)
+    - prompts/prose-layer.md (it also reaches the planning and assist sessions, and the words rule is for the stages that write into the tree)
+    - .harness/docs/model-accounts.md (a design not built yet, whose documenter effort is an example and not a statement of what the stage runs at)
+
+verification_requirements:
+  - Compare by script the sentences each verifier prompt rendered before this change with those it renders now, and account for every one that is missing or reworded.
+  - Confirm from rendered prompts, for every stage of both workflows, the words rule's reach, the shared verifier text's reach and that no placeholder is left unresolved.
+  - Drive runs with the fake runner through a finding raised only to be left on a returning verification, on a failed verdict before a retry, in a stretch a resume closed, and one a later verdict then fixes, beside the same run without it.
+  - Confirm each removed test is one the tasks name, is listed with the criterion it meets, and claimed nothing another test no longer holds.
+  - Confirm both testing standards state the same rule on removal, and that the starter names no language, tool or directory.
+
+constraints:
+  - A correctable finding stays a fix to the words alone and a repairable finding one stage's fix in the one file it names.
+  - No prompt names a stage, a retry category, a workflow, a target's stack or a target's directory it is not given, and no prompt restates what makes a test not needed or a value a copy.
+  - The blocks every stage prompt states, and what the other stage prompts share, stay where they are.
+  - A run that raises no finding only to be left writes the records, events and report it writes today.
+  - The new rules hold from the first run started after this merges; this story's own run follows the prompts installed when it started.
+  - Everything added works on macOS, Linux and Windows.
+
+gaps_left:
+  - the other stage prompts still state in copies what they share about a routed pass, a narrowed suite run and a confinement, and the lines every stage prompt ends its turn and runs again on (the developer chose to leave it until #679 has changed how passes work, a decision this plan waits on; the brief that carries it is #684, which combines #381 and #382)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-09 14:37:56
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 681
+brief_label: #681
