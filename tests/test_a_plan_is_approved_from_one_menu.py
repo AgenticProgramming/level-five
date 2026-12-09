@@ -91,6 +91,8 @@ from test_a_planned_story_is_published_onto_its_item import (  # noqa: E402
     a_publishing_target,
     committed_artifact,
     one_publish,
+    status_moves_asked,
+    the_document_question,
 )
 from test_a_run_says_which_story_it_is import (
     TITLE,
@@ -745,12 +747,14 @@ def test_both_approving_choices_carry_out_the_same_acts_and_only_one_starts_the_
     assert committed_paths(planning.remote, tip) == [relative_artifact()]
     assert committed_paths(planning.remote, f"{tip}~1") \
         == conferring_paths(planning, BRIEF_PLANNED_ID)
-    assert one_publish(session.questions)["document"] == {
+    assert the_document_question(one_publish(session.questions)["document"]) == {
         "key": KEY,
         "story_id": BRIEF_PLANNED_ID,
         "document": item_update.projection(BRIEF_PLANNED_ID, committed),
-        "status": item_update.PLANNED,
     }
+    # Since story-307 the move to planned is a question of its own.
+    assert status_moves_asked(session.questions, BRIEF_PLANNED_ID) == [
+        {"key": KEY, "story_id": BRIEF_PLANNED_ID, "status": item_update.PLANNED}]
     published = output.index(f" onto {KEY}")
 
     worktree = worktrees.find(planning.root, planning.planned_branch(BRIEF_PLANNED_ID))
@@ -794,12 +798,13 @@ def test_approve_and_run_starts_the_committed_story_in_its_worktree_after_the_pu
     output = output.replace("\r", "")
     assert status == 0, output
     committed = committed_artifact(planning, BRIEF_PLANNED_ID)
-    assert one_publish(session.questions)["document"] == {
+    assert the_document_question(one_publish(session.questions)["document"]) == {
         "key": KEY,
         "story_id": BRIEF_PLANNED_ID,
         "document": item_update.projection(BRIEF_PLANNED_ID, committed),
-        "status": item_update.PLANNED,
     }
+    assert status_moves_asked(session.questions, BRIEF_PLANNED_ID) == [
+        {"key": KEY, "story_id": BRIEF_PLANNED_ID, "status": item_update.PLANNED}]
     published = output.index(f" onto {KEY}")
 
     started = json.loads(launched.read_text(encoding="utf-8"))

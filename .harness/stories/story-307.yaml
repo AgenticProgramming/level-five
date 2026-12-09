@@ -1,0 +1,127 @@
+story:
+  id: story-307
+  title: Every status a story's moments send reaches its board item whichever route sends it, l5-reconcile reports and repairs any item that still disagrees, and what the harness says about a failed publish is true
+  description: |
+    A story's card on the project board can end up in the wrong column, and nothing notices. When a plan is approved the harness copies the plan onto the card and moves the card to Planned in one request, so a copy that fails takes the move down with it, which is what happens to every plan too long for a GitHub issue. A finished run whose push failed rightly holds back "ready to merge", but when the developer later pushes the branch by hand nothing tells the board, and the line printed at the time suggests something will. Any other failed move is one printed line and then forgotten, which matters most for runs nobody is watching.
+
+    The work sends the status in a request of its own, so it lands whether or not the copy does, and publishes a plan too long for its card as the plan's opening paragraphs and a link to the committed plan. It adds l5-reconcile, which compares each story's card with where the story's own record says it should be, reports every card that disagrees, and with --apply moves the card forward to where it belongs; that is also how a branch pushed by hand reaches "ready to merge", and the messages say so. It corrects what the code says about a failed publish.
+
+    It leaves alone the status moves staying best-effort during a run, runs reading nothing back from the tracker, cards that came from no story, the markers that keep each story's copy apart on a card, and what the copy says about the committed plan being what runs. A repository that reaches its tracker through its own commands rather than a built-in adapter is asked nothing new: l5-reconcile needs a built-in adapter, as l5-tracker does.
+
+    Planned from the brief filed under 672, which carries #492, #433, #529 and #304, and through #304 #95, #65 and #97. #65 (offer() binding a local named story_ids) and #95 (the l5-plan header saying a failed publish moves no status) were already fixed on main, so they need nothing beyond the header sentence this change rewrites. The brief cites .harness/scripts/github.sh and templates/scripts/github.sh; since story-290 that job is each adapter's _item, in orchestration/github_tracker.py and orchestration/gitlab_tracker.py, and both stop at a failed document before the status half.
+
+    Separate questions. plan_approval.publish, which l5-plan, l5-run's run-time approval and own_brief.complete all call, asks item_update.publish with the projection alone and then sends its status through story_coordinator.announce_status_of, the one status move every other moment uses, whatever the first question answered, and reports each outcome on a line of its own. An item question carries a document or a status, never both: item_update.publish and tracker_jobs.read_item_question refuse one carrying both as they refuse one carrying neither, so the document-first order and its partial outcome leave every statement of the contract.
+
+    A plan too long for its item. Beside the full projection the harness composes a shortened one: the same heading and statement, the description's opening paragraphs read by own_brief.opening_paragraphs, and a sentence naming the artifact's path and the revision its push landed at (the publishing tree's HEAD, read after the push landed). The document question carries it with that revision, path and push address (git_remote.push_address). Each adapter declares its service's body limit as a constant citing where the service states it; where the full projection would put the body over it, the item job publishes the shortened one with a link to the artifact at that revision in the repository the push address names, read as its pass job reads one (github_tracker._repository; the GitLab adapter's _place and web root), or with no link where no address names one; where even that would not fit it fails saying so and writes nothing. The rule is written once in tracker_jobs, each adapter supplying its limit and link.
+
+    l5-reconcile. scripts/l5-reconcile hands over to orchestration/reconcile.py. The expected moment comes from run_status.in_flight, the listing l5-status shows: being planned or waiting for approval is planning; approved and not yet run is planned; a run begun, stopped or paused is in_progress; a finished story is ready_to_merge only where the board could be told at completion (no remote resolves and the remotes could be listed, or the remote holds the finished work at its tip or past it, read back through read_remote_standing where this clone has the branch, or the remote-tracking ref's own word where only it has it), and otherwise in_progress, saying ready_to_merge waits on the branch reaching the remote. A story with no brief key, or at a stage no moment stands for (no plan on its branch, unreadable, tree missing), is named as not compared. The actual moment comes from a new status read, a job carried only by an adapter as lookup, setup and close are, held to item_update_timeout_seconds, which reads without writing and answers which moments the item's column stands for, the column, and whether the item is closed, in a shape tracker_jobs declares once with its writer and reader. Every disagreement is reported as expected against actual. --apply moves an item through announce_status_of, and only forward in item_update.STATUSES; an item ahead of the record, a closed item, and one whose key another story in flight also carries are reported and not moved; an item in no moment's column is moved. It exits zero where every read and every move succeeded and non-zero otherwise, after the rest are compared, and refuses before anything where no adapter is named or the tracker block is unusable. It never fetches: its only remote contact is that bounded, prompt-free read-back.
+
+    Wording. The completion's withheld ready_to_merge line, own_brief.complete's line saying it sent no status, and _report_branch_on_remote's line where the remote holds the finished work each name l5-reconcile --apply, composed by launching.printed_command, as how the board hears once the branch is on the remote, and none implies it will hear on its own. Published's docstring, publish's docstring and the reason invoke composes say what is true: the command exited N, with its words, never that nothing was published. Where item_update, story_coordinator and the configuration schema say the harness knows nothing of a status and reads none back, they say instead that it knows the moments and their order, that only l5-reconcile reads an item's moment back, and that what a moment means in a tracker stays the adapter's or the command's. tracker.py's and tracker_jobs.py's docstrings drop their count of the jobs rather than raise it.
+
+    Consequence answers. A second implementation is avoided by reuse: run_status.in_flight for the record, read_remote_standing and the completion's announce rule for the remote, announce_status_of for moves, own_brief.opening_paragraphs, git_remote.push_address, the adapters' reading of a push address, launching.printed_command, the size rule written once in tracker_jobs, and in the validation machinery the fake gh and glab in tests/conftest.py, extended rather than copied. Another path doing the same job: the three callers of plan_approval.publish, both adapters' item jobs with the configured-command contract, and the three lines naming the route move together. The second time through, a second publish of either form replaces the story's region, a second --apply finds agreement and moves nothing, and a resumed run still announces no fresh start, which reconcile now repairs. Validation that would pass either way is ruled out by a failing document question beside each split test, a body over the declared limit read from the constant beside a fitting one, and a behind item beside each ahead one. An absent value: an unreadable item status is named and makes the exit non-zero; no board configured says the tracker moves no item; an unreadable remote claims no ready_to_merge; no push address leaves the shortened copy naming path and revision unlinked. Statements made untrue: item_update's one-command and partial-outcome paragraphs, STATUSES' "not a check" and "no status is read back" comments, plan_approval.publish's comment and docstring, announce_item_status's docstring, _complete's withholding comment, both adapters' docstrings, the l5-plan header, the item_update_command and item_update_timeout_seconds descriptions, templates/config.yaml's item_update_command comment, README.md and ARCHITECTURE.md. The sweep covered the source directories, both architecture documents, README.md, the standards and tests/, and beyond them plugin/, .github/ and the r2 reconcile script the brief names, where nothing states the rule.
+  workflow: story-workflow
+
+tasks:
+  - Separate the projection and the status into two questions and narrow the item question to one half, as the description's "Separate questions" says.
+  - Add the shortened projection, the fields it travels with, the size rule in tracker_jobs and each adapter's limit and link, as "A plan too long for its item" says.
+  - Add the adapter-only status read to the tracker seam, tracker_jobs and both adapters.
+  - Add scripts/l5-reconcile and orchestration/reconcile.py, as "l5-reconcile" says.
+  - Reword the three route lines and correct the statements "Wording" and the consequence answers name.
+  - Bring README.md's script table, "Your tracker" and "How a story runs" in line with the separation, the status read and l5-reconcile.
+  - Tester - write the new behaviour's tests and adapt each test asserting the joined question or the document-first order to the separated questions, extending the fake gh and glab in tests/conftest.py for the status read and the size rule, and declaring reconcile.py in MAY_REACH_THE_SEAM.
+  - Documenter - add an ARCHITECTURE.md section for the separation, the shortened copy, the status read and l5-reconcile, and correct the sections still stating the joined question or that no status is read back, the Scripts component list among them.
+
+acceptance_criteria:
+  - An approval whose document question fails still sends planned in a question of its own, and the developer is told each outcome; the same holds at the run-time approval and for own_brief.complete's ready_to_merge.
+  - No item question the harness sends carries both a document and a status, and item_update.publish and both adapters refuse one that does, invoking or writing nothing.
+  - Where the full projection would put the body over the adapter's declared limit, the shortened projection is published with a link to the artifact at the pushed revision; a projection that fits is published whole; a second publish of either form replaces the story's region; one that cannot fit even shortened fails, saying so, and writes nothing.
+  - The status read answers, without writing, which moments an item's column stands for, the column and whether it is closed, on both adapters; an item on no board answers none, and a read that cannot be made fails.
+  - l5-reconcile reports each story in flight whose item disagrees with its expected moment, expected against actual, and without --apply changes nothing.
+  - With --apply each disagreeing item is moved forward through the one status move; an item ahead, closed or sharing its key with another story in flight is reported and not moved; a second run moves nothing.
+  - A finished story is expected at ready_to_merge only where no remote resolves or the remote holds its finished work, so a branch sent by hand after a failed push is then moved by --apply.
+  - l5-reconcile exits non-zero where a read or a move failed, after comparing the rest, and refuses before anything without an adapter or with an unusable tracker block.
+  - The three route lines name the l5-reconcile --apply command as typed on the running system, and none implies the board will hear on its own.
+  - A failed item question's reason carries the exit code and the command's words, and nothing says nothing was published.
+  - No statement in scope says an item question is answered document first, that the harness never reads a status back, or that STATUSES decides nothing.
+
+technical_plan:
+  likely_file_changes:
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: the separated questions, the shortened projection and the fields it travels with
+    - file: orchestration/item_update.py
+      stage: implementer
+      reason: one half per question, the shortened projection, the status read and the true statements
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: refusing both halves, the size rule, the read's answer and the moment each column stands for
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: its body limit, its link and its status read
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: its body limit, its link and its status read
+    - file: orchestration/reconcile.py
+      stage: implementer
+      reason: l5-reconcile's logic
+    - file: scripts/l5-reconcile
+      stage: implementer
+      reason: the thin entry point
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: the withheld and refusal lines and the docstrings saying no status is read back
+    - file: tests/conftest.py
+      stage: tester
+      reason: the fake gh and glab answer the status read and hold bodies near a limit
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: the new section and the corrected ones
+
+scope:
+  modify:
+    - orchestration/item_update.py
+    - orchestration/plan_approval.py
+    - orchestration/own_brief.py
+    - orchestration/story_coordinator.py
+    - orchestration/tracker.py
+    - orchestration/tracker_jobs.py
+    - orchestration/github_tracker.py
+    - orchestration/gitlab_tracker.py
+    - orchestration/reconcile.py
+    - scripts/l5-reconcile
+    - scripts/l5-plan
+    - schemas/harness-config.schema.json
+    - templates/config.yaml
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - orchestration/run_status.py (l5-reconcile reads its listing as it is; the stages it names and its contacting no remote and no tracker are what l5-status relies on)
+    - orchestration/brief_close.py and each adapter's close job (closing a merged story's brief is its own job, and nothing here changes when or what it closes)
+    - the sync and query jobs and the filing markers in tracker_jobs (dedupe and brief fetch depend on the markers reading exactly as they do)
+    - .harness/config.yaml (the work adds no setting, and this repository's tracker block already names every column the moves and the read use)
+    - prompts/ (no stage's instructions state the item contract or the status moves, so none changes)
+
+verification_requirements:
+  - Confirm by test, against the fake gh and glab, the separated questions with a failing document question, the size rule with a body over the declared limit read from its constant and a fitting control, the status read on both adapters, and l5-reconcile's expected moments, forward-only moves, idempotence and exit status.
+  - Confirm every test that asserted the joined question or the document-first order was adapted to the separated questions and still fails where that behaviour breaks.
+  - Confirm l5-reconcile starts and prints its commands correctly on macOS, Linux and Windows.
+
+constraints:
+  - A status move stays best-effort; a failure prints and refuses nothing, and no run reads anything back from the tracker.
+  - The projection's statement that the artifact is what runs, the story markers and the filing markers stay as they are, and the shortened copy lives in the same region.
+  - l5-reconcile never fetches and writes nothing to git, and its read-back goes through the coordinator's bounded, prompt-free remote helper.
+  - Status tokens are reached through item_update's names; only item_update and tracker_jobs spell one.
+  - No message, comment or document types a number a constant declares; each body limit is a constant.
+  - item_update gains no import of own_brief or story_coordinator, so no import cycle forms.
+  - Everything added works on macOS, Linux and Windows.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-08 21:20:53
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 672
+brief_label: #672

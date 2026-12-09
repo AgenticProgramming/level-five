@@ -1,17 +1,22 @@
 """The GitLab tracker adapter: every job the harness asks of a tracker, in process.
 
 It files a brief as an issue, answers what is filed and fetches one brief,
-publishes a planned story onto an issue and moves it across a board, records a
-passing suite run as a commit status and looks one up, says what its tracker
-still needs set up — from its settings, and live, every configured column
-whose status label no board of the project has a list for — and closes the
-brief a merged story was planned from, against gitlab.com or a
-self-managed GitLab. It does what the GitHub adapter does, in the terms of
-each job's contract, and everything the two share — the markers, the reading
-of each question, the routing of a new item's column, the mapping of a moment
-to its column, the projection region, the pass text, the reading of a remote
-URL and the frame a job runs in — is `tracker_jobs`. What is here is what is
-about GitLab.
+publishes a planned story onto an issue or moves it across a board, one in
+each question, records a passing suite run as a commit status and looks one
+up, says what its tracker still needs set up — from its settings, and live,
+every configured column whose status label no board of the project has a list
+for — closes the brief a merged story was planned from, and reads, without
+writing, which of a story's moments an issue's status label stands for
+(`_status`), against gitlab.com or a self-managed GitLab. A plan whose copy
+would put an issue's description over `BODY_LIMIT` is published as the
+shortened copy the question carries, linked to the committed artifact in the
+project its push address names (`_artifact_link`). It does what the GitHub
+adapter does, in the terms of each job's contract, and everything the two
+share — the markers, the reading of each question, the routing of a new
+item's column, the mapping of a moment to its column and back, the projection
+region and the size rule, the status read's answer, the pass text, the
+reading of a remote URL and the frame a job runs in — is `tracker_jobs`. What
+is here is what is about GitLab.
 
 **glab, and ssh only to read a push address's server.** Every call goes
 through `run_glab`, the adapter's one service seam, which starts the words
@@ -101,9 +106,9 @@ whose role comes through a group shared with the project is counted where
 GitLab lists them to the account the lookup reads as, which `_trusted` says
 when; where GitLab does not, their passes are trusted only by name.
 
-A refused read is asked again and a refused write is not. Each job answers as
-a command would: an exit status and what it printed, and a job that runs past
-its bound answers as a command killed at it.
+A refused read is asked again and a refused write is not, and the status job
+only reads. Each job answers as a command would: an exit status and what it
+printed, and a job that runs past its bound answers as a command killed at it.
 """
 from __future__ import annotations
 
@@ -152,6 +157,12 @@ SSH_PORT_443_SERVERS = {"altssh.gitlab.com": "gitlab.com"}
 
 #: How many items one page of a listing asks for: the most GitLab answers.
 PAGE_SIZE = 100
+
+#: The most characters GitLab holds in an issue's description, as its Issues
+#: API states for the description of a new or edited issue ("Limited to" this
+#: many characters). A plan whose copy would put the description over it is
+#: published as the shortened copy (`tracker_jobs.fitted_body`).
+BODY_LIMIT = 1048576
 
 #: What separates a scoped label's scope from its value.
 SCOPE_SEPARATOR = "::"
@@ -852,7 +863,30 @@ def _query(job: _Job, question: bytes) -> str:
 # item
 # ==========================================================================
 
+def _artifact_link(job: _Job, asked: tracker_jobs.ItemQuestion) -> str:
+    """The address of the committed artifact at the question's revision, in
+    the project its push address names, read as the pass job reads that
+    address (`_place`) and beneath the web root of the GitLab it names; ""
+    where the address names no project."""
+    if not asked.push_address:
+        return ""
+    place = _place(job, {"remote_url": asked.push_address})
+    if place is None or not place.host:
+        return ""
+    root = job.web_root(place.host, asked.push_address)
+    return (f"{tracker_jobs.link_scheme(asked.push_address)}://{place.host}{root}/"
+            f"{place.named}/-/blob/{quote(asked.revision, safe='')}/"
+            f"{quote(asked.path, safe='/')}")
+
+
 def _item(job: _Job, question: bytes) -> None:
+    """One half of the item question: the document, or the status.
+
+    A document is published by the size rule (`tracker_jobs.fitted_body`):
+    the full projection where the description then fits `BODY_LIMIT`,
+    otherwise the shortened copy linked to the committed artifact, otherwise
+    nothing.
+    """
     asked = tracker_jobs.read_item_question(job, question)
     key, story_id, status = asked.key, asked.story_id, asked.status
     found: list = []
@@ -869,16 +903,18 @@ def _item(job: _Job, question: bytes) -> None:
 
     if asked.document:
         where, issue = where_and_issue("nothing was published onto it")
-        updated = tracker_jobs.with_projection(str(issue.get("description") or ""),
-                                               story_id, asked.document)
+        updated = tracker_jobs.fitted_body(job, str(issue.get("description") or ""),
+                                           asked, BODY_LIMIT,
+                                           lambda: _artifact_link(job, asked))
         edited = job.write("PUT", where.endpoint, {"description": updated}, host=where.host)
         if edited.returncode != 0:
             job.fail(f"the item {key} could not be updated, so {story_id} was not "
                      f"published onto it{said(edited)}")
+        return
 
-    column = tracker_jobs.moment_column(job, status, key) if status else ""
+    column = tracker_jobs.moment_column(job, status, key)
     scope = job.settings["status_scope"]
-    if not (status and scope):
+    if not scope:
         return
     where, issue = where_and_issue(f"it was not moved to {column}")
     label = scoped(scope, column)
@@ -1158,6 +1194,40 @@ def _close(job: _Job, question: bytes) -> str:
 
 
 # ==========================================================================
+# status
+# ==========================================================================
+
+def _status(job: _Job, question: bytes) -> str:
+    """Which moments the issue's status label stands for, read without writing.
+
+    The issue is read once, asked again as every read is, wherever its key
+    names it (`where`). Its state says whether it is closed. Where
+    `status_scope` is empty no board is configured and none is answered;
+    otherwise its column is the value of its one label in that scope, none
+    where it carries none, and every value joined where it carries several,
+    which stands for no single moment. An issue that cannot be read fails the
+    job: a column that cannot be read is not an empty one.
+    """
+    key = tracker_jobs.read_status_question(job, question)
+    unknown = "its column is not known"
+    where = job.where(key)
+    if where is None:
+        job.fail(f"the item {key} is not an issue reference ({REFERENCE_FORMS}), so "
+                 f"{unknown}")
+    issue = job.issue(where, f"the item {key} could not be read, so {unknown}")
+    state = issue.get("state")
+    if not isinstance(state, str) or not state:
+        job.fail(f"the item {key} answered no state, so {unknown}")
+    closed = state != "opened"
+    scope = job.settings["status_scope"]
+    if not scope:
+        return tracker_jobs.status_answer(job, "", closed=closed, board=False)
+    held = [one[len(scoped(scope, "")):] for one in _labels(issue)
+            if scope_of(one) == scope]
+    return tracker_jobs.status_answer(job, ", ".join(held), closed=closed, board=True)
+
+
+# ==========================================================================
 # the runner
 # ==========================================================================
 
@@ -1169,7 +1239,7 @@ def run_job(job: str, question: bytes, settings: dict, *, timeout: float,
         job, question, lambda: _Job(settings, timeout, cwd, env),
         {tracker.SYNC: _sync, tracker.QUERY: _query, tracker.ITEM: _item,
          tracker.PASS: _pass, tracker.LOOKUP: _lookup, tracker.SETUP: _setup,
-         tracker.CLOSE: _close},
+         tracker.CLOSE: _close, tracker.STATUS: _status},
         stdout_limit=stdout_limit, stderr_limit=stderr_limit)
 
 

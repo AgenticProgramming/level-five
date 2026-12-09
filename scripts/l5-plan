@@ -221,11 +221,14 @@ a story that exists only in one clone; an artifact carrying no key is published 
 approval publishes through the same call. What is published is a copy stamped
 with the story id it was taken from, saying that the artifact in the
 repository is what runs and that an edit made on the item reaches nothing; a
-run reads it back on no path. That same invocation tells the tracker the story
-is planned, so the document and the planned status share one invocation; a
-status the command cannot honour leaves the projection on the item and is one
-failure line. A publish that fails changes this script's exit status on no path
-— the commit and the push have already landed, and neither is reconsidered on a
+run reads it back on no path. A plan too long for its item is published as its
+opening paragraphs and a link to the committed plan at the revision the push
+landed at. The planned status then goes in a question of its own, through the
+coordinator's one status move, whatever the publish answered, so a copy that
+cannot be published never takes the move down with it, and each outcome is a
+line of its own. A failed publish or move says what the command answered — its
+exit code and its words — and changes this script's exit status on no path:
+the commit and the push have already landed, and neither is reconsidered on a
 tracker's answer.
 
 A session given request text has no brief behind it, so the story files one for
@@ -2497,10 +2500,13 @@ def report(
     # committed brief key names, exactly as the run-time approval publishes:
     # one where the session wrote a key of its own goes onto that item, and
     # the item the session was planned from stays in planning, as an
-    # abandoned session's does.
+    # abandoned session's does. It is handed the remote the push went to, for
+    # the reason the push was: resolving it again in the worktree could name
+    # another, and the shortened copy's link must name the repository the
+    # plan was pushed to.
     plan_approval.publish(
         PROCESS, artifacts, config or {}, target_root,
-        names=plan_approval.names_of(plans),
+        names=plan_approval.names_of(plans), remote=remote,
     )
     return offer(
         artifacts,

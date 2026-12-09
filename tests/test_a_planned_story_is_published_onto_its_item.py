@@ -35,8 +35,13 @@ Every absence asserted here carries a demonstration that it can fail:
 
   * "a session planned from request text publishes nothing" sits beside the
     same target planned from a brief, which publishes exactly one projection;
-  * "no status is sent" sits beside a publish given one, whose document carries
-    it;
+  * "no status rides on a publish" sits beside a question given a status
+    alone, which carries it — and, since story-307, a question given both is
+    refused and invokes nothing, beside that same command recording the
+    question given one;
+  * "the move to planned is asked though the publish failed" sits beside the
+    publish's own failure line, so the move was asked of a command that did
+    refuse the document;
   * "a rejected plan and a refused push publish nothing" sit beside the
     approved, pushed session that publishes;
   * "what was published is not the text the session wrote" sits beside the
@@ -79,6 +84,7 @@ import github_tracker
 import harness_config
 import item_update
 import launching
+import own_brief
 import plan_mandate
 import story_coordinator
 import story_ids
@@ -312,6 +318,52 @@ def one_publish(questions: Path) -> dict:
     return published[0]
 
 
+def status_moves_asked(questions: Path, story_id: str | None = None) -> list[dict]:
+    """Every question that moved a status — those carrying no document — as
+    each question's document, optionally only those about `story_id`.
+
+    Since story-307 an approval asks two questions, the document and then the
+    status, so an approved plan's move to planned is one of these rather than
+    a half of its publish.
+    """
+    return [one["document"] for one in questions_asked(questions)
+            if "document" not in one["document"]
+            and (story_id is None or one["document"].get("story_id") == story_id)]
+
+
+#: What a publish carries besides the item's key, the story and the document:
+#: what publishing a plan too long for its item needs, each field present only
+#: where the publishing tree could read it. Since story-307.
+WHAT_A_TOO_LONG_PLAN_NEEDS = ("shortened", "revision", "path", "push_address")
+
+
+def the_document_question(question: dict) -> dict:
+    """The key, the story and the document a publish's question carried.
+
+    The question is first held to carrying no status — a document and a
+    status travel in questions of their own — and nothing beside the three but
+    what a plan too long for its item needs, so a fifth kind of field, or a
+    status riding on the publish again, is reported here.
+    """
+    assert "status" not in question, question
+    assert set(question) - {"key", "story_id", "document"} \
+        <= set(WHAT_A_TOO_LONG_PLAN_NEEDS), question
+    return {name: question[name] for name in ("key", "story_id", "document")
+            if name in question}
+
+
+#: A command line a fixture command runs last to refuse every document
+#: question it was asked, after recording it, and to answer every status
+#: question: what makes "the status is asked whatever the document's question
+#: answered" observable. Read with the shell's own `case`, so it needs no
+#: program a Windows shell might not carry.
+REFUSES_A_DOCUMENT_SAYING = "the item refused the copy"
+REFUSES_A_DOCUMENT = (
+    'case "$(cat "$out")" in\n'
+    f'  *\'"document"\'*) echo "{REFUSES_A_DOCUMENT_SAYING}" >&2; exit 3 ;;\n'
+    'esac\n')
+
+
 # ==========================================================================
 # 1. The document the command is handed
 # ==========================================================================
@@ -337,21 +389,30 @@ def test_the_command_is_handed_the_key_the_story_and_the_projection(tmp_path):
 
 
 def test_a_status_is_carried_only_where_a_caller_supplied_one(tmp_path):
-    """The status half of the contract is declared and unsent.
+    """A status travels in a question of its own, and never beside a document.
 
-    A caller that supplies one has it carried, which is the control for the
-    absence above and below: nothing in this harness supplies one, so the
-    field's absence there is the harness not sending it rather than the seam
-    being unable to.
+    A caller that supplies a status and no document has it carried alone,
+    which is the control for the absence above: the document question there
+    carries no status because none was supplied rather than because the seam
+    cannot carry one. Since story-307 a caller that supplies both is refused
+    and nothing is invoked — the recording command records no question —
+    because a document that cannot be published must never decide whether a
+    status is sent.
     """
     questions = tmp_path / "questions"
-    answer = publish(recording(tmp_path / "fake", questions), tmp_path,
-                     status="Planned")
+    command = recording(tmp_path / "fake", questions)
+    alone = item_update.publish(ITEM_KEY, STORY, None,
+                                {COMMAND_KEY: conftest.fake_command(command)},
+                                tmp_path, "Planned")
 
-    assert answer.published is True, answer.reason
+    assert alone.published is True, alone.reason
     document = one_question(questions)["document"]
-    assert document["status"] == "Planned"
-    assert set(document) == {"key", "story_id", "document", "status"}
+    assert document == {"key": ITEM_KEY, "story_id": STORY, "status": "Planned"}
+
+    both = publish(command, tmp_path, status="Planned")
+    assert both.published is False
+    assert both.reason.strip()
+    assert len(questions_asked(questions)) == 1
 
 
 #: Keys of shapes a resolution would have to disagree about: a URL, a
@@ -778,6 +839,13 @@ MAY_REACH_THE_SEAM = {
     str(Path("orchestration") / "brief_close.py"):
         "judges the bound each close is held to through item_update.bound_from, "
         "and publishes nothing",
+    # story-307: l5-reconcile reads the moments and their order, holds each
+    # status read to the item-update bound, and moves an item through the
+    # coordinator's one status move rather than asking the seam itself.
+    str(Path("orchestration") / "reconcile.py"):
+        "reads the moments and their order, judges the bound each status read "
+        "is held to through item_update.bound_from, and moves an item only "
+        "through the coordinator's status move",
 }
 
 
@@ -1298,6 +1366,7 @@ def a_publishing_target(tmp_path: Path, name: str, *,
                         command: str | object | None = None,
                         answer: dict | None = None,
                         asked: Path | None = None,
+                        then: str = "",
                         **settings) -> Session:
     """A target configured to fetch a brief and to publish what it planned.
 
@@ -1307,7 +1376,9 @@ def a_publishing_target(tmp_path: Path, name: str, *,
     `answer` is what the target's filed-query command answers, the brief alone
     where it is not given; `asked`, where it is given, is the directory that
     command records each question it is asked in, which `questions_put_to`
-    reads back.
+    reads back. `then` is what the recording item command runs once it has
+    recorded a question, as `recording` takes it — `REFUSES_A_DOCUMENT`, for
+    one — and is read only where the target records its questions.
     """
     questions = tmp_path / f"questions-{name}"
     questions.mkdir()
@@ -1329,8 +1400,8 @@ def a_publishing_target(tmp_path: Path, name: str, *,
         # Written after the target has its remote, and at the path already
         # configured above, so the command can list the remote this session
         # pushes to rather than guessing what it is called.
-        assert recording(item_dir, questions,
-                         refs_from=planning.remote) == recorder
+        assert recording(item_dir, questions, refs_from=planning.remote,
+                         then=then) == recorder
     return Session(planning, questions, invoked)
 
 
@@ -1423,6 +1494,48 @@ def test_a_brief_driven_session_publishes_what_it_committed(
         item_update.projection(PLANNED_ID, planned(ADDING["name"]))
 
 
+def test_the_publish_carries_a_shortened_copy_and_where_the_pushed_plan_is(
+        publishing, planning_harness):
+    """Since story-307 the publish also carries what a plan too long for its
+    item needs: the revision the push landed at — the commit the remote held
+    for the story branch at the moment the command ran, which the recording
+    command listed — the artifact's path in the repository, the address the
+    push went to as git names it, and the shortened copy.
+
+    The shortened copy opens as the whole projection does, carries the
+    description's opening paragraphs, read by the plan's own reader of them,
+    and names the path and the revision; the mandate the committed artifact
+    carries, which the whole projection is asserted to carry, is not in it.
+    """
+    status, output = plan_session(publishing, planning_harness, "--brief", KEY)
+    assert status == 0, output
+
+    asked = one_publish(publishing.questions)
+    question = asked["document"]
+    branch = publishing.planning.planned_branch()
+    pushed = [line.split("\t")[0] for line in asked["refs"].splitlines()
+              if line.endswith(f"\trefs/heads/{branch}")]
+    assert pushed, asked["refs"]
+    assert question["revision"] == pushed[0]
+    assert question["path"] == artifact_relative(PLANNED_ID)
+    (remote,) = publishing.planning.git("remote").stdout.split()
+    address = publishing.planning.git("remote", "get-url", "--push", remote)
+    assert address.returncode == 0, address.stderr
+    assert question["push_address"] == address.stdout.strip()
+
+    committed = committed_artifact(publishing.planning, PLANNED_ID)
+    opening = own_brief.opening_paragraphs(
+        story_coordinator.read_story(committed).parsed)
+    assert opening, committed
+    shortened = question["shortened"]
+    assert shortened.startswith(item_update.projection(PLANNED_ID, ""))
+    assert all(paragraph in shortened for paragraph in opening), shortened
+    assert question["path"] in shortened and question["revision"] in shortened
+    mandate = f"{plan_mandate.MANDATE_KEY}:"
+    assert mandate in question["document"]
+    assert mandate not in shortened
+
+
 def test_the_published_key_is_the_one_the_brief_was_fetched_under(
         publishing, planning_harness):
     """The item published onto is the item planned from, in both spellings."""
@@ -1436,22 +1549,22 @@ def test_the_published_key_is_the_one_the_brief_was_fetched_under(
 
 def test_a_planning_session_supplies_the_planned_status(publishing,
                                                         planning_harness):
-    """The status half rides on the publish this session already makes.
+    """The planned status travels in a question of its own, beside the publish.
 
-    story-126 asserted here that nothing supplied a status, which story-127
-    deliberately supersedes: the claim it stood for — that one item edit
-    happens where one happened before — is what the single-publish assertion
-    below still carries, and what changed is that the one publish now says
-    which moment this is. The move to planning story-231 sends as the session
-    opens is a question of its own, carrying no document, and is left out by
-    that.
+    story-127 had the one publish carry the planned token; story-307 separates
+    them, so a document that cannot be published never takes the move down
+    with it. The publish carries no status, and one status question about the
+    planned story, onto the brief's key, says it is planned. The move to
+    planning story-231 sends as the session opens is about the id the session
+    reserved, which is not the one it wrote, so it is told apart by the story
+    it names.
     """
     status, output = plan_session(publishing, planning_harness, "--brief", KEY)
     assert status == 0, output
 
-    document = one_publish(publishing.questions)["document"]
-    assert document["status"] == item_update.PLANNED
-    assert set(document) == {"key", "story_id", "document", "status"}
+    the_document_question(one_publish(publishing.questions)["document"])
+    assert status_moves_asked(publishing.questions, PLANNED_ID) == [
+        {"key": KEY, "story_id": PLANNED_ID, "status": item_update.PLANNED}]
 
 
 def test_the_publish_happens_after_the_push_landed(publishing,
@@ -1635,14 +1748,17 @@ def test_a_publish_that_failed_changes_no_exit_status_and_unwinds_nothing(
     assert f"refs/heads/{branch}" in refs, refs
 
 
-def test_a_failed_publish_prints_one_line_naming_the_story_and_the_reason(
+def test_a_failed_publish_and_a_failed_move_each_print_one_line_naming_the_story_and_the_reason(
         tmp_path, planning_harness):
-    """One line, so a failure is legible without being an incident.
+    """One line for each question, so a failure is legible without being an
+    incident and each outcome is told.
 
-    It names the story that was not published, the item it was not published
-    onto, and what the command said — a developer told only that something did
-    not publish cannot tell a tracker that is down from a command that is not
-    configured.
+    The command refuses every question. Since story-307 an approval asks two,
+    the document and then the planned status, so two lines name the planned
+    story and carry what the command said: one names the item it was not
+    published onto, and one the moment it was not moved to. A developer told
+    only that something did not happen cannot tell a tracker that is down
+    from a command that is not configured, nor which of the two it was.
     """
     said = "the tracker refused it"
     session = a_publishing_target(
@@ -1652,20 +1768,55 @@ def test_a_failed_publish_prints_one_line_naming_the_story_and_the_reason(
     status, output = plan_session(session, planning_harness, "--brief", KEY)
     assert status == 0, output
 
-    # Read by the story it names as well as by "did not publish": since
-    # story-231 the same refusing command also refuses the move to planning
-    # the session sends as it opens, under the id the session reserved, and
-    # the reason that line carries is the seam's own, which says the command
-    # did not publish. The session writes an id other than the one reserved,
-    # so the two lines name different stories.
+    # Read by the story each line names: since story-231 the same refusing
+    # command also refuses the move to planning the session sends as it
+    # opens, under the id the session reserved, which is not the one it
+    # writes, so that line names a different story.
     reserved = reserved_in(output)
     assert reserved != PLANNED_ID, output
     lines = [line for line in output.splitlines()
-             if "did not publish" in line and PLANNED_ID in line]
-    assert len(lines) == 1, output
-    assert PLANNED_ID in lines[0]
-    assert KEY in lines[0]
-    assert said in lines[0]
+             if said in line and f"({PLANNED_ID})" in line]
+    assert len(lines) == 2, output
+    assert all(KEY in line for line in lines), lines
+    moved = [line for line in lines
+             if re.search(rf"\b{re.escape(item_update.PLANNED)}\b", line)]
+    assert len(moved) == 1, lines
+    # Each line carries the seam's own reason for that command — its exit
+    # code beside its words — read by asking the seam the same command.
+    reason = item_update.publish(KEY, PLANNED_ID, None,
+                                 {COMMAND_KEY: session.command}, tmp_path,
+                                 item_update.PLANNED).reason
+    assert said in reason
+    assert all(reason in line for line in lines), (reason, lines)
+
+
+def test_a_document_the_command_refuses_still_leaves_the_move_to_planned_asked(
+        tmp_path, planning_harness):
+    """The move to planned is a question of its own, asked whatever the
+    publish answered: a command that refuses every document question and
+    answers every status one leaves the item moved to planned, and the
+    developer is told both outcomes, each on its own line.
+
+    The publish's own failure line is the control that the command did refuse
+    the document, so the move it then answered was asked after a refusal
+    rather than on a publish that went through.
+    """
+    session = a_publishing_target(tmp_path, "refuses-the-copy",
+                                  then=REFUSES_A_DOCUMENT)
+
+    status, output = plan_session(session, planning_harness, "--brief", KEY)
+    assert status == 0, output
+
+    the_document_question(one_publish(session.questions)["document"])
+    assert status_moves_asked(session.questions, PLANNED_ID) == [
+        {"key": KEY, "story_id": PLANNED_ID, "status": item_update.PLANNED}]
+    naming = [line for line in output.splitlines() if f"({PLANNED_ID})" in line]
+    refused = [line for line in naming if REFUSES_A_DOCUMENT_SAYING in line]
+    assert len(refused) == 1 and KEY in refused[0], output
+    told = [line for line in naming
+            if re.search(rf"\b{re.escape(item_update.PLANNED)}\b", line)
+            and REFUSES_A_DOCUMENT_SAYING not in line]
+    assert len(told) == 1, output
 
 
 def test_the_line_a_successful_publish_prints_says_what_it_is(

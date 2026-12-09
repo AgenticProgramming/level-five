@@ -4078,6 +4078,17 @@ ORGANIZATION_VARIABLES_CALL = "organization-variables"
 #: with no repository named, or a repository's current address, named by an
 #: address of it. One call, told apart by what is asked.
 REPOSITORY_VIEW_CALL = REPOSITORY_ADDRESS_READ_CALL = "repo-view"
+#: The read of the board items an issue is on, by the issue's node id, and the
+#: read of the items a board holds, by the board's node id, each naming the
+#: issue it holds: the two reads a status read finds an issue's item by.
+ISSUE_ITEMS_CALL = "issue-items"
+BOARD_ITEMS_CALL = "board-items"
+
+#: Set true on a board item the fake holds, it keeps the item out of what the
+#: read of the issue's own board items answers, while the board's own items
+#: still name it: a board owned elsewhere than the issue's repository, which
+#: the reading account cannot see from the issue.
+TRACKER_UNSEEN_FROM_ITS_ISSUE = "unseen_from_its_issue"
 
 #: The address of the repository the fake stands for, which each issue's
 #: address begins with.
@@ -4143,7 +4154,13 @@ implementation:
                       blockers by its node id, both paged with an `after`
                       cursor, addBlockedBy, and a board's automations (its
                       `workflows`, each a name and whether it is enabled)
-                      by the board's node id; any other query is refused.
+                      by the board's node id; the board items an issue is
+                      on, by the issue's node id, each its id and its
+                      board's, leaving out an item marked unseen from its
+                      issue; and the items a board holds, by the board's
+                      node id, each its id, its board's and the issue it
+                      holds, both paged with an `after` cursor; any other
+                      query is refused.
   api (statuses)      a commit's statuses read newest first, and one status
                       posted, created by POSTS_AS or the stub's account.
   browse --no-browser the address of the repository the fake stands for,
@@ -4293,6 +4310,11 @@ def graphql_call(argv):
         return "@GRAPHQL@"
     if "project" in asked and "workflows" in asked.get("query", ""):
         return "@WORKFLOWS_READ@"
+    if "node" in asked and "projectItems" in asked.get("query", ""):
+        return "@ISSUE_ITEMS@"
+    if ("node" in asked and "ProjectV2 {" in asked.get("query", "")
+            and "items(" in asked.get("query", "")):
+        return "@BOARD_ITEMS@"
     return "a graphql query the stub does not answer"
 
 
@@ -4641,6 +4663,35 @@ elif argv[:2] == ["api", "graphql"]:
             nodes = [{"name": one["name"], "enabled": one["enabled"]}
                      for one in held[0].get("workflows", [])]
             print(json.dumps({"data": {"node": {"workflows": {"nodes": nodes}}}}))
+    elif name == "@ISSUE_ITEMS@":
+        state["calls"].append({"command": name, "argv": argv})
+        save()
+        if told_to_fail(name):
+            refuse("the stub was told to fail at %s" % name)
+        issue = issue_by(asked.get("node", ""))
+        if issue is None:
+            print(json.dumps({"data": {"node": None}}))
+        else:
+            nodes = [{"id": one["id"], "project": {"id": project["id"]}}
+                     for project in projects.values() for one in project["items"]
+                     if one.get("url") == issue["url"] and not one.get("@UNSEEN@")]
+            print(json.dumps({"data": {"node": {"projectItems": page(nodes, asked)}}}))
+    elif name == "@BOARD_ITEMS@":
+        state["calls"].append({"command": name, "argv": argv})
+        save()
+        if told_to_fail(name):
+            refuse("the stub was told to fail at %s" % name)
+        held = [project for project in projects.values()
+                if project["id"] == asked.get("node")]
+        if not held:
+            print(json.dumps({"data": {"node": None}}))
+        else:
+            nodes = []
+            for one in held[0]["items"]:
+                content = issue_by(one.get("url") or "")
+                nodes.append({"id": one["id"], "project": {"id": held[0]["id"]},
+                              "content": {"id": node_of(content)} if content else {}})
+            print(json.dumps({"data": {"node": {"items": page(nodes, asked)}}}))
     else:
         refuse("the stub was asked for a graphql query it does not answer: %s"
                % " ".join(argv))
@@ -4770,6 +4821,9 @@ _FAKE_GH_NAMES = {
     "@ORGANIZATION_VARIABLES@": ORGANIZATION_VARIABLES_CALL,
     "@REPO_VIEW@": REPOSITORY_ADDRESS_READ_CALL,
     "@INVALID_ISSUE_FORMAT@": TRACKER_INVALID_ISSUE_FORMAT,
+    "@ISSUE_ITEMS@": ISSUE_ITEMS_CALL,
+    "@BOARD_ITEMS@": BOARD_ITEMS_CALL,
+    "@UNSEEN@": TRACKER_UNSEEN_FROM_ITS_ISSUE,
 }
 
 
@@ -4924,6 +4978,46 @@ def seed_tracker_issue_elsewhere(ledger: Path, repository: str, number: int, *,
 
     rewrite_tracker_ledger(ledger, give)
     return url
+
+
+def seed_tracker_issue(ledger: Path, *, body: str = "", state: str = "OPEN") -> str:
+    """Give the fake `gh`'s own repository one more issue carrying `body`, as
+    though somebody had filed it, in `state` as GitHub spells one, and answer
+    the issue's address."""
+    made: list[str] = []
+
+    def give(held: dict) -> None:
+        number = len(held["issues"]) + 1
+        url = "%s/issues/%d" % (held["repository"], number)
+        held["issues"].append({"number": number, "title": f"an issue seeded as number {number}",
+                               "body": body, "labels": [], "url": url, "state": state,
+                               "stateReason": None})
+        made.append(url)
+
+    rewrite_tracker_ledger(ledger, give)
+    return made[0]
+
+
+def put_on_the_board(ledger: Path, board: str, url: str, values: dict | None = None, *,
+                     seen_from_its_issue: bool = True) -> str:
+    """Give the fake `gh`'s board `board` (keyed `<owner>/<number>`) an item
+    holding the issue at `url`, carrying `values` — its single-select values,
+    each keyed as `test_filed_query.gh_column_key` keys a field's column — and
+    answer the item's id. An item not `seen_from_its_issue` is left out of the
+    read of the issue's own board items and named only by the board's own
+    items."""
+    made: list[str] = []
+
+    def give(held: dict) -> None:
+        items = held["projects"][board]["items"]
+        item = {"id": f"PVTI_seeded_{len(items) + 1}", "url": url, **(values or {})}
+        if not seen_from_its_issue:
+            item[TRACKER_UNSEEN_FROM_ITS_ISSUE] = True
+        items.append(item)
+        made.append(item["id"])
+
+    rewrite_tracker_ledger(ledger, give)
+    return made[0]
 
 
 def rename_tracker_repository(ledger: Path, former: str) -> None:

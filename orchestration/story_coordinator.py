@@ -15603,7 +15603,10 @@ def _report_branch_on_remote(target_root: Path, branch: str) -> None:
     pushes. Where no remote resolves, or the branch does not resolve in this
     clone, it says nothing, so each refusal says exactly what it said before —
     except where git could not list the remotes, which it says, carrying what
-    git said, rather than reading it as a repository with no remote.
+    git said, rather than reading it as a repository with no remote. Where the
+    remote holds the finished work and the target's tracker carries the item
+    job, the line also names how its board hears of it
+    (`board_hears_through_reconcile`), since nothing tells it on its own.
 
     It prints and changes nothing: not the refusal's exit status, not any file,
     not any ref. Guarded whole, because a refusal may not fail on a report
@@ -15625,16 +15628,29 @@ def _report_branch_on_remote(target_root: Path, branch: str) -> None:
         if not _branch_tip(target_root, branch):
             return
         standing = read_remote_standing(target_root, remote, branch)
+        # Where the remote holds the finished work, the line names how a
+        # board hears of it, because a branch sent by hand after a push that
+        # did not land is told to no tracker by anything else. Said only
+        # where the target's tracker carries the item job.
+        told = ""
+        if standing.contains_tip:
+            try:
+                config = harness_config.load_config(target_root)
+                if tracker.configured(config, tracker.ITEM):
+                    told = f" {board_hears_through_reconcile(config)}"
+            except Exception:  # noqa: BLE001 - the line stands without it
+                told = ""
         if standing.holds_tip:
             said = (
                 f"{remote} holds {branch} at its tip "
                 f"{standing.local_tip[:12]}, so the finished work is on the "
-                f"remote."
+                f"remote.{told}"
             )
         elif standing.contains_tip:
             said = (
                 f"{remote} holds {branch}'s finished work, and its branch has "
                 f"moved on since: {remote_standing_account(standing, target_root)}"
+                f"{told}"
             )
         else:
             said = (
@@ -16881,8 +16897,10 @@ def announce_item_status(
     takes up.
 
     `status` is a token composed into the question and read by nothing here:
-    no branch anywhere in the harness decides anything from which token was
-    sent, and no status is ever read back out of the command.
+    the harness knows the moments and their order, and what one means in a
+    tracker stays the adapter's or the command's. A run reads no status back;
+    only `l5-reconcile` reads an item's moment back, and it moves an item
+    through `announce_status_of` like every other moment.
     """
     return announce_status_of(
         brief_key.key_of(story), state_story_id(story), config, target_root, status
@@ -16897,22 +16915,71 @@ def announce_status_of(
     `announce_item_status` reads both off a parsed story for the run's moments;
     a moment that has no story artifact yet — a planning session about to
     start, which has a brief key and a reserved id and nothing else — gives
-    them here. One status move, so every moment reaches the item-update seam
-    the same way. Returns `None` where nothing was invoked, as
-    `announce_item_status` does, and raises, refuses and prints nothing.
+    them here, and so do an approval's publish, once its document question has
+    been asked, and `l5-reconcile --apply`. One status move, so every moment
+    reaches the item-update seam the same way. Returns `None` where nothing was
+    invoked, as `announce_item_status` does, and raises, refuses and prints
+    nothing.
     """
     if not status_would_be_sent(key, config):
         return None
     return item_update.publish(
         key,
         story_id,
-        # No document: there is nothing new to publish at a status move, and
-        # the projection, where there is one, is published by the invocation
-        # that carries planned.
+        # No document: a question carries one half, and the projection, where
+        # there is one, is published by a document question of its own, asked
+        # before this one, which is asked whatever that one answered.
         None,
         config,
         target_root,
         status=status,
+    )
+
+
+#: The script that tells a story's item where the story's own record says it
+#: is, beside the harness running this code, which is the harness a person
+#: would type it from.
+RECONCILE_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "l5-reconcile"
+
+
+def reconcile_command() -> str:
+    """`l5-reconcile --apply` as a person types it on the running system.
+
+    The one composition of the command every line naming it prints: the
+    completion's line withholding ready_to_merge, the refusal's line saying
+    the remote holds a finished branch, and `own_brief.complete`'s line saying
+    it sent no status. Each names it as how the board hears once the branch is
+    on the remote, because nothing tells the board on its own. Joined by
+    `launching.printed_command`, so on Windows it is written for PowerShell.
+    """
+    return launching.printed_command([str(RECONCILE_SCRIPT), "--apply"])
+
+
+def board_hears_through_reconcile(config: dict, branch: str = "") -> str:
+    """The sentence naming how a board hears of a finished story once its
+    branch is on the remote, for every line that withholds or could not send
+    ready_to_merge, or says the remote holds a finished branch, so none of
+    them implies the board will hear on its own.
+
+    `branch` names the branch not yet known to be on the remote, and is empty
+    where the remote already holds it. Where the configuration names a
+    built-in adapter the sentence names `reconcile_command`; where the item
+    job is a configured command it says nothing in the harness tells the
+    board, because `l5-reconcile` reads an item through an adapter alone.
+    """
+    if tracker.adapter_named(config):
+        when = f"once {branch} is on the remote, " if branch else ""
+        return (
+            f"Nothing tells the board on its own: {when}running "
+            f"{reconcile_command()}{launching.where_printed_commands_run()} "
+            f"from this repository moves the story's item to "
+            f"{item_update.READY_TO_MERGE}."
+        )
+    return (
+        f"Nothing in the harness tells the board on its own: l5-reconcile, "
+        f"which moves an item to {item_update.READY_TO_MERGE}, reads the "
+        f"tracker through a built-in adapter, and this configuration reaches "
+        f"it through a command."
     )
 
 
@@ -17916,8 +17983,10 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # remote is known to hold the tip. So it is withheld, and the terminal says
     # so and why, in words that claim nothing about the remote where it could
     # not be read; the account in events.log is what makes the decision
-    # reconstructable afterwards. Without a remote there is no stale branch to
-    # merge from, and it is sent as before.
+    # reconstructable afterwards. Nothing sends it later on its own: a branch
+    # the developer pushes by hand reaches the board only through
+    # `l5-reconcile --apply`, which the line names. Without a remote there is
+    # no stale branch to merge from, and it is sent as before.
     #
     # Nothing branches on the result: the return below is 0 whatever it found,
     # and a story carrying no brief key or a target configuring no item job
@@ -17927,7 +17996,8 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
         if item_status_would_be_sent(story, config or {}):
             print(
                 f"item status {item_update.READY_TO_MERGE} was withheld for "
-                f"{named}: {_withheld_because(push, state.branch)}",
+                f"{named}: {_withheld_because(push, state.branch)}. "
+                f"{board_hears_through_reconcile(config or {}, state.branch)}",
                 file=sys.stderr,
             )
         return 0
@@ -19999,6 +20069,9 @@ def run_story(
     # of a status history nobody asked for. The cost is stated: a story that
     # escalated and was resumed shows no fresh movement in the tracker for the
     # second half of its life, and the moment that follows is the completion.
+    # An item that cost leaves behind its story's record — or that a move which
+    # failed while nobody watched left there — is what `l5-reconcile --apply`
+    # moves forward; a run itself reads nothing back.
     #
     # Whether this entry is a fresh run is decided by the same loaded state
     # that decides the resume, captured before that state was replaced.

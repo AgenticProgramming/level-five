@@ -49,7 +49,9 @@ label of a scope rather than dropping the others.
   * **Item.** A document replaces the story's earlier projection and keeps
     every marker; a status replaces every label in the status scope, moves
     nothing where no scope is set, and is refused where it is unknown or has no
-    column; the document is written before the status.
+    column; a question carrying both a document and a status is refused
+    before glab is asked anything, since story-307 has each travel in a
+    question of its own.
   * **Pass.** A success status named for the pass is posted on the commit,
     with the text GitHub's pass carries. A pass asked as a completed run asks
     it lands in the project its push address names rather than the project
@@ -76,7 +78,7 @@ label of a scope rather than dropping the others.
     finds a pass says nothing about ssh.
   * **The seam.** Every glab call goes through the one bounded run with the
     time its job has left, and so does ssh; nothing but glab is started, and
-    ssh only for a job whose server comes from an SSH push address; a job
+    ssh only for a job whose server or link comes from an SSH push address; a job
     past its bound answers as a command killed at it, ssh's wait included; a
     refused read is asked again up to the configured attempts and a refused
     write is made once; a failure carries a bounded tail of what glab said; an
@@ -1213,26 +1215,37 @@ def test_a_status_unknown_or_without_a_column_is_refused_whether_or_not_a_scope_
     assert known.returncode == 0, known.stderr
 
 
-def test_the_document_is_written_before_the_status(tmp_path):
+def test_a_question_carrying_both_a_document_and_a_status_is_refused_and_asks_glab_nothing(
+        tmp_path):
+    """Since story-307 a document and a status travel in questions of their
+    own, so the item job refuses one carrying both before it asks glab
+    anything: a non-zero exit, the refusal on stderr, no request at all, and
+    the issue as it was.
+
+    The control is the same document and the same status each asked alone of
+    the same issue afterwards: the document is written, and then the labels,
+    one edit each."""
     environment, ledger = conftest.fake_glab(tmp_path)
     iid, _outside = an_issue_in_the_status_scope(ledger)
+    before = conftest.glab_issue(ledger, iid)
 
     both = run(tracker.ITEM, {"key": str(iid), "story_id": STORY,
                               "document": FIRST_DOCUMENT, "status": item_update.PLANNED},
                environment, tmp_path, block={STATUS_SCOPE: A_SCOPE})
 
-    assert both.returncode == 0, both.stderr
+    assert both.returncode not in (0, None), both
+    assert both.stderr.strip()
+    assert conftest.glab_requests(ledger) == []
+    assert conftest.glab_issue(ledger, iid) == before
+
+    for question in ({"document": FIRST_DOCUMENT}, {"status": item_update.PLANNED}):
+        alone = run(tracker.ITEM, {"key": str(iid), "story_id": STORY, **question},
+                    environment, tmp_path, block={STATUS_SCOPE: A_SCOPE})
+        assert alone.returncode == 0, alone.stderr
     edits = conftest.glab_requests(ledger, conftest.GLAB_ISSUE_EDIT)
     assert [sorted(one["body"]) for one in edits] == [
         ["description"], ["add_labels", "remove_labels"]]
-
-    # A status that cannot be honoured leaves the document it follows in place.
-    refused = run(tracker.ITEM, {"key": str(iid), "story_id": STORY,
-                                 "document": SECOND_DOCUMENT,
-                                 "status": "xyzzy-not-a-moment"},
-                  environment, tmp_path, block={STATUS_SCOPE: A_SCOPE})
-    assert refused.returncode not in (0, None), refused
-    assert SECOND_DOCUMENT in conftest.glab_issue(ledger, iid)["description"]
+    assert FIRST_DOCUMENT in conftest.glab_issue(ledger, iid)["description"]
 
 
 # ===========================================================================
@@ -1925,10 +1938,12 @@ def test_a_pass_whose_ssh_is_held_past_its_bound_comes_back_stopped_at_it(tmp_pa
 def test_the_adapter_starts_no_process_but_glab_for_any_job_and_ssh_for_an_ssh_push(
         tmp_path, monkeypatch):
     """Every job starts glab and nothing else, except a pass whose server comes
-    from a push address git reaches over SSH, which starts ssh once beside it.
-    A pass pushed over HTTPS starts no ssh, and the pass pushed over SSH, under
-    the same recorder and the same filter, is the control showing it would be
-    seen; a start of anything else, made under the same recorder, is reported."""
+    from a push address git reaches over SSH, and a copy too long for its
+    issue whose link names the project such an address names, which each
+    start ssh once beside it. A pass pushed over HTTPS starts no ssh, and the
+    pass pushed over SSH, under the same recorder and the same filter, is the
+    control showing it would be seen; a start of anything else, made under
+    the same recorder, is reported."""
     environment, ledger = conftest.fake_glab(tmp_path)
     conftest.seed_glab_member(ledger, "xyzzy-maintainer",
                               DEFAULTS[setting("trusted_minimum_role")])
@@ -1960,12 +1975,23 @@ def test_the_adapter_starts_no_process_but_glab_for_any_job_and_ssh_for_an_ssh_p
     pushed_over_ssh = f"git@{A_HOST}:{conftest.GLAB_REMOTE_PROJECT}.git"
     pushed_over_https = f"https://{A_HOST}/{conftest.GLAB_REMOTE_PROJECT}.git"
     ssh_started_by: list[tuple[str, int]] = []
+    # Since story-307 a document and a status are questions of their own, a
+    # copy too long for the issue is published shortened and linked to the
+    # artifact in the project its push address names — read through ssh for
+    # an SSH address — and the status job reads an issue's column.
     for name, job, question, extra in [
             ("dedupe", tracker.QUERY, {"paths": A_BRIEF["paths"]}, None),
             ("fetch", tracker.QUERY, {"key": address}, None),
-            ("item", tracker.ITEM, {"key": address, "story_id": STORY,
-                                    "document": "a document",
-                                    "status": item_update.PLANNED}, None),
+            ("item-document", tracker.ITEM, {"key": address, "story_id": STORY,
+                                             "document": "a document"}, None),
+            ("item-status", tracker.ITEM, {"key": address, "story_id": STORY,
+                                           "status": item_update.PLANNED}, None),
+            ("item-shortened-pushed-over-ssh", tracker.ITEM,
+             {"key": address, "story_id": STORY,
+              "document": "x" * gitlab_tracker.BODY_LIMIT,
+              "shortened": "a shortened copy", "revision": COMMIT,
+              "path": "a/committed/plan.yaml", "push_address": pushed_over_ssh}, None),
+            ("status", tracker.STATUS, {"key": address}, None),
             ("pass", tracker.PASS, {"commit": COMMIT, "tree": TREE}, poster),
             ("pass-pushed-over-ssh", tracker.PASS,
              {"commit": COMMIT, "tree": TREE, "remote_url": pushed_over_ssh}, poster),
@@ -1977,12 +2003,13 @@ def test_the_adapter_starts_no_process_but_glab_for_any_job_and_ssh_for_an_ssh_p
         assert answer.returncode == 0, (name, answer.stderr)
         ssh_started_by.append((name, len(ssh_starts(started[before:]))))
 
-    assert ssh_started_by == [(name, 1 if name == "pass-pushed-over-ssh" else 0)
+    over_ssh = ("pass-pushed-over-ssh", "item-shortened-pushed-over-ssh")
+    assert ssh_started_by == [(name, 1 if name in over_ssh else 0)
                               for name, _ in ssh_started_by]
     assert started
     assert neither(started) == []
     assert len(started) - len(ssh_starts(started)) == len(conftest.glab_requests(ledger))
-    assert conftest.ssh_hosts_asked(environment) == [A_HOST]
+    assert conftest.ssh_hosts_asked(environment) == [A_HOST] * len(over_ssh)
     # The control: a start of something else, made under the same recorder,
     # is reported by the same filter.
     subprocess.run([sys.executable, "-c", "pass"], check=True)

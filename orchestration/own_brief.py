@@ -17,9 +17,10 @@ from a filed brief does.
 pushed without a key, and `complete` below tries again when l5-run's run of the
 story ends completed: it composes the same brief from the committed plan, files
 it or finds it already filed, records the key on the plan in a commit of its
-own, pushes the story branch and publishes the plan onto the item as ready to
-merge. Nothing is attempted before a resume, at an escalation or at a pause,
-and the coordinator's run never edits the plan that governs it.
+own, pushes the story branch, publishes the plan onto the item and then moves
+it to ready to merge, in a question of its own. Nothing is attempted before a
+resume, at an escalation or at a pause, and the coordinator's run never edits
+the plan that governs it.
 
 **One composition, read by four callers.** `compose` is the only function that
 turns a plan into its brief, and the plan-time check, both approval places and
@@ -432,10 +433,13 @@ def complete(story_id: str, harness_root: Path, target_root: Path) -> None:
     own, pushes the story branch through `story_coordinator.push_story_branch`
     — the run's own push, bounded and read back — and publishes the committed
     plan onto the item as ready to merge only where `BranchPush.may_announce`
-    holds, the rule the run's own completion announces by. Where it does not,
+    holds, the rule the run's own completion announces by — the document and
+    the status as two questions, through that one publish. Where it does not,
     it publishes nothing, sends no status and says what the run's completion
     says of a push that did not land, through `push_opening` and
-    `push_account`; where the commit fails the artifact is put back as it
+    `push_account`, and how the board hears once the branch is on the remote
+    (`story_coordinator.board_hears_through_reconcile`), since nothing tells it
+    on its own; where the commit fails the artifact is put back as it
     was. It writes nothing into the run directory, and nothing here changes
     the exit status the run returned.
     """
@@ -490,7 +494,8 @@ def complete(story_id: str, harness_root: Path, target_root: Path) -> None:
             print(f"{process}: {story_coordinator.push_account(push, tree)}")
             print(
                 f"{process}: published nothing onto {key} and sent no status, "
-                f"because {story_coordinator.push_opening(push)}."
+                f"because {story_coordinator.push_opening(push)}. "
+                f"{story_coordinator.board_hears_through_reconcile(config, branch)}"
             )
             return
         if push.remote:
@@ -506,6 +511,7 @@ def complete(story_id: str, harness_root: Path, target_root: Path) -> None:
         plan_approval.publish(
             process, [artifact], config, tree,
             names={story_id: named}, status=plan_approval.READY_TO_MERGE,
+            remote=push.remote,
         )
     except Exception as error:  # noqa: BLE001 - a completed run stays completed
         print(f"{process}: the brief for {story_id} could not be filed after "
