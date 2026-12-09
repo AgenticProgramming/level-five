@@ -88,7 +88,11 @@ Every absence asserted here is shown able to fail:
   * "the push writes no upstream" sits beside a push asked to write one, which
     the same reading of the configuration reports;
   * "no reader recognises the record commit" sits beside each reader
-    recognising its own kind of commit.
+    recognising its own kind of commit;
+  * "a report says nothing of how the board hears" for a target configuring
+    no item job, and for a remote lacking the finished work, sits beside the
+    same report on the same target once its tracker block names an adapter,
+    which says it (story-307).
 
 Nothing here reaches a network or invokes a model.
 """
@@ -826,6 +830,12 @@ def test_a_push_that_did_not_land_withholds_ready_to_merge_and_says_why(
     assert len(withheld) == 1, not_landed.err
     assert target.branch in withheld[0]
     assert says_not_reached(withheld[0], target)
+    # Since story-307 the line also says how the board hears once the branch
+    # is on the remote, in the one sentence the coordinator composes for
+    # every line withholding ready_to_merge.
+    hears = story_coordinator.board_hears_through_reconcile(
+        harness_config.load_config(target.root), target.branch)
+    assert hears in withheld[0], (hears, withheld[0])
 
 
 def test_the_tracker_hears_ready_to_merge_only_once_the_remote_holds_the_tip(
@@ -1912,6 +1922,60 @@ def lacks_answer(target: Target) -> str:
     opening = said[:-len(account)]
     assert opening.strip(), said
     return opening
+
+
+def test_a_report_that_the_remote_holds_the_work_says_how_the_board_hears(tmp_path):
+    """Since story-307, where the remote holds the finished work and the
+    target's tracker carries the item job, the refusal's report of it also
+    says how the board hears — through the one sentence the coordinator
+    composes, which for a target naming a built-in adapter names the
+    `l5-reconcile --apply` command as typed on the running system — since a
+    branch sent by hand is told to the board by nothing else.
+
+    The controls: the same report on the same target before its tracker block
+    names an adapter, configuring no item job, does not say it; and a remote
+    that lacks the finished work is not reported as holding it, so its report
+    does not say it either."""
+    target = a_target(tmp_path, "holds-and-tells")
+    held = a_standing(target, target.tip())
+    unconfigured = refusal_says(target, held)
+
+    config_file = target.root / ".harness" / "config.yaml"
+    config_file.write_text(config_file.read_text(encoding="utf-8").rstrip("\n")
+                           + "\n" + conftest.tracker_block_text(), encoding="utf-8")
+    hears = story_coordinator.board_hears_through_reconcile(
+        harness_config.load_config(target.root))
+    assert story_coordinator.reconcile_command() in hears, hears
+
+    said = refusal_says(target, held)
+    assert said.endswith(hears), (hears, said)
+    assert hears not in unconfigured, unconfigured
+    # A remote holding no branch at all: this target never ran, so its tip
+    # is the plan and a standing at the plan would be one at the tip.
+    lacking = refusal_says(target, a_standing(target, ""))
+    # The premise: it is reported as a remote lacking the work, not as the
+    # remote holding it.
+    assert lacking and not lacking.startswith(unconfigured), lacking
+    assert hears not in lacking, lacking
+
+
+def test_the_sentence_naming_how_the_board_hears_names_l5_reconcile_where_an_adapter_is_named():
+    """For a configuration naming a built-in adapter, the sentence every line
+    withholding ready_to_merge carries names `l5-reconcile --apply` as typed on
+    the running system (`reconcile_command`, whose form on each system
+    `tests/test_l5_reconcile_puts_each_card_where_its_story_is.py` holds),
+    with where printed commands run, and the branch not yet known to be on the
+    remote where one is given; given none, it names no branch."""
+    config = conftest.tracker_block()
+    command = story_coordinator.reconcile_command()
+
+    waiting = story_coordinator.board_hears_through_reconcile(config, "story/a-branch")
+    assert f"{command}{launching.where_printed_commands_run()}" in waiting
+    assert "story/a-branch" in waiting
+    assert item_update.READY_TO_MERGE in waiting
+    held = story_coordinator.board_hears_through_reconcile(config)
+    assert f"{command}{launching.where_printed_commands_run()}" in held
+    assert "story/a-branch" not in held
 
 
 def test_a_rerun_after_a_push_that_landed_says_the_remote_holds_the_tip(

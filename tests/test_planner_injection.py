@@ -519,7 +519,8 @@ NEW_PLACEHOLDERS = (
     "{{blocked_paths}}",
 )
 
-NO_CONFIG_MESSAGE = "No .harness/config.yaml found here or above. Run l5-init first."
+NO_CONFIG_MESSAGE = (f"No {harness_config.CONFIG_PATH} found here or above. "
+                     "Run l5-init first.")
 
 #: Every entry point that resolves a target repository, with the arguments an
 #: ordinary invocation gives it. Two assertions below read this — that each one
@@ -777,12 +778,13 @@ def blocked_paths_the_template_names_itself() -> set[str]:
 
     The same aliasing the stage names already have: two injections into one
     template, and a stripped render still carries whatever the *other* one
-    supplied. `.harness/stories/` is named in step 4 as role guidance — list
-    the directory to pick the next story number — which is a statement about
-    where the planner writes rather than a restatement of the blocked list, so
-    it survives the strip for a reason having nothing to do with the
-    injection. Derived from the template rather than listed, so a path that
-    stops being named here changes the exception rather than needing this test
+    supplied, and whatever the template's own prose names. The stories
+    directory the planner writes its artifact into is not such a path: since
+    the story planned from the brief filed under 668 the template names it by
+    a placeholder filled from the target's configuration, so the strip takes
+    it with the rest, and the template may name no blocked path at all.
+    Derived from the template rather than listed, so a path its prose starts
+    or stops naming changes the exception rather than needing this test
     edited.
     """
     prose = PLACEHOLDER.sub("", planner_template())
@@ -1023,6 +1025,48 @@ def test_l5_plan_names_the_tests_directory_the_target_configures(
                                for path in r.paths}
     assert missing_restrictions(prompt, deployed_restrictions) == set()
     assert PLACEHOLDER.search(prompt) is None
+
+
+#: A stories directory no template or configuration of this repository names,
+#: for the sessions below: a prompt telling the planner to write into it was
+#: told what the target configures, and not anything already in the prose.
+PROBE_STORIES_DIR = "zzz-plans/held-here"
+
+
+def artifact_paths_under(prompt: str, stories_dir: str) -> list[str]:
+    """Every path to a story artifact directly under `stories_dir` that the
+    prompt names."""
+    return re.findall(rf"(?<![\w./-]){re.escape(stories_dir)}/[^\s/]+\.yaml\b", prompt)
+
+
+def test_a_planning_session_is_told_to_write_its_artifact_into_the_stories_directory_the_target_configures(
+    plan_capture, tmp_path
+):
+    """End to end, in two targets. One configuring a stories directory this
+    repository's template and configuration could not have supplied is told
+    to write its artifact there, and into no other directory; one configuring
+    none is told the default directory, as before, which is also the control
+    showing the same reading finds the default where a prompt names it."""
+    told = {}
+    for name, line in (("configured", f"stories_dir: {PROBE_STORIES_DIR}\n"),
+                       ("configuring-none", "")):
+        project = tmp_path / name
+        config = project.joinpath(*harness_config.CONFIG_PATH.parts)
+        config.parent.mkdir(parents=True)
+        config.write_text(f"workflow: story-workflow\n{line}", encoding="utf-8")
+        conftest.init_repository(project)
+
+        result, argv = plan_capture(project)
+        assert result.returncode == 0, result.stderr
+        assert argv is not None
+        told[name] = Path(argv[argv.index("--append-system-prompt-file") + 1]
+                          ).read_text(encoding="utf-8")
+
+    default = harness_config.DEFAULT_STORIES_DIR
+    assert artifact_paths_under(told["configured"], PROBE_STORIES_DIR)
+    assert artifact_paths_under(told["configured"], default) == []
+    assert artifact_paths_under(told["configuring-none"], default)
+    assert artifact_paths_under(told["configuring-none"], PROBE_STORIES_DIR) == []
 
 
 def test_l5_plan_without_a_target_repository_exits_nonzero_and_starts_no_session(

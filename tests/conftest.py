@@ -4059,9 +4059,6 @@ ISSUE_LIST_CALL = "issue-list"
 BATCHED_SEARCH_CALL = "batched-search"
 #: The read of one item's own board field values.
 GRAPHQL_CALL = "api-graphql"
-#: The read of the items a board holds, by the board's node id: each item's
-#: id and the node id of the issue it stands for.
-BOARD_ITEMS_READ_CALL = "board-items-read"
 #: The key an item among a project's items carries, set true, where the item
 #: is archived, as GitHub names the item's own flag. The fake's read of the
 #: items a board holds answers it only where that read asks for archived
@@ -4087,6 +4084,17 @@ ORGANIZATION_VARIABLES_CALL = "organization-variables"
 #: with no repository named, or a repository's current address, named by an
 #: address of it. One call, told apart by what is asked.
 REPOSITORY_VIEW_CALL = REPOSITORY_ADDRESS_READ_CALL = "repo-view"
+#: The read of the board items an issue is on, by the issue's node id, and the
+#: read of the items a board holds, by the board's node id, each naming the
+#: issue it holds: the two reads a status read finds an issue's item by.
+ISSUE_ITEMS_CALL = "issue-items"
+BOARD_ITEMS_CALL = "board-items"
+
+#: Set true on a board item the fake holds, it keeps the item out of what the
+#: read of the issue's own board items answers, while the board's own items
+#: still name it: a board owned elsewhere than the issue's repository, which
+#: the reading account cannot see from the issue.
+TRACKER_UNSEEN_FROM_ITS_ISSUE = "unseen_from_its_issue"
 
 #: The address of the repository the fake stands for, which each issue's
 #: address begins with.
@@ -4157,19 +4165,23 @@ implementation:
                       node id, each paged with an `after` cursor,
                       addBlockedBy, and a board's automations (its
                       `workflows`, each a name and whether it is enabled)
-                      by the board's node id; any other query is refused,
-                      an issue's own `projectItems` among them, which
-                      GitHub answered with none for issues on a board
-                      owned by the signed-in account in a repository an
-                      organization owns. The items a board holds are those
-                      in the states the query's `archivedStates` names,
-                      ARCHIVED and NOT_ARCHIVED, and NOT_ARCHIVED alone
-                      where it names none, as GitHub's schema defaults it:
-                      an archived item is answered only where ARCHIVED is
-                      named. A query or mutation declaring a variable it
-                      requires ($name: Type!, with no default) that the
-                      call does not pass is refused in GitHub's words, as
-                      GitHub refuses it, whatever else the call passes.
+                      by the board's node id; the board items an issue is
+                      on (`projectItems`), by the issue's node id, each its
+                      id and its board's, leaving out an item marked unseen
+                      from its issue, paged with an `after` cursor; any other
+                      query is refused. GitHub answered an issue's own
+                      `projectItems` with none for issues on a board owned by
+                      the signed-in account in a repository an organization
+                      owns, which that mark stands for. The items a board
+                      holds are those in the states the query's
+                      `archivedStates` names, ARCHIVED and NOT_ARCHIVED, and
+                      NOT_ARCHIVED alone where it names none, as GitHub's
+                      schema defaults it: an archived item is answered only
+                      where ARCHIVED is named. A query or mutation declaring a
+                      variable it requires ($name: Type!, with no default)
+                      that the call does not pass is refused in GitHub's
+                      words, as GitHub refuses it, whatever else the call
+                      passes.
   api (statuses)      a commit's statuses read newest first, and one status
                       posted, created by POSTS_AS or the stub's account.
   browse --no-browser the address of the repository the fake stands for,
@@ -4333,7 +4345,9 @@ def graphql_call(argv):
     if "project" in asked and "workflows" in asked.get("query", ""):
         return "@WORKFLOWS_READ@"
     if "project" in asked and re.search(r"(?:^|[^A-Za-z])items[(]", asked.get("query", "")):
-        return "@BOARD_ITEMS_READ@"
+        return "@BOARD_ITEMS@"
+    if "node" in asked and "projectItems" in asked.get("query", ""):
+        return "@ISSUE_ITEMS@"
     return "a graphql query the stub does not answer"
 
 
@@ -4664,7 +4678,7 @@ elif argv[:2] == ["api", "graphql"]:
                 if held:
                     nodes.append({"name": held, "field": {"name": field["name"]}})
             print(json.dumps({"data": {"node": {"fieldValues": page(nodes, asked)}}}))
-    elif name == "@BOARD_ITEMS_READ@":
+    elif name == "@BOARD_ITEMS@":
         state["calls"].append({"command": name, "argv": argv})
         save()
         if told_to_fail(name):
@@ -4718,6 +4732,19 @@ elif argv[:2] == ["api", "graphql"]:
             print(json.dumps({"data": {"node": {"workflows": {"nodes": nodes}}}}))
     elif lacking_variables(asked):
         refuse("gh: " + "\\n".join(lacking_variables(asked)))
+    elif name == "@ISSUE_ITEMS@":
+        state["calls"].append({"command": name, "argv": argv})
+        save()
+        if told_to_fail(name):
+            refuse("the stub was told to fail at %s" % name)
+        issue = issue_by(asked.get("node", ""))
+        if issue is None:
+            print(json.dumps({"data": {"node": None}}))
+        else:
+            nodes = [{"id": one["id"], "project": {"id": project["id"]}}
+                     for project in projects.values() for one in project["items"]
+                     if one.get("url") == issue["url"] and not one.get("@UNSEEN@")]
+            print(json.dumps({"data": {"node": {"projectItems": page(nodes, asked)}}}))
     else:
         refuse("the stub was asked for a graphql query it does not answer: %s"
                % " ".join(argv))
@@ -4836,7 +4863,6 @@ _FAKE_GH_NAMES = {
     "@ISSUE_LIST@": ISSUE_LIST_CALL,
     "@BATCHED_SEARCH@": BATCHED_SEARCH_CALL,
     "@GRAPHQL@": GRAPHQL_CALL,
-    "@BOARD_ITEMS_READ@": BOARD_ITEMS_READ_CALL,
     "@ARCHIVED@": BOARD_ITEM_ARCHIVED_KEY,
     "@STATUS_READ@": STATUS_READ_CALL,
     "@STATUS_CREATE@": STATUS_CREATE_CALL,
@@ -4849,6 +4875,9 @@ _FAKE_GH_NAMES = {
     "@ORGANIZATION_VARIABLES@": ORGANIZATION_VARIABLES_CALL,
     "@REPO_VIEW@": REPOSITORY_ADDRESS_READ_CALL,
     "@INVALID_ISSUE_FORMAT@": TRACKER_INVALID_ISSUE_FORMAT,
+    "@ISSUE_ITEMS@": ISSUE_ITEMS_CALL,
+    "@BOARD_ITEMS@": BOARD_ITEMS_CALL,
+    "@UNSEEN@": TRACKER_UNSEEN_FROM_ITS_ISSUE,
 }
 
 
@@ -5003,6 +5032,46 @@ def seed_tracker_issue_elsewhere(ledger: Path, repository: str, number: int, *,
 
     rewrite_tracker_ledger(ledger, give)
     return url
+
+
+def seed_tracker_issue(ledger: Path, *, body: str = "", state: str = "OPEN") -> str:
+    """Give the fake `gh`'s own repository one more issue carrying `body`, as
+    though somebody had filed it, in `state` as GitHub spells one, and answer
+    the issue's address."""
+    made: list[str] = []
+
+    def give(held: dict) -> None:
+        number = len(held["issues"]) + 1
+        url = "%s/issues/%d" % (held["repository"], number)
+        held["issues"].append({"number": number, "title": f"an issue seeded as number {number}",
+                               "body": body, "labels": [], "url": url, "state": state,
+                               "stateReason": None})
+        made.append(url)
+
+    rewrite_tracker_ledger(ledger, give)
+    return made[0]
+
+
+def put_on_the_board(ledger: Path, board: str, url: str, values: dict | None = None, *,
+                     seen_from_its_issue: bool = True) -> str:
+    """Give the fake `gh`'s board `board` (keyed `<owner>/<number>`) an item
+    holding the issue at `url`, carrying `values` — its single-select values,
+    each keyed as `test_filed_query.gh_column_key` keys a field's column — and
+    answer the item's id. An item not `seen_from_its_issue` is left out of the
+    read of the issue's own board items and named only by the board's own
+    items."""
+    made: list[str] = []
+
+    def give(held: dict) -> None:
+        items = held["projects"][board]["items"]
+        item = {"id": f"PVTI_seeded_{len(items) + 1}", "url": url, **(values or {})}
+        if not seen_from_its_issue:
+            item[TRACKER_UNSEEN_FROM_ITS_ISSUE] = True
+        items.append(item)
+        made.append(item["id"])
+
+    rewrite_tracker_ledger(ledger, give)
+    return made[0]
 
 
 def rename_tracker_repository(ledger: Path, former: str) -> None:
@@ -5253,6 +5322,17 @@ GLAB_TOLD_TO_REFUSE = "the fake glab was told to refuse"
 GLAB_FREE_REFUSES_BLOCKING = ("403 Forbidden: blocked issues are not available "
                               "on this project's tier")
 
+#: What the fake answers a `--hostname` carrying a colon or a slash with, as
+#: `glab api` refuses one: its `validate` checks the value through
+#: `glinstance.HostnameValidator`, which takes a server's name alone, so a
+#: server handed over with its port, or with a path, is refused before
+#: anything is asked of GitLab. A fact about glab the fake holds, and no value
+#: the adapter declares.
+GLAB_REFUSES_HOSTNAME = "error parsing --hostname: invalid hostname"
+
+#: The characters `glab api` refuses in a `--hostname`.
+GLAB_HOSTNAME_REFUSES = (":", "/")
+
 #: The most items one page of a GitLab listing holds, whatever `per_page`
 #: asks: a fact about GitLab the fake holds, from GitLab's REST API
 #: documentation, and no value the adapter declares.
@@ -5311,8 +5391,10 @@ It answers `glab api` alone -- a method, perhaps a host, perhaps a header, a
 body on stdin (`--input -`) and one endpoint -- and refuses anything else:
 another subcommand, `--paginate`, a body read from a file, and a field given
 on the command line (`-f`, `-F`, `--field`, `--raw-field`), which is where an
-issue body must never travel. Every request is recorded before it is
-answered, with its name, its whole argv, its host, its method, its endpoint
+issue body must never travel. It refuses a `--hostname` carrying a colon or a
+slash, as `glab api` does, so a server handed over with its port is refused
+as glab refuses it. Every request is recorded before it is answered or
+refused, with its name, its whole argv, its host, its method, its endpoint
 and the body it carried; a listing's record also names the issue numbers it
 answered.
 
@@ -5570,6 +5652,8 @@ def shown_status(status):
 
 
 asked, problem = read_request(argv)
+if asked and any(one in asked["host"] for one in @HOSTNAME_REFUSES@):
+    problem = "@REFUSES_HOSTNAME@"
 name, segment, rest, query = route(asked) if asked else ("@UNANSWERED@", "", [], {})
 body = None
 if asked and asked["input"] is not None:
@@ -5768,6 +5852,8 @@ _FAKE_GLAB_NAMES = {
     "@STUB_ACCOUNT@": GLAB_STUB_ACCOUNT,
     "@TOLD_TO_REFUSE@": GLAB_TOLD_TO_REFUSE,
     "@BLOCKS_REFUSAL@": GLAB_FREE_REFUSES_BLOCKING,
+    "@REFUSES_HOSTNAME@": GLAB_REFUSES_HOSTNAME,
+    "@HOSTNAME_REFUSES@": repr(GLAB_HOSTNAME_REFUSES),
     "@MOST_PER_PAGE@": str(GITLAB_MOST_PER_PAGE),
     "@SCOPE@": GITLAB_SCOPE_SEPARATOR,
     "@PREMIUM@": GITLAB_PREMIUM,

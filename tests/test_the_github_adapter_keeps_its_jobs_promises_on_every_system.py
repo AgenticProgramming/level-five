@@ -6,10 +6,11 @@ nothing here needs bash, jq, a network or the machine's own SSH settings, and
 each runs on Windows, macOS and Linux alike.
 
   * **No body travels on gh's command line.** A brief longer than the
-    command line Windows accepts is filed by the sync job and has a story
-    published onto it by the item job; the fake's record of every argv it was
-    started with carries no sentence of either, while the issue it holds
-    carries both whole.
+    command line Windows accepts is filed by the sync job, and a story's copy
+    as long is published onto an issue by the item job — an issue of its own,
+    since the two together would put one body over the limit GitHub holds;
+    the fake's record of every argv it was started with carries no sentence
+    of either, while the issues it holds carry both whole.
 
   * **A read wait or attempt count the adapter cannot use is refused when the
     configuration is read**, naming the setting and the value, and every job
@@ -74,7 +75,8 @@ each runs on Windows, macOS and Linux alike.
 
   * **The adapter starts no process but gh**, for any of its jobs, and ssh
     once for a pass whose server comes from a push address git reaches over
-    SSH; a pass pushed over HTTPS starts no ssh.
+    SSH, and once for a copy too long for its issue whose link names the
+    repository such an address names; a pass pushed over HTTPS starts no ssh.
 
 Every setting is named through `test_filed_query.setting`, which resolves it
 against the adapter's own declaration, and every value a setting is given
@@ -119,7 +121,10 @@ here is this module's own. Every absence asserted here sits beside a control:
   * "no start was anything but gh or ssh" sits beside a start of something
     else made under the same recorder, which the same filter reports;
   * "the HTTPS pass started no ssh" sits beside the pass pushed over SSH,
-    whose ssh start the same recorder and filter see.
+    whose ssh start the same recorder and filter see;
+  * "a publish carrying no push address started no ssh" sits beside the
+    shortened copy whose link reads an SSH push address, whose ssh start the
+    same recorder and filter see.
 """
 from __future__ import annotations
 
@@ -245,22 +250,28 @@ def words_carrying(ledger, text: str) -> list[str]:
 
 def test_a_brief_longer_than_any_windows_command_line_is_filed_and_published_onto(
         tmp_path):
+    """The long brief is filed, and a story's copy as long is published onto
+    an issue of its own: since story-307 a copy that would put an issue's body
+    over the limit GitHub holds is published shortened, and the long brief and
+    the long copy together would, so the copy goes where it fits whole."""
     assert len(LONG_BODY) > launching.WINDOWS_COMMAND_LINE_LIMIT
     assert len(LONG_DOCUMENT) > launching.WINDOWS_COMMAND_LINE_LIMIT
+    assert len(LONG_DOCUMENT) < github_tracker.BODY_LIMIT
     environment, ledger = conftest.fake_tracker(tmp_path)
 
     url = reference(run(tracker.SYNC, an_entry("a-long-brief", {
         "title": A_LONG_BRIEFS_TITLE, "body": LONG_BODY, "paths": ["src/long.py"]}),
         environment, tmp_path))
-    published = run(tracker.ITEM, {"key": url, "story_id": STORY_ID,
+    onto = conftest.seed_tracker_issue(ledger, body="a short brief")
+    published = run(tracker.ITEM, {"key": onto, "story_id": STORY_ID,
                                    "document": LONG_DOCUMENT}, environment, tmp_path)
     assert published.returncode == 0, published.stderr
 
     held = issues(ledger)
-    assert len(held) == 1
+    assert [one["url"] for one in held] == [url, onto]
     # The control: the body and the document did reach the fake, whole.
     assert LONG_BODY in held[0]["body"]
-    assert LONG_DOCUMENT in held[0]["body"]
+    assert LONG_DOCUMENT in held[1]["body"]
     assert conftest.tracker_attempts(ledger, conftest.ISSUE_CREATE_CALL)
     assert conftest.tracker_attempts(ledger, conftest.LABEL_ADD_CALL)
     # The absence: neither travelled as an argument.
@@ -1334,12 +1345,24 @@ def test_the_adapter_starts_no_process_but_gh_for_any_job_and_ssh_for_an_ssh_pus
     trusted = {conftest.TRACKER_POSTS_AS_VARIABLE: AN_OWNER}
     server = "github.com"
     ssh_started_by: list[tuple[str, int]] = []
+    # Since story-307 a document and a status are questions of their own, a
+    # copy too long for the issue is published shortened and linked to the
+    # artifact on the repository its push address names — read through ssh
+    # for an SSH address — and the status job reads an item's column.
     for name, job, question, extra in [
             ("dedupe", tracker.QUERY, {"paths": A_PAYLOAD["paths"]}, None),
             ("fetch", tracker.QUERY, {"key": url}, None),
-            ("item", tracker.ITEM, {"key": url, "story_id": STORY_ID,
-                                    "document": "a document",
-                                    "status": item_update.PLANNED}, None),
+            ("item-document", tracker.ITEM, {"key": url, "story_id": STORY_ID,
+                                             "document": "a document"}, None),
+            ("item-status", tracker.ITEM, {"key": url, "story_id": STORY_ID,
+                                           "status": item_update.PLANNED}, None),
+            ("item-shortened-pushed-over-ssh", tracker.ITEM,
+             {"key": url, "story_id": STORY_ID,
+              "document": "x" * github_tracker.BODY_LIMIT,
+              "shortened": "a shortened copy", "revision": COMMIT,
+              "path": "a/committed/plan.yaml",
+              "push_address": f"git@{server}:{REPOSITORY}.git"}, None),
+            ("status", tracker.STATUS, {"key": url}, None),
             ("pass", tracker.PASS, {"commit": COMMIT, "tree": TREE, "repo": REPOSITORY},
              trusted),
             ("pass-pushed-over-ssh", tracker.PASS,
@@ -1355,12 +1378,13 @@ def test_the_adapter_starts_no_process_but_gh_for_any_job_and_ssh_for_an_ssh_pus
         assert answer.returncode == 0, (name, answer.stderr)
         ssh_started_by.append((name, len(ssh_starts(started[before:]))))
 
-    assert ssh_started_by == [(name, 1 if name == "pass-pushed-over-ssh" else 0)
+    over_ssh = ("pass-pushed-over-ssh", "item-shortened-pushed-over-ssh")
+    assert ssh_started_by == [(name, 1 if name in over_ssh else 0)
                               for name, _ in ssh_started_by]
     assert started
     assert neither(started) == []
     assert len(started) - len(ssh_starts(started)) == len(conftest.tracker_invocations(ledger))
-    assert conftest.ssh_hosts_asked(environment) == [server]
+    assert conftest.ssh_hosts_asked(environment) == [server] * len(over_ssh)
     # The control: a start of something else, made under the same recorder,
     # is reported by the same filter.
     subprocess.run([sys.executable, "-c", "pass"], check=True)

@@ -127,7 +127,7 @@ from test_filed_query import (
 )
 
 GRAPHQL_CALL = conftest.GRAPHQL_CALL
-BOARD_ITEMS_READ_CALL = conftest.BOARD_ITEMS_READ_CALL
+BOARD_ITEMS_CALL = conftest.BOARD_ITEMS_CALL
 ISSUE_CREATE_CALL = conftest.ISSUE_CREATE_CALL
 ISSUE_LIST_CALL = conftest.ISSUE_LIST_CALL
 ISSUE_VIEW_CALL = conftest.ISSUE_VIEW_CALL
@@ -718,11 +718,11 @@ def a_fetch_whose_board_items_read_is_refused(root: Path, breaking: dict,
         # The control for this absence is the branch above, where the same
         # reading finds the item the filing put there.
         assert board_items(ledger) == [], "the filing put an item on the board"
-    before = len(attempts(ledger, BOARD_ITEMS_READ_CALL))
+    before = len(attempts(ledger, BOARD_ITEMS_CALL))
     result = conftest.run_tracker_job(
         QUERY_JOB, {"key": url}, settings_of(THIS_REPOSITORY, **(overrides or {})),
         {**environment, **breaking}, cwd=root)
-    return result, attempts(ledger, BOARD_ITEMS_READ_CALL)[before:]
+    return result, attempts(ledger, BOARD_ITEMS_CALL)[before:]
 
 
 def test_a_brief_whose_board_items_read_was_refused_once_still_comes_back_whole(tmp_path):
@@ -732,11 +732,11 @@ def test_a_brief_whose_board_items_read_was_refused_once_still_comes_back_whole(
     The brief's classification is held only in its item's fields, so the
     whole brief coming back is the second attempt finding the item."""
     result, asked = a_fetch_whose_board_items_read_is_refused(
-        tmp_path, refused(BOARD_ITEMS_READ_CALL, times=1), on_the_board=True)
+        tmp_path, refused(BOARD_ITEMS_CALL, times=1), on_the_board=True)
 
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["brief"] == a_filed_brief()
-    assert asked == [BOARD_ITEMS_READ_CALL] * 2
+    assert asked == [BOARD_ITEMS_CALL] * 2
 
 
 def test_that_same_refusal_ends_the_fetch_given_one_attempt(tmp_path):
@@ -744,13 +744,13 @@ def test_that_same_refusal_ends_the_fetch_given_one_attempt(tmp_path):
     refusal, with the read given one attempt, ends without a brief, the
     board's items asked for once."""
     result, asked = a_fetch_whose_board_items_read_is_refused(
-        tmp_path, refused(BOARD_ITEMS_READ_CALL, times=1), given_one_attempt(),
+        tmp_path, refused(BOARD_ITEMS_CALL, times=1), given_one_attempt(),
         on_the_board=True)
 
     assert result.returncode != 0, result.stdout
     assert result.stdout.strip() == ""
     assert result.stderr.strip()
-    assert asked == [BOARD_ITEMS_READ_CALL]
+    assert asked == [BOARD_ITEMS_CALL]
 
 
 def test_a_board_items_read_refused_throughout_fails_the_fetch(tmp_path):
@@ -765,15 +765,15 @@ def test_a_board_items_read_refused_throughout_fails_the_fetch(tmp_path):
         tmp_path / "answered", {}, on_the_board=False)
     assert answered.returncode == 0, answered.stderr
     assert json.loads(answered.stdout)["brief"] == a_filed_brief()
-    assert asked_once == [BOARD_ITEMS_READ_CALL]
+    assert asked_once == [BOARD_ITEMS_CALL]
 
     result, asked = a_fetch_whose_board_items_read_is_refused(
-        tmp_path / "refused", refused(BOARD_ITEMS_READ_CALL), on_the_board=False)
+        tmp_path / "refused", refused(BOARD_ITEMS_CALL), on_the_board=False)
 
     assert result.returncode != 0, result.stdout
     assert result.stdout.strip() == ""
     assert result.stderr.strip()
-    assert asked == [BOARD_ITEMS_READ_CALL] * READ_ATTEMPTS
+    assert asked == [BOARD_ITEMS_CALL] * READ_ATTEMPTS
 
 
 # ==========================================================================

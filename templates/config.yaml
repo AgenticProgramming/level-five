@@ -234,22 +234,26 @@ test_command: {test_command}
 # run and finished. WHAT GOES ONTO THE ITEM IS A PROJECTION AND NOT A MOVE —
 # the artifact in the stories directory stays what a run reads, and an edit
 # made on the item reaches nothing. The question carries the item's key
-# (also in L5_ITEM_KEY) and the story id, a document only where the caller had
-# one and a status only where the caller had one; the status tokens are
-# planning, planned, in_progress and ready_to_merge, and what one means in a
-# tracker is the command's decision. A question carrying both is answered
-# document first, so a status that cannot be honoured leaves the projection
-# in place and exits non-zero. Where no board is configured a status moves
-# nothing and fails nothing. Its stdout is not read; exit 0 means done and any
-# other code means not, none of them a retry, and a failure refuses nothing.
-# It must replace a story's earlier projection rather than add a second, and
-# must not disturb the markers the sync and query commands depend on.
+# (also in L5_ITEM_KEY) and the story id, and either a document or a status,
+# never both: an approval publishes the document and moves the item to planned
+# in two questions. A document question also carries a shortened copy, the
+# revision, the artifact's path and the push address, for a plan too long to
+# copy onto the item whole. The status tokens are planning, planned,
+# in_progress and ready_to_merge, and what one means in a tracker is the
+# command's decision; l5-reconcile, which reads an item's moment back, needs a
+# built-in adapter and asks this command nothing. Where no board is
+# configured a status moves nothing and fails nothing. Its stdout is not read;
+# exit 0 means done and any other code means not, none of them a retry, and a
+# failure refuses nothing. It must replace a story's earlier projection rather
+# than add a second, and must not disturb the markers the sync and query
+# commands depend on.
 # item_update_command: ./publish-onto-the-item
-# How long one publish or move may take before it is stopped, in seconds, and
-# how long the tracker adapter may take to close one merged story's brief for
-# l5-tracker close. A value that is not a positive number is named as the
-# reason nothing was published, and refuses nothing; l5-tracker close refuses
-# it before closing anything. Delete the key and the bound is
+# How long one publish or move may take before it is stopped, in seconds, how
+# long the tracker adapter may take to close one merged story's brief for
+# l5-tracker close, and how long its read of one item's column may take for
+# l5-reconcile. A value that is not a positive number is named as the reason
+# nothing was published, and refuses nothing; l5-tracker close and
+# l5-reconcile refuse it before anything. Delete the key and the bound is
 # {item_update_timeout_seconds} seconds.
 # item_update_timeout_seconds: {item_update_timeout_seconds}
 # suite_pass_command records the passing whole-suite run a completed run

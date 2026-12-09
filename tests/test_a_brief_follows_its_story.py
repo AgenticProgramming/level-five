@@ -4,15 +4,17 @@ life move the item's status.
 A brief filed in a tracker is what a human looks at to know what is happening,
 and before this story its status never moved. This story records the brief's
 key on the story artifact and has moments say where the work has got to:
-`planned`, on the invocation a planning session already makes; `in_progress`,
+`planned`, once a planning session's plan is committed and pushed — since
+story-307 in a question of its own beside the publish, asked whatever the
+publish answered; `in_progress`,
 at the start of a fresh run; and `ready_to_merge`, at the completion — since
 story-226 only once the completed run's push of its branch has landed, or
 where no remote resolves for it, and withheld where the push did not land,
 which `tests/test_a_completed_run_pushes_its_branch.py` holds. The targets
 this module runs have no remote, so each of its completions sends the status
 as it always has. What a token *means* stays the invoked command's business —
-the harness knows a key and which moment was reached, and reads no status
-back. story-231 added a moment before all of these, the move to planning a
+the harness knows a key, the moments and their order, and no run reads a
+status back. story-231 added a moment before all of these, the move to planning a
 brief-driven session sends as it opens, which
 `tests/test_a_brief_moves_to_planning_when_planning_starts.py` holds; here it
 is the status-only question a brief-driven session now asks before the
@@ -56,19 +58,24 @@ Every absence asserted here carries a demonstration that it can fail:
 
 story-132 adds to it, in the sections marked with its id: a target that
 configures no board is a target with nothing that failed, so the projection is
-published and the invocation exits zero, and the document half is answered
-before the status half, so a status that cannot be honoured leaves the
-projection on the item and then exits non-zero. Its absences carry the same
-demonstration:
+published and the invocation exits zero. story-132 also had the document half
+answered before the status half of one question; story-307 replaces that with
+two questions, so those sections now hold that a question carrying both is
+refused and writes nothing, and that a status that cannot be honoured fails
+its own question while the projection its own question published stays. Their
+absences carry the same demonstration:
 
   * "a boardless status reaches no board" sits beside the same question on the
     same stub with a board configured, which does reach it;
+  * "a question carrying both wrote nothing" sits beside the document and the
+    status each asked alone of the same item, which write;
   * "the success line claims no move" is a check shown reporting the line it
     replaced;
-  * "the configuration schema's description of the contract does not deny the
-    partial outcome" sits beside a description composed here that denies it,
-    and beside one composed here that states it in words the shipped text
-    does not use.
+  * "the configuration schema's description of the contract says a question
+    carries one half" is a reader shown reporting a description composed here
+    that says it, and not one that lets a question carry both or says it in
+    two sentences; "it does not deny that anything was published" sits beside
+    a description composed here that denies it.
 
 Every sentence those checks are demonstrated against is written in this module
 rather than resolved out of the repository's history, which moves under a
@@ -145,6 +152,7 @@ from test_a_planned_story_is_published_onto_its_item import (  # noqa: F401
     recording,
     sleeps_forever,
     story_markers,
+    the_document_question,
     unlaunchable,
 )
 from test_workflow_proposal import (  # noqa: F401 - fixtures used by name
@@ -446,7 +454,9 @@ def test_a_question_may_carry_a_status_and_no_document(tmp_path):
 
     The document field is absent rather than empty, so a command distinguishes
     "publish nothing" from "publish this emptiness"; its control is the
-    question beside it, carrying both, where the field is present.
+    question beside it, carrying a document, where the field is present — and
+    the status field absent, since story-307 has a document and a status
+    travel in questions of their own.
     """
     questions = tmp_path / "status-only"
     answer = ask(recording(tmp_path / "fake", questions), tmp_path,
@@ -460,12 +470,11 @@ def test_a_question_may_carry_a_status_and_no_document(tmp_path):
     }
     assert question["environment_key"] == ITEM_KEY
 
-    both = tmp_path / "both"
-    assert ask(recording(tmp_path / "fake-both", both), tmp_path,
-               document="a projection",
-               status=item_update.PLANNED).published is True
-    carried = one_question(both)["document"]
-    assert set(carried) == {"key", "story_id", "document", "status"}
+    published = tmp_path / "document-only"
+    assert ask(recording(tmp_path / "fake-document", published), tmp_path,
+               document="a projection").published is True
+    carried = one_question(published)["document"]
+    assert set(carried) == {"key", "story_id", "document"}
 
 
 def test_a_question_carrying_neither_invokes_nothing_and_says_so(tmp_path):
@@ -640,24 +649,31 @@ def test_an_artifact_the_validation_refused_is_left_carrying_the_key(
     assert story_coordinator.read_story(text).problems
 
 
-def test_the_planning_session_moves_the_item_on_the_publish_it_already_makes(
+def test_the_planning_session_moves_the_item_in_a_question_beside_the_publish(
         publishing, planning_harness):
-    """One item edit happens where one happened before: the single publish
-    carries the projection and the planned token together.
+    """The planned token travels in a status question of its own, about the
+    planned story and onto the brief's key in both spellings, and the publish
+    carries none.
 
-    Since story-231 the session also moved the item to planning as it opened,
-    a question of its own carrying no document; that one is the planning
-    move's subject, and is left out here by the document it does not carry.
+    story-127 had the single publish carry the projection and the planned
+    token together, so a projection that could not be published took the move
+    down with it; story-307 separates them. Since story-231 the session also
+    moved the item to planning as it opened, a question about the id it
+    reserved rather than the one it wrote, and that one is told apart by the
+    story it names.
     """
     status, output = plan_session(publishing, planning_harness, "--brief", KEY)
     assert status == 0, output
 
-    question = one_publish(publishing.questions)
-    document = question["document"]
-    assert document["status"] == item_update.PLANNED
-    assert document["key"] == KEY
-    assert question["environment_key"] == KEY
-    assert set(document) == {"key", "story_id", "document", "status"}
+    the_document_question(one_publish(publishing.questions)["document"])
+    moves = [one for one in questions_asked(publishing.questions)
+             if "document" not in one["document"]
+             and one["document"]["story_id"] == PLANNED_ID]
+    assert len(moves) == 1, questions_asked(publishing.questions)
+    (move,) = moves
+    assert move["document"] == {"key": KEY, "story_id": PLANNED_ID,
+                                "status": item_update.PLANNED}
+    assert move["environment_key"] == KEY
 
 
 # ==========================================================================
@@ -1345,31 +1361,46 @@ def test_a_status_arriving_alone_leaves_the_body_exactly_as_it_found_it(
     assert bodies(ledger)[0] == before
 
 
-def test_a_question_carrying_both_publishes_and_moves(tmp_path):
-    """What the planning moment sends: one item edit, doing both.
+def test_a_question_carrying_both_is_refused_and_writes_nothing(tmp_path):
+    """Since story-307 the planning moment sends two questions, and the item
+    job refuses one carrying both halves before it reads or writes anything:
+    the body is as it was, nothing reached the board, and the refusal is said
+    on stderr with a non-zero exit.
 
-    Its controls are the two beside it — the status alone, which changes no
-    body, and the document alone, which reaches no board.
+    Its controls are the same document and the same status each asked alone
+    of the same item afterwards, which publish and move.
     """
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
     columns, options = board_settings(ledger)
     projected = item_update.projection(STORY, ARTIFACT)
+    body = bodies(ledger)[0]
+    calls = conftest.tracker_attempts(ledger)
 
     result = ask_the_adapter(tmp_path, environment, key=item,
                              document=projected, status=item_update.PLANNED,
                              overrides=columns)
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode != 0, result
+    assert result.stderr.strip()
+    assert bodies(ledger)[0] == body
+    assert conftest.tracker_attempts(ledger) == calls
+
+    published = ask_the_adapter(tmp_path, environment, key=item,
+                                document=projected, overrides=columns)
+    moved = ask_the_adapter(tmp_path, environment, key=item,
+                            status=item_update.PLANNED, overrides=columns)
+    assert published.returncode == 0, published.stderr
+    assert moved.returncode == 0, moved.stderr
     assert projected in bodies(ledger)[0]
     assert board_items(ledger)[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == \
         options[item_update.PLANNED]
 
 
 def test_a_document_arriving_alone_reaches_no_board(tmp_path):
-    """The control for the movement above: a publish with nothing to say about
-    status makes no call against the board at all, though the settings it runs
-    under name one."""
+    """A publish with nothing to say about status makes no call against the
+    board at all, though the settings it runs under name one; the control is
+    the status asked alone above, which reaches it."""
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
     before = project_calls(ledger)
@@ -1425,11 +1456,12 @@ def test_a_board_that_could_not_be_reached_is_said_and_exits_non_zero(
 # 6a. story-132: a target that configures no board, and a status that cannot
 #     be honoured on one that is there
 #
-# The same shipped adapter, run the same way, over the two questions the item
-# job used to answer by refusing: one asked of a target that declares no
-# board, and one whose status half cannot be honoured although its document
-# half can. Both are about what the item's body carries afterwards, so what is
-# read is the body rather than the exit code alone.
+# The same shipped adapter, run the same way, over two cases the item job used
+# to answer by refusing: a target that declares no board, and a status that
+# cannot be honoured on a board that is there. Since story-307 each is asked
+# as the planning moment asks it, a document and a status in questions of
+# their own. Both are about what the item's body carries afterwards, so what
+# is read is the body rather than the exit code alone.
 # ==========================================================================
 
 
@@ -1447,9 +1479,9 @@ def published_block(body: str, story_id: str) -> str:
 
 
 #: The two ways a status cannot be honoured where a board *is* configured, as
-#: a status to send and what to tell the stub. Both are refusals of the status
-#: half alone: the document half of the same question is answerable, which is
-#: what makes them the cases that say where the projection ends up.
+#: a status to send and what to tell the stub. Both are refusals of a status
+#: question alone: the document's own question is answerable, which is what
+#: makes them the cases that say where the projection ends up.
 UNHONOURABLE = {
     "a token it knows no option for": ("something-nobody-declared", {}),
     "a board call the tracker refuses": (item_update.IN_PROGRESS,
@@ -1459,23 +1491,27 @@ UNHONOURABLE = {
 
 
 def test_a_boardless_target_gets_the_projection_and_exits_zero(tmp_path):
-    """The planning moment's question, asked of a target that declares no
-    board: both halves carried, and the half that has somewhere to go arrives.
+    """The planning moment's questions, asked of a target that declares no
+    board: since story-307 the document and then the planned status, each in a
+    question of its own, and both answered with a zero exit — the document has
+    somewhere to go and arrives, and the status has no board to go to.
 
     An empty project is a statement about the target rather than a failure, so
-    the question is answered rather than refused — and the projection is read
-    out of this story's own block, so an item that had been published onto
-    before would not answer for one that had not.
+    the status question is answered rather than refused — and the projection
+    is read out of this story's own block, so an item that had been published
+    onto before would not answer for one that had not.
     """
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
     projected = item_update.projection(STORY, ARTIFACT)
 
-    result = ask_the_adapter(tmp_path, environment, key=item,
-                             document=projected, status=item_update.PLANNED,
-                             copy=AT_ITS_DEFAULTS)
+    published = ask_the_adapter(tmp_path, environment, key=item,
+                                document=projected, copy=AT_ITS_DEFAULTS)
+    moved = ask_the_adapter(tmp_path, environment, key=item,
+                            status=item_update.PLANNED, copy=AT_ITS_DEFAULTS)
 
-    assert result.returncode == 0, result.stderr
+    assert published.returncode == 0, published.stderr
+    assert moved.returncode == 0, moved.stderr
     assert projected in published_block(bodies(ledger)[0], STORY)
 
 
@@ -1533,16 +1569,18 @@ def test_a_boardless_status_reaches_no_board_at_all(tmp_path):
 
 
 @pytest.mark.parametrize("way", list(UNHONOURABLE))
-def test_a_status_that_cannot_be_honoured_leaves_the_projection_behind(
+def test_a_status_that_cannot_be_honoured_fails_alone_and_leaves_the_projection(
         way, tmp_path):
-    """The partial outcome, on a board that is there: the document half is
-    answered first, so a status half that cannot be honoured exits non-zero
-    over a projection that is already on the item.
+    """On a board that is there, a status that cannot be honoured fails its
+    own question, with a non-zero exit and its reason on stderr, and the
+    projection the document's own question published stays on the item,
+    unchanged.
 
-    Its control is the question carrying an honourable status above, which
-    exits zero over the same published block: a failure here is the status
-    half's alone, and the caller that reads it as nothing-happened is the
-    caller this asserts against.
+    story-132 held a partial outcome here — one question whose document half
+    was answered before a status half that then failed; story-307 asks the
+    two as questions of their own, so neither answer decides the other. The
+    control is the document's question, which exits zero, and the projection
+    read out of this story's own block before and after.
     """
     status, extra = UNHONOURABLE[way]
     environment, ledger = stub_tracker(tmp_path)
@@ -1550,66 +1588,82 @@ def test_a_status_that_cannot_be_honoured_leaves_the_projection_behind(
     columns, _ = board_settings(ledger)
     projected = item_update.projection(STORY, ARTIFACT)
 
-    result = ask_the_adapter(tmp_path, environment, key=item,
-                             document=projected, status=status, extra=extra,
-                             overrides=columns)
+    published = ask_the_adapter(tmp_path, environment, key=item,
+                                document=projected, overrides=columns)
+    assert published.returncode == 0, published.stderr
+    body = bodies(ledger)[0]
+    assert projected in published_block(body, STORY)
+
+    result = ask_the_adapter(tmp_path, environment, key=item, status=status,
+                             extra=extra, overrides=columns)
 
     assert result.returncode != 0, way
     assert result.stderr.strip(), way
-    assert projected in published_block(bodies(ledger)[0], STORY)
+    assert bodies(ledger)[0] == body
 
 
 # ==========================================================================
-# 7. story-132: what the harness says about the outcome it now has
+# 7. story-132 and story-307: what the harness says about the contract
 #
-# A partial outcome is a thing a caller can be wrong about, so the
-# configuration schema's description of the contract and the line a developer
-# reads at plan time are the subject here. Every check made of a shipped word
-# is made of a sentence
-# composed in this module first, so what it can report is demonstrated rather
-# than assumed — and every sentence it is demonstrated against is written here
-# rather than resolved out of the history, which would move under a rebase.
+# What a question carries and what a failure means are things a caller can be
+# wrong about, so the configuration schema's description of the contract and
+# the line a developer reads at plan time are the subject here. story-132 held
+# the description to stating a partial outcome; story-307 removed that outcome
+# by asking a document and a status in questions of their own, so the
+# description is now held to saying a question carries one half. Every check
+# made of a shipped word is made of a sentence composed in this module first,
+# so what it can report is demonstrated rather than assumed — and every
+# sentence it is demonstrated against is written here rather than resolved out
+# of the history, which would move under a rebase.
 # ==========================================================================
 
 
-#: How a description of this contract used to answer "what does a non-zero
-#: exit mean": nothing was published. Composed here as the negative control for
-#: the reader below, because a reader that reported this as stating the partial
-#: outcome would be reporting anything at all.
+#: How a description of this contract once answered "what does a non-zero exit
+#: mean": nothing was published. Composed here as the negative control for the
+#: check below, because a command that exited non-zero may have written
+#: something before it stopped, so the description must not say this.
 A_DESCRIPTION_THAT_DENIES_IT = (
     "Exit zero means published and any other exit code means it did not "
     "publish, with a bounded tail of its stderr carried back as the reason."
 )
 
-#: The same question answered as it is now, in words the shipped text does not
+#: The contract as it is since story-307, in words the shipped text does not
 #: use, so the reader is shown reporting a statement it has not been fitted to.
 A_DESCRIPTION_THAT_STATES_IT = (
-    "A failure may arrive after the document was already published, so the "
-    "item's body may carry the projection either way."
+    "Each question names the item and carries a document to publish or a "
+    "status to move it to, never both."
 )
 
-#: What a sentence saying it has to be about: a failure, and a document that is
-#: on the item regardless.
-A_FAILURE = re.compile(r"(?i)non-zero exit|other (?:exit )?code|a failure")
-ALREADY_PUBLISHED = re.compile(r"(?i)already (?:been )?published")
+#: The contract as it was before story-307, which the reader must not take for
+#: the statement: a question that may carry both halves.
+A_DESCRIPTION_THAT_ALLOWS_BOTH = (
+    "Each question names the item and carries a document, a status, or both "
+    "at once."
+)
 
-#: The claim the description no longer makes, which is the one that
-#: contradicts the partial outcome outright.
+#: What a sentence saying it has to be about: a document, a status, and that
+#: one question never carries both.
+A_DOCUMENT = re.compile(r"(?i)\bdocument\b")
+A_STATUS = re.compile(r"(?i)\bstatus\b")
+NEVER_BOTH = re.compile(r"(?i)\bnever both\b")
+
+#: The claim the description must not make, since a command that exited
+#: non-zero may have written something before it stopped.
 NOTHING_WAS_PUBLISHED = re.compile(
     r"(?i)other (?:exit )?code means it did not publish")
 
 
-def states_the_partial_outcome(text: str) -> bool:
-    """Whether some one sentence of `text` says a failure may follow a
-    document that was already published.
+def states_one_half_per_question(text: str) -> bool:
+    """Whether some one sentence of `text` says a question carries a document
+    or a status and never both.
 
     One sentence rather than the whole text, so a description that mentions
-    failures in one paragraph and publishing in another does not pass for one
-    that connects them.
+    a document in one paragraph and both halves in another does not pass for
+    one that connects them.
     """
     sentences = re.split(r"(?<=[.:])\s+", " ".join(text.split()))
-    return any(A_FAILURE.search(one) and ALREADY_PUBLISHED.search(one)
-               for one in sentences)
+    return any(A_DOCUMENT.search(one) and A_STATUS.search(one)
+               and NEVER_BOTH.search(one) for one in sentences)
 
 
 def contract_description() -> str:
@@ -1622,31 +1676,35 @@ def contract_description() -> str:
     return schema["properties"][COMMAND_KEY]["description"]
 
 
-def test_the_partial_outcome_reader_reports_what_a_text_says():
-    """The control for the reader below: it reports the statement made and not
-    the one that denies it, and it needs the two halves in one sentence."""
-    assert states_the_partial_outcome(A_DESCRIPTION_THAT_STATES_IT)
-    assert not states_the_partial_outcome(A_DESCRIPTION_THAT_DENIES_IT)
-    assert not states_the_partial_outcome(
-        "A failure is reported. The document was already published.")
+def test_the_configuration_schema_says_a_question_carries_one_half():
+    """The configuration schema's description of the contract says a question
+    carries a document or a status and never both, and does not say a
+    non-zero exit means nothing was published.
+
+    A caller writing a command reads it to know what it will be asked and what
+    a non-zero exit means. Since story-307 a document and a status travel in
+    questions of their own, so a description that let one question carry
+    both would be describing a question the harness no longer sends; and a
+    command that exited non-zero may have written something before it
+    stopped, so "nothing was published" would claim what nobody knows.
+    """
+    # The controls for the two checks made of the shipped text below: the
+    # reader reports the statement made and not the one letting a question
+    # carry both, it needs the statement in one sentence, and the claim the
+    # description must not make is seen where a text makes it.
+    assert states_one_half_per_question(A_DESCRIPTION_THAT_STATES_IT)
+    assert not states_one_half_per_question(A_DESCRIPTION_THAT_ALLOWS_BOTH)
+    assert not states_one_half_per_question(
+        "A question carries a document or a status. Never both, though.")
     assert NOTHING_WAS_PUBLISHED.search(A_DESCRIPTION_THAT_DENIES_IT)
 
-
-def test_the_configuration_schema_says_what_a_failure_leaves_behind():
-    """The configuration schema's description of the contract says a failure
-    may follow a document already published.
-
-    A caller reads it to know what a non-zero exit means, so a description
-    that still answered "a non-zero exit means nothing was published" would be
-    telling it something the command no longer does.
-    """
     text = contract_description()
 
-    assert states_the_partial_outcome(text), text
+    assert states_one_half_per_question(text), text
     assert NOTHING_WAS_PUBLISHED.search(text) is None, text
 
 
-#: The success line as it read before this story, claiming the item itself was
+#: The success line as it read before story-132, claiming the item itself was
 #: moved. The negative control for the check below, composed here rather than
 #: read out of the history, which a rebase moves.
 A_LINE_CLAIMING_A_MOVE = (
@@ -1659,7 +1717,8 @@ CLAIMS_A_MOVE = re.compile(r"(?i)\bmove[ds]?\b")
 def test_the_success_line_says_the_tracker_was_told_and_claims_no_move(
         publishing, planning_harness):
     """What a developer is told at plan time, on a target whose command
-    succeeds: the tracker was told the story is planned.
+    succeeds: the plan was published onto the brief's item, and, on a line of
+    its own since story-307, the tracker was told the story is planned.
 
     Not that an item was moved — a target that configures no board moves
     nothing and still exits zero, so a line claiming a move would be telling
@@ -1669,13 +1728,16 @@ def test_the_success_line_says_the_tracker_was_told_and_claims_no_move(
     status, output = plan_session(publishing, planning_harness, "--brief", KEY)
     assert status == 0, output
 
-    # The line names the story brief-first, its number in parentheses, so it
+    # Each line names the story brief-first, its number in parentheses, so it
     # is found by the act and the number rather than by the number leading.
-    lines = [line for line in output.splitlines()
-             if ": published " in line and f"({PLANNED_ID})" in line]
-    assert len(lines) == 1, output
-    assert KEY in lines[0]
-    assert item_update.PLANNED in lines[0]
-    assert CLAIMS_A_MOVE.search(lines[0]) is None, lines[0]
+    naming = [line for line in output.splitlines() if f"({PLANNED_ID})" in line]
+    published = [line for line in naming if ": published " in line]
+    assert len(published) == 1, output
+    assert KEY in published[0]
+    told = [line for line in naming if ": published " not in line
+            and re.search(rf"\b{re.escape(item_update.PLANNED)}\b", line)]
+    assert len(told) == 1, output
+    assert KEY in told[0]
+    assert CLAIMS_A_MOVE.search(told[0]) is None, told[0]
 
     assert CLAIMS_A_MOVE.search(A_LINE_CLAIMING_A_MOVE)

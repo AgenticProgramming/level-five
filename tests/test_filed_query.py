@@ -4030,6 +4030,7 @@ A_QUESTION_NO_JOB_CAN_READ = b"zzz: not a JSON document"
 FAILURES_OF_EVERY_OTHER_JOB = [
     pytest.param(tracker.SETUP, A_QUESTION_NO_JOB_CAN_READ, None, id="setup"),
     pytest.param(tracker.CLOSE, {"key": "1"}, ISSUE_VIEW_CALL, id="close"),
+    pytest.param(tracker.STATUS, {"key": "1"}, ISSUE_VIEW_CALL, id="status"),
     pytest.param(QUERY_JOB, {"paths": list(ASKED)}, ISSUE_LIST_CALL,
                  id="query-by-paths"),
     pytest.param(QUERY_JOB, {"key": "1"}, ISSUE_VIEW_CALL, id="query-by-key"),

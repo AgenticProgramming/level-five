@@ -544,7 +544,7 @@ def branch_label(root: Path, ref: str, story_id: str, config: dict) -> str:
             return STOPPED_NO_RUN_FOLDER
         if story_coordinator.paused_story(subject) == story_id:
             return PAUSED_NO_RUN_FOLDER
-    stories = config.get("stories_dir", ".harness/stories")
+    stories = harness_config.stories_dir(config)
     plan = story_coordinator.story_on_branch(root, ref, f"{stories}/{story_id}.yaml")
     return APPROVED_NOT_RUN if plan is not None else NO_PLAN_ON_BRANCH
 
@@ -723,7 +723,7 @@ def in_flight(target_root: Path, config: dict, now: float) -> Listing:
 
 
 def _stories_relative(config: dict, story_id: str) -> str:
-    return f"{config.get('stories_dir', '.harness/stories')}/{story_id}.yaml"
+    return f"{harness_config.stories_dir(config)}/{story_id}.yaml"
 
 
 def _brief_from_text(text: str) -> tuple[str, str] | None:
@@ -851,7 +851,7 @@ def with_recorded_brief(
 def _committed_plans(primary: Path, config: dict) -> set[str]:
     """The story ids of the plans committed in the primary tree's stories
     directory."""
-    stories = config.get("stories_dir", ".harness/stories")
+    stories = harness_config.stories_dir(config)
     listed = git_process.git(primary, "ls-tree", "-r", "--name-only", "HEAD", "--", stories)
     if listed.returncode != 0:
         return set()

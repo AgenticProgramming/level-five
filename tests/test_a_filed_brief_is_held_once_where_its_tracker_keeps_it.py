@@ -237,7 +237,7 @@ GITHUB_WRITES = {conftest.ISSUE_CREATE_CALL, conftest.LABEL_ADD_CALL,
                  conftest.DEPENDENCY_ADD_CALL, conftest.ISSUE_CLOSE_CALL,
                  conftest.STATUS_CREATE_CALL}
 GITHUB_BOARD_READS = {PROJECT_VIEW_CALL, FIELD_LIST_CALL, conftest.GRAPHQL_CALL,
-                      conftest.BOARD_ITEMS_READ_CALL}
+                      conftest.BOARD_ITEMS_CALL, conftest.ISSUE_ITEMS_CALL}
 
 #: The scope each part is held under on GitLab where every part has one.
 SEPARATOR = gitlab_tracker.SCOPE_SEPARATOR
@@ -364,6 +364,14 @@ class OnGitHub(Held):
         auto-archive workflow leaves it."""
         def change(state):
             self._item(state, index)[conftest.BOARD_ITEM_ARCHIVED_KEY] = True
+        conftest.rewrite_tracker_ledger(self.ledger, change)
+
+    def hide_from_its_issue(self, index: int = 0) -> None:
+        """The issue's item left out of the board items the issue itself
+        names, as GitHub leaves one on a board owned elsewhere than the
+        issue's repository, while the board's own items still name it."""
+        def change(state):
+            self._item(state, index)[conftest.TRACKER_UNSEEN_FROM_ITS_ISSUE] = True
         conftest.rewrite_tracker_ledger(self.ledger, change)
 
     def archived(self, index: int = 0) -> bool:
@@ -979,13 +987,17 @@ def test_an_issues_item_is_found_by_the_issue_it_stands_for_on_whichever_page_ho
     parts. A lookup taking the first item it met that stands for an issue
     would answer the other issue's values. The other issue, fetched beside it,
     is answered the values it was filed with, which a lookup taking the last
-    item would get wrong."""
+    item would get wrong. Neither issue names its own item, as GitHub answers
+    for a board owned elsewhere than the repository, so a lookup asking the
+    issue alone would find neither."""
     held.environment.update(A_NODE_A_PAGE)
     a_draft_first_on_the_board(held)
     theirs = held.file(a_brief(), ANOTHER_KEY)
     ours = held.file(a_brief())
     for part in CLASSIFICATION:
         held.set_column(part, corrected_value(part), index=1)
+    held.hide_from_its_issue(0)
+    held.hide_from_its_issue(1)
     # The premise: this issue's item stands behind the draft and the other
     # issue's item, which holds the values the brief was filed with.
     positions = item_positions(held)

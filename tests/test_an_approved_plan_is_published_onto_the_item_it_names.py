@@ -27,7 +27,8 @@ harness root `tests/test_workflow_proposal.py` builds, against the publishing
 target `tests/test_a_planned_story_is_published_onto_its_item.py` builds, whose
 item command records every question it is asked. A publish is read off those
 records as a question carrying a document; the move to planning a brief-driven
-session sends as it opens carries none.
+session sends as it opens carries none, and neither does the move to planned
+an approval asks beside its publish, a question of its own since story-307.
 
 Every absence asserted here sits beside a presence the same reading reports:
 "nothing published onto the --brief item" beside the status-only question the
@@ -54,6 +55,7 @@ from test_a_planned_story_is_published_onto_its_item import (
     plan_session,
     publishes_asked,
     questions_asked,
+    status_moves_asked,
 )
 from test_an_unapproved_plan_is_approved_when_its_story_is_run import (
     L5_PLAN,
@@ -132,9 +134,10 @@ def test_at_planning_an_artifact_carrying_its_own_key_is_published_onto_it(
 def test_at_planning_a_request_text_artifact_carrying_a_key_is_published_onto_it(
         tmp_path: Path, planning_harness: Path):
     """No brief, so no planning move and no key from the session; the artifact
-    names an item of its own, and the plan is published onto it. The same
-    session in a target built alike, its artifact carrying no key, publishes
-    nowhere and asks the command nothing at all."""
+    names an item of its own, and the plan is published onto it — and, since
+    story-307 in a question of its own, the item is told it is planned. The
+    same session in a target built alike, its artifact carrying no key,
+    publishes nowhere and asks the command nothing at all."""
     keyed = a_publishing_target(tmp_path, "keyed-text")
     status, output = plan_session(
         keyed, planning_harness, "--workflow", ADDING["name"], "add a thing",
@@ -143,10 +146,12 @@ def test_at_planning_a_request_text_artifact_carrying_a_key_is_published_onto_it
                     carrying(planned(ADDING["name"]), OWN_KEY)),))
     assert status == 0, output
     asked = questions_asked(keyed.questions)
-    assert len(asked) == 1, asked
-    assert asked[0]["document"]["key"] == OWN_KEY
-    assert asked[0]["environment_key"] == OWN_KEY
-    assert "document" in asked[0]["document"]
+    assert len(asked) == 2, asked
+    published = one_publish(keyed.questions)
+    assert published["document"]["key"] == OWN_KEY
+    assert published["environment_key"] == OWN_KEY
+    assert status_moves_asked(keyed.questions) == [
+        {"key": OWN_KEY, "story_id": PLANNED_ID, "status": item_update.PLANNED}]
 
     unkeyed = a_publishing_target(tmp_path, "unkeyed-text")
     status, output = plan_session(

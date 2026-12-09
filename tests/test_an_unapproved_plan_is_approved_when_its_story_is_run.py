@@ -34,7 +34,10 @@ whichever planning worktree holds it, and a plan saved under another id is
 
 The brief-driven sessions here also move their item to planning as they open,
 a status-only question carrying no document; what is read below is the
-publish, which is told apart from that move by the document it carries.
+publish, which is told apart from that move by the document it carries, and,
+since story-307, the move to planned the approval asks in a question of its
+own beside the publish, told apart from the planning move by the story it
+names.
 
 Every absence asserted here sits beside a case in the same fixture where the
 same reading reports a presence: "changed nothing" beside an approval that
@@ -44,7 +47,9 @@ fixture with nothing wrong, where the question is asked, "started no refresh
 of a declared base" beside the same plan's approval with the base undeclared,
 where the refresh's fetch is started, and "a push that could not be read back
 does not say it could not push" beside a push the remote refused, where that
-is said.
+is said. "The move to planned was asked though the publish failed" sits beside
+the publish's own failure line and the document question the same command
+recorded.
 """
 from __future__ import annotations
 
@@ -74,8 +79,12 @@ import worktrees
 
 import conftest
 from test_a_planned_story_is_published_onto_its_item import (
+    REFUSES_A_DOCUMENT,
+    REFUSES_A_DOCUMENT_SAYING,
     a_publishing_target,
     one_publish,
+    status_moves_asked,
+    the_document_question,
 )
 from test_a_run_says_which_story_it_is import run_command_as_the_script_types_it
 from test_plan_from_a_brief import KEY
@@ -1373,9 +1382,12 @@ OWN_KEY = "https://tracker.invalid/issues/23"
 
 
 def brief_planned_and_unapproved(tmp_path: Path, harness: Path,
-                                 carrying: str | None = None):
-    """A brief-driven session whose approval was rejected, and its story id."""
-    session = a_publishing_target(tmp_path, "publishes")
+                                 carrying: str | None = None, then: str = ""):
+    """A brief-driven session whose approval was rejected, and its story id.
+
+    `then` is what the target's recording item command runs once it has
+    recorded a question, as `a_publishing_target` takes it."""
+    session = a_publishing_target(tmp_path, "publishes", then=then)
     planning = session.planning
     story_id = next_reserved_id(planning)
     text = story_text(ADDING["name"], story_id=story_id, mandate=False)
@@ -1411,12 +1423,54 @@ def test_the_key_the_planning_record_names_is_carried_and_published(
     assert f"{brief_key_field.FIELD}: {KEY}\n" in committed
     question = one_publish(session.questions)
     assert question["environment_key"] == KEY
-    assert question["document"] == {
+    assert the_document_question(question["document"]) == {
         "key": KEY,
         "story_id": story_id,
         "document": item_update.projection(story_id, committed),
-        "status": item_update.PLANNED,
     }
+    # Since story-307 the move to planned is a question of its own. The
+    # session wrote the id it reserved, so the move to planning it sent as it
+    # opened names the same story.
+    assert moves_of(session.questions, story_id) == sorted(
+        [item_update.PLANNING, item_update.PLANNED])
+
+
+def moves_of(questions: Path, story_id: str) -> list[str]:
+    """The statuses `story_id`'s item was moved to, sorted — the order the
+    recording command's files are read in is not the order they were asked —
+    each move having named the brief's key."""
+    moves = status_moves_asked(questions, story_id)
+    assert all(one["key"] == KEY and set(one) == {"key", "story_id", "status"}
+               for one in moves), moves
+    return sorted(one["status"] for one in moves)
+
+
+def test_a_document_the_command_refuses_at_a_run_still_leaves_the_move_to_planned_asked(
+        tmp_path: Path, planning_harness: Path):
+    """The run-time approval asks the move to planned whatever the publish
+    answered: a command refusing every document question and answering every
+    status one leaves the item moved to planned, and the run-time approval
+    says both outcomes. The document question the same command recorded, and
+    the refusal's own line, are the control that the publish did fail."""
+    session, story_id, _ = brief_planned_and_unapproved(
+        tmp_path, planning_harness, then=REFUSES_A_DOCUMENT)
+    planning = session.planning
+
+    result = run_l5_run(planning, story_id, conftest.READS + APPROVES,
+                        script=planning_harness / "scripts" / "l5-run")
+
+    said = result.stdout + result.stderr
+    the_document_question(one_publish(session.questions)["document"])
+    assert moves_of(session.questions, story_id) == sorted(
+        [item_update.PLANNING, item_update.PLANNED])
+    # Each line names the story brief-first, its number in parentheses, which
+    # the plan's own text, shown on the screen, never does.
+    naming = [line for line in said.splitlines() if f"({story_id})" in line]
+    refused = [line for line in naming if REFUSES_A_DOCUMENT_SAYING in line]
+    assert len(refused) == 1, said
+    told = [line for line in naming if REFUSES_A_DOCUMENT_SAYING not in line
+            and re.search(rf"\b{re.escape(item_update.PLANNED)}\b", line)]
+    assert len(told) == 1, said
 
 
 def test_a_key_the_artifact_already_carries_is_kept_and_published_instead(
