@@ -1,0 +1,126 @@
+story:
+  id: story-305
+  title: A GitLab on a non-default port is told to glab by its name alone, whichever address names it, and its port reaches glab through glab's API-host setting
+  description: |
+    A self-managed GitLab can serve its web pages and API on a port other than the usual one, such as https://gitlab.internal:8443/. The harness talks to GitLab through glab, GitLab's own command-line tool, and tells glab which server to ask. It has been naming such a server in two ways. For an issue's web address it keeps the port, and for the address a completed run pushed to it drops the port. Planning checked glab's own source to settle which is right: glab refuses to be told a server that carries a port, in every release since at least the middle of 2025. So today every job handed an issue's address on such a GitLab fails. A completed run's pass is recorded only for someone whose glab login keeps the port as a separate setting. Naming the server in the configuration does not rescue the pass either. Before the harness looks at the configured server, it asks where that GitLab's web pages start on the server the push address names.
+
+    After this story glab is always told a GitLab server by its name alone. An issue's address loses its port the way a push address already does, and both are read by the same code. The port reaches glab through glab's own setting for the address of the API, which the README explains for a developer's machine and for CI. The question of where a pass's web pages start is asked of the server the pass is posted on. When that question fails for an address carrying a port, the failure says the port was not handed to glab and how such a GitLab is reached. The suite's stand-in for glab refuses a server carrying a port, as glab does, so no test can pass while the harness hands one over.
+
+    It leaves alone the GitHub integration, whose tool refuses a port too and which already names every server without one; an address reached over SSH, whose port belongs to ssh; the order in which a pass's server is chosen; and a server the configuration names, which is still handed to glab as written, where glab refuses one carrying a port in its own words.
+
+    Planned from the brief filed under 660. The brief assumed the fix was to keep the port, recalling that glab keys a login for such a GitLab by host and port. That much is true of glab's logins and of its reading of a remote. But the adapter names a server to glab through `glab api --hostname`, and that option refuses any value containing a colon or a slash. The check is `validate` in `internal/commands/api/api.go`, through `glinstance.HostnameValidator` in `internal/glinstance/host.go`, present since at least v1.66.0. glab reaches such a GitLab through `--hostname <name>` in either of two cases. One is where its login for that name records the port as the API host: `glab auth login --hostname gitlab.example.com --api-host gitlab.example.com:8443`. The flag exists since v1.49.0, its help has said it accepts `hostname:port` since at least v1.99.0, and the API address is built from it in `internal/api/client.go`. The other is where `GITLAB_API_HOST` names it. glab applies that variable to every host, and glab's own CI login fills it from `CI_SERVER_FQDN`; GitLab documents that variable as the host and port, and `CI_SERVER_HOST` as the host alone. gh refuses a `--hostname` carrying a port too; planning checked this on gh 2.95.0.
+
+    The developer chose this design over keeping the port and handing a server to glab through `GITLAB_HOST`, which glab accepts with a port. Setting `GITLAB_HOST` for a call makes glab send `GITLAB_TOKEN` to whatever server an address names, which glab otherwise withholds from a server it does not trust. The GitHub adapter would also have had to drop the port again for gh. The brief expected the test case holding the drop to be rewritten. Under this design that case stays, because the drop is kept and now governs issue addresses too.
+
+    What changes, in `orchestration/gitlab_tracker.py`. `_Job.where` takes an issue address's server from the one reading of an address in `orchestration/tracker_jobs.py`, the reading `repository_of_url` and `server_of_url` start from. The server is therefore the address's server alone, without user information or port, in the capitals the address writes it in. `_ADDRESS` still decides the address's shape and path, but no longer its server, so an address whose text after the colon is not a port names no issue, where glab used to be handed that text. `_place` decides a pass's server first: the question's `host`, else the configured `host`, else `server_of_url` on the push address. Only then does `_pushed_to` read an HTTPS push address beneath the web root, and it reads that root on the decided server. `_Job.web_root`'s failure gains a clause where the server it read on is the address's own server, named without the port the address writes. The clause says glab was asked about that server by its name without the port, and that a GitLab served on another port is reached through glab's API-host setting for that name. The port comes from the same reading, through a public answer `tracker_jobs` gains for it. The `host` setting's description says such a GitLab is named by its server alone, as one under a sub-path is, glab being told the port through its API-host setting.
+
+    What changes elsewhere. `README.md`'s "Setting up GitLab" gains the setup for a GitLab on another port, beside the sub-path paragraph, and the paragraphs of both GitLab CI recipes gain `GITLAB_API_HOST` for such a GitLab. `tests/conftest.py`'s fake glab refuses a `--hostname` carrying a colon or a slash, as `glab api` does, and a new module named for the behaviour holds the new cases. `.harness/docs/ARCHITECTURE.md` is brought in step.
+
+    What the change would break, by the planning questions. A second implementation: the GitLab adapter reads an issue address's server with a pattern of its own, beside `tracker_jobs`' reading of a push address, and that pair disagreeing is the defect. `where` now takes the server from the shared reading, and the port the failure names comes from it too, so the adapter keeps no reading of an address's server of its own.
+
+    Another path doing the same job: the GitHub adapter reads the same push addresses through the same reading, and gh drops the port from an issue address itself, so GitHub already names every server without one. The CI half of a pass is `scripts/l5-tracker`, which the README's GitLab recipes run with `--host "$CI_SERVER_HOST"`. That names the server alone too, but CI's glab has no login and so reaches the default port for that name, which is why the recipes gain `GITLAB_API_HOST`.
+
+    Validation that could not fail: the suite's fake glab accepts any `--hostname`, which is why nothing noticed that the real tool refuses an issue address's server with a port. Refusing as glab does makes any path that hands glab a port fail every case reaching it. The new cases assert the server glab was handed and the server the web-root read went to, each beside a control.
+
+    A value absent or unusable. Someone logged in glab's usual way, under host and port, has no login for the name; the web-root read is the first call made on an address's server, so its failure names the port left out and the setting that reaches it, beside glab's words. An address with something other than a port after the colon now names no issue, and the job fails as for any reference naming none, where glab used to be handed that text. glab refuses a configured host, or a `--host`, carrying a port in its own words, and the `host` description and the README say to name the server alone. CI without `GITLAB_API_HOST` on such a GitLab finds no pass and runs the suite, which the README now says how to avoid. A server written as an IP address in brackets always carries colons, which glab refuses whatever this story does, so the README says such a GitLab needs a name.
+
+    Written statements made untrue, found in the source directories, the architecture documents, the README and the tests: `gitlab_tracker`'s module docstring ("written as the address writes it"); `_ADDRESS`'s comment; the docstrings of `where`, `_place` and `_pushed_to`; the `host` description, which says nothing of a port; the README's GitLab setup step and CI paragraphs, which someone with a GitLab on another port cannot follow to a working setup; and the ARCHITECTURE.md paragraphs "An address is read beneath its GitLab's web root, since story-296", "A pass is trusted by role or by name", "A push address is read the way git reads it" and "glab, and only `glab api`", with the `gitlab_tracker.py` entry in its module list. The tests' own docstrings stay true, because their cases carry no port.
+
+    The question about the second time through found nothing: a key fetched for an issue elsewhere is GitLab's own address for it, port included, and handed back later it is read to the same name, so it names the same issue on every later entry; the web root is held for one job only, keyed by the name glab is asked about.
+  workflow: story-workflow
+
+tasks:
+  - Implementer. Take an issue address's server from tracker_jobs' reading of an address in gitlab_tracker._Job.where, as the description's paragraph "What changes, in orchestration/gitlab_tracker.py" says; _ADDRESS keeps deciding the address's shape and path.
+  - Implementer. In gitlab_tracker._place, decide the pass's server before _pushed_to reads an HTTPS push address beneath the web root, and read the root on that server, keeping every refusal that starts nothing ahead of every start.
+  - Implementer. Add the port clause to _Job.web_root's failure, taking the port from a public answer tracker_jobs gains from its one reading of an address.
+  - Implementer. Rewrite the host setting's description, and the docstrings and comments in gitlab_tracker.py that the description lists as made untrue.
+  - Implementer. Add the setup for a GitLab on another port to README.md's "Setting up GitLab", beside the sub-path paragraph, and GITLAB_API_HOST to the paragraphs of both GitLab CI recipes.
+  - Tester. Make the fake glab in tests/conftest.py refuse a --hostname carrying a colon or a slash, as glab api does.
+  - Tester. Write the new module's cases, each beside a control, for issue and push addresses writing a port, the root read on the pass's server, and the failure's port clause.
+  - Documenter. Bring .harness/docs/ARCHITECTURE.md in step with the code as built at the paragraphs the description lists, and add this story's account to "A pass goes where the push landed, and an SSH push address's server is read through ssh".
+
+acceptance_criteria:
+  - Every server the GitLab adapter reads from an address reaches glab by its name alone, never with a port, whatever port the address writes. That covers an issue's address in a fetch, an item job and a filing's blocker, and a push address in a pass or a lookup. An issue address and a push address on the same server reach glab as the same server.
+  - One reading of an address in tracker_jobs decides the server of an issue's address and of a push address. The GitLab adapter keeps no reading of an address's server of its own.
+  - Where a pass or a lookup takes its project from an HTTPS push address, where that GitLab serves its web pages is read on the server the pass is posted on or looked for on. That server is the question's host, else the configured host, else the server the push address reaches.
+  - Where reading where a GitLab serves its web pages fails, and the server read on is the address's own server named without a port the address writes, the failure says glab was asked about that server by its name without that port, and how a GitLab served on another port is reached. In any other case the failure says nothing about a port. It carries no user information the address held.
+  - An address reached over SSH is read and asked about as before, and its port is never part of the server. The server order, the project order, the port-443 servers reading as their main servers, and every refusal made before anything is started are unchanged. ssh is asked nothing where a host is named.
+  - The GitHub adapter behaves exactly as before.
+  - The suite's fake glab refuses a --hostname carrying a colon or a slash, as glab's api does, so a case handing glab a server with a port fails.
+  - Each new behaviour above is asserted by a case beside a control. That covers an issue address writing a port in each job that reads one, an HTTPS push address writing a port, the root read on a configured host, and the failure's port clause.
+  - The README says how a GitLab served on a port other than its scheme's default is set up for the harness. glab is logged in under the server's name, with the port as its API host. The server is named alone wherever a host is asked for. Both GitLab CI recipes give glab GITLAB_API_HOST with the server and its port. It also says a GitLab reached by an IP address in brackets needs a name glab can be told. The host setting's description says such a GitLab is named by its server alone.
+  - ARCHITECTURE.md describes the code as built. It says why a port is dropped from the server named to glab, that one reading decides an issue address's server, that the root is read on the pass's server, and what the failure's port clause says. Nothing in it says an issue address's server reaches glab with its port, or that an HTTPS push address's root is read on the address's host where a host is named.
+
+technical_plan:
+  implementation_steps:
+    - tracker_jobs gains a public answer giving the port an address writes, from the same parse _url_parts makes; empty where it writes none or an empty one.
+    - gitlab_tracker._Job.where takes the server from the shared reading. _ADDRESS, or a pattern on the path the reading answers, decides only the shape, the path and the issue's number. Only http and https addresses are issue addresses, as now.
+    - gitlab_tracker._place runs in this order. First the refusals that start nothing, an address naming no server or no project path. Then the server decision, which may start ssh for an SSH address only. Then _pushed_to on the decided server, for an HTTPS address only. Then the project-path check on what lies beneath the root.
+    - _Job.web_root adds the port clause under the condition the acceptance criterion states.
+    - The host description, the docstrings and comments, and the README follow.
+    - The tester teaches the fake glab its refusal and writes the new module. The documenter brings ARCHITECTURE.md in step.
+  likely_file_changes:
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: The server where reads, the order _place decides in, web_root's port clause, the host description and the docstrings that stated the old reading.
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: The public answer giving the port an address writes, from the one reading of an address.
+    - file: README.md
+      stage: implementer
+      reason: The setup for a GitLab on another port, and GITLAB_API_HOST in the paragraphs of both GitLab CI recipes.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The fake glab refuses a --hostname carrying a colon or a slash, as glab api does.
+    - file: tests/test_a_gitlab_on_another_port_is_asked_about_by_its_name.py
+      stage: tester
+      reason: The cases for addresses writing a port, the root read on the pass's server and the failure's port clause.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The paragraphs the description lists, and this story's account.
+
+scope:
+  modify:
+    - orchestration/gitlab_tracker.py
+    - orchestration/tracker_jobs.py
+    - README.md
+    - tests/conftest.py
+    - tests/test_a_gitlab_on_another_port_is_asked_about_by_its_name.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/github_tracker.py (gh refuses a --hostname carrying a port and drops the port when it reads an address itself, so the GitHub adapter already names every server without one, and its behaviour must stay exactly as it is)
+    - tracker_jobs' reading of an address reached over SSH, namely server_of_url's ssh branch, _ssh_host, _host_used and _unanswered (an SSH address's port belongs to ssh, and which host ssh is asked about, and what is used where it gives no answer, must not change)
+    - tests/test_a_push_address_is_read_the_way_git_reads_it.py (its https-with-a-port case and its test of what ssh is asked hold that a push address's port is dropped, the rule this story keeps and extends to issue addresses, and rewriting either would loosen the hold on that rule)
+    - tests/test_the_reference_script_publishes_and_finds_a_trusted_pass.py (it holds the GitHub adapter's pass and lookup, which this story leaves as they are)
+    - tests/test_a_fetched_key_names_its_issue_when_handed_back.py (its addresses write no port, so the host it expects glab to be handed, the address's netloc, is the server alone and stays right; nothing in it reads an address writing a port)
+    - tests/test_a_gitlab_address_under_a_sub_path_names_its_issue.py (its cases read addresses writing no port and post passes with no host configured, so what it checks and states stays true; the new behaviour's cases go in their own module, which may import its fixtures)
+    - tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py (its pass cases configure a host only beside push addresses reached over SSH, which carry no web root, so reading the root on the pass's server changes none of them, and its cases of the server order must keep holding as written)
+    - orchestration/launching.py (its glab guidance, to log in with --hostname for a self-managed GitLab, stays true; the port case is told in the host setting's description and the README)
+    - orchestration/suite_pass.py (it hands the adapter the push address and no server of its own, which is what lets the adapter choose the server, and that division must hold)
+    - scripts/l5-tracker (it hands a CI question's --host to the adapter as written, and the README's recipes name the server alone, so the question's host keeps its place first in the server order)
+
+verification_requirements:
+  - Confirm from the code that every --hostname the GitLab adapter composes for a server read from an address comes from tracker_jobs' reading, and that no pattern or parse in gitlab_tracker reads an address's server.
+  - Confirm by reading that each new case would fail against the base revision's adapter. An issue address writing a port is handed to glab with its port, which the story's fake refuses. A root read on the push address's host misses the configured host the case asserts.
+  - Confirm the story's diff leaves orchestration/github_tracker.py and tests/test_a_push_address_is_read_the_way_git_reads_it.py unchanged.
+  - Confirm that the README's and the host description's account of a GitLab on another port matches what the adapter does. The adapter names the server alone, and glab is told the port through its API-host setting.
+  - Confirm that each ARCHITECTURE.md paragraph the description lists is true of the code as built.
+
+constraints:
+  - A host the configuration or a question names is handed to glab as written. Only a server read from an address is named without its port.
+  - What where accepts as an issue's address is unchanged, apart from the server it reads.
+  - The root is still read at most once per server in a job. It is never read for an issue named by its number, a pass naming its project, or a push address reached over SSH.
+  - The harness reads no glab login, configuration or token to decide anything about a server. It tells the person how to set glab up.
+  - No failure the change adds carries an address's user information. None types a port number the harness declares; it names the port the address writes.
+  - Where the new failure shows a command, that command is composed through launching.printed_command, as every command the harness prints is.
+  - What the README tells works the same on macOS, Linux and Windows.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-08 21:20:48
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 660
+brief_label: #660
