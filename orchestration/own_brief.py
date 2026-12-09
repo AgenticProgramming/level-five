@@ -18,8 +18,9 @@ pushed without a key, and `complete` below tries again when l5-run's run of the
 story ends completed: it composes the same brief from the committed plan, files
 it or finds it already filed, records the key on the plan in a commit of its
 own, pushes the story branch, publishes the plan onto the item and then moves
-it to ready to merge, in a question of its own. Nothing is attempted before a resume, at an escalation or at a pause,
-and the coordinator's run never edits the plan that governs it.
+it to ready to merge, in a question of its own. Nothing is attempted before a
+resume, at an escalation or at a pause, and the coordinator's run never edits
+the plan that governs it.
 
 **One composition, read by four callers.** `compose` is the only function that
 turns a plan into its brief, and the plan-time check, both approval places and
@@ -510,6 +511,7 @@ def complete(story_id: str, harness_root: Path, target_root: Path) -> None:
         plan_approval.publish(
             process, [artifact], config, tree,
             names={story_id: named}, status=plan_approval.READY_TO_MERGE,
+            remote=push.remote,
         )
     except Exception as error:  # noqa: BLE001 - a completed run stays completed
         print(f"{process}: the brief for {story_id} could not be filed after "

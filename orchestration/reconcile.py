@@ -14,17 +14,21 @@ story in flight with its item, reports each that disagrees, and with
 `run_status.in_flight`, read as it is, and each story's expected moment comes
 from the stage of its life that listing names: being planned or waiting for
 approval is planning; approved and not yet run is planned; a run begun,
-stopped or paused is in progress; and a finished story is ready to merge only
-where the board could have been told at its completion — no remote resolves
-and git could list the remotes, which is the completion's own rule
-(`story_coordinator.BranchPush.may_announce`), or the remote holds the
+stopped or paused (the status a run records while it runs, the statuses a
+stopped or paused run records, and the listing's labels for a branch stopped
+or paused with no run folder) is in progress; and a finished story is ready
+to merge only where the board could have been told at its completion — no
+remote resolves and git could list the remotes, which is the completion's own
+rule (`story_coordinator.BranchPush.may_announce`), or the remote holds the
 finished work at its tip or past it, read back through
 `story_coordinator.read_remote_standing` where this clone has the branch, or
 taken from the remote-tracking ref's own word where only that ref carries it.
 Otherwise a finished story is expected in progress, and its line says ready to
 merge waits on the branch reaching the remote. A story recording no brief key,
 and one at a stage no moment stands for — no plan on its branch, unreadable,
-its tree missing — is named as not compared.
+its tree missing — is named as not compared. So is one at a stage l5-reconcile
+does not know, such as a status an older harness recorded or one written by
+hand: its line names the stage, and its item is neither read nor moved.
 
 **What the item says.** Each item is read by the tracker's status job,
 carried only by a built-in adapter and held to item_update_timeout_seconds,
@@ -54,11 +58,12 @@ import json
 import sys
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 import git_remote
 import item_update
+import launching
 import run_status
 import story_coordinator
 import tracker
@@ -69,12 +74,27 @@ PROCESS = "l5-reconcile"
 #: What the bound of one status read is called where it cannot be read.
 WHAT_IS_BOUNDED = "reading one item's column"
 
+def _status_while_running() -> str:
+    """The status a run records while it runs: the default of the coordinator's
+    run state's status field, read from that declaration."""
+    return next(field.default for field in fields(story_coordinator.RunState)
+                if field.name == "status")
+
+
 #: The stages of a story's life the listing names, by the moment each stands
-#: for. A run's own recorded status — begun, stopped or paused — is not among
-#: them, because the listing renders it as the run records it; every recorded
-#: status but completed stands for a run in progress.
+#: for. The listing renders a run folder's row under the status that run
+#: recorded, so the run-in-progress group names those statuses — the one a run
+#: records while it runs, and the ones a stopped or paused run records — beside
+#: the listing's own labels for a branch stopped or paused with no run folder.
+#: A stage in none of these groups, such as a status recorded by an older
+#: harness or written by hand, is one l5-reconcile does not know: that story
+#: is named as not compared, and its item is neither read nor moved.
 PLANNING_STAGES = (run_status.BEING_PLANNED, run_status.WAITING_FOR_APPROVAL)
 PLANNED_STAGES = (run_status.APPROVED_NOT_RUN,)
+IN_PROGRESS_STAGES = (_status_while_running(),
+                      *story_coordinator.CONTINUED_RUN_STATUSES,
+                      run_status.STOPPED_NO_RUN_FOLDER,
+                      run_status.PAUSED_NO_RUN_FOLDER)
 FINISHED_STAGES = (story_coordinator.COMPLETED_EXECUTION_STATUS,
                    run_status.FINISHED_NOT_MERGED)
 #: The stages no moment stands for: such a story is named as not compared.
@@ -135,14 +155,18 @@ def expected_moment(target_root: Path, config: dict, row: run_status.Row) -> Exp
             return Expected("", why=row.unreadable)
         return Expected("", why="it records no brief, so it has no item")
     if row.state in UNCOMPARED_STAGES:
-        return Expected("", why=f"it is {row.state}, a stage no moment stands for")
+        return Expected("", why=f"l5-status lists it as {row.state}, a stage no moment "
+                                "stands for")
     if row.state in PLANNING_STAGES:
         return Expected(item_update.PLANNING)
     if row.state in PLANNED_STAGES:
         return Expected(item_update.PLANNED)
+    if row.state in IN_PROGRESS_STAGES:
+        return Expected(item_update.IN_PROGRESS)
     if row.state in FINISHED_STAGES:
         return _finished(target_root, config, row)
-    return Expected(item_update.IN_PROGRESS)
+    return Expected("", why=f"l5-status lists it as {row.state}, a stage l5-reconcile "
+                            "does not know")
 
 
 def read_status(carrier, key: str, timeout: float,
@@ -157,8 +181,9 @@ def read_status(carrier, key: str, timeout: float,
     if outcome.timed_out:
         return None, f"the read ran past its bound of {timeout:g} seconds and was stopped"
     if outcome.returncode != 0:
-        return None, (tracker.tail(told)
-                      or f"the status job exited {outcome.returncode} and said nothing")
+        said = tracker.tail(told)
+        return None, (f"the status job exited {outcome.returncode}"
+                      + (f": {said}" if said else " and said nothing"))
     try:
         return tracker_jobs.read_status_answer(
             outcome.stdout.decode("utf-8", "replace")), ""
@@ -262,8 +287,11 @@ def reconcile(target_root: Path, config: dict, *, apply: bool, out=None, err=Non
             reason = moved.reason if moved is not None else "nothing was invoked"
             print(f"{said}; moving it to {moment} did not succeed: {reason}", file=err)
             failed = True
+    for note in listing.notes:
+        print(f"note: {note}", file=out)
     if movable:
-        print(f"Run {story_coordinator.reconcile_command()} to move each item that is "
+        print(f"Run {story_coordinator.reconcile_command()}"
+              f"{launching.where_printed_commands_run()} to move each item that is "
               "behind its story's record.", file=out)
     return 1 if failed else 0
 

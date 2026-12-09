@@ -16928,7 +16928,7 @@ def announce_status_of(
         story_id,
         # No document: a question carries one half, and the projection, where
         # there is one, is published by a document question of its own, asked
-        # before this one whatever it answered.
+        # before this one, which is asked whatever that one answered.
         None,
         config,
         target_root,
@@ -16970,8 +16970,10 @@ def board_hears_through_reconcile(config: dict, branch: str = "") -> str:
     if tracker.adapter_named(config):
         when = f"once {branch} is on the remote, " if branch else ""
         return (
-            f"Nothing tells the board on its own: {when}{reconcile_command()} "
-            f"moves the story's item to {item_update.READY_TO_MERGE}."
+            f"Nothing tells the board on its own: {when}running "
+            f"{reconcile_command()}{launching.where_printed_commands_run()} "
+            f"from this repository moves the story's item to "
+            f"{item_update.READY_TO_MERGE}."
         )
     return (
         f"Nothing in the harness tells the board on its own: l5-reconcile, "
@@ -20067,6 +20069,9 @@ def run_story(
     # of a status history nobody asked for. The cost is stated: a story that
     # escalated and was resumed shows no fresh movement in the tracker for the
     # second half of its life, and the moment that follows is the completion.
+    # An item that cost leaves behind its story's record — or that a move which
+    # failed while nobody watched left there — is what `l5-reconcile --apply`
+    # moves forward; a run itself reads nothing back.
     #
     # Whether this entry is a fresh run is decided by the same loaded state
     # that decides the resume, captured before that state was replaced.

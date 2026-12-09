@@ -45,9 +45,10 @@ document and nothing about status, and a status move carries the status and
 publishes nothing. A question carrying both is refused here, as one carrying
 neither is, and invokes nothing; each built-in adapter's item job refuses one
 the same way. An approval that publishes a plan and moves its item to planned
-asks two questions — the document first, then the status through the
-coordinator's one status move — so a document that cannot be published never
-takes the move down with it, and each outcome is reported on its own. The
+asks two questions — the document, and then, whatever that answered, the
+status through the coordinator's one status move — so a document that cannot
+be published never takes the move down with it, and each outcome is reported
+on its own. The
 sibling work that moves an item's status as its story runs is about the same
 item, and two scripts that must agree about one item are two scripts that can
 disagree, which is why both halves share this command rather than a second key

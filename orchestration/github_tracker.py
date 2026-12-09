@@ -1305,11 +1305,13 @@ _ISSUE_ITEMS_QUERY = """
       }
     }"""
 
-#: The board's own items, read where the issue's list names none on it:
-#: measured on 2026-12-08 against this repository's board, an issue in an
-#: organization's repository on a board its user owns answered no items from
-#: the issue's side (projectItems and projectsV2 both counted none) while the
-#: board's item named that issue as its content.
+#: The board's own items, read where the issue's list names none on it. The
+#: issue's side answers only the boards the reading account may see from the
+#: issue, and a board owned elsewhere than the issue's repository — a user's
+#: board holding an organization's issue — need not be among them, while the
+#: board's own items name every issue it holds as their content. Reading both
+#: sides before answering "on no board" keeps a column that exists from being
+#: answered as none.
 _BOARD_ITEMS_QUERY = """
     query($node: ID!, $after: String) {
       node(id: $node) {

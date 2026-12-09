@@ -84,10 +84,10 @@ item its committed artifact names, at either place, through one `publish`
 called the same way — the item of the brief it was planned from, or of the
 brief it filed for itself — which asks two questions: the document, shortened
 and linked where the whole would not fit, and then, whatever that answered,
-the status, through the coordinator's own status move. A session planned from a brief moves that brief's
-item to planning just before it opens, through the coordinator's own status
-move; a session planned from typed text has no item until its plan is
-approved, and so is moved nowhere then.
+the status, through the coordinator's own status move. A session planned from
+a brief moves that brief's item to planning just before it opens, through the
+coordinator's own status move; a session planned from typed text has no item
+until its plan is approved, and so is moved nowhere then.
 
 **The menu still needs a person.** A stream that is not a terminal is never
 shown the menu and never read, an empty answer or one naming no choice on
@@ -756,6 +756,7 @@ def publish(
     *,
     names: dict[str, str] | None = None,
     status: str = item_update.PLANNED,
+    remote: str = "",
 ) -> None:
     """Publish each committed artifact onto the item its own brief key names,
     then tell the tracker the story has reached `status`.
@@ -774,8 +775,16 @@ def publish(
     `item_update.shortened_projection` composes from the description's opening
     paragraphs (`own_brief.opening_paragraphs`), with the revision the push
     landed at — this tree's HEAD, read now, after the push — the artifact's
-    path and the push address (`git_remote.push_address`), so a plan too long
-    for its item is published shortened and linked rather than not at all.
+    path and the push address (`git_remote.push_address`) of `remote`, the
+    remote the caller's push went to, so a plan too long for its item is
+    published shortened and linked rather than not at all, and the link names
+    the repository the revision was pushed to. A caller names that remote
+    because only it knows which one it pushed to: `l5-plan` resolved it in the
+    developer's own checkout, before the worktree it publishes from existed,
+    and the story branch there tracks nothing, so resolving it again there
+    could answer a different remote. Where the caller names none, it is the
+    remote a push naming none goes to, resolved against `worktree` as
+    `plan_commit.push_commit` resolves it.
     The second carries `status` alone, sent through
     `story_coordinator.announce_status_of`, the one status move every other
     moment uses, whatever the first answered: planned at both approval places,
@@ -801,11 +810,12 @@ def publish(
         if not brief_key:
             continue
         named = brief_key_field.story_name_of(story_id, parsed)
-        # The document and the status are two questions, the document first:
-        # a projection that cannot be published — one too long even
-        # shortened, an item that cannot be read — never takes the move down
-        # with it, and the developer is told each outcome.
-        revision, path, address = _published_from(worktree, artifact, config)
+        # The document and the status are two questions, the status asked
+        # whatever the document's answered: a projection that cannot be
+        # published — one too long even shortened, an item that cannot be
+        # read — never takes the move down with it, and the developer is told
+        # each outcome.
+        revision, path, address = _published_from(worktree, artifact, config, remote)
         published = item_update.publish(
             brief_key,
             story_id,
@@ -845,15 +855,18 @@ def publish(
             )
 
 
-def _published_from(worktree: Path, artifact: Path, config: dict) -> tuple[str, str, str]:
+def _published_from(
+    worktree: Path, artifact: Path, config: dict, remote: str = ""
+) -> tuple[str, str, str]:
     """The revision, path and push address a document question carries.
 
     The revision is the publishing tree's HEAD, read after the push landed,
     which is the commit that push sent; the path is the artifact's from the
     tree's root, written with forward slashes as a repository names it; the
-    address is where a push to the remote answering for the tree's branch
-    lands (`git_remote.push_address`). Each is "" where it cannot be read,
-    and a question carries none of those.
+    address is where a push to `remote`, the remote the push went to, lands
+    (`git_remote.push_address`), and where no remote is named it is the one
+    a push naming none goes to, resolved against the tree. Each is "" where
+    it cannot be read, and a question carries none of those.
     """
     head = git_process.git(worktree, "rev-parse", "HEAD")
     revision = head.stdout.strip() if head.returncode == 0 else ""
@@ -862,7 +875,7 @@ def _published_from(worktree: Path, artifact: Path, config: dict) -> tuple[str, 
     except (OSError, ValueError):
         stories = str(config.get("stories_dir", ".harness/stories")).strip().strip("/")
         path = f"{stories}/{artifact.name}"
-    remote = git_remote.resolve(worktree)
+    remote = remote or git_remote.resolve(worktree)
     address = git_remote.push_address(worktree, remote) if remote else ""
     return revision, path, address
 
@@ -2268,7 +2281,8 @@ def approve_waiting_plan(
         if not push(process, waiting.worktree, remote):
             print(f"{process}: started no run.")
             return Outcome(False, 1)
-        publish(process, artifacts, config, waiting.worktree, names=names_of(plans))
+        publish(process, artifacts, config, waiting.worktree, names=names_of(plans),
+                remote=remote)
         return Outcome(True)
     except KeyboardInterrupt:
         print(
