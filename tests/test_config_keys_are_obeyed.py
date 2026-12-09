@@ -871,10 +871,14 @@ MUTATIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
          'config.get("standards_dir", ".harness/standards")',
          '".harness/standards"'),
     ),
+    # story-306 moved every read of the stories directory, the coordinator's
+    # among them, into `harness_config.stories_dir`, the one reading beside
+    # the default it falls back to. The anchor follows the read; the proof is
+    # unmoved, because it asserts where a run reads its story from.
     "stories_dir": (
-        ("orchestration/story_coordinator.py",
-         'config.get("stories_dir", ".harness/stories")',
-         '".harness/stories"'),
+        ("orchestration/harness_config.py",
+         'config.get("stories_dir", DEFAULT_STORIES_DIR)',
+         "DEFAULT_STORIES_DIR"),
     ),
     # The two pass keys are read in the module that holds the publish decision,
     # which the coordinator asks for both; nothing else reads either.

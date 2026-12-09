@@ -31,23 +31,30 @@ configured minimum role or above, an access token's bot user included. pass
 records one success status on the commit naming the tree and the runner's
 version, and exits non-zero where it could not.
 
-close reads the stories whose artifact the configured stories directory holds
-at the later commit and not at the earlier one, and asks the adapter to close
-each one's brief, printing one line per story. A brief recorded as another
-repository's issue address stays open, nothing else is written on an issue,
-and close_merged_briefs: no in the tracker block closes nothing. It exits
-zero where every story recorded no brief, had closing switched off, named a
-brief elsewhere, had its brief closed or found it already closed, and where
-the earlier commit is all zeros, a branch's first push; it exits non-zero,
-after attempting every other story, on a refused close, a state that could
-not be read, an artifact that cannot be read as a story or a commit git
-cannot read.
+close reads each of the two commits' stories directory from the
+configuration that commit itself holds, the default .harness/stories where
+it holds none, and reads as brought by the push each story whose artifact's
+name is in the later commit's directory and not in the earlier commit's, so
+a push that only moves the stories directory brings no story. It asks the
+adapter to close each one's brief, printing one line per story. A brief
+recorded as another repository's issue address stays open, nothing else is
+written on an issue, and close_merged_briefs: no in the tracker block closes
+nothing. It exits zero where every story recorded no brief, had closing
+switched off, named a brief elsewhere, had its brief closed or found it
+already closed, and where the earlier commit is all zeros, a branch's first
+push; it exits non-zero, after attempting every other story, on a refused
+close, a state that could not be read, or an artifact that cannot be read as
+a story, and, closing nothing, on a commit git cannot read or one whose
+configuration is not UTF-8 text or names a stories directory that is not
+one directory.
 
 It answers only through the adapter the configuration's tracker block names,
 lookup and pass held to suite_pass_timeout_seconds or its default and each
 close to item_update_timeout_seconds or its default, and refuses before
 anything is asked where the configuration names no adapter or reaches its
-tracker in a way the harness cannot use.
+tracker in a way the harness cannot use. For close, that configuration, the
+one in the checkout it runs in, supplies the tracker block and the bound,
+and no longer the stories directory.
 """
 import argparse
 import json
@@ -118,7 +125,7 @@ def main(argv=None) -> int:
         return 1
     if not tracker.adapter_named(config):
         shipped = " or ".join(f"adapter: {name}" for name in sorted(tracker.shipped()))
-        print(f"{PROCESS}: {target_root / '.harness' / 'config.yaml'} names no "
+        print(f"{PROCESS}: {target_root / harness_config.CONFIG_PATH} names no "
               "tracker adapter, so there is nothing to ask; name one in its "
               f"tracker block ({shipped})", file=sys.stderr)
         return 1

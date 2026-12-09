@@ -22,7 +22,9 @@ included. --brief is still accepted, and names a key with a space in it.
 story, and may itself follow the key, as in l5-plan <brief-key> --resume.
 Starts an interactive Claude Code session carrying the planner prompt.
 The planner interviews you, iterates on the plan, and writes the approved
-story artifact to .harness/stories/. When the session ends, this script
+story artifact to the stories directory the repository configures in
+stories_dir, or .harness/stories/ where it configures none; the planner is
+told that directory in its prompt. When the session ends, this script
 commits the artifact it caused to appear and pushes it, so committing is a
 mechanism rather than something an agent is asked to remember.
 
@@ -878,7 +880,7 @@ def main() -> None:
     # Every step below the session is given the worktree as its target root: the
     # snapshot that decides what the session produced, the stamp, the
     # validation, the commit and the push all happen there.
-    stories_dir = worktree / config.get("stories_dir", ".harness/stories")
+    stories_dir = worktree / harness_config.stories_dir(config)
     # Immediately before the session, every check that can refuse having passed
     # and the worktree existing, the brief's item is moved to planning, carrying
     # the id this session reserved. One status-only question through
@@ -1122,7 +1124,7 @@ def resume_session(
     planner_prompt = render_planner_prompt(
         target_root, config, workflow, record.workflow, story_id, worktree
     )
-    stories_dir = worktree / config.get("stories_dir", ".harness/stories")
+    stories_dir = worktree / harness_config.stories_dir(config)
     # The worktree holds no plan, so the stories directory holds exactly what it
     # held before the first session, and a snapshot taken now is that one.
     before = plan_commit.snapshot(stories_dir)
@@ -1239,6 +1241,11 @@ def render_planner_prompt(
     # the stories directory is a reading of one clone; this is the id the remote
     # has already agreed nobody else will use.
     context["story_id"] = story_id
+    # The directory the planner writes the artifact into: the target's own
+    # stories directory, through the one reading of it, which is also where
+    # the snapshot judging what the session produced is taken. Told outright,
+    # so a target configuring its own directory is not told the default.
+    context["stories_dir"] = str(harness_config.stories_dir(config)).rstrip("/")
     # Where the planner writes its draft each time it presents one: the path
     # orchestration derives from the worktree, which is the path looked at when
     # the session ends.
@@ -1639,7 +1646,7 @@ def refuse_permission_mode(target_root: Path, problems: Sequence[str]) -> int:
     and the value.
     """
     return story_coordinator.refuse(
-        f"{target_root / '.harness' / 'config.yaml'} names a permission mode "
+        f"{target_root / harness_config.CONFIG_PATH} names a permission mode "
         f"the planning interview cannot be started in:",
         list(problems),
         f"Write {harness_config.INTERACTIVE_PERMISSION_MODE_KEY} as one mode, or "

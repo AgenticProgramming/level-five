@@ -1299,7 +1299,7 @@ def plans_in(tree: Path, config: dict) -> dict[str, Path]:
     artifact carries is its file's stem, which is what planning names a branch
     from and what a run reads a story by.
     """
-    stories = config.get("stories_dir", ".harness/stories")
+    stories = harness_config.stories_dir(config)
     return {
         Path(entry).stem: tree / entry
         for entry in _uncommitted(tree, stories)
@@ -1434,7 +1434,7 @@ def waiting_among(
     id and sets `must_carry`.
     """
     branch = story_coordinator.story_branch(config, story_id)
-    stories = config.get("stories_dir", ".harness/stories")
+    stories = harness_config.stories_dir(config)
     relative = f"{stories}/{story_id}.yaml"
     if _committed_at_head(invoked_root, relative):
         return None
@@ -1770,7 +1770,7 @@ class KeptSession:
 
 
 def _story_committed(tree: Path, invoked_root: Path, config: dict, story_id: str) -> bool:
-    stories = config.get("stories_dir", ".harness/stories")
+    stories = harness_config.stories_dir(config)
     relative = f"{stories}/{story_id}.yaml"
     branch = story_coordinator.story_branch(config, story_id)
     return (

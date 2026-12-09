@@ -31,6 +31,7 @@ from pathlib import Path
 import git_process
 import git_remote
 import git_words
+import harness_config
 import story_coordinator
 
 #: A story id is `story-` and a number, which is the shape `story_branch`
@@ -159,7 +160,7 @@ def highest_known(target_root: Path, config: dict) -> int:
     It is a *candidate*, not an answer: the answer comes from the remote
     refusing or accepting the claim built on it.
     """
-    stories_dir = target_root / config.get("stories_dir", ".harness/stories")
+    stories_dir = target_root / harness_config.stories_dir(config)
     known: list[int] = []
     if stories_dir.is_dir():
         known += _numbers(path.stem for path in stories_dir.glob("*.yaml"))

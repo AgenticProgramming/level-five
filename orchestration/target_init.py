@@ -158,8 +158,9 @@ DEFAULT_TEST_COMMAND = "echo 'no test command configured'"
 #: The directories a first setup makes in a repository's .harness/.
 HARNESS_SUBDIRECTORIES = ("standards", "docs", "stories", "runs", "logs")
 
-#: A repository's configuration, from its root.
-CONFIG_PATH = Path(".harness") / "config.yaml"
+#: A repository's configuration, from its root: the configuration module's
+#: declaration, taken rather than typed again.
+CONFIG_PATH = harness_config.CONFIG_PATH
 
 #: The starter configuration, from the harness root, and the slot in it the
 #: test command is written into.

@@ -57,6 +57,7 @@ import re
 import time
 
 import adapters
+import harness_config
 import launching
 import process_tree
 import tracker
@@ -160,11 +161,13 @@ SUMMARY = (
     "needs, such as its Item closed workflow, each time it runs."
 )
 
-#: The Actions variable naming the harness's repository, the secret the
+#: The Actions variable naming the harness's repository, the optional Actions
+#: variable naming the revision of it the workflow checks out, the secret the
 #: workflow checks a private harness out with, and the harness's entry point
 #: the workflow runs, whose presence in a repository's own root makes that
 #: repository the harness, which needs no variable.
 HARNESS_REPOSITORY_VARIABLE = "L5_HARNESS_REPOSITORY"
+HARNESS_REF_VARIABLE = "L5_HARNESS_REF"
 HARNESS_TOKEN_SECRET = "L5_HARNESS_TOKEN"
 HARNESS_ENTRY_POINT = "scripts/l5-tracker"
 
@@ -180,7 +183,13 @@ CLOSE_WORKFLOW = adapters.Offered(
            f"{HARNESS_REPOSITORY_VARIABLE} Actions variable names, as owner/name: set "
            "it in the repository's Settings, then Secrets and variables, then "
            f"Actions, and where the harness's repository is private set the "
-           f"{HARNESS_TOKEN_SECRET} secret there to a token that can read it."),
+           f"{HARNESS_TOKEN_SECRET} secret there to a token that can read it. "
+           f"It checks out the revision the {HARNESS_REF_VARIABLE} Actions "
+           "variable names there, a branch, a tag or a full commit SHA; while "
+           "that variable is unset it checks out the harness repository's "
+           "default branch as it stands at each push, so a change made there "
+           "reaches this repository's next merge, with permission to close its "
+           "issues, without a step on this repository's side."),
     needs_nothing_where=HARNESS_ENTRY_POINT)
 
 #: The close glue a repository copied by hand before the workflow existed.
@@ -206,7 +215,7 @@ CANNOT_CHANGE_AUTOMATIONS = (
     "deleting one")
 
 #: Where the configuration's settings are changed, as a setup item says it.
-CONFIG_WHERE = ".harness/config.yaml"
+CONFIG_WHERE = harness_config.CONFIG_PATH.as_posix()
 
 
 # --- the one service seam ------------------------------------------------

@@ -185,7 +185,8 @@ cannot finish is the expensive thing this question exists to avoid.
    bring them back to this conversation, to keep the draft for later, or to
    discard it; and that typing approve approves the draft.
 6. The story id is {{story_id}}. Write the approved artifact to
-   .harness/stories/{{story_id}}.yaml and give it that id. Do not derive an
+   {{stories_dir}}/{{story_id}}.yaml, a path from the repository's root, and
+   give it that id. Do not derive an
    id by listing that directory: the id above was reserved on the remote
    before this session started, so no other clone can be planning it, and a
    listing is a reading of this clone alone.
