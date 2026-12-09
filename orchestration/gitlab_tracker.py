@@ -88,10 +88,12 @@ project's path in any capitals. A push address over SSH carries no web root,
 and its path is read as it is.
 
 **glab is told a server read from an address by its name alone.** An issue's
-address's server is read by `tracker_jobs.repository_of_url`, the reading a
-push address's server starts from too, so it is the address's server without
-user information or a port, in the capitals the address writes it in, and an
-issue address and a push address on one server name the same server to glab.
+address's server is read by `tracker_jobs.repository_of_url`, which starts
+from `tracker_jobs._url_parts`, the one reading of an address, as
+`tracker_jobs.server_of_url` does in reading the server a push address
+reaches, so it is the address's server without user information or a port,
+in the capitals the address writes it in, and an issue address and a push
+address on one server name the same server to glab.
 glab refuses to be told a server carrying a port (`glab api --hostname`
 takes a name alone), so a GitLab on another port is reached through glab's
 own API-host setting for the server's name — its login's API host, or
@@ -171,6 +173,18 @@ PAGE_SIZE = 100
 #: What separates a scoped label's scope from its value.
 SCOPE_SEPARATOR = "::"
 
+#: The heading of the section in the harness's own README, not the target's,
+#: that says how a GitLab is set up for the harness, which the host setting's
+#: description and a failed read of a web root name. It is held here once so
+#: a test can compare it with the heading README.md carries.
+SETUP_SECTION_HEADING = "Setting up GitLab"
+
+#: The heading of the section in the harness's own README, not the target's,
+#: that shows the CI job closing a merged story's brief, which SUMMARY names.
+#: It is held here once so a test can compare it with the heading README.md
+#: carries.
+CLOSE_SECTION_HEADING = "Closing a merged story's brief"
+
 _T = adapters.TEXT
 
 
@@ -196,7 +210,7 @@ SETTINGS: tuple[adapters.Setting, ...] = (
                      "default, such as https://example.com:8443 (example.com again): "
                      "glab refuses a host carrying a port, and is told the port through "
                      "its API-host setting for that name, as the harness's README says "
-                     "under \"Setting up GitLab\"."),
+                     f"under \"{SETUP_SECTION_HEADING}\"."),
     adapters.Setting("project", _T, "",
                      "The project, by full path such as group/subgroup/name or by numeric "
                      "id; empty means the project the target's git remote names, as glab "
@@ -252,7 +266,7 @@ SUMMARY = (
     "close_merged_briefs at yes, a brief is closed only once a job of the "
     "project's own CI runs l5-tracker close --before \"$CI_COMMIT_BEFORE_SHA\" "
     "--after \"$CI_COMMIT_SHA\" on each push to the default branch, as the "
-    "harness's README shows under \"Closing a merged story's brief\", and until "
+    f"harness's README shows under \"{CLOSE_SECTION_HEADING}\", and until "
     "such a job exists nothing closes one."
 )
 
@@ -369,9 +383,10 @@ def _port_left_out(server: str, address: str) -> str:
     ends with: glab was asked about the server by its name without that
     port, and a GitLab served on another port is reached through glab's
     API-host setting for that name. "" otherwise, a server the configuration
-    or a question named among it. It names the server and the port the
-    address writes and nothing else of the address, so it carries none of
-    the address's user information."""
+    or a question named that differs from the address's own among it; one
+    named that is the address's own server, case ignored, gets the clause.
+    It names the server and the port the address writes and nothing else of
+    the address, so it carries none of the address's user information."""
     own, _ = tracker_jobs.repository_of_url(address)
     port = tracker_jobs.port_of_url(address)
     if not (own and port) or server.casefold() != own.casefold():
@@ -381,7 +396,7 @@ def _port_left_out(server: str, address: str) -> str:
             f"GitLab served on another port is reached through glab's API-host setting for "
             f"its name, here {server}:{port} recorded as the API host of glab's login for "
             f"{server} or given in GITLAB_API_HOST, as the harness's README says under "
-            "\"Setting up GitLab\"")
+            f"\"{SETUP_SECTION_HEADING}\"")
 
 
 class _Job(tracker_jobs.Job):
