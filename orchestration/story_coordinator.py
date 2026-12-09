@@ -6597,7 +6597,7 @@ def configured_test_command(config: dict | None) -> tuple[str, str]:
     if isinstance(command, str) and command.strip():
         return command, ""
     return "", (
-        "the target configures no test_command in .harness/config.yaml, so "
+        f"the target configures no test_command in {harness_config.CONFIG_PATH}, so "
         "there is no suite to run; configure test_command and run the story "
         "again"
     )
@@ -15349,7 +15349,7 @@ def _refuse_undeclared_config_keys(target_root: Path, problems: list[str]) -> in
     edit to make.
     """
     return refuse(
-        f"{target_root / '.harness' / 'config.yaml'} carries configuration keys "
+        f"{target_root / harness_config.CONFIG_PATH} carries configuration keys "
         f"the harness does not read:",
         problems,
         "Remove or correct each key before running a story.",
@@ -15392,7 +15392,7 @@ def refuse_unloadable_brief_categories(
     telling an agent the harness's kinds in place of the repository's.
     """
     return refuse(
-        f"{target_root / '.harness' / 'config.yaml'} names a list of brief "
+        f"{target_root / harness_config.CONFIG_PATH} names a list of brief "
         f"kinds that cannot be loaded:",
         problems,
         "Repair the file it names, or point brief_categories_file at one that "
@@ -15408,7 +15408,7 @@ def _refuse_bad_pause_wait(target_root: Path, problems: list[str]) -> int:
     the key may hold.
     """
     return refuse(
-        f"{target_root / '.harness' / 'config.yaml'} configures a pause wait "
+        f"{target_root / harness_config.CONFIG_PATH} configures a pause wait "
         f"that cannot be compared against a wait:",
         problems,
         "Set max_pause_wait_seconds to a non-negative number of seconds, or "
@@ -18882,7 +18882,7 @@ def run_story(
     # configuration alone, and load_state reads a file rather than requiring a
     # directory — so every refusal below still leaves no run directory, no
     # state.json, no log, no branch and no agent invoked.
-    stories_dir = config.get("stories_dir", ".harness/stories")
+    stories_dir = harness_config.stories_dir(config)
     relative_story = f"{stories_dir}/{story_id}.yaml"
     story_path = target_root / relative_story
     invoked_branch = story_branch(config, story_id)

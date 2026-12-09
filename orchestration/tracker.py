@@ -47,6 +47,7 @@ from pathlib import Path
 
 import adapters
 import command_words
+import harness_config
 import process_tree
 
 #: The configuration key the tracker block is read under.
@@ -303,7 +304,7 @@ REFUSAL_GUIDANCE = (
 
 def refusal_header(target_root) -> str:
     """The line an entry point refusing a tracker problem opens with."""
-    return (f"{Path(target_root) / '.harness' / 'config.yaml'} reaches its "
+    return (f"{Path(target_root) / harness_config.CONFIG_PATH} reaches its "
             "tracker in a way the harness cannot use:")
 
 
