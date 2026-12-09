@@ -1,0 +1,209 @@
+story:
+  id: story-306
+  title: A repository's brief-closing workflow runs the harness revision it chose and closes only briefs whose stories newly arrived; the stories folder and the configuration file are each named in one place, and the list-setting refusal says how to write an empty list
+  description: |
+    Since #631, a repository on GitHub closes a merged story's brief through a workflow that l5-init installs. On every push to the default branch, the workflow checks out the harness and closes the brief of each story plan that push brought. But it runs whatever the harness repository's main branch holds at the moment of the push, and it runs with permission to close the repository's issues, so any change to the harness reaches every repository's next merge without anyone on the repository's side doing anything, and the README does not say so. It also works out which stories a push brought by listing the stories folder before and after the push, but takes the folder's location only from the configuration as it stands after the push, so a push that moves the stories folder makes every earlier story look new and closes again any brief someone had deliberately reopened. Separately, when a list setting is written on one line, such as source_dirs: [], the harness refuses it with advice that does not help someone who meant an empty list.
+
+    This story lets a repository name the harness revision its workflow runs, through an Actions variable beside the one that already names the harness's repository. While the variable is unset nothing changes, and the README says plainly what runs in that case; the README's GitLab jobs take the same variable. Each commit's stories folder is read from that commit's own configuration and stories are matched by name, so a push that only moves the folder brings no story, while a story that lands in the same push still has its brief closed. The list refusal also says that an empty list is written as the key with nothing after it. Planning found that every module reading the stories folder typed its own copy of the default .harness/stories, and that the planner was told to write there even where a repository configures another folder, which breaks planning in such a repository. The story declares that default once, reads the folder in one place, tells the planner the configured folder, and adds a test that keeps it that way. The configuration file's own path, which the per-commit reading needs, gets the same treatment.
+
+    The rules on what is closed stay exactly as they are: only a brief that is an issue of the repository itself, only on a push to the default branch, and nothing written on the issue but the close. Workflow copies already installed in other repositories are not rewritten, because l5-init never overwrites a file; they go on doing what they do today, and the README says how to replace one with a copy that reads the new variable.
+
+    This story is planned from the brief filed under 668. The developer chose to fold in the consolidation of the stories folder's default; the planner's folder, the configuration file's path and the GitLab jobs were folded in by default and approved with the plan.
+
+    The harness revision. In templates/github/close-merged-briefs.yml the harness checkout gains a ref taken from vars.L5_HARNESS_REF. Unset, the expression is empty and actions/checkout takes its own default: the harness repository's default branch as it stands at the push, or, where the repository is the harness itself, the pushed commit, which is exactly what happens today. Set, it names a branch, a tag or a full commit SHA. Its name is declared in orchestration/github_tracker.py beside HARNESS_REPOSITORY_VARIABLE and HARNESS_TOKEN_SECRET. The checking step's failure names the revision variable too, since a revision holding no scripts/l5-tracker is a new way to reach that step. The template's header comment says what the variable does and what runs while it is unset, and so does CLOSE_WORKFLOW.needs, which is what l5-init says when it installs the workflow in a repository that is not the harness. This repository's .github/workflows/l5-close-merged-briefs.yml stays the template byte for byte. README.md's "On GitHub" paragraph says which revision runs while the variable is unset; that the checkout runs with permission to close the repository's issues, so a change to the harness's default branch reaches the next merge with no step on the repository's side; where to set the variable (the repository's Actions variables, or an organization variable shared with the repository) and the forms it takes; that the revision named must have l5-tracker close; and that a copy installed before the variable existed checks out the default branch whatever the variable says, and is replaced by deleting it and running l5-init again, or by adding the line. The README's GitLab close job and its job in "Making GitLab CI honour a pass" take the same variable as a CI/CD variable, in the same forms, and run the harness's default branch while it is unset.
+
+    Which stories a push brought. orchestration/brief_close.py reads the configuration each of the two commits holds: the configuration file's text at that commit, read through git as the artifacts are, parsed by harness_config.config_from_text. It lists each commit's stories folder as that commit's configuration names it, through the one reading of the stories folder. A story was brought by the push where its artifact's name is in the later commit's folder and not in the earlier commit's. A commit holding no configuration reads as an empty one, so as the default folder. A configuration git holds at a commit that is not UTF-8 text, or whose stories folder is not one directory, fails the command, naming the commit, and closes nothing. The working tree's configuration, which scripts/l5-tracker loads, still supplies the tracker block and the close bound, and no longer the stories folder. A commit written as an option reaches no git command as an option, at either commit. brief_close's docstrings, l5-tracker's usage text and README.md's "Closing a merged story's brief" say so.
+
+    The stories folder and the configuration file, each in one place. orchestration/harness_config.py declares the stories folder's default once, beside the one reading of the folder from a configuration, which answers the configured value as written or that default, in the pattern DEFAULT_HISTORY_DIR and history_dir already set. brief_close, own_brief, plan_approval, run_status, story_coordinator, story_ids and scripts/l5-plan read the folder through it, each resolving exactly the directory it resolves today. The planner is told to write its artifact into the folder the repository configures: prompts/planner.md takes the folder as a placeholder, filled through the same reading where the planner prompt is rendered, and l5-plan's usage text says the artifact goes to the configured folder. harness_config also declares the configuration file's path once, and every module naming it in code takes it from there: harness_config's own readers, brief_close, target_init's CONFIG_PATH (that declaration's value rather than a second one), and the messages and setup items in story_coordinator, tracker, output_check, scripts/l5-plan, scripts/l5-tracker and both adapters' CONFIG_WHERE. A new test module holds that no module under orchestration/, scripts/ or hooks/ other than harness_config types the stories folder's default, reads the stories-folder setting out of a configuration, or types the configuration file's path; prose, in a docstring or a comment, may name them.
+
+    The list refusal. harness_config.list_setting_problems and LIST_SETTING_GUIDANCE say both how to write each entry, on its own - line, and that an empty list is written as the key with nothing after it, so every place the refusal is shown says both: l5-run's pre-flight, l5-plan, l5-inspect and l5-init's list.
+
+    What the change could break, from the planning trace.
+
+    A second implementation of something that exists. The sweep found the stories folder's default typed by every module that reads the setting, and the configuration file's path typed by every module that names it; both are folded in as above. No existing reading of a configuration at a commit was found in orchestration/, scripts/ or hooks/; the new one parses through config_from_text, the one reading of configuration text, and reads the file's text at a commit through the closing code's existing reading of a file at a commit rather than a second one. The revision variable's name is declared once, beside the repository variable. In the validation machinery, tests/conftest.py and the scans under tests/ were searched for repository builders and source walkers: the new close cases reuse tests/test_a_merge_closes_the_brief.py's repository builders and template readers and the fake trackers in tests/conftest.py, and the new scan takes the shipped modules from shipped_modules in tests/test_each_os_difference_is_decided_in_the_platform_layer.py, which other scans already import, and may take the recognition of a key read from keys_read_in in tests/test_config_keys_are_obeyed.py.
+
+    Another path doing the same job. The README's GitLab close job and its job honouring a pass both check the harness out at its default branch, so they take the same variable. l5-init's install message is composed from CLOSE_WORKFLOW.needs, and this repository's installed copy is held byte for byte, so both move with the change. The GitHub setup job reads the workflow's variables but checks only the required one, and stays as it is: the revision variable is optional, unset keeps today's behaviour, and a value naming no revision fails the workflow's own checkout with its own words. No other path reads which stories a push brought; GitLab's job runs the same command. The list refusal is one wording, shown by every entry point that refuses. Searched: the source directories, both architecture documents and tests/, and beyond them README.md, .github/workflows/, plugin/, .harness/standards/ and rules/.
+
+    The second time through. Re-running the workflow for the same push reads the same two commits and configurations, and the close job reads each issue's state before closing it, so a brief already closed is left alone. A brief reopened after the push that brought its story would be closed again only by a re-run of that same push, which someone does on purpose; a later push that moves the folder no longer closes it. The revision variable is read on every run. Re-running l5-init never replaces an installed workflow, which is why the README says how to. The planner prompt is rendered by the same function for a new session and a resumed one, so a resumed session is told the same folder.
+
+    Whether the validation can fail. The moved-folder case fails against today's code, which lists one folder taken from the working tree's configuration, and each case that closes nothing is paired with a control in the same push that closes something. The existing case of a commit written as an option checks only that one named file is absent; through a reading composed as commit-colon-path git would be handed the option with the path appended, naming a different file, so that check passes whether or not the guard holds, and the case has to establish what git was asked to do. The template reader gets a removal control, the scan planted controls, and the refusal test fails against today's words.
+
+    Absent or unreadable values. The revision variable unset gives today's behaviour, as the README says; naming no revision, the checkout fails with its own words; naming a revision without the entry point, the checking step fails naming the revision variable; naming a revision whose l5-tracker has no close, l5-tracker exits with its usage error, and the README says the revision must have it. A commit holding no configuration reads as the default folder; a configuration at a commit that is not UTF-8, or whose stories folder is not one directory, is refused naming the commit; a commit git cannot read is refused as today. In each refused case the job goes red in the repository's Actions log with those words.
+
+    Written statements made untrue. The README's account of which stories a push brought, and its "On GitHub" paragraph, which says nothing of the revision; brief_close's module and arrived docstrings; l5-tracker's and l5-plan's usage texts; the template's header comment; CLOSE_WORKFLOW.needs; ARCHITECTURE.md's brief_close.py entry and its paragraphs "Which stories a push brought", "The workflow GitHub's adapter offers" and "A list setting written on one line is refused"; the module docstring of tests/test_a_merge_closes_the_brief.py; and the docstring of blocked_paths_the_template_names_itself in tests/test_planner_injection.py, which says the template names .harness/stories/. Searched: the same places as for another path.
+
+    One boundary is an earlier decision rather than a gap this story leaves. The execution rules block the default stories folder by its literal path, so a repository that relocates the folder is unprotected there; ARCHITECTURE.md records that as a deliberate limit, for the first story that relocates one of those folders to close. This story relocates nothing and changes nothing there.
+  workflow: story-workflow
+
+tasks:
+  - Implementer. In templates/github/close-merged-briefs.yml, give the harness checkout a ref taken from the revision variable, name that variable in the checking step's failure, and say in the header comment what it does and what runs while it is unset; declare the variable's name in orchestration/github_tracker.py beside HARNESS_REPOSITORY_VARIABLE, extend CLOSE_WORKFLOW.needs to match, and make .github/workflows/l5-close-merged-briefs.yml the template byte for byte, as the description's paragraph "The harness revision" states.
+  - Implementer. In orchestration/brief_close.py, read each commit's configuration and list each commit's stories folder from it, matching stories by name, with the refusals and the option guard the paragraph "Which stories a push brought" states; make its docstrings and scripts/l5-tracker's usage text say so.
+  - Implementer. In orchestration/harness_config.py, declare the stories folder's default beside its one reading, and the configuration file's path; move every module the paragraph "The stories folder and the configuration file, each in one place" names to them, take target_init's CONFIG_PATH from the declaration, tell the planner the configured folder through prompts/planner.md and where the planner prompt is rendered, and make l5-plan's usage text say so.
+  - Implementer. Move the stories_dir read anchor in tests/test_config_keys_are_obeyed.py to where the read now is, so the proof that the harness obeys stories_dir goes on going red when that read stops reading.
+  - Implementer. Make harness_config.list_setting_problems and LIST_SETTING_GUIDANCE say that an empty list is written as the key with nothing after it, beside how to write each entry.
+  - Implementer. In README.md, write the "On GitHub" paragraph, the account of which stories a push brought, and both GitLab jobs as the paragraphs "The harness revision" and "Which stories a push brought" state.
+  - Tester. In tests/test_a_merge_closes_the_brief.py, cover a push that moves the stories folder with a control in the same push; the commits' configurations against a working tree naming a third folder; a commit holding no configuration; a configuration that is not UTF-8; a stories folder that is not one directory; a commit written as an option, established from what git was asked to do; the template's revision, with a removal control; the checking step naming the revision variable, run in a shell; and l5-init's install message naming the variable. Make the module docstring true.
+  - Tester. Add tests/test_the_stories_folder_is_read_in_one_place.py, the scan over the shipped modules holding the stories folder's default, its reading and the configuration file's path to the configuration module, with planted controls.
+  - Tester. Establish that a planning session in a repository configuring its own stories folder is told that folder, and that the list refusal's words say how to write an empty list; make the docstring of blocked_paths_the_template_names_itself in tests/test_planner_injection.py true.
+  - Documenter. In .harness/docs/ARCHITECTURE.md, update the brief_close.py and harness_config.py entries and the paragraphs "Which stories a push brought", "The workflow GitHub's adapter offers" and "A list setting written on one line is refused", and add a paragraph recording this story, planned from the brief filed under 668, with the revision variable, the per-commit reading, the one reading of the stories folder and the configuration file's path, and the planner's folder.
+
+acceptance_criteria:
+  - The workflow GitHub's adapter offers checks the harness out at the revision a repository Actions variable names, a branch, a tag or a full commit, and with that variable unset hands the checkout no revision, so it takes what it takes today, the harness repository's default branch or, where the repository is the harness itself, the pushed commit. The variable's name is declared once, in the GitHub adapter beside the repository variable and the token secret.
+  - Where the harness checkout holds no harness entry point, the workflow's checking step fails with words naming the revision variable as well as the repository variable.
+  - This repository's copy of the workflow is the template byte for byte.
+  - What l5-init says when it installs the workflow in a repository that is not the harness names the revision variable and says what runs while it is unset.
+  - A push whose earlier commit's configuration names one stories folder holding a story's artifact, and whose later commit's configuration names another folder holding an artifact of the same name, brings no story by that artifact, whose brief is not asked about and stays open; a story whose artifact's name first appears in the later commit's folder in that same push has its brief closed.
+  - The stories folder read at each commit is the one that commit's own configuration names; where the working tree's configuration names a different folder, the push's stories are still read from the folders the commits' configurations name.
+  - A commit that holds no configuration is read as naming the default stories folder.
+  - Where either commit holds a configuration that is not UTF-8 text, or one whose stories folder is not one directory, the command exits non-zero, names that commit and says why, and closes no brief.
+  - A commit written as an option reaches no git command as an option, at either commit, and the command exits non-zero and closes nothing.
+  - The stories folder's default is declared once, in the configuration module, beside the one reading of the stories folder from a configuration, which answers the configured value as written or that default.
+  - Every module that read the stories folder reads it through that one reading and resolves exactly the directory it resolved before, for a configured folder and for none.
+  - The configuration file's path is declared once, in the configuration module, every module that names it in code takes it from there, and target_init's CONFIG_PATH is that declaration's value rather than a second one.
+  - No module under orchestration/, scripts/ or hooks/ other than the configuration module types the stories folder's default, reads the stories-folder setting out of a configuration, or types the configuration file's path, while prose may name them; a test holds this, and its planted controls show it reports each of the three and does not report a docstring naming them.
+  - A planning session in a repository that configures its own stories folder is told to write its artifact into that folder, and one configuring none is told the default folder, as today.
+  - Wherever a list setting written as one value is refused or listed, at l5-run's pre-flight, l5-plan on a new or resumed session, l5-inspect and l5-init's list, the words say that an empty list is written as the key with nothing after it, as well as how to write each entry.
+  - README.md says which harness revision the GitHub workflow runs while the variable is unset, and that this checkout runs with permission to close the repository's issues, so a change to the harness's default branch reaches the repository's next merge with no step on its side; where to set the variable and the forms it takes; that the revision named must have l5-tracker close; and how a copy installed before the variable existed is replaced by one that reads it. Its GitLab close job and its job honouring a pass take the same variable, in the same forms, and run the harness's default branch while it is unset.
+  - README.md's "Closing a merged story's brief", the closing module's docstrings, l5-tracker's usage text and ARCHITECTURE.md say that each commit's stories folder is the one its own configuration names and that a push brings a story whose artifact's name is new to the later commit's folder; l5-plan's usage text says the artifact is written to the configured stories folder.
+
+technical_plan:
+  implementation_steps:
+    - With the variable unset, the expression reading vars.L5_HARNESS_REF evaluates to an empty string, which actions/checkout treats as no ref, resolving the default branch for another repository and the event's own ref and commit for the workflow's repository, so no fallback is written beside it.
+    - git clone --branch accepts a branch or a tag and not a commit, so a GitLab job that takes a commit too fetches the named revision another way, such as a fetch of that revision into an empty repository followed by a checkout of what was fetched.
+    - git show fails alike for a path a commit lacks and for a commit git cannot read, so a commit holding no configuration is told apart before the configuration's text is asked for, for instance by listing that path at the commit.
+    - The one reading of the stories folder reads the key out of a mapping named config, with the key as a string literal or a module-level name bound to one, which is the form the scan of read keys in tests/test_config_keys_are_obeyed.py recognises.
+  likely_file_changes:
+    - file: templates/github/close-merged-briefs.yml
+      stage: implementer
+      reason: The harness checkout's revision variable, the checking step's failure naming it, and the header comment.
+    - file: .github/workflows/l5-close-merged-briefs.yml
+      stage: implementer
+      reason: This repository's copy, kept the template byte for byte.
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: The revision variable's name, CLOSE_WORKFLOW.needs, and CONFIG_WHERE taken from the declared configuration path.
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: CONFIG_WHERE taken from the declared configuration path.
+    - file: orchestration/brief_close.py
+      stage: implementer
+      reason: Each commit's configuration and stories folder, stories matched by name, the refusals, and its docstrings.
+    - file: orchestration/harness_config.py
+      stage: implementer
+      reason: The stories folder's default and its one reading, the configuration file's declared path for its own readers, and the list refusal's words.
+    - file: orchestration/target_init.py
+      stage: implementer
+      reason: CONFIG_PATH taken from the configuration module's declaration.
+    - file: orchestration/own_brief.py
+      stage: implementer
+      reason: Reads the stories folder through the one reading.
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: Reads the stories folder through the one reading.
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: Reads the stories folder through the one reading.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: Reads the stories folder through the one reading, and its messages name the configuration file through the declared path.
+    - file: orchestration/story_ids.py
+      stage: implementer
+      reason: Reads the stories folder through the one reading.
+    - file: orchestration/tracker.py
+      stage: implementer
+      reason: Its refusal names the configuration file through the declared path.
+    - file: orchestration/output_check.py
+      stage: implementer
+      reason: Its problem names the configuration file through the declared path.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: Reads the stories folder through the one reading, fills the planner's stories-folder placeholder, names the configuration file through the declared path, and its usage text.
+    - file: scripts/l5-tracker
+      stage: implementer
+      reason: Its usage text on which stories a push brought, and its refusal naming the configuration file through the declared path.
+    - file: prompts/planner.md
+      stage: implementer
+      reason: The artifact is written into the configured stories folder, through a placeholder.
+    - file: README.md
+      stage: implementer
+      reason: The revision variable on GitHub and in both GitLab jobs, and which stories a push brought.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: implementer
+      reason: The stories_dir read anchor follows the read into the configuration module.
+      reverting_breaks_the_suite: Reverted, the mutation for stories_dir looks for its anchor in the coordinator, where the read no longer is, and apply_mutation asserts that every anchor occurs, so the stories_dir case of the proof that each key goes red when it stops being read fails.
+    - file: tests/test_a_merge_closes_the_brief.py
+      stage: tester
+      reason: The per-commit cases, the option case from what git was asked, the template's revision with its control, the checking step naming it, l5-init's install message, and the module docstring.
+    - file: tests/test_the_stories_folder_is_read_in_one_place.py
+      stage: tester
+      reason: The scan holding the stories folder's default, its reading and the configuration file's path to the configuration module, with planted controls.
+    - file: tests/test_planner_injection.py
+      stage: tester
+      reason: The planner told the configured stories folder, and the docstring that says the template names the default folder.
+    - file: tests/test_a_list_setting_written_as_one_value_is_refused.py
+      stage: tester
+      reason: The refusal's words say how to write an empty list.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The entries and paragraphs the description names, and a paragraph recording this story.
+
+scope:
+  modify:
+    - templates/github/close-merged-briefs.yml
+    - .github/workflows/l5-close-merged-briefs.yml
+    - orchestration/github_tracker.py
+    - orchestration/gitlab_tracker.py
+    - orchestration/brief_close.py
+    - orchestration/harness_config.py
+    - orchestration/target_init.py
+    - orchestration/own_brief.py
+    - orchestration/plan_approval.py
+    - orchestration/run_status.py
+    - orchestration/story_coordinator.py
+    - orchestration/story_ids.py
+    - orchestration/tracker.py
+    - orchestration/output_check.py
+    - orchestration/context_assembler.py
+    - scripts/l5-plan
+    - scripts/l5-tracker
+    - prompts/planner.md
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - orchestration/tracker_jobs.py (close_brief decides how each brief is closed, only an issue of the repository itself, its state read first and nothing written but the close; the story changes which stories a push brought and never how a brief is closed)
+    - The GitHub adapter's setup checks of the installed workflow in orchestration/github_tracker.py (they report what the workflow requires; the revision variable is optional, unset keeps today's behaviour, and a value naming no revision fails the workflow's own checkout with its own words, so the check of the required repository variable is what they keep)
+    - schemas/harness-config.schema.json (its description of stories_dir tells whoever configures the setting where stories live by default, in the words its descriptions of runs_dir, logs_dir and standards_dir use for theirs; the story moves where code reads the default, not what the schema tells a reader)
+    - templates/config.yaml (its stories_dir line is the value a new repository starts with, matching the folder l5-init's first setup makes, so it is configuration rather than a statement of the default)
+    - orchestration/story_parser.py (its docstring cites this repository's committed artifacts under the default folder as evidence for the parser's rule, which stays true)
+    - .harness/docs/model-accounts.md (a design not yet built that says nothing about closing briefs, the stories folder or reading the configuration, so its planned sections stay as written)
+
+verification_requirements:
+  - Confirm each acceptance criterion against the code and the tests that hold it.
+  - Confirm that tests establish each behaviour the criteria name for l5-tracker close, each case that closes nothing paired with a control in the same push that closes something, so that the moved-folder case fails against the closing code as it stood before this story, which lists one folder taken from the working tree's configuration.
+  - Confirm that the case of a commit written as an option establishes, from what git was asked to do, that no git command received that commit as an option at either commit; the existing check, that one named file is absent, passes whether or not the option reached git.
+  - Confirm that a test reads the template's harness checkout and establishes that its revision comes from the declared variable and from nothing else, with a control removing it, and that the checking step, run in a shell, names the revision variable.
+  - Confirm that the scan covers every shipped module through the walker the suite already shares and reports each planted violation.
+  - Confirm that the proof that the harness obeys stories_dir still goes red when the one reading answers the default whatever is configured.
+  - Confirm that the tests of the refusal's words, of what l5-init says on installing the workflow and of the planner's stories folder take the variable's name, the folder and the words from their declarations or from fixtures they build.
+  - From the diff, confirm that README.md, the usage texts and ARCHITECTURE.md say what the criteria require.
+  - Confirm that the suite passes.
+
+constraints:
+  - What is closed does not change, only a brief that is an issue of the repository itself, only on a push to the default branch, and nothing written on the issue but the close; the workflow's trigger, guard and permissions, and its hand-over of the push's commits through the environment, stay as they are.
+  - With the revision variable unset, the workflow does exactly what it does today.
+  - The one reading of the stories folder answers the configured value as written, or the default, and refuses nothing; every module moved to it, or to the configuration file's declared path, resolves the directory or names the file exactly as it does today.
+  - The closing code reads a file's text at a commit through one reading, shared by the configuration and the artifacts.
+  - The tracker block and the close bound still come from the working tree's configuration that l5-tracker loads.
+  - The one reading reads stories_dir in a form the scan of the keys the harness reads recognises, so that scan goes on finding the key read.
+  - It works on macOS, Linux and Windows; paths handed to git are written with forward slashes, and the configuration file's declared path names the same file on every system.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-08 21:20:57
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 668
+brief_label: #668

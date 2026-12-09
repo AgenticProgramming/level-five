@@ -115,6 +115,7 @@ from dataclasses import dataclass
 from urllib.parse import quote, urlencode, urlsplit
 
 import adapters
+import harness_config
 import launching
 import markdown_fences
 import process_tree
@@ -237,7 +238,7 @@ SUMMARY = (
 )
 
 #: Where the configuration's settings are changed, as a setup item says it.
-CONFIG_WHERE = ".harness/config.yaml"
+CONFIG_WHERE = harness_config.CONFIG_PATH.as_posix()
 
 
 # --- the one service seam ------------------------------------------------

@@ -29,7 +29,7 @@ import re
 import sys
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import per_system_config
 import schema_validator
@@ -39,6 +39,13 @@ import story_parser
 # schemas. It is also what a target's config file is checked against at
 # pre-flight: a key the schema does not declare refuses the run.
 CONFIG_SCHEMA_NAME = "harness-config"
+
+#: The configuration file's path from a target's root: the one place it is
+#: typed, so every module that finds, reads, installs or names the file takes
+#: it from here. Written with forward slashes, which every system reads as the
+#: same file, and which is the form git is handed a path in; joined to a root
+#: it becomes that system's own path.
+CONFIG_PATH = PurePosixPath(".harness/config.yaml")
 
 
 def undeclared_config_problems(
@@ -90,7 +97,7 @@ def target_root(start: Path) -> Path | None:
     already take.
     """
     for candidate in [start, *start.parents]:
-        if (candidate / ".harness" / "config.yaml").is_file():
+        if (candidate / CONFIG_PATH).is_file():
             return candidate
     return None
 
@@ -98,7 +105,7 @@ def target_root(start: Path) -> Path | None:
 def find_target_root(start: Path) -> Path:
     found = target_root(start)
     if found is None:
-        sys.exit("No .harness/config.yaml found here or above. Run l5-init first.")
+        sys.exit(f"No {CONFIG_PATH} found here or above. Run l5-init first.")
     return found
 
 
@@ -165,10 +172,10 @@ def load_config(target_root: Path) -> dict:
     yet a target's file — `l5-init` reading the starter configuration's
     values — reads it by the same rules.
     """
-    path = target_root / ".harness" / "config.yaml"
+    path = target_root / CONFIG_PATH
     if not path.is_file():
         raise FileNotFoundError(
-            f"No .harness/config.yaml under {target_root}; run l5-init first."
+            f"No {CONFIG_PATH} under {target_root}; run l5-init first."
         )
     return config_from_text(path.read_text(encoding="utf-8"))
 
@@ -342,6 +349,25 @@ def history_dir(target_root: Path, config: dict) -> Path:
     cannot have.
     """
     return target_root / config.get("history_dir", DEFAULT_HISTORY_DIR)
+
+
+#: Where a target keeps its story artifacts when it says nothing about it: the
+#: one place the default is typed, beside the one reading below.
+DEFAULT_STORIES_DIR = ".harness/stories"
+
+
+def stories_dir(config: dict):
+    """The stories directory `config` names, from the target root: the value
+    as written, or `DEFAULT_STORIES_DIR` where it names none.
+
+    The one reading of the setting. Every module that finds, lists, reads or
+    tells a planner of a story artifact asks here, so no two of them can
+    disagree about which directory a repository keeps its stories in. Nothing
+    is refused here and nothing is resolved: each caller joins the answer to
+    the root it reads from, or hands it to git, as it did before, and a caller
+    for which a value that is not one directory is a problem says so itself.
+    """
+    return config.get("stories_dir", DEFAULT_STORIES_DIR)
 
 
 #: The prefix a segment named for a moment carries, so that such a segment can
@@ -648,15 +674,18 @@ def list_setting_problems(config: dict, harness_root: Path | None = None) -> lis
     holds as one text, in the order the configuration carries them.
 
     A list setting written as one value on its key's line — `source_dirs:
-    src/` — is read as text, and a reader taking it as a list would read it
-    letter by letter, so it is refused before any work. A setting written with
-    nothing after it reads as an empty list, which is a list, and is not this
-    problem.
+    src/`, or `source_dirs: []` meant as an empty list — is read as text, and
+    a reader taking it as a list would read it letter by letter, so it is
+    refused before any work. A setting written with nothing after it reads as
+    an empty list, which is a list, and is not this problem; each problem says
+    so, beside how to write each entry, so whoever meant an empty list is told
+    how to write one.
     """
     kinds = declared_kinds(harness_root)
     return [
         f"{key}: {value!r} is written as one value on its line, and the harness "
-        f"reads {key} as a list; write each entry on its own - line beneath it"
+        f"reads {key} as a list; write each entry on its own - line beneath it, "
+        f"or, for an empty list, write {key}: with nothing after it"
         for key, value in config.items()
         if kinds.get(key) == LIST_KIND and isinstance(value, str)
     ]
@@ -665,14 +694,15 @@ def list_setting_problems(config: dict, harness_root: Path | None = None) -> lis
 def list_setting_refusal_header(target_root: Path) -> str:
     """The line an entry point refusing a list setting written as one value
     opens with."""
-    return (f"{Path(target_root) / '.harness' / 'config.yaml'} writes a list "
+    return (f"{Path(target_root) / CONFIG_PATH} writes a list "
             "setting as one value:")
 
 
 #: What an entry point refusing a list setting written as one value says after
 #: the problems.
 LIST_SETTING_GUIDANCE = (
-    "Write each entry on its own - line beneath its key; nothing was done.")
+    "Write each entry on its own - line beneath its key, and an empty list as "
+    "its key with nothing after it; nothing was done.")
 
 
 def list_setting_refusal_text(target_root: Path, problems: list[str]) -> str:

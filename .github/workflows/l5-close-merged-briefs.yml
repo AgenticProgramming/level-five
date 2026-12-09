@@ -20,6 +20,15 @@
 # checked out as the harness, which is right only for the harness itself. The
 # L5_HARNESS_TOKEN secret, where set, is the token that harness checkout uses,
 # for a private harness; otherwise the job's own token is.
+#
+# The L5_HARNESS_REF Actions variable, where set, names the revision of the
+# harness that checkout takes: a branch, a tag or a full commit SHA, which
+# must hold an l5-tracker that has close. Where it is unset the checkout is
+# given no revision, so it takes the harness repository's default branch as
+# it stands at the push, or, where this repository is the harness, the pushed
+# commit. That checkout runs with permission to close this repository's
+# issues, so while the variable is unset a change to the harness's default
+# branch reaches the next merge here with no step on this repository's side.
 name: close the briefs a push to the default branch merged
 
 on:
@@ -49,12 +58,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ${{ vars.L5_HARNESS_REPOSITORY || github.repository }}
+          ref: ${{ vars.L5_HARNESS_REF }}
           token: ${{ secrets.L5_HARNESS_TOKEN || github.token }}
           path: .l5-harness
       - name: check that the harness was checked out
         run: |
           if [ ! -f .l5-harness/scripts/l5-tracker ]; then
-            echo "::error::The checkout of the harness holds no scripts/l5-tracker: set the L5_HARNESS_REPOSITORY Actions variable to the harness's repository, as owner/name, and the L5_HARNESS_TOKEN secret where it is private."
+            echo "::error::The checkout of the harness holds no scripts/l5-tracker: set the L5_HARNESS_REPOSITORY Actions variable to the harness's repository, as owner/name, and the L5_HARNESS_TOKEN secret where it is private; where the L5_HARNESS_REF Actions variable is set, it must name a revision of the harness that holds scripts/l5-tracker."
             exit 1
           fi
       # The push's commits go through the environment rather than into the

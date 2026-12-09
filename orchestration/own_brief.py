@@ -455,7 +455,7 @@ def complete(story_id: str, harness_root: Path, target_root: Path) -> None:
         state = story_coordinator.load_state(run_dir)
         if state is None or state.status != story_coordinator.COMPLETED_EXECUTION_STATUS:
             return
-        artifact = (tree / config.get("stories_dir", ".harness/stories")
+        artifact = (tree / harness_config.stories_dir(config)
                     / f"{story_id}.yaml")
         if not artifact.is_file():
             return
