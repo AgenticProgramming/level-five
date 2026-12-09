@@ -1,0 +1,156 @@
+story:
+  id: story-308
+  title: l5-reconcile expects an approved plan at planned only once the remote holds it, and puts back a plan's copy its card is missing
+  description: |
+    When you approve a plan, the harness commits it and pushes it, and only once the push has landed does it copy the plan onto the story's card and move the card to Planned. If the push fails, the card is rightly left alone, because the plan then exists only on your machine. l5-reconcile, the command that puts cards back where their stories are, undoes that care: it expects every approved story at Planned without asking whether the remote has the plan. Run after a failed push, l5-reconcile --apply moves the card anyway, and because cards are only ever moved forward, nothing moves it back. Nothing tells you the card was left behind, either, and once you push the branch yourself the plan's copy still never reaches the card, because l5-reconcile only moves cards.
+
+    With this story l5-reconcile expects an approved story at Planned only once the remote holds its plan, or where the repository has no remote. Until then the card belongs at Planning, and its line says what Planned is waiting for. l5-reconcile also notices a card that lacks its story's copy of the plan, and --apply puts the copy there as the approval would have. When an approval's push fails, both places a plan can be approved now say that the card was left as it was and that l5-reconcile --apply catches it up.
+
+    It leaves alone what an approval sends to the board and when, where the card of a finished or running story belongs, and a run never reading the board back. A repository that reaches its tracker through its own commands is asked nothing new, because l5-reconcile works only with the trackers the harness has built in.
+
+    Planned from the brief filed under 680, which story-307's verification found and left to be filed, because fixing it would have contradicted that story's approved plan. Putting back a missing copy was added during planning, at the developer's request.
+
+    Where an approved plan is expected. reconcile.expected_moment answers planned for every story run_status lists as approved and not yet run. That becomes planned where git answered that there is no remote (the rule _finished asks through BranchPush.may_announce), where only a remote-tracking ref carries the plan (that ref's own word, as _finished takes it), or where the remote's copy of the story's branch carries the plan committed. Otherwise it is planning, and the line says planned waits on the branch reaching the remote, in remote_standing_account's words, or on knowing whether a remote holds it, in git's. The remote having the branch proves nothing, because reserving a story's number pushes the branch there without the plan.
+
+    Holding the plan is not standing at this clone's tip, which is what ready to merge asks. Asked as the finished rule asks it, the question calls a plan that did land unpushed in the cases below, each reproduced while planning; under this rule each is planned. This clone's branch has gained a commit since. Another clone has pushed onto the branch and this clone has not fetched it, so the remote's tip is a commit this clone lacks, and the remote-tracking ref it keeps for the branch says whether the plan had arrived. The clone has several remotes: both approval places push to the remote git_remote.resolve answers for the developer's checkout, because the story branch tracks nothing, while _finished resolves the story branch, which can name another. So the remote asked about a plan is the one the approval pushed it to, or the branch's own where it tracks one, and the answer does not depend on which working tree of the repository l5-reconcile is run from, the kept planning worktree included. Approved and finished stories share one rule for a repository with no remote, for remotes git could not list, for a branch only a remote-tracking ref carries and for the read-back through read_remote_standing; they differ in which remote is asked and what it must hold.
+
+    An approval in a repository with no remote goes on telling the board nothing, its push having nowhere to go, so l5-reconcile --apply is how a card there reaches planned, as it is today.
+
+    A missing copy. The status job already reads the issue on both adapters, so its answer gains, with no further request, the stories whose copy the item carries, read by the one reading of a region's markers tracker_jobs.with_projection places a copy by. l5-reconcile expects an item to carry its story's copy under the condition planned has, once the remote holds the plan or where there is no remote, for a story approved, running, stopped, paused or finished. It reports an item lacking one whatever its column and whether or not a board is configured, and --apply publishes it: the plan as the remote holds it, at the commit there that carries it, with that remote's push address, through the document question plan_approval.publish asks, composed in one place both use. The copy is asked first and the move whatever the copy answered, as an approval orders them. An item ahead of its record, or one whose key another story in flight records, gets its own story's copy and is not moved, because copies are kept apart by story; a closed item is reported and left. Where the plan is not on the remote nothing is published and the line says what waits. A copy that cannot be published makes the exit status non-zero, as a failed move does.
+
+    What a held-back approval says. Both approval places return before plan_approval.publish where the push did not land or could not be confirmed, and say nothing of the card. Each now says, for every story whose item would have been told, that nothing was copied onto it and it was not moved to planned, and how it catches up, in story_coordinator.board_hears_through_reconcile's sentence, which learns which moment it speaks of and whether a copy waits too, and which waits on nothing where there is no remote. A session that wrote several plans puts them all on one branch, so the way to catch up is given for the story that branch is named for. own_brief.complete's line for a push that did not land, which says nothing was published, says the copy catches up the same way. A copy or a move the tracker refused keeps the line story-307 gave it.
+
+    Consequence answers. A second implementation is avoided by reuse: one remote rule for approved and finished stories and for the copy; story_on_branch, the reading l5-status calls a branch approved by; read_remote_standing, git_remote.resolve and push_address; one composition of a plan's document question; one reading of a region's markers; announce_status_of; and in the validation machinery the fake gh and glab, the builders of stories in flight, refuse_updates_of and cannot_list_the_remotes. Another path doing the same job: both approval places, own_brief.complete and both adapters move together, and the configured-command route is asked nothing new. The second time through, another --apply finds the column and the copy and writes nothing, a copy that can never fit is said on every run, and a card the old rule moved too early is reported as ahead until its branch is pushed. Validation that would pass either way is ruled out by starting the unpushed case from the branch the reservation leaves on the remote, which a check that the branch exists would pass, and by an item already carrying its copy beside one lacking it. An absent value: a remote that cannot be read, or remotes git could not list, expect planning and carry git's words; an item that cannot be read fails as today; a push address that cannot be read leaves a shortened copy unlinked, as an approval does. Statements made untrue: reconcile.py's docstring, the comment on its stage groups and Expected's docstring; in item_update.py the PLANNED comment and the paragraphs on what reaches the seam, what l5-reconcile reads and that nothing asks again; the account of the status job in tracker.py, tracker_jobs.py and both adapters; the docstrings of reconcile_command and board_hears_through_reconcile; the header of scripts/l5-reconcile; README.md's script table, Your tracker and How a story runs; and ARCHITECTURE.md. The sweep covered the source directories, both architecture documents, README.md, the standards and tests/, and beyond them plugin/, .github/ and the installed configuration, where nothing states the rule.
+  workflow: story-workflow
+
+tasks:
+  - Decide where an approved story's item belongs by whether the remote holds its plan, sharing one remote rule with finished stories, as "Where an approved plan is expected" and the paragraphs after it say.
+  - Have the status job's answer name the stories whose copy an item carries, in tracker_jobs.py and both adapters.
+  - Have l5-reconcile report a missing copy and put it back with --apply, through one composition of the document question shared with plan_approval.publish, as "A missing copy" says.
+  - Say what a held-back approval left and how it catches up, at both approval places and in own_brief.complete's line, as "What a held-back approval says" says.
+  - Correct the statements the consequence answers list, README.md among them.
+  - Tester - write the new behaviour's tests, and adapt the existing cases a missing copy or the widened answer changes. In tests/test_l5_reconcile_puts_each_card_where_its_story_is.py these are the items ahead of their record, sharing a key, on no board and whose first write is refused, each given its story's copy so the case goes on asserting what it asserts about the move. In tests/test_the_status_read_answers_an_items_moment_without_writing.py it is the well-formed answer and its malformed forms. In tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py it is the scan holding each approval act to one implementation, which follows the document question to where it is now asked and still reports a second one. In tests/test_a_planned_story_is_published_onto_its_item.py it is MAY_REACH_THE_SEAM's account of reconcile.py.
+  - Documenter - bring ARCHITECTURE.md in line. The l5-reconcile, status read, route lines and tests subsections of "Every status a story's moments send reaches its item, and l5-reconcile repairs one that still disagrees", the component entries of the modules changed, and the sections on publishing a planned story and on a story's item moving, where they say what reaches the seam or that nothing asks for a copy again.
+
+acceptance_criteria:
+  - An approved story not yet run is expected at planned where the remote holds its plan, carried committed by the remote's copy of the story's branch, or where git answered that the repository has no remote. Otherwise it is expected at planning, and its line says what planned waits on, naming the branch and the remote, or carrying what git said where the remotes could not be listed or the remote could not be read.
+  - After an approval whose push failed, which leaves on the remote the branch the story's number was reserved with and no plan, l5-reconcile --apply writes nothing onto the story's item. Once the branch is pushed by hand, the next --apply leaves the item in the planned column carrying the copy the approval would have put there, and another writes nothing.
+  - A plan the remote holds is expected at planned when this clone's branch has gained a commit the remote lacks, when another clone has pushed onto the branch and this clone has not fetched it, when only a remote-tracking ref carries the plan, and when the clone has several remotes and the plan went to the one the developer's checkout resolves to. The last holds from whichever working tree of the repository l5-reconcile is run.
+  - A finished story, and a story whose run has begun, stopped or paused, is expected at the moment it is expected at today.
+  - On both adapters the status job answers which stories' copies an item carries, with and without a board configured and still writing nothing, and a story's marker quoted inside a code block counts for no story.
+  - l5-reconcile reports an item lacking its story's copy where the story is approved, has run or is finished and the remote holds its plan or there is no remote, whatever the item's column and with or without a board. --apply puts there the copy an approval of that plan would have, a plan too long for its item included, and writes nothing onto an item that already carries it.
+  - Where the plan is not on the remote no copy is published and the story's line says what waits. A closed item is reported and left. An item ahead of its record, or sharing its key with another story in flight, is given its own story's copy and is not moved.
+  - A copy that cannot be published does not stop the move, the story's line says what became of each, and l5-reconcile exits non-zero after comparing every other story.
+  - Without --apply l5-reconcile changes nothing, and it names the --apply command where that would move an item or put a copy back, and not otherwise.
+  - Where an approval's push does not land or cannot be confirmed, at either approval place, the developer is told for each story whose item would have been told that nothing was copied onto it and it was not moved to planned, and, for the story the branch is named for, how it catches up, in the sentence a completed run's withheld status ends with. That sentence waits on the branch reaching the remote, and on nothing where there is no remote. A story recording no brief, and a configuration whose tracker carries no item job, are told nothing new.
+  - No statement in scope says an approved story is expected at planned whether or not its plan was pushed, that l5-reconcile only moves items, or that it asks a remote about finished branches alone.
+
+technical_plan:
+  likely_file_changes:
+    - file: orchestration/reconcile.py
+      stage: implementer
+      reason: the remote rule approved and finished stories share, the missing copy, and the module's account of both
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: the copies the status answer names, its writer and reader, and the one reading of a region's markers
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: its status job reads the body beside the state it already reads
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: its status job hands over the description it already reads
+    - file: orchestration/tracker.py
+      stage: implementer
+      reason: its account of the status job
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: the document question composed once for the approvals and l5-reconcile, and what a held-back approval says
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: the sentence naming how the board hears learns its moment and the copy, and the docstrings the change makes untrue
+    - file: orchestration/own_brief.py
+      stage: implementer
+      reason: its line for a push that did not land says the copy catches up too
+    - file: orchestration/item_update.py
+      stage: implementer
+      reason: the PLANNED comment and the paragraphs on what reaches the seam and what l5-reconcile reads
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: calls what a held-back approval says, and its header says so
+    - file: scripts/l5-reconcile
+      stage: implementer
+      reason: its header
+    - file: README.md
+      stage: implementer
+      reason: the script table, Your tracker and How a story runs
+    - file: tests/test_l5_reconcile_puts_each_card_where_its_story_is.py
+      stage: tester
+      reason: where an approved plan is expected by what the remote holds, and the cases a missing copy changes
+    - file: tests/test_l5_reconcile_puts_back_a_plans_copy_its_card_is_missing.py
+      stage: tester
+      reason: a missing copy reported, put back, waited on and left, beside an item already carrying it
+    - file: tests/test_the_status_read_answers_an_items_moment_without_writing.py
+      stage: tester
+      reason: the copies the status job answers on both adapters, and the answer's widened shape
+    - file: tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+      stage: tester
+      reason: what the run-time approval says after a push that did not land, and the scan of each act's one implementation
+    - file: tests/test_a_planned_story_is_published_onto_its_item.py
+      stage: tester
+      reason: what planning says after a push that did not land, and the seam's account of reconcile.py
+    - file: tests/test_a_completed_run_pushes_its_branch.py
+      stage: tester
+      reason: the sentence naming how the board hears, for the planned moment and the copy
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: the l5-reconcile, status read, route lines and tests subsections, the component entries and the sections on publishing
+
+scope:
+  modify:
+    - orchestration/reconcile.py
+    - orchestration/tracker_jobs.py
+    - orchestration/github_tracker.py
+    - orchestration/gitlab_tracker.py
+    - orchestration/tracker.py
+    - orchestration/plan_approval.py
+    - orchestration/story_coordinator.py
+    - orchestration/own_brief.py
+    - orchestration/item_update.py
+    - scripts/l5-plan
+    - scripts/l5-reconcile
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - orchestration/run_status.py (l5-status asks no remote and no tracker, and l5-reconcile reads its listing as it is, so neither question may move into the listing)
+    - the moment orchestration/reconcile.py expects of a finished story and of one whose run has begun (ready to merge has to agree with what a completed run announces, which is about the branch's tip because a merge from the remote would miss a commit the remote lacks, and a run that has begun is in progress wherever its branch is)
+    - what both approval places push, copy and move, and in what order (an approval tells the board nothing of a plan that exists only in one clone)
+    - schemas/harness-config.schema.json and templates/config.yaml (what they say of the item command stays true, because l5-reconcile refuses a configuration that reaches its tracker through commands, so that command is asked nothing new)
+    - the sync, query, pass, lookup, setup and close jobs, and which line counts as a marker (dedupe, brief fetch and finding the copy a later publish replaces depend on each marker reading exactly as it does)
+
+verification_requirements:
+  - Confirm by test, over real repositories and the suite's fake trackers, each moment the criteria give an approved plan, each beside the same arrangement with the plan not on the remote asked, the unpushed case starting from the branch a reservation leaves there.
+  - Confirm by test, on both adapters, the copies the status job answers, and through l5-reconcile a missing copy put back beside an item already carrying it, compared with what the approval's own publish leaves on a like item, with the waiting, closed, ahead, shared-key, no-board and refused-copy cases.
+  - Confirm by test, at both approval places, what is said after a push the remote refused, beside a push that landed, which says none of it.
+  - Confirm each adapted case still fails where the behaviour it asserts breaks.
+
+constraints:
+  - Which remote answers stays git_remote's decision alone; nothing else lists a repository's remotes or names one.
+  - l5-reconcile never fetches and writes nothing to git. It asks a remote only through read_remote_standing, and about a running or finished story's plan only where its item lacks the copy.
+  - No copy and no move to planned names a plan that exists only in one clone, except where the repository has no remote.
+  - A run reads nothing back from the tracker, and no failure to read, copy or move refuses a plan, a run or a completion.
+  - What became of each story in l5-reconcile stays on one line.
+  - Status tokens and the status answer's fields are reached through the names item_update and tracker_jobs declare.
+  - item_update gains no import of own_brief or story_coordinator, so no import cycle forms.
+  - No message, comment or document types a number a constant declares.
+  - Everything added works on macOS, Linux and Windows.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-09 13:54:36
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 680
+brief_label: #680
