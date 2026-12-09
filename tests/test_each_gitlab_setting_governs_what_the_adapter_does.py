@@ -245,12 +245,36 @@ class Scenario:
 ON_THE_BOARD = {"status_scope": A_SCOPE}
 
 
+def held_on_filing(brief: dict, part: str):
+    """Where a filing of `brief` holds `part`: the issue's labels, and the
+    values its description carries under the part's hidden marker."""
+    prefix = tracker_jobs.CLASSIFICATION_MARKER_PREFIXES[part]
+
+    def observe(directory, block, monkeypatch):
+        (issue,) = filed(directory, block, brief).issues()
+        return sorted(issue["labels"]), tracker_jobs.marker_values(issue["description"], prefix)
+    return observe
+
+
+def held_where_the_scope_says(part: str, value: str) -> tuple[list[str], list[str]]:
+    """Worked out by hand for story-304: a part with a scope is held in its
+    scoped label and, the kind aside, in no marker; with none, in its marker.
+    The kind's marker records the kind the brief was filed under, so it is
+    written either way, and the kind's own label is applied only where no
+    scope holds the kind."""
+    labels = [DEFAULTS["label"]]
+    if not (part == "category" and value):
+        labels.append(DEFAULTS["category_label_prefix"] + FULL_BRIEF["category"])
+    if value:
+        labels.append(scoped(value, FULL_BRIEF[part]))
+    marked = [FULL_BRIEF[part]] if part == "category" or not value else []
+    return sorted(labels), marked
+
+
 def classification_scenario(part: str) -> Scenario:
     return Scenario(
-        changed=f"xyzzy-{part}-scope", observe=labels_on_filing(FULL_BRIEF),
-        expected=lambda value: sorted(
-            [DEFAULTS["label"], DEFAULTS["category_label_prefix"] + FULL_BRIEF["category"]]
-            + ([scoped(value, FULL_BRIEF[part])] if value else [])))
+        changed=f"xyzzy-{part}-scope", observe=held_on_filing(FULL_BRIEF, part),
+        expected=lambda value: held_where_the_scope_says(part, value))
 
 
 def column_scenario(status: str) -> Scenario:

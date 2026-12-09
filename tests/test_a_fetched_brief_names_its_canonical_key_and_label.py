@@ -19,8 +19,8 @@ acceptance criteria rather than from the implementation:
 
   * **the GitHub adapter.** The adapter is run through the harness's own
     seam against the fake tracker `tests/conftest.py` writes, for an issue its
-    sync job filed with its brief and for the same issue with the brief taken
-    out of its body. It must answer the issue's number as the key and `#` and
+    sync job filed with its brief and for the same issue with its key marker
+    taken out of its body, which then holds no brief. It must answer the issue's number as the key and `#` and
     that number as the label, either way — read back through the harness's
     own resolution, so nothing here names the answer's fields.
 
@@ -57,11 +57,14 @@ import story_coordinator
 
 import conftest
 from test_brief_fetch import (  # noqa: F401 - shared fixtures and helpers
+    KEY_MARKER,
     PAYLOAD_MARKER,
     a_brief as a_fetched_brief,
+    filed_back,
     harness,
     the_adapter,
     with_the_adapter,
+    without_the_key_marker,
 )
 from test_filed_query import (  # noqa: F401 - the fake tracker the adapter runs against
     file_through_the_adapter,
@@ -197,20 +200,18 @@ def test_the_bound_s_account_says_it_bounds_the_runtime_ask_too():
 def one_filed_issue(tmp_path: Path, environment: dict, ledger: Path, brief: dict,
                     *, recording_its_brief: bool) -> tuple[str, int]:
     """An issue the adapter's sync job filed with `brief`, and its number; with
-    the brief taken out of its body where `recording_its_brief` is false, as
-    an item filed before the payload marker existed would be."""
+    its key marker taken out of its body where `recording_its_brief` is false,
+    as an item something other than the harness filed would be. A filing
+    since story-304 writes no encoded copy, so the key marker is what makes
+    the issue one holding a brief."""
     url = file_through_the_adapter(tmp_path, environment, key="brief-1",
                                    payload=brief)
     issue = ledger_state(ledger)["issues"][0]
     if not recording_its_brief:
-        assert PAYLOAD_MARKER in issue["body"]
-
-        def without_the_brief(state: dict) -> None:
-            held = state["issues"][0]
-            held["body"] = "\n".join(line for line in held["body"].splitlines()
-                                     if PAYLOAD_MARKER not in line)
-
-        conftest.rewrite_tracker_ledger(ledger, without_the_brief)
+        assert KEY_MARKER in issue["body"]
+        conftest.rewrite_tracker_ledger(ledger, without_the_key_marker)
+        held = ledger_state(ledger)["issues"][0]["body"]
+        assert KEY_MARKER not in held and PAYLOAD_MARKER not in held
     return url, issue["number"]
 
 
@@ -236,7 +237,7 @@ def test_the_adapter_answers_the_issue_number_as_the_key_and_hash_number_as_the_
     assert resolved.key != url
     if recording_its_brief:
         assert fetched.fetched is True, fetched.reason
-        assert fetched.brief == brief
+        assert fetched.brief == filed_back(brief)
         assert (fetched.key, fetched.label) == (str(number), f"#{number}")
     else:
         # The control on what the answer is about: no brief, so the fetch is

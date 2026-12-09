@@ -83,6 +83,7 @@ import plan_mandate
 import story_coordinator
 import story_ids
 import tracker
+import tracker_jobs
 
 from conftest import (  # the shared kill bounds and helpers, from their one home
     KILL_BOUND_SECONDS,
@@ -104,6 +105,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     THIS_REPOSITORY,
     THIS_REPOSITORYS_SETTINGS,
     THIS_TARGETS_STATUS_FIELD,
+    a_filed_brief,
     asked_the_adapter,
     board_items,
     bodies,
@@ -870,16 +872,26 @@ def story_markers(story_id: str) -> tuple[str, str]:
             STORY_END_MARKER.format(story_id=story_id))
 
 
-def sync_markers() -> list[str]:
-    """Every marker the sync job writes into a body, as the adapter declares them.
+#: The harness's markers no filing writes: the encoded copy's, which only an
+#: issue filed before a brief was held once carries, and the two a publish
+#: writes around a story's copy.
+NOT_WRITTEN_BY_A_FILING = (tracker_jobs.PAYLOAD_MARKER_PREFIX,
+                           tracker_jobs.STORY_BEGIN_PREFIX,
+                           tracker_jobs.STORY_END_PREFIX)
 
-    Read from the adapter's own declaration, so a marker added to it is one a
+
+def sync_markers() -> list[str]:
+    """Every marker the sync job writes into a body, as `tracker_jobs` declares them.
+
+    The harness's markers it declares, less those a filing does not write. One
+    filing writes them all only for a brief carrying every part, under settings
+    that name a column for none, since a part a column holds has no marker but
+    the kind's. Read from that declaration, so a marker added to it is one a
     publish is required to leave alone without this module being edited.
     """
-    found = [github_tracker.KEY_MARKER_PREFIX,
-             github_tracker.PATH_MARKER_PREFIX,
-             github_tracker.PAYLOAD_MARKER_PREFIX]
-    assert all(found), found
+    found = [marker for marker in tracker_jobs.HARNESS_MARKER_PREFIXES
+             if marker not in NOT_WRITTEN_BY_A_FILING]
+    assert found and all(found), found
     return found
 
 
@@ -1032,26 +1044,33 @@ def test_publishing_one_document_twice_leaves_the_body_where_it_was(tmp_path):
 def test_the_markers_the_other_two_jobs_depend_on_survive_a_publish(tmp_path):
     """Filing, dedupe and brief fetch keep working over a published item.
 
-    The markers are asserted to be on the body *before* the publish as well as
-    after it, so their presence afterwards is the publish leaving them alone
-    rather than a search that would have found them anywhere.
+    The brief carries every part and is filed at the adapter's defaults, which
+    name no board, so every marker a filing writes is on the item. Each is
+    asserted to be on the body *before* the publish, and each line carrying
+    one to be a line of it still after, so their presence afterwards is the
+    publish leaving them alone rather than a search that would have found them
+    anywhere.
     """
     environment, ledger = stub_tracker(tmp_path)
-    item = an_item_already_filed(tmp_path, environment)
+    item = file_through_the_adapter(
+        tmp_path, environment, key="k-1",
+        payload={**a_filed_brief(), "area": "xyzzy-area"})
 
-    before = bodies(ledger)[0]
-    declared = sync_markers()
-    present = [marker for marker in declared if marker in before]
-    assert present, declared
+    before = bodies(ledger)[0].split("\n")
+    written = {marker: [line for line in before if marker in line]
+               for marker in sync_markers()}
+    for marker, lines in written.items():
+        assert lines, (marker, before)
 
     result = publish_through_the_adapter(
         tmp_path, environment, key=item, story_id=STORY,
         document=item_update.projection(STORY, ARTIFACT))
     assert result.returncode == 0, result.stderr
 
-    after = bodies(ledger)[0]
-    for marker in present:
-        assert marker in after, marker
+    after = bodies(ledger)[0].split("\n")
+    for marker, lines in written.items():
+        for line in lines:
+            assert line in after, (marker, line, after)
 
 
 def test_the_query_still_finds_an_item_that_was_published_onto(tmp_path):

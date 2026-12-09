@@ -23,9 +23,9 @@ each runs on Windows, macOS and Linux alike.
   * **Issues the deleted script filed are one body with the adapter's.** An
     issue whose body is laid out exactly as the script laid it out is found
     by its key, deduped against, found for its path, fetched whole and
-    published onto with every marker kept; and the body the adapter writes is
-    laid out exactly as the script wrote one, so a copy of the script would
-    find and decode it.
+    published onto with every marker kept; and the body the adapter writes
+    opens exactly as the script's did, so a copy of the script would find it
+    by its key and its paths, while holding no encoded copy of the brief.
 
   * **An entry lands only on an issue carrying its key's marker as a line of
     its own outside every fenced code block.** An issue the key search
@@ -89,6 +89,8 @@ here is this module's own. Every absence asserted here sits beside a control:
     cleared, which the same filing does write;
   * "no second issue was created for the script's key" sits beside a filing
     under a key the script never filed, which does create one;
+  * "the adapter's body holds no encoded copy" sits beside the script's
+    body, in which the same reader finds and decodes one;
   * "a decoy was not landed on and is unchanged" sits beside the fake's record
     that the search answered the decoy, and beside the same filing landing on
     an issue that carries the marker as a line of its own, alone or beside a
@@ -488,24 +490,41 @@ def test_a_key_the_script_never_filed_under_files_an_issue_of_its_own(tmp_path):
     assert len(issues(ledger)) == 2
 
 
-def test_the_body_the_adapter_writes_is_laid_out_as_the_script_wrote_and_read_one(
+def test_the_body_the_adapter_writes_opens_as_the_script_wrote_one_and_holds_no_encoded_copy(
         tmp_path):
+    """story-304: the body opens as the script's did — the brief's body, a
+    blank line, the key's marker and a marker per path — so a copy of the
+    script finds it by its key and its paths. After those come the slug's
+    marker and a marker for each part of the classification the brief
+    carries, since these settings name no board and so no column holds any
+    part; and no encoded copy of the brief is written. The layout is worked
+    out by hand from that order, each marker built from the prefix
+    `tracker_jobs` declares."""
     environment, ledger = conftest.fake_tracker(tmp_path)
     key, payload = "a-key-the-adapter-files-under", {
         "title": "a brief the adapter filed", "body": "The adapter filed this brief.",
-        "paths": ["src/new.py", "docs/new.md"], "slug": "a-new-brief"}
+        "paths": ["src/new.py", "docs/new.md"], "slug": "a-new-brief",
+        "category": "xyzzy-kind", "area": "xyzzy-area"}
     reference(run(tracker.SYNC, an_entry(key, payload), environment, tmp_path))
     body = issues(ledger)[0]["body"]
 
-    encoded = payload_markers(body)
-    assert len(encoded) == 1, body
-    assert body == as_the_script_laid_it_out(payload["body"], key, payload["paths"],
-                                             encoded[0])
-    assert payload_as_the_script_read_it(body) == payload
-    # The script searched for each marker as a quoted phrase.
+    held = [(tracker_jobs.KEY_MARKER_PREFIX, key)]
+    held += [(tracker_jobs.PATH_MARKER_PREFIX, one) for one in payload["paths"]]
+    held += [(tracker_jobs.SLUG_MARKER_PREFIX, payload["slug"])]
+    held += [(tracker_jobs.CLASSIFICATION_MARKER_PREFIXES[part], payload[part])
+             for part in tracker_jobs.CLASSIFICATION if part in payload]
+    assert body == f"{payload['body']}\n\n" + "\n".join(
+        marker_line(prefix, value) for prefix, value in held)
+    # The script searched for each of its markers as a quoted phrase.
     for phrase in [f"{github_tracker.KEY_MARKER_PREFIX}{key}",
                    *(f"{github_tracker.PATH_MARKER_PREFIX}{one}" for one in payload["paths"])]:
         assert phrase in body
+    assert payload_markers(body) == []
+    assert payload_as_the_script_read_it(body) is None
+    # The control: the same readers find and decode the copy in a body laid
+    # out as the script laid it out.
+    assert len(payload_markers(SCRIPTS_BODY)) == 1
+    assert payload_as_the_script_read_it(SCRIPTS_BODY) == SCRIPTS_PAYLOAD
 
 
 # ---------------------------------------------------------------------------

@@ -32,7 +32,8 @@ label of a scope rather than dropping the others.
     marks failed. A new issue carries every label it is filed with in the
     one request that creates it; an issue found under its own key gains, in
     one edit, only the labels it lacks, none in a scope it already holds one
-    in, and nothing is written where nothing is missing. A Blocked-by line
+    in, and nothing is written where nothing is missing; the kind's own label
+    is among them only where no scope holds the kind. A Blocked-by line
     quoted in a code block is not counted as written, and the line is
     written above the key marker that stands outside every block. A sync
     that found its issue and then answered transiently names the issue on
@@ -40,8 +41,9 @@ label of a scope rather than dropping the others.
   * **Query.** The dedupe answer reads the open briefs and the rejected closed
     ones rather than searching, attributes exactly the asked paths each
     carries on a line of its own outside every fenced code block and reports
-    no brief whose only marker for a path is quoted in one, reads every page
-    until one comes back short, and fails rather than
+    no brief whose only marker for a path is quoted in one, with the kind each
+    was filed under and a summary that is its body as a fetch reads it,
+    reads every page until one comes back short, and fails rather than
     shortening where a page cannot be read. A fetch answers the key that
     names the issue when handed back, its label and the brief recorded on it:
     the issue's number, by any form of reference, where it is in the project
@@ -239,10 +241,14 @@ def change_issue(ledger: Path, iid: int, **changes) -> None:
 
 
 def every_label_filed(block: dict, brief: dict) -> list[str]:
-    """Every label a filing of `brief` under `block` carries, worked out by hand."""
+    """Every label a filing of `brief` under `block` carries, worked out by hand:
+    the filing label; the kind's own label only where no scope holds the
+    kind (story-304), since beside a category scope it would be a second
+    place to correct the kind; a scoped label per part a scope holds; and
+    the column's."""
     settings = conftest.gitlab_settings(**block)
     wanted = [settings[LABEL]]
-    if brief.get("category"):
+    if brief.get("category") and not settings[CLASSIFICATION_SCOPES["category"]]:
         wanted.append(settings[CATEGORY_LABEL_PREFIX] + brief["category"])
     wanted += [scoped(settings[name], brief[part])
                for part, name in CLASSIFICATION_SCOPES.items()
@@ -740,8 +746,9 @@ def test_a_new_issue_carries_every_label_it_is_filed_with_in_the_request_creatin
 def test_an_issue_found_under_its_key_gains_only_labels_in_scopes_it_holds_none_in(
         tmp_path):
     """The issue already holds a status label and a severity label of its
-    own; the filing adds, in one edit, the filing label, the category label
-    and every other scope's label, and leaves those two scopes as they are."""
+    own; the filing adds, in one edit, the filing label and every other
+    scope's label, the category's among them, and leaves those two scopes as
+    they are."""
     environment, ledger = conftest.fake_glab(tmp_path)
     severity = CLASSIFICATION_SCOPES["severity"]
     held = [scoped(A_SCOPE, ELSEWHERE), scoped(EVERY_LABEL[severity], "xyzzy-held")]
@@ -781,6 +788,30 @@ def test_nothing_is_written_to_an_issue_found_under_its_key_that_lacks_no_label(
     assert labels_listed(edit["body"]["add_labels"]) == every[:1]
 
 
+def test_the_kinds_own_label_is_filed_only_where_no_scope_holds_the_kind(tmp_path):
+    """story-304: beside a category scope the kind is held in its scoped
+    label alone, so the issue carries no label under `category_label_prefix`.
+    The control is the same brief filed with the category scope empty, whose
+    issue carries the kind's own label and nothing in the scope."""
+    category_scope = CLASSIFICATION_SCOPES["category"]
+    without_a_scope = {**EVERY_LABEL, category_scope: ""}
+    kind = FULL_BRIEF["category"]
+    kind_label = conftest.gitlab_settings(**EVERY_LABEL)[CATEGORY_LABEL_PREFIX] + kind
+    in_the_scope = scoped(EVERY_LABEL[category_scope], "")
+    environment, ledger = conftest.fake_glab(tmp_path)
+
+    address_of(run(tracker.SYNC, an_entry(KEY, FULL_BRIEF), environment, tmp_path,
+                   block=EVERY_LABEL))
+    address_of(run(tracker.SYNC, an_entry(ALIAS, FULL_BRIEF), environment, tmp_path,
+                   block=without_a_scope))
+
+    beside_a_scope, with_no_scope = conftest.glab_issues(ledger)
+    assert scoped(EVERY_LABEL[category_scope], kind) in beside_a_scope["labels"]
+    assert kind_label not in beside_a_scope["labels"]
+    assert kind_label in with_no_scope["labels"]
+    assert [one for one in with_no_scope["labels"] if one.startswith(in_the_scope)] == []
+
+
 # ===========================================================================
 # Query: what is filed
 # ===========================================================================
@@ -816,6 +847,7 @@ def test_the_dedupe_answer_reports_open_briefs_and_rejected_closed_ones_with_the
                            [PATH_A, PATH_B, PATH_C])
     unlabelled = filed_brief(environment, ledger, tmp_path, "k-unlabelled", [PATH_A])
     rejected_b = filed_brief(environment, ledger, tmp_path, "k-rejected-b", [PATH_B])
+    keys = {open_a: "k-open-a", open_abc: "k-open-abc", rejected_b: "k-rejected-b"}
     closed_a = filed_brief(environment, ledger, tmp_path, "k-closed-a", [PATH_A])
     filed_brief(environment, ledger, tmp_path, "k-open-c", [PATH_C])
     change_issue(ledger, unlabelled, labels=[])
@@ -840,10 +872,14 @@ def test_the_dedupe_answer_reports_open_briefs_and_rejected_closed_ones_with_the
     for iid in (open_a, open_abc, rejected_b):
         item, issue = items[address(iid)], conftest.glab_issue(ledger, iid)
         assert item["title"] == issue["title"]
+        # The kind it was filed under, which its category marker records.
         assert item["category"] == A_KIND
-        assert "what k-" in item["summary"]
-        # The markers the summary leaves out are on the issue it summarises.
-        for marker in (tracker_jobs.PATH_MARKER_PREFIX, tracker_jobs.PAYLOAD_MARKER_PREFIX):
+        # story-304: the summary is the body exactly as a fetch reads it —
+        # the brief's own words, every marker line the filing wrote left out
+        # though each is on the issue it summarises.
+        assert item["summary"] == f"what {keys[iid]} says"
+        for marker in (tracker_jobs.KEY_MARKER_PREFIX, tracker_jobs.PATH_MARKER_PREFIX,
+                       tracker_jobs.CATEGORY_MARKER_PREFIX):
             assert marker in issue["description"]
             assert marker not in item["summary"]
     # Read, not searched: the answer made no search at all, where each filing
