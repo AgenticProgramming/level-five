@@ -62,6 +62,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 import git_remote
+import harness_config
 import item_update
 import launching
 import run_status
@@ -306,7 +307,7 @@ def main(target_root: Path, config: dict, *, apply: bool, out=None, err=None) ->
         return 1
     if not tracker.adapter_named(config):
         shipped = " or ".join(f"adapter: {name}" for name in sorted(tracker.shipped()))
-        print(f"{PROCESS}: {target_root / '.harness' / 'config.yaml'} names no tracker "
+        print(f"{PROCESS}: {target_root / harness_config.CONFIG_PATH} names no tracker "
               "adapter, so no item's column can be read; l5-reconcile reads it through "
               f"a built-in adapter alone. Name one in its tracker block ({shipped})",
               file=err)

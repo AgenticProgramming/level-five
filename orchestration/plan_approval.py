@@ -873,7 +873,7 @@ def _published_from(
     try:
         path = artifact.resolve().relative_to(worktree.resolve()).as_posix()
     except (OSError, ValueError):
-        stories = str(config.get("stories_dir", ".harness/stories")).strip().strip("/")
+        stories = str(harness_config.stories_dir(config)).strip().strip("/")
         path = f"{stories}/{artifact.name}"
     remote = remote or git_remote.resolve(worktree)
     address = git_remote.push_address(worktree, remote) if remote else ""
