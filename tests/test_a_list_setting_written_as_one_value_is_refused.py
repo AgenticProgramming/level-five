@@ -8,7 +8,11 @@ every command that reads a list setting refuses such a configuration before
 it does anything, naming the setting and saying how to write it: l5-run's
 pre-flight, l5-plan on a new session and on going back to one, and
 l5-inspect. The same setting written with nothing after it reads as an empty
-list, which is a list, and is not refused.
+list, which is a list, and is not refused. Since the story planned from the
+brief filed under 668 the words say that too, beside how to write each entry,
+so whoever wrote `[]` meaning an empty list is told how to write one: each
+problem says both, which is all l5-init's list shows of it, and so does the
+guidance every refusing entry point shows after the problems.
 
 The list settings are read from the configuration schema, each by the kind it
 declares, so a list setting the schema declares later is a case here with no
@@ -22,6 +26,7 @@ was reached" is the refusal's doing and not a drive that reaches nothing.
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -208,3 +213,39 @@ def test_the_same_setting_written_with_nothing_after_it_is_not_refused(
                                                  written(key, "nothing-after-it"), ctx)
     assert not refused, said
     assert went_on, said
+
+
+#: The two ways a list setting is written, as `unsaid` names the one a text
+#: leaves out.
+EACH_ENTRY = "each entry on a line of its own beginning with -"
+AN_EMPTY_LIST = "an empty list as the key with nothing after it"
+
+
+def unsaid(text: str) -> list[str]:
+    """Which of the two ways a list setting is written `text` leaves unsaid:
+    each entry on a line of its own, marked by a dash standing alone, and an
+    empty list, as the key with nothing after it."""
+    words = " ".join(text.lower().split())
+    missing = []
+    if not re.search(r"(?<!\S)-(?!\S)", words):
+        missing.append(EACH_ENTRY)
+    if "empty list" not in words or "nothing after" not in words:
+        missing.append(AN_EMPTY_LIST)
+    return missing
+
+
+@pytest.mark.parametrize("key", LIST_SETTINGS)
+def test_the_problem_and_the_guidance_each_say_how_to_write_each_entry_and_an_empty_list(key):
+    """The problem a list setting written as one value is refused for, which
+    every refusing entry point and l5-init's list show, and the guidance every
+    refusing entry point shows after the problems, each say both. The same
+    reading reports words saying only one of the two, which is the control."""
+    (problem,) = harness_config.list_setting_problems(
+        harness_config.config_from_text(written(key, "one-value")))
+    assert unsaid(problem) == [], problem
+    assert unsaid(harness_config.LIST_SETTING_GUIDANCE) == []
+
+    assert unsaid(f"{key}: write each entry on its own - line beneath it") \
+        == [AN_EMPTY_LIST]
+    assert unsaid(f"for an empty list write {key}: with nothing after it") \
+        == [EACH_ENTRY]

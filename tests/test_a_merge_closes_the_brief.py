@@ -19,17 +19,26 @@ The subjects, kept apart because they answer different questions:
     unreadable state each failing with the tool's words, and nothing else
     written on the issue;
   * **which stories a push brought**, driven through `l5-tracker close` in
-    repositories this module builds and commits into: the story artifacts the
-    configured stories directory holds at the later commit and not at the
-    earlier one, each read through the story parser, every outcome on a line
-    naming its story, and which outcomes exit non-zero, every other story
-    still attempted; the refusals before anything is asked; and the bound
-    each close is held to;
+    repositories this module builds and commits into: each commit's stories
+    directory read from the configuration that commit holds, whatever the
+    working tree's configuration names, and the default directory where a
+    commit holds none; the story artifacts whose name the later commit's
+    directory holds and the earlier commit's does not, so a push that only
+    moves the directory brings no story by it, each read through the story
+    parser; every outcome on a line naming its story, and which outcomes exit
+    non-zero, every other story still attempted; a configuration a commit
+    holds that is not UTF-8 text or names no one directory refused naming
+    the commit; a commit written as an option handed to no git command as
+    one, established from what git was asked; the refusals before anything
+    is asked; and the bound each close is held to;
   * **the workflow** GitHub's adapter offers, read from the template the
     adapter declares: its trigger, its guard, its permissions, its two
-    checkouts, the step that fails where no harness was checked out — run, in
-    a shell — and the hand-over of the push's commits through the
-    environment; and this repository's copy being what l5-init installs.
+    checkouts, the harness's taken at the revision the revision variable
+    names and from nothing else, the step that fails where no harness was
+    checked out, naming both variables — run, in a shell — and the hand-over
+    of the push's commits through the environment; this repository's copy
+    being what l5-init installs; and what l5-init says of it on installing
+    it naming the revision variable.
 
 What the module it replaces asserted of the removed script survives here in
 the form the story gives it: the brief recorded at the top level of an
@@ -40,11 +49,16 @@ as data; nothing links a pull request to the issue; and no value this
 repository configures is written into the shipped workflow.
 
 Every absence asserted has its control beside it: no call to the tracker
-beside a drive that makes one; nothing written on an issue beside a copy of
-the adapter whose close writes a comment, which the same reading reports;
-each declaration read off the template beside the same reader over a copy
-with it removed; and no configured value written down beside the same reader
-over a copy with one planted.
+beside a drive that makes one, in the same push wherever the push is read,
+and, where a commit of it is refused, in the same push with every commit
+readable; nothing
+written on an issue beside a copy of the adapter whose close writes a
+comment, which the same reading reports; no git command handed an option
+beside the same module with its refusal of such a commit taken away, which
+the same reading of what git was asked reports; each declaration read off the
+template beside the same reader over a copy with it removed; and no
+configured value written down beside the same reader over a copy with one
+planted.
 """
 from __future__ import annotations
 
@@ -62,6 +76,7 @@ import pytest
 import brief_close
 import brief_key
 import conftest
+import git_process
 import github_tracker
 import gitlab_tracker
 import harness_config
@@ -351,10 +366,23 @@ def test_a_question_naming_no_key_fails_and_asks_the_tracker_nothing(adapter, tm
 # ==========================================================================
 
 
-#: The stories directory every repository here configures: one this
-#: repository does not use, so a story found there was found by reading the
-#: configuration.
+#: The stories directory a repository here configures unless its test says
+#: otherwise: one this repository does not use, so a story found there was
+#: found by reading the configuration.
 STORIES = "zzz-plans"
+
+#: The configuration file, by its path from a repository's root as git is
+#: handed it, which is the form `committed` takes a path in.
+CONFIG_FILE = harness_config.CONFIG_PATH.as_posix()
+
+
+def configuration(stories: str | None = STORIES, *, block: str | None = None,
+                  extra: str = "") -> str:
+    """A configuration naming `stories` as its stories directory, or naming
+    none where it is None, beside a tracker block, the GitHub adapter's alone
+    where none is given."""
+    return ((conftest.tracker_block_text() if block is None else block)
+            + ("" if stories is None else f"stories_dir: {stories}\n") + extra)
 
 
 def a_repository(tmp_path: Path, *, block: str | None = None, extra: str = "",
@@ -362,13 +390,28 @@ def a_repository(tmp_path: Path, *, block: str | None = None, extra: str = "",
     """A repository configuring the stories directory above and a tracker
     block, the GitHub adapter's alone where none is given, committed."""
     root = tmp_path / name
-    (root / ".harness").mkdir(parents=True)
-    (root / ".harness" / "config.yaml").write_bytes((
-        (conftest.tracker_block_text() if block is None else block)
-        + f"stories_dir: {STORIES}\n" + extra).encode("utf-8"))
+    config = root.joinpath(*CONFIG_FILE.split("/"))
+    config.parent.mkdir(parents=True)
+    config.write_bytes(configuration(block=block, extra=extra).encode("utf-8"))
     (root / "README.md").write_bytes(b"a repository this module built\n")
     conftest.init_repository(root)
     return root
+
+
+def a_repository_holding_no_configuration(tmp_path: Path,
+                                          name: str = "unconfigured") -> Path:
+    """A repository whose first commit holds no configuration at all."""
+    root = tmp_path / name
+    root.mkdir(parents=True)
+    (root / "README.md").write_bytes(b"a repository this module built\n")
+    conftest.init_repository(root)
+    return root
+
+
+def in_the_working_tree(root: Path, text: str) -> None:
+    """Write `text` as the configuration of the checkout, committing nothing:
+    the configuration `l5-tracker` loads, and no commit's."""
+    root.joinpath(*CONFIG_FILE.split("/")).write_bytes(text.encode("utf-8"))
 
 
 def head(root: Path) -> str:
@@ -376,13 +419,18 @@ def head(root: Path) -> str:
                           text=True, check=True).stdout.strip()
 
 
-def committed(root: Path, files: dict[str, str]) -> str:
-    """Commit `files`, each by its path from the root, with Unix line endings
-    on every system, and answer the commit."""
-    for relative, text in files.items():
+def committed(root: Path, files: dict[str, str | bytes], *,
+              removed: tuple[str, ...] = ()) -> str:
+    """Commit `files`, each by its path from the root, text with Unix line
+    endings on every system and bytes exactly as given, with each path of
+    `removed` taken out, and answer the commit."""
+    for relative, content in files.items():
         path = root.joinpath(*relative.split("/"))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(text.encode("utf-8"))
+        path.write_bytes(content if isinstance(content, bytes)
+                         else content.encode("utf-8"))
+    for relative in removed:
+        root.joinpath(*relative.split("/")).unlink()
     conftest.commit_setup(root, "a commit this module made")
     return head(root)
 
@@ -446,7 +494,8 @@ def test_a_push_bringing_two_stories_plans_closes_both_briefs_and_names_each_sto
         plan("story-802"): an_artifact("story-802", first),
         plan("story-803"): an_artifact("story-803", second),
         plan("story-801"): an_artifact("story-801", earlier) + "# edited\n",
-        plan("story-809", ".harness/stories"): an_artifact("story-809", earlier),
+        plan("story-809", harness_config.DEFAULT_STORIES_DIR):
+            an_artifact("story-809", earlier),
     })
 
     done = close(root, fake.environment, before, after)
@@ -621,6 +670,233 @@ def test_a_commit_git_cannot_read_exits_non_zero_closes_nothing_and_runs_nothing
     assert fake.closes() == []
     assert fake.is_open(number)
     assert not (root / "zzz-ran").exists()
+
+
+#: Stories directories none of these repositories starts with: one a push
+#: moves the stories directory to, and a third one only the working tree's
+#: configuration names.
+MOVED_TO = "zzz-moved/plans"
+THIRD = "zzz-third"
+
+
+def test_a_push_that_moves_the_stories_directory_brings_only_the_story_new_to_it(
+        tmp_path, github):
+    """The earlier commit's configuration names one directory holding a
+    story's plan, and the later commit's names another holding a plan of the
+    same name: that story was not brought, so its brief is not asked about
+    and stays open. A story whose plan first appears in the later commit's
+    directory in the same push has its brief closed, which is the control."""
+    fake, (moved, landed, _) = github
+    root = a_repository(tmp_path)
+    before = committed(root, {plan("story-901"): an_artifact("story-901", moved)})
+    after = committed(root, {
+        CONFIG_FILE: configuration(MOVED_TO),
+        plan("story-901", MOVED_TO): an_artifact("story-901", moved),
+        plan("story-902", MOVED_TO): an_artifact("story-902", landed),
+    }, removed=(plan("story-901"),))
+
+    done = close(root, fake.environment, before, after)
+
+    assert done.returncode == 0, done.stderr
+    assert not fake.is_open(landed)
+    assert len(lines_naming(done, "story-902", landed)) == 1, done.stdout
+    assert fake.is_open(moved)
+    assert lines_naming(done, "story-901", moved) == []
+    # The one state read is the landed story's, whose brief it closed.
+    assert len(fake.reads()) == 1 and len(fake.closes()) == 1
+
+
+def test_each_commits_stories_are_read_from_its_own_configuration_whatever_the_working_tree_names(
+        tmp_path, github):
+    """The working tree's configuration names a third directory, which holds
+    a plan only the later commit has: the push's stories are still read from
+    the directory both commits' configurations name, so the plan new there
+    has its brief closed, the plan both commits hold does not, and the plan
+    in the third directory is not brought."""
+    fake, (earlier, configured, third) = github
+    root = a_repository(tmp_path)
+    before = committed(root, {plan("story-911"): an_artifact("story-911", earlier)})
+    after = committed(root, {
+        plan("story-912"): an_artifact("story-912", configured),
+        plan("story-913", THIRD): an_artifact("story-913", third),
+    })
+    in_the_working_tree(root, configuration(THIRD))
+
+    done = close(root, fake.environment, before, after)
+
+    assert done.returncode == 0, done.stderr
+    assert not fake.is_open(configured)
+    assert len(lines_naming(done, "story-912", configured)) == 1, done.stdout
+    assert fake.is_open(earlier) and fake.is_open(third)
+    assert lines_naming(done, "story-911", earlier) == []
+    assert lines_naming(done, "story-913", third) == []
+
+
+@pytest.mark.parametrize("holding_none", ["the-earlier", "the-later"])
+def test_a_commit_holding_no_configuration_reads_as_naming_the_default_stories_directory(
+        holding_none, tmp_path, github):
+    """One commit holds no configuration and the other one naming no stories
+    directory, while the working tree's names a third directory holding a
+    plan only the later commit has. A plan the default directory holds at
+    both commits was not brought and its brief stays open; a plan new to the
+    default directory has its brief closed; the plan in the third directory
+    is not brought."""
+    fake, (earlier, landed, third) = github
+    default = harness_config.DEFAULT_STORIES_DIR
+    naming_none = configuration(None)
+    root = a_repository_holding_no_configuration(tmp_path)
+    new = {plan("story-922", default): an_artifact("story-922", landed),
+           plan("story-923", THIRD): an_artifact("story-923", third)}
+    if holding_none == "the-earlier":
+        before = committed(root, {plan("story-921", default):
+                                  an_artifact("story-921", earlier)})
+        after = committed(root, {CONFIG_FILE: naming_none, **new})
+    else:
+        before = committed(root, {CONFIG_FILE: naming_none,
+                                  plan("story-921", default):
+                                  an_artifact("story-921", earlier)})
+        after = committed(root, new, removed=(CONFIG_FILE,))
+    in_the_working_tree(root, configuration(THIRD))
+
+    done = close(root, fake.environment, before, after)
+
+    assert done.returncode == 0, done.stderr
+    assert not fake.is_open(landed)
+    assert len(lines_naming(done, "story-922", landed)) == 1, done.stdout
+    assert fake.is_open(earlier) and fake.is_open(third)
+    assert lines_naming(done, "story-921", earlier) == []
+    assert lines_naming(done, "story-923", third) == []
+
+
+#: Configurations a commit may hold that the command refuses, each as the
+#: bytes committed beside words its refusal carries to say why: one that is
+#: not UTF-8 text, and two naming as the stories directory something that is
+#: not one directory.
+REFUSED_AT_A_COMMIT = {
+    "not-utf-8-text": (
+        configuration().encode("utf-8") + b"# \xff\xfe is no UTF-8\n",
+        "not UTF-8"),
+    "a-list-of-directories": (
+        configuration(None, extra="stories_dir:\n  - zzz-a\n  - zzz-b\n").encode("utf-8"),
+        "not one directory"),
+    "a-block": (
+        configuration(None, extra="stories_dir:\n  zzz-a: zzz-b\n").encode("utf-8"),
+        "not one directory"),
+}
+
+
+@pytest.mark.parametrize("which", ["before", "after"])
+@pytest.mark.parametrize("case", sorted(REFUSED_AT_A_COMMIT))
+def test_a_configuration_a_commit_holds_that_cannot_be_read_fails_naming_the_commit_and_closes_nothing(
+        case, which, tmp_path, github):
+    """The command exits non-zero naming the commit whose configuration it
+    could not read and saying why, and asks the tracker nothing, so the brief
+    of the story the push brings stays open, while the working tree's
+    configuration is readable. The same push with that commit's configuration
+    readable closes the brief, which is the control."""
+    fake, (number, _, _) = github
+    held, why = REFUSED_AT_A_COMMIT[case]
+
+    def push(name: str, held: bytes) -> tuple[Path, str, str]:
+        root = a_repository(tmp_path, name=name)
+        story = {plan("story-931"): an_artifact("story-931", number)}
+        if which == "before":
+            before = committed(root, {CONFIG_FILE: held})
+            after = committed(root, {CONFIG_FILE: configuration(), **story})
+        else:
+            before = head(root)
+            after = committed(root, {CONFIG_FILE: held, **story})
+            in_the_working_tree(root, configuration())
+        return root, before, after
+
+    root, before, after = push("refused", held)
+    done = close(root, fake.environment, before, after)
+
+    assert done.returncode != 0, done.stdout
+    assert {"before": before, "after": after}[which] in done.stderr, done.stderr
+    assert why in done.stderr, done.stderr
+    assert fake.calls() == []
+    assert fake.is_open(number)
+
+    readable = push("readable", configuration().encode("utf-8"))
+    control = close(readable[0], fake.environment, *readable[1:])
+    assert control.returncode == 0, control.stderr
+    assert not fake.is_open(number)
+
+
+#: A commit written as an option git would act on.
+AN_OPTION = "--output=zzz-ran"
+
+
+def handed_as_an_option(argv: list[str], commit: str) -> bool:
+    """Whether git's arguments hand it a word beginning with `commit` where
+    git reads options: before any `--` or `--end-of-options` ending them."""
+    for word in argv[1:]:
+        if word in ("--", "--end-of-options"):
+            return False
+        if word.startswith(commit):
+            return True
+    return False
+
+
+def git_asked(monkeypatch) -> list[list[str]]:
+    """Every git command started in this process from here on, as the
+    arguments it was started with, each still started as it was asked."""
+    asked: list[list[str]] = []
+    started = subprocess.run
+
+    def watching(argv, *args, **kwargs):
+        words = [str(word) for word in argv] if isinstance(argv, (list, tuple)) else []
+        if words[:1] == [git_process.GIT]:
+            asked.append(words)
+        return started(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", watching)
+    return asked
+
+
+def closed_in_this_process(root: Path, fake: Fake, before: str, after: str) -> int:
+    """`brief_close.close` for the push, run in this process so what git is
+    asked can be watched, with the checkout's configuration and the fake's
+    environment, as `l5-tracker close` runs it."""
+    with conftest.tracker_environment(fake.environment):
+        return brief_close.close(root, harness_config.load_config(root), before, after,
+                                 harness_root=HARNESS_ROOT, out=io.StringIO(),
+                                 err=io.StringIO())
+
+
+@pytest.mark.parametrize("which", ["before", "after"])
+def test_a_commit_written_as_an_option_reaches_no_git_command_as_an_option(
+        which, tmp_path, monkeypatch, github):
+    """Established from what git was asked: no git command started while the
+    push is read is handed the commit where git reads options, at either
+    commit, and the command fails, closing nothing. The controls: the same
+    module with its refusal of such a commit taken away hands git the commit
+    as an option, which the same reading of what git was asked reports; and
+    the push read from its own two commits closes the brief."""
+    fake, (number, _, _) = github
+    root = a_repository(tmp_path)
+    before = head(root)
+    after = committed(root, {plan("story-941"): an_artifact("story-941", number)})
+    commits = {"before": before, "after": after, which: AN_OPTION}
+    asked = git_asked(monkeypatch)
+
+    code = closed_in_this_process(root, fake, commits["before"], commits["after"])
+
+    assert code != 0
+    assert [argv for argv in asked if handed_as_an_option(argv, AN_OPTION)] == []
+    assert fake.closes() == []
+    assert fake.is_open(number)
+
+    with monkeypatch.context() as unguarded:
+        unguarded.setattr(brief_close, "_guarded", lambda commit: commit)
+        assert closed_in_this_process(root, fake, commits["before"],
+                                      commits["after"]) != 0
+    assert [argv for argv in asked if handed_as_an_option(argv, AN_OPTION)], asked
+    assert fake.is_open(number)
+
+    assert closed_in_this_process(root, fake, before, after) == 0
+    assert not fake.is_open(number)
 
 
 def test_a_gitlab_repository_closes_its_brief_through_its_own_adapter(tmp_path):
@@ -861,6 +1137,16 @@ def harness_path(text: str) -> str:
     return value(the_harness_checkout(text), "path")
 
 
+def revision_variable(text: str) -> str | None:
+    """The Actions variable the harness checkout takes its revision from,
+    where its revision is that variable's value and nothing else; None
+    otherwise."""
+    harness = the_harness_checkout(text)
+    written = (value(harness, "ref") if harness else None) or ""
+    found = re.fullmatch(r"\$\{\{\s*vars\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}", written)
+    return found.group(1) if found else None
+
+
 def entry_point(text: str) -> str:
     """The harness's entry point, as the workflow reaches it in its checkout."""
     return f"{harness_path(text)}/{github_tracker.HARNESS_ENTRY_POINT}"
@@ -938,11 +1224,21 @@ def test_it_checks_the_harness_out_from_the_variable_or_the_repository_itself():
     assert harness_path(TEMPLATE_TEXT)
 
 
+def test_it_checks_the_harness_out_at_the_revision_the_variable_names_and_from_nothing_else():
+    """The harness checkout's revision is the revision variable's value
+    alone, with no fallback beside it, so with the variable unset the
+    checkout is handed no revision. The reader's control is among the
+    removals below."""
+    assert revision_variable(TEMPLATE_TEXT) == github_tracker.HARNESS_REF_VARIABLE
+
+
 def test_where_the_harness_checkout_holds_no_entry_point_a_step_fails_naming_the_variable(
         tmp_path):
     """The step checking the harness was checked out, run in a shell: in a
     directory without the harness's entry point it fails, saying to set the
-    variable; with it, it passes."""
+    repository variable and naming the revision variable, since a revision
+    holding no entry point is another way to reach it; with the entry point,
+    it passes."""
     checking = [step for step in steps(TEMPLATE_TEXT)
                 if entry_point(TEMPLATE_TEXT) in (script_of(step) or "")
                 and step != the_close_step(TEMPLATE_TEXT)]
@@ -956,6 +1252,7 @@ def test_where_the_harness_checkout_holds_no_entry_point_a_step_fails_naming_the
                              capture_output=True, text=True)
     assert missing.returncode != 0
     assert github_tracker.HARNESS_REPOSITORY_VARIABLE in missing.stdout + missing.stderr
+    assert github_tracker.HARNESS_REF_VARIABLE in missing.stdout + missing.stderr
 
     present = workspace.joinpath(*entry_point(TEMPLATE_TEXT).split("/"))
     present.parent.mkdir(parents=True)
@@ -1002,6 +1299,9 @@ REMOVALS = {
     "the-whole-history": (r"(?m)^\s+fetch-depth:.*\n",
                           lambda text: value(the_repositorys_checkout(text), "fetch-depth")),
     "the-harness-repository": (r"(?m)^\s+repository:.*\n", the_harness_checkout),
+    "the-harness-revision": (
+        rf"(?m)^\s+ref:.*\bvars\.{re.escape(github_tracker.HARNESS_REF_VARIABLE)}\b.*\n",
+        revision_variable),
 }
 
 
@@ -1089,3 +1389,17 @@ def test_this_repository_holds_the_workflow_exactly_as_l5_init_installs_it(tmp_p
     installed = target.joinpath(*OFFERED.installs_to.split("/"))
     assert installed.read_bytes() == TEMPLATE.read_bytes()
     assert THIS_REPOSITORYS_COPY.read_bytes() == TEMPLATE.read_bytes()
+
+
+def test_installing_the_workflow_in_a_repository_that_is_not_the_harness_l5_init_names_the_revision_variable(
+        tmp_path):
+    """What l5-init says of the workflow it installs is what the adapter
+    declares the workflow needs, and that names the revision variable."""
+    environment, _ = conftest.fake_tracker(tmp_path / "fake")
+    target = tmp_path / "target"
+    done = conftest.initialise(target, "--tracker", github_tracker.NAME, env=environment)
+    assert done.returncode == 0, done.stderr
+    assert not target.joinpath(*OFFERED.needs_nothing_where.split("/")).exists()
+    assert target.joinpath(*OFFERED.installs_to.split("/")).is_file()
+    assert github_tracker.HARNESS_REF_VARIABLE in OFFERED.needs
+    assert OFFERED.needs in done.stdout, done.stdout

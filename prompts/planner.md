@@ -186,10 +186,9 @@ cannot finish is the expensive thing this question exists to avoid.
    discard it; and that typing approve approves the draft.
 6. The story id is {{story_id}}. Write the approved artifact to
    {{stories_dir}}/{{story_id}}.yaml, a path from the repository's root, and
-   give it that id. Do not derive an
-   id by listing that directory: the id above was reserved on the remote
-   before this session started, so no other clone can be planning it, and a
-   listing is a reading of this clone alone.
+   give it that id. Do not derive an id by listing that directory: the id
+   above was reserved on the remote before this session started, so no other
+   clone can be planning it, and a listing is a reading of this clone alone.
 7. Do not commit anything. When this session ends, l5-plan validates the
    artifact you wrote; when it is valid, l5-plan commits it — that file and
    nothing else, on the branch you are on — and pushes it. Committing is
