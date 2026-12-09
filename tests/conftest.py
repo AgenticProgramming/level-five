@@ -5268,6 +5268,17 @@ GLAB_TOLD_TO_REFUSE = "the fake glab was told to refuse"
 GLAB_FREE_REFUSES_BLOCKING = ("403 Forbidden: blocked issues are not available "
                               "on this project's tier")
 
+#: What the fake answers a `--hostname` carrying a colon or a slash with, as
+#: `glab api` refuses one: its `validate` checks the value through
+#: `glinstance.HostnameValidator`, which takes a server's name alone, so a
+#: server handed over with its port, or with a path, is refused before
+#: anything is asked of GitLab. A fact about glab the fake holds, and no value
+#: the adapter declares.
+GLAB_REFUSES_HOSTNAME = "error parsing --hostname: invalid hostname"
+
+#: The characters `glab api` refuses in a `--hostname`.
+GLAB_HOSTNAME_REFUSES = (":", "/")
+
 #: The most items one page of a GitLab listing holds, whatever `per_page`
 #: asks: a fact about GitLab the fake holds, from GitLab's REST API
 #: documentation, and no value the adapter declares.
@@ -5326,8 +5337,10 @@ It answers `glab api` alone -- a method, perhaps a host, perhaps a header, a
 body on stdin (`--input -`) and one endpoint -- and refuses anything else:
 another subcommand, `--paginate`, a body read from a file, and a field given
 on the command line (`-f`, `-F`, `--field`, `--raw-field`), which is where an
-issue body must never travel. Every request is recorded before it is
-answered, with its name, its whole argv, its host, its method, its endpoint
+issue body must never travel. It refuses a `--hostname` carrying a colon or a
+slash, as `glab api` does, so a server handed over with its port is refused
+as glab refuses it. Every request is recorded before it is answered or
+refused, with its name, its whole argv, its host, its method, its endpoint
 and the body it carried; a listing's record also names the issue numbers it
 answered.
 
@@ -5585,6 +5598,8 @@ def shown_status(status):
 
 
 asked, problem = read_request(argv)
+if asked and any(one in asked["host"] for one in @HOSTNAME_REFUSES@):
+    problem = "@REFUSES_HOSTNAME@"
 name, segment, rest, query = route(asked) if asked else ("@UNANSWERED@", "", [], {})
 body = None
 if asked and asked["input"] is not None:
@@ -5783,6 +5798,8 @@ _FAKE_GLAB_NAMES = {
     "@STUB_ACCOUNT@": GLAB_STUB_ACCOUNT,
     "@TOLD_TO_REFUSE@": GLAB_TOLD_TO_REFUSE,
     "@BLOCKS_REFUSAL@": GLAB_FREE_REFUSES_BLOCKING,
+    "@REFUSES_HOSTNAME@": GLAB_REFUSES_HOSTNAME,
+    "@HOSTNAME_REFUSES@": repr(GLAB_HOSTNAME_REFUSES),
     "@MOST_PER_PAGE@": str(GITLAB_MOST_PER_PAGE),
     "@SCOPE@": GITLAB_SCOPE_SEPARATOR,
     "@PREMIUM@": GITLAB_PREMIUM,

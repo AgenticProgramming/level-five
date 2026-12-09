@@ -83,20 +83,38 @@ which is the root followed by its username. It is read at most once per server
 in a job, and only in a job that reads an address — an issue's address in a
 fetch, an item job or a filing's blocker, or a pass's HTTPS push address — so
 such a job costs one more read on every GitLab, root-hosted ones included, and
-no setting has to be kept in step with glab's. The root is matched with case
-ignored, as the server and the username it is read beside are, so an address
-writing the sub-path in other capitals is read beneath it: it can name nothing
-else on that server, and GitLab finds a project's path in any capitals. A push
-address over SSH carries no web root, and its path is read as it is. The
-server handed to glab is still the address's server alone, written as the
-address writes it: glab reaches a sub-path through its own setting, which the
-harness neither configures nor reads. An issue's address is read after any
-user information it carries, a user name and password or a token, so it names
-the issue the same address without it names, glab is handed none of it, and
-the two share one read of the root; what a job prints never carries it,
-because `tracker_jobs` removes it from every line a job prints on stderr. An
-address that is not beneath its server's root, or a root that cannot be read,
-fails the job before anything is written.
+no setting has to be kept in step with glab's. It is read on the server glab
+is asked about for what the address names: an issue's address's own server,
+and for a pass or lookup, the server it is posted on or looked for on. The
+root is matched with case ignored, as the server and the username it is read
+beside are, so an address writing the sub-path in other capitals is read
+beneath it: it can name nothing else on that server, and GitLab finds a
+project's path in any capitals. A push address over SSH carries no web root,
+and its path is read as it is.
+
+**glab is told a server read from an address by its name alone.** An issue's
+address's server is read by `tracker_jobs.repository_of_url`, which starts
+from `tracker_jobs._url_parts`, the one reading of an address, as
+`tracker_jobs.server_of_url` does in reading the server a push address
+reaches, so it is the address's server without user information or a port,
+in the capitals the address writes it in, and an issue address and a push
+address on one server name the same server to glab.
+glab refuses to be told a server carrying a port (`glab api --hostname`
+takes a name alone), so a GitLab on another port is reached through glab's
+own API-host setting for the server's name — its login's API host, or
+`GITLAB_API_HOST` — as one under a sub-path is reached through its subfolder
+setting; the harness configures and reads neither. Where the root cannot be
+read on an address's own server and the address writes a port, the failure
+says glab was asked about that server without the port, and how such a GitLab
+is reached (`_port_left_out`). An address whose text after its server's colon
+is not a port names no issue. A host the configuration or a question names is
+handed to glab as written. An issue's address is read after any user
+information it carries, a user name and password or a token, so it names the
+issue the same address without it names, glab is handed none of it, and the
+two share one read of the root; what a job prints never carries it, because
+`tracker_jobs` removes it from every line a job prints on stderr. An address
+that is not beneath its server's root, or a root that cannot be read, fails
+the job before anything is written.
 
 **A pass is trusted by role or by name.** A recorded pass is trusted where
 its author is named in `trusted_accounts` or is a member of the project,
@@ -167,6 +185,18 @@ BODY_LIMIT = 1048576
 #: What separates a scoped label's scope from its value.
 SCOPE_SEPARATOR = "::"
 
+#: The heading of the section in the harness's own README, not the target's,
+#: that says how a GitLab is set up for the harness, which the host setting's
+#: description and a failed read of a web root name. It is held here once so
+#: a test can compare it with the heading README.md carries.
+SETUP_SECTION_HEADING = "Setting up GitLab"
+
+#: The heading of the section in the harness's own README, not the target's,
+#: that shows the CI job closing a merged story's brief, which SUMMARY names.
+#: It is held here once so a test can compare it with the heading README.md
+#: carries.
+CLOSE_SECTION_HEADING = "Closing a merged story's brief"
+
 _T = adapters.TEXT
 
 
@@ -188,7 +218,11 @@ SETTINGS: tuple[adapters.Setting, ...] = (
                      "as https://example.com/gitlab, is named by its server alone "
                      "(example.com): glab is told the sub-path through its own "
                      "subfolder setting, and the adapter asks GitLab where its web pages "
-                     "start."),
+                     "start. So is a GitLab served on a port other than its scheme's "
+                     "default, such as https://example.com:8443 (example.com again): "
+                     "glab refuses a host carrying a port, and is told the port through "
+                     "its API-host setting for that name, as the harness's README says "
+                     f"under \"{SETUP_SECTION_HEADING}\"."),
     adapters.Setting("project", _T, "",
                      "The project, by full path such as group/subgroup/name or by numeric "
                      "id; empty means the project the target's git remote names, as glab "
@@ -244,7 +278,7 @@ SUMMARY = (
     "close_merged_briefs at yes, a brief is closed only once a job of the "
     "project's own CI runs l5-tracker close --before \"$CI_COMMIT_BEFORE_SHA\" "
     "--after \"$CI_COMMIT_SHA\" on each push to the default branch, as the "
-    "harness's README shows under \"Closing a merged story's brief\", and until "
+    f"harness's README shows under \"{CLOSE_SECTION_HEADING}\", and until "
     "such a job exists nothing closes one."
 )
 
@@ -315,13 +349,13 @@ class Where:
         return f"projects/{self.project}/issues/{self.iid}"
 
 
-#: An issue's address: its server, read after any user information the
-#: address carries up to the last `@` before its path, as
-#: `tracker_jobs.repository_of_url` reads a push address's host, and its path
-#: from the first `/` to the issue's number, the web root of a GitLab under a
-#: sub-path included.
+#: An issue's address, as its shape and its path: http or https, then any
+#: user information and the server, then its path from the first `/` to the
+#: issue's number, the web root of a GitLab under a sub-path included. The
+#: server is not read here: `tracker_jobs.repository_of_url` reads it, as it
+#: reads a push address's, without user information or a port.
 _ADDRESS = re.compile(
-    r"^https?://(?:[^/?#]*@)?([^/?#@]+)"
+    r"^https?://(?:[^/?#]*@)?[^/?#@]+"
     r"(/.+?(?:/-)?/(?:issues|work_items)/[0-9]+)/?(?:[?#].*)?$")
 
 #: The path of an issue beneath its GitLab's web root: the project's full
@@ -353,6 +387,28 @@ def _web_root(account) -> str | None:
     if not path.casefold().endswith(tail.casefold()):
         return None
     return path[:-len(tail)]
+
+
+def _port_left_out(server: str, address: str) -> str:
+    """Where `server` is `address`'s own server, as `tracker_jobs` reads it,
+    and the address writes a port, a clause a failed read of the web root
+    ends with: glab was asked about the server by its name without that
+    port, and a GitLab served on another port is reached through glab's
+    API-host setting for that name. "" otherwise, a server the configuration
+    or a question named that differs from the address's own among it; one
+    named that is the address's own server, case ignored, gets the clause.
+    It names the server and the port the address writes and nothing else of
+    the address, so it carries none of the address's user information."""
+    own, _ = tracker_jobs.repository_of_url(address)
+    port = tracker_jobs.port_of_url(address)
+    if not (own and port) or server.casefold() != own.casefold():
+        return ""
+    return (f"; glab was asked about {server} by that name alone, without the port {port} "
+            f"the address writes, because glab is told no server carrying a port, and a "
+            f"GitLab served on another port is reached through glab's API-host setting for "
+            f"its name, here {server}:{port} recorded as the API host of glab's login for "
+            f"{server} or given in GITLAB_API_HOST, as the harness's README says under "
+            f"\"{SETUP_SECTION_HEADING}\"")
 
 
 class _Job(tracker_jobs.Job):
@@ -453,7 +509,10 @@ class _Job(tracker_jobs.Job):
         """The path the GitLab on `server` serves its web pages beneath, ""
         at the root of its server, read from that GitLab's answer about the
         account glab is logged in as, at most once per server in the job;
-        where it cannot be read, the job fails before anything is written."""
+        where it cannot be read, the job fails before anything is written,
+        saying, where `server` is the address's own server and the address
+        writes a port, that glab was asked about it without that port and
+        how such a GitLab is reached (`_port_left_out`)."""
         held = self._roots.get(server.casefold())
         if held is not None:
             return held
@@ -463,7 +522,7 @@ class _Job(tracker_jobs.Job):
             self.fail(f"the address {address} could not be read, because where the GitLab "
                       f"on {server} serves its web pages could not be read from its answer "
                       f"about the account glab is logged in as, so nothing was written"
-                      f"{said(read)}")
+                      f"{said(read)}{_port_left_out(server, address)}")
         self._roots[server.casefold()] = root
         return root
 
@@ -511,12 +570,17 @@ class _Job(tracker_jobs.Job):
         read beneath the web root of the GitLab on its server (`beneath_root`), so
         on a GitLab under a sub-path such as https://example.com/gitlab the
         project is the path after the sub-path, and on one at the root of its
-        server it is the whole path, as it always was. The server handed to
-        glab is the address's server alone, read after any user information
-        the address carries and written as the address writes it, so an
-        address carrying a user name and password, or a token, names the
-        issue the same address without it names, and glab is handed none of
-        it; glab reaches a sub-path through its own setting."""
+        server it is the whole path, as it always was. `_ADDRESS` decides the
+        address's shape and path; its server is read by
+        `tracker_jobs.repository_of_url`, as a push address's is, so the
+        server handed to glab is the address's server alone, without any user
+        information the address carries or the port it writes, in the
+        capitals the address writes it in. So an address carrying a user name
+        and password, or a token, names the issue the same address without it
+        names, and glab is handed none of it; glab reaches a sub-path through
+        its subfolder setting and another port through its API-host setting,
+        and is told no server carrying a port. An address whose text after its
+        server's colon is not a port names no issue."""
         reference = reference.strip()
         number = tracker_jobs.number_form(reference)
         if number is not None:
@@ -524,8 +588,10 @@ class _Job(tracker_jobs.Job):
         found = _ADDRESS.match(reference)
         if not found:
             return None
-        server = found.group(1)
-        issue = _ISSUE_PATH.match(self.beneath_root(reference, server, found.group(2)))
+        server, _ = tracker_jobs.repository_of_url(reference)
+        if not server:
+            return None
+        issue = _ISSUE_PATH.match(self.beneath_root(reference, server, found.group(1)))
         if not issue:
             return None
         return Where(server, _segment(issue.group(1)), issue.group(2))
@@ -961,18 +1027,19 @@ def _is_project(project: str) -> bool:
     return project.isdigit() or _is_project_path(project)
 
 
-def _pushed_to(job: _Job, url: str, host: str, path: str) -> str:
-    """The project a push address names. Over HTTPS its path is a web
-    address's, read beneath the web root of the GitLab on its host as `where`
-    reads an issue's address, so a GitLab under a sub-path is read past it;
-    over SSH it carries no web root, and its path is the project's as it is.
-    A failure names the HTTPS address as it was handed over; a user name,
-    password or token kept there is never printed, because
-    `tracker_jobs.run` removes the user information from every line a job
-    prints on stderr."""
+def _pushed_to(job: _Job, url: str, server: str, path: str) -> str:
+    """The project a push address names, `server` being the server the pass
+    is posted on or looked for on, as `_place` decided it. Over HTTPS its
+    path is a web address's, read beneath the web root of the GitLab on that
+    server as `where` reads an issue's address, so a GitLab under a sub-path
+    is read past it; over SSH it carries no web root, and its path is the
+    project's as it is. A failure names the HTTPS address as it was handed
+    over; a user name, password or token kept there is never printed,
+    because `tracker_jobs.run` removes the user information from every line
+    a job prints on stderr."""
     if not path or not _WEB_ADDRESS.match(url):
         return path
-    return job.beneath_root(url, host, f"/{path}")[1:]
+    return job.beneath_root(url, server, f"/{path}")[1:]
 
 
 def _place(job: _Job, question: dict) -> Place | None:
@@ -983,31 +1050,34 @@ def _place(job: _Job, question: dict) -> Place | None:
     carries a push address, the project that address names, nested groups
     included, so a pass a completed run hands over lands in the project the
     push landed in; otherwise the configured project; otherwise the project
-    glab resolves from the target's git remote. An HTTPS push address's path
-    is read beneath the web root of the GitLab on its host (`_pushed_to`),
-    which is read for it then and only then, so a GitLab under a sub-path is
-    read past it; an SSH one's path is the project's as it is, a slash after
-    the colon or not. A push address with which git would reach no server —
-    a local or relative path, a drive path, a `file://` address whatever host
-    it names, or one handing the push to a helper program — or whose path no
-    project could have, gives no place, and neither does a `repo` no project
-    could have — each decided before anything is started.
+    glab resolves from the target's git remote. A push address with which
+    git would reach no server — a local or relative path, a drive path, a
+    `file://` address whatever host it names, or one handing the push to a
+    helper program — or whose path no project could have, gives no place,
+    and neither does a `repo` no project could have — each decided before
+    anything is started.
 
     The host is the question's `host`, else the configured host, else the
     server the push address reaches, read through ssh for an address git
     reaches over SSH (`tracker_jobs.server_of_url`), with `SSH_PORT_443_SERVERS`
-    read as gitlab.com however that server was read; ssh is asked nothing
-    where the question or the configuration names a host. Empty leaves the
-    host to glab.
+    read as gitlab.com however that server was read, and without the port an
+    address writes; ssh is asked nothing where the question or the
+    configuration names a host. Empty leaves the host to glab.
+
+    Only once the host is decided is an HTTPS push address's path read
+    beneath the web root of the GitLab on that host (`_pushed_to`), which is
+    read for it then and only then, so the root comes from the GitLab the
+    pass is posted on or looked for on, and a GitLab under a sub-path is read
+    past it; an SSH one's path is the project's as it is, a slash after the
+    colon or not. What lies beneath the root that no project could have gives
+    no place.
     """
     url = tracker_jobs.text(question.get("remote_url"))
     project = tracker_jobs.text(question.get("repo"))
+    url_path = ""
     if not project and url:
         url_host, url_path = tracker_jobs.repository_of_url(url)
         if not url_host or not _is_project_path(url_path):
-            return None
-        project = _pushed_to(job, url, url_host, url_path)
-        if not _is_project_path(project):
             return None
     elif not project:
         project = job.settings["project"].strip()
@@ -1016,6 +1086,10 @@ def _place(job: _Job, question: dict) -> Place | None:
     server = tracker_jobs.Server(tracker_jobs.text(question.get("host")) or job.host)
     if not server.host and url:
         server = tracker_jobs.server_of_url(job, url, SSH_PORT_443_SERVERS)
+    if url_path:
+        project = _pushed_to(job, url, server.host, url_path)
+        if not _is_project_path(project):
+            return None
     if not project:
         job.host = server.host
         return Place(server.host, job.project(), "the project the target's git remote names",

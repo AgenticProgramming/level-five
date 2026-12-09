@@ -1020,19 +1020,20 @@ def _bracket_end(text: str, start: int) -> int:
     return start
 
 
-def _url_host_and_path(rest: str) -> tuple[str, str]:
-    """The host and path of an address with a scheme, `rest` being what
-    follows `scheme://`; ("", "") where it names no host, or no path.
+def _url_host_and_path(rest: str) -> tuple[str, str, str]:
+    """The host, path and port of an address with a scheme, `rest` being what
+    follows `scheme://`; ("", "", "") where it names no host, or no path.
 
     The host ends at the first slash after it, a slash inside brackets apart.
     User information, everything before the last @ ahead of the host, is not
-    the host. A port is dropped, an empty one included, and a host followed
-    by anything git would not read as a port names no host."""
+    the host. A port is not part of the host: it is answered apart, "" where
+    none is written or an empty one is, and a host followed by anything git
+    would not read as a port names no host."""
     first_slash = rest.find("/")
     start = rest.rfind("@", 0, first_slash if first_slash >= 0 else len(rest)) + 1
     slash = rest.find("/", _bracket_end(rest, start))
     if slash < 0:
-        return "", ""
+        return "", "", ""
     written, path = rest[start:slash], rest[slash:]
     end = _bracket_end(written, 0)
     if end:
@@ -1041,8 +1042,8 @@ def _url_host_and_path(rest: str) -> tuple[str, str]:
         host, colon, port = written.partition(":")
         after = colon + port
     if after and not (after.startswith(":") and _is_port(after[1:])):
-        return "", ""
-    return host, path
+        return "", "", ""
+    return host, path, after[1:]
 
 
 def _scp_host_and_path(url: str) -> tuple[str, str]:
@@ -1063,9 +1064,10 @@ def _scp_host_and_path(url: str) -> tuple[str, str]:
     return host, url[colon + 1:]
 
 
-def _url_parts(url: str) -> tuple[str, str, bool]:
-    """The host and path a remote URL names, and whether git reaches it over
-    SSH; ("", "", False) where git would reach no server with it.
+def _url_parts(url: str) -> tuple[str, str, bool, str]:
+    """The host and path a remote URL names, whether git reaches it over SSH,
+    and the port written after its host; ("", "", False, "") where git would
+    reach no server with it.
 
     It is read in git's order. An address handing the push to a helper
     program (`<helper>::<address>`) names no server, because what follows the
@@ -1076,27 +1078,30 @@ def _url_parts(url: str) -> tuple[str, str, bool]:
     `SSH_SCHEMES`. An address with no colon, or with a slash before its first
     colon, is a path on this machine. Anything else is the scp-like form, git
     reaches it over SSH, and its path may begin with a slash or not. A host
-    written in brackets is answered with them, as the address writes it.
+    written in brackets is answered with them, as the address writes it. The
+    port is a URL's, written after its host, "" where it writes none or an
+    empty one; the scp-like form writes none there, a port inside the
+    brackets of its host being ssh's (`_bracketed`).
     """
     url = url.strip()
     if not url or _HELPER_FORM.match(url) or _DRIVE_FORM.match(url):
-        return "", "", False
+        return "", "", False, ""
     found = _URL_FORM.match(url)
     if found:
         scheme = found.group(1).lower()
         if scheme == FILE_SCHEME:
-            return "", "", False
-        host, path = _url_host_and_path(found.group(2))
+            return "", "", False, ""
+        host, path, port = _url_host_and_path(found.group(2))
         if not host:
-            return "", "", False
-        return host, path, scheme in SSH_SCHEMES
+            return "", "", False, ""
+        return host, path, scheme in SSH_SCHEMES, port
     colon, slash = url.find(":"), url.find("/")
     if colon < 0 or 0 <= slash < colon:
-        return "", "", False
+        return "", "", False, ""
     host, path = _scp_host_and_path(url)
     if not host:
-        return "", "", False
-    return host, path, True
+        return "", "", False, ""
+    return host, path, True, ""
 
 
 def repository_of_url(url: str) -> tuple[str, str]:
@@ -1104,17 +1109,30 @@ def repository_of_url(url: str) -> tuple[str, str]:
     would reach no server with it, as with a path on this machine, a drive
     path, a `file://` address or one handing the push to a helper program.
 
-    The host is the one the address carries, in brackets where it is written
-    in them. The repository path is the path git would ask that server for,
-    with no slash at its start or end and no final .git. Where the server a
-    push landed on is about to be used, `server_of_url` reads it instead,
-    through ssh for an address git reaches over SSH.
+    The host is the one the address carries, without the user information
+    before it or a port after it, in the capitals the address writes it in,
+    and in brackets where it is written in them; the GitLab adapter tells
+    glab an issue's address's server as this host, since glab is told no
+    server carrying a port, and `port_of_url` answers the port from the same
+    reading. The repository path is the path
+    git would ask that server for, with no slash at its start or end and no
+    final .git. Where the server a push landed on is about to be used,
+    `server_of_url` reads it instead, through ssh for an address git reaches
+    over SSH.
     """
-    host, path, _ = _url_parts(url)
+    host, path, _, _ = _url_parts(url)
     if not host:
         return "", ""
     path = re.sub(r"\.git$", "", path.strip("/"))
     return host, path.strip("/")
+
+
+def port_of_url(url: str) -> str:
+    """The port an address writes after its host, from the same reading
+    `repository_of_url` answers its host from; "" where it writes none or an
+    empty one, where it names no server, and for the scp-like form, which
+    writes none after its host."""
+    return _url_parts(url)[3]
 
 
 # --- the server an SSH push address reaches ------------------------------
@@ -1257,7 +1275,7 @@ def server_of_url(job: Job, url: str, port_443: dict[str, str]) -> Server:
     first, the second is answered, because a push that landed on the port-443
     name landed on the main server.
     """
-    host, _, over_ssh = _url_parts(url)
+    host, _, over_ssh, _ = _url_parts(url)
     if not host:
         return Server("")
     if not over_ssh:
