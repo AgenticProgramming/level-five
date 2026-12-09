@@ -1,12 +1,13 @@
 """The tracker seam: for each job, whether an adapter, a command or nothing does it.
 
-The harness asks a tracker seven things — file a brief (`sync`), answer what is
-already filed or fetch one brief (`query`), say something about one item
-(`item`), record a passing suite run (`pass`), look a recorded pass up
-(`lookup`), say what the tracker still needs set up (`setup`) and close the
-brief a merged story was planned from (`close`). `lookup`, `setup` and `close`
-are carried only by an adapter; the others are carried one of three ways, and
-this module is the one place that decides which:
+The harness asks a tracker to file a brief (`sync`), answer what is already
+filed or fetch one brief (`query`), say one thing about one item (`item`),
+record a passing suite run (`pass`), look a recorded pass up (`lookup`), say
+what the tracker still needs set up (`setup`), close the brief a merged story
+was planned from (`close`) and say, without writing, which of a story's
+moments one item's column stands for (`status`). `lookup`, `setup`, `close`
+and `status` are carried only by an adapter; the others are carried one of
+three ways, and this module is the one place that decides which:
 
 - **by the adapter the `tracker` block names**, run in this process —
   GitHub's and GitLab's are built in, see `github_tracker` and
@@ -46,6 +47,7 @@ from pathlib import Path
 
 import adapters
 import command_words
+import harness_config
 import process_tree
 
 #: The configuration key the tracker block is read under.
@@ -69,7 +71,13 @@ SETUP_TIMEOUT_SECONDS = 60.0
 #: close` once per story a push to the default branch brought. Its question
 #: carries one brief key, and it runs under item_update_timeout_seconds.
 CLOSE = "close"
-JOBS = (SYNC, QUERY, ITEM, PASS, LOOKUP, SETUP, CLOSE)
+#: Which of a story's moments one item's column stands for, the column and
+#: whether the item is closed, asked by `l5-reconcile` once per story it
+#: compares. It reads and never writes; its question carries one item key,
+#: its answer's shape is `tracker_jobs.status_answer`'s, and it runs under
+#: item_update_timeout_seconds.
+STATUS = "status"
+JOBS = (SYNC, QUERY, ITEM, PASS, LOOKUP, SETUP, CLOSE, STATUS)
 
 #: How much of what a tracker job said is kept as the reason it failed, in
 #: characters: a tail rather than the whole, because the reason goes into a
@@ -296,7 +304,7 @@ REFUSAL_GUIDANCE = (
 
 def refusal_header(target_root) -> str:
     """The line an entry point refusing a tracker problem opens with."""
-    return (f"{Path(target_root) / '.harness' / 'config.yaml'} reaches its "
+    return (f"{Path(target_root) / harness_config.CONFIG_PATH} reaches its "
             "tracker in a way the harness cannot use:")
 
 

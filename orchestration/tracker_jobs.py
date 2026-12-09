@@ -1,9 +1,9 @@
 """What every built-in tracker adapter's jobs share, whichever tracker answers them.
 
 The GitHub adapter (`github_tracker`) and the GitLab adapter (`gitlab_tracker`)
-carry out the same seven jobs — sync, query, item, pass, lookup, setup and
-close — against different services. Everything about those jobs that is not
-about a service is here, once, and both adapters use it:
+carry out the same jobs, those `tracker.JOBS` names, against different
+services. Everything about those jobs that is not about a service is here,
+once, and both adapters use it:
 
 - **the markers** an item's body carries (`l5-sync-key: `, `l5-path: `,
   `l5-payload: `, and the `l5-story-begin`/`l5-story-end` projection region),
@@ -21,13 +21,26 @@ about a service is here, once, and both adapters use it:
   is not a whole number is never chosen: where one is among them, which
   issue is the earliest is not known, and the lookup fails;
 - **how each job's question is read**, with the words a malformed one is
-  refused in;
+  refused in — an item question carrying both a document and a status among
+  them, refused as one carrying neither is, before anything is read or
+  written;
+- **the size rule** a document is published by (`fitted_body`): the full
+  projection where the item's body then fits the service's limit, otherwise
+  the shortened copy the question carries, with a link to the committed
+  artifact where the adapter can name one, and otherwise nothing at all, the
+  job failing to say the plan would not fit even shortened. Each adapter
+  supplies its service's limit and its link;
 - **the key a fetch answers**: a key written as a number, or as `#` and a
   number, is that number; an issue's address is its number where the issue
   is in the project or repository a bare number resolves to, and its address
   otherwise, so the key always names the issue when handed back;
-- **the routing** of a newly filed item's column, and the mapping of a story's
-  moment to its column;
+- **the routing** of a newly filed item's column, the mapping of a story's
+  moment to its column, and back, the moments a column stands for
+  (`moments_of`);
+- **the status read's answer**: which moments an item's column stands for,
+  the column, whether the item is closed and whether a board is configured at
+  all, written by `status_answer` and read by `read_status_answer`, each
+  adapter supplying the read of its own service;
 - **the pass text** a passing suite run is recorded under, and the reading of
   it back;
 - **the reading of a remote URL** into the host and the repository path it
@@ -101,7 +114,7 @@ PASS_TEXT_LIMIT = 140
 ERROR_TAIL_LENGTH = tracker.ERROR_TAIL_LENGTH
 TRANSIENT = 75
 JOB_NAMES = (tracker.SYNC, tracker.QUERY, tracker.ITEM, tracker.PASS, tracker.LOOKUP,
-             tracker.SETUP, tracker.CLOSE)
+             tracker.SETUP, tracker.CLOSE, tracker.STATUS)
 
 #: The parts of a brief's classification an adapter may write, in the order
 #: an entry's payload names them.
@@ -730,16 +743,33 @@ def items_answer(items: list[dict]) -> str:
 
 @dataclass(frozen=True)
 class ItemQuestion:
-    """An item question: the item, the story, and a document, a status or both."""
+    """An item question: the item, the story, and a document or a status.
+
+    A document question also carries what publishing a plan too long for its
+    item needs: the `shortened` copy, the `revision` the publishing tree's
+    push landed at, the artifact's `path` in the repository and the
+    `push_address` that push went to, each empty where the question carried
+    none. A status question carries none of them.
+    """
 
     key: str
     story_id: str
     document: str
     status: str
+    shortened: str = ""
+    revision: str = ""
+    path: str = ""
+    push_address: str = ""
 
 
 def read_item_question(job: Job, question: bytes) -> ItemQuestion:
-    """The item question on stdin, or the reason it cannot be acted on."""
+    """The item question on stdin, or the reason it cannot be acted on.
+
+    A question carrying neither a document nor a status is refused, and so is
+    one carrying both: a document and a status travel in questions of their
+    own, so a document that cannot be published never decides whether a
+    status is sent. Either refusal comes before anything is read or written.
+    """
     document = parsed(question.decode("utf-8", "replace"))
     if not isinstance(document, dict):
         raise Failure(1, "the question on stdin is not a JSON document")
@@ -754,7 +784,71 @@ def read_item_question(job: Job, question: bytes) -> ItemQuestion:
     if not projection and not status:
         job.fail("the question carried neither a document nor a status; "
                  f"there was nothing to do to {key}")
-    return ItemQuestion(key, story_id, projection, status)
+    if projection and status:
+        job.fail("the question carried both a document and a status, and an item "
+                 f"question carries one or the other, so nothing was done to {key}")
+    return ItemQuestion(key, story_id, projection, status,
+                        shortened=text(document.get("shortened")),
+                        revision=text(document.get("revision")),
+                        path=text(document.get("path")),
+                        push_address=text(document.get("push_address")))
+
+
+def link_scheme(address: str) -> str:
+    """The scheme a link to a page on the server `address` reaches is written
+    with: http where the address itself is written with it, https otherwise,
+    since an address reached over SSH says nothing of the web."""
+    return "http" if address.strip().lower().startswith("http://") else "https"
+
+
+def link_line(link: str) -> str:
+    """The line a shortened copy ends with where the adapter names a link."""
+    return f"The whole plan, at that revision: {link}"
+
+
+def fitted_body(job: Job, body: str, asked: ItemQuestion, limit: int, link) -> str:
+    """The item's body with the story's region holding the copy that fits.
+
+    The size rule, written once for every adapter. `body` is the item's body
+    as read, `limit` the most characters the service holds in one, declared
+    by the adapter, and `link` a callable answering the address of the
+    committed artifact at the question's revision, or "" where it can name
+    none; it is called only where the shortened copy is the one published and
+    the question names a revision and a path, and a failure it raises is said
+    on stderr and leaves the copy unlinked.
+
+    Where the full projection leaves the body within `limit`, the body carries
+    it. Otherwise, where the question carries a shortened copy, the body
+    carries that copy, followed by `link_line` where `link` names an address,
+    and where that body fits it is the answer. Otherwise the job fails saying
+    the plan would not fit on the item even shortened, naming the limit, and
+    nothing is written. Each of these replaces the story's earlier region, a
+    full copy or a shortened one, as `with_projection` does.
+    """
+    full = with_projection(body, asked.story_id, asked.document)
+    if len(full) <= limit:
+        return full
+    if not asked.shortened:
+        job.fail(f"{asked.story_id}'s copy would put the body of {asked.key} over the "
+                 f"{limit} characters it may hold, and the question carried no "
+                 "shortened copy, so nothing was published onto it")
+    named = ""
+    if asked.revision and asked.path:
+        # The link is a convenience beside the path and revision the copy
+        # already names, so a read it needed that failed is said and the
+        # copy goes unlinked rather than unpublished.
+        try:
+            named = link()
+        except Failure as failure:
+            job.say(f"the shortened copy of {asked.story_id} carries no link: "
+                    f"{failure.message}")
+    copy = asked.shortened + (f"\n\n{link_line(named)}" if named else "")
+    short = with_projection(body, asked.story_id, copy)
+    if len(short) <= limit:
+        return short
+    job.fail(f"{asked.story_id}'s copy would put the body of {asked.key} over the "
+             f"{limit} characters it may hold even shortened to the plan's opening, "
+             "so nothing was published onto it")
 
 
 def with_projection(body: str, story_id: str, projection: str) -> str:
@@ -802,6 +896,83 @@ def moment_column(job: Job, status: str, key: str) -> str:
     if not column:
         job.fail(f"this copy names no board option for {status}, so {key} was not moved")
     return column
+
+
+def moments_of(settings: dict, column: str) -> list[str]:
+    """The moments `column` stands for under these settings, in the order the
+    work reaches them: each moment whose configured column is `column`
+    exactly, as a move writes it. None for an empty column, and none for a
+    column no moment is configured to."""
+    if not column:
+        return []
+    return [moment for moment, key in MOMENT_COLUMNS.items() if settings[key] == column]
+
+
+# --- status --------------------------------------------------------------
+
+#: The status answer's fields: the moments the item's column stands for, the
+#: column as the tracker shows it, whether the item is closed, and whether a
+#: board the item job moves items on is configured at all.
+STATUS_MOMENTS = "moments"
+STATUS_COLUMN = "column"
+STATUS_CLOSED = "closed"
+STATUS_BOARD = "board"
+
+
+@dataclass(frozen=True)
+class StatusAnswer:
+    """What a status read answered about one item.
+
+    `moments` are the tokens its column stands for, none where it is on no
+    board or in a column no moment is configured to; `column` is that column
+    as the tracker shows it, "" where it is in none; `closed` says whether the
+    item is closed; `board` says whether the tracker is configured with a
+    board the item job moves items on — where it is not, no item is moved and
+    `moments` is always empty.
+    """
+
+    moments: tuple[str, ...]
+    column: str
+    closed: bool
+    board: bool
+
+
+def read_status_question(job: Job, question: bytes) -> str:
+    """The item key a status question carries, or the reason it carries none."""
+    document = parsed(question.decode("utf-8", "replace"))
+    if not isinstance(document, dict):
+        job.fail("the question on stdin is not a JSON document")
+    key = text(document.get("key")).strip()
+    if not key:
+        job.fail("the question named no item key, so there is nothing to read")
+    return key
+
+
+def status_answer(job: Job, column: str, *, closed: bool, board: bool) -> str:
+    """The status read's answer: one JSON document, the moments read off the
+    job's settings for `column` through `moments_of`."""
+    return compact({STATUS_MOMENTS: moments_of(job.settings, column) if board else [],
+                    STATUS_COLUMN: column if board else "",
+                    STATUS_CLOSED: bool(closed), STATUS_BOARD: bool(board)})
+
+
+def read_status_answer(words: str) -> StatusAnswer:
+    """The status read's answer out of what the job printed; raises
+    ValueError naming what is wrong where `words` is not one."""
+    document = parsed(words)
+    if not isinstance(document, dict):
+        raise ValueError("the answer is not a JSON document")
+    moments = document.get(STATUS_MOMENTS)
+    if not isinstance(moments, list) or not all(isinstance(one, str) for one in moments):
+        raise ValueError(f"the answer carries no list of moments under {STATUS_MOMENTS!r}")
+    column = document.get(STATUS_COLUMN)
+    if not isinstance(column, str):
+        raise ValueError(f"the answer carries no column under {STATUS_COLUMN!r}")
+    for field in (STATUS_CLOSED, STATUS_BOARD):
+        if not isinstance(document.get(field), bool):
+            raise ValueError(f"the answer carries no true or false under {field!r}")
+    return StatusAnswer(tuple(moments), column, document[STATUS_CLOSED],
+                        document[STATUS_BOARD])
 
 
 # --- pass and lookup -----------------------------------------------------

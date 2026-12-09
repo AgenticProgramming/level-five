@@ -137,7 +137,7 @@ def check(
     if root is None:
         return Verdict(
             stage=name,
-            problem=f"no .harness/config.yaml at or above {run_dir}",
+            problem=f"no {harness_config.CONFIG_PATH} at or above {run_dir}",
         )
     try:
         config = harness_config.load_config(root)

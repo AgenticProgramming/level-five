@@ -461,6 +461,11 @@ NOT_GIT = {
         "what the adapter's setup job said, whose tail the one line l5-init "
         "prints for a setup job that failed carries: the job runs gh or glab, "
         "not git",
+    # story-307: the answer of the adapter job that reads an item's column for
+    # l5-reconcile.
+    ("orchestration/reconcile.py", "read_status", "outcome.stderr"):
+        "what the adapter's status job said, whose tail a read that could not "
+        "be made carries: the job runs gh or glab, not git",
 }
 
 #: The second kind: a read that only builds the finished command and hands it

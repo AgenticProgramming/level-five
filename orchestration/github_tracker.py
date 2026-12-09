@@ -1,10 +1,15 @@
 """The GitHub tracker adapter: every job the harness asks of a tracker, in process.
 
 It files a brief as an issue, answers what is filed and fetches one brief,
-publishes a planned story onto an item and moves its Status, records a passing
-suite run as a commit status and looks one up, says what its tracker still
-needs set up (`_setup`) and closes the brief a merged story was planned from
-(`_close`). It offers a repository one file, the workflow that asks that close
+publishes a planned story onto an item or moves its Status, one in each
+question, records a passing suite run as a commit status and looks one up,
+says what its tracker still needs set up (`_setup`), closes the brief a merged
+story was planned from (`_close`) and reads, without writing, which of a
+story's moments an item's Status stands for (`_status`). A plan whose copy
+would put an issue's body over `BODY_LIMIT` is published as the shortened copy
+the question carries, linked to the committed artifact on the repository its
+push address names (`_artifact_link`), by the rule `tracker_jobs.fitted_body`
+holds. It offers a repository one file, the workflow that asks that close
 on every push to the default branch (`CLOSE_WORKFLOW`). It reaches GitHub only through
 `gh`, started through `run_gh`, the one seam a test replaces. The one other
 program it starts is ssh, through `tracker_jobs.run_ssh`, and only where a
@@ -26,10 +31,11 @@ filed by an earlier command and one filed by this adapter are one body of issues
 What every tracker adapter's jobs share — the markers and the composing and
 reading of a filed body, the choice of the issue filed under a key among those
 a search answered, the reading of each job's question, the routing of a
-new item's column, the mapping of a moment to its column, the projection
-region, the pass text, the reading of a remote URL, the frame a job runs in
-and the settings both adapters declare alike — is `tracker_jobs`, which the
-GitLab adapter uses too. What is here is what is about GitHub.
+new item's column, the mapping of a moment to its column and back, the
+projection region and the size rule, the status read's answer, the pass text,
+the reading of a remote URL, the frame a job runs in and the settings both
+adapters declare alike — is `tracker_jobs`, which the GitLab adapter uses too.
+What is here is what is about GitHub.
 
 A refused read is asked again and a refused write is not: every call that only
 asks something is repeated up to `read_attempts` times on a non-zero exit,
@@ -37,7 +43,8 @@ while creating an issue or a label, editing an issue or a board field, adding
 an item to a board, adding a dependency and closing an issue each make exactly
 one attempt. The setup job only reads, its board reads, field matching and
 the board's automations among them; a read it cannot make is reported as not
-checked, never as a condition met.
+checked, never as a condition met. The status job only reads too, and a read
+it cannot make fails it rather than answering an empty column.
 
 An issue body is never put on gh's command line; create and edit hand it over
 on stdin with `--body-file -`. An item's board field values are read whole,
@@ -55,8 +62,10 @@ import json
 import os
 import re
 import time
+from urllib.parse import quote
 
 import adapters
+import harness_config
 import launching
 import process_tree
 import tracker
@@ -87,6 +96,12 @@ GITHUB_SERVER = "github.com"
 #: first as the second for its own commands, and so does the reading of a
 #: push address's server, whichever way that server was read.
 SSH_PORT_443_SERVERS = {"ssh.github.com": GITHUB_SERVER}
+
+#: The most characters GitHub holds in an issue's body: its API refuses a
+#: longer one with the validation error "Body is too long", which names this
+#: maximum. A plan whose copy would put the body over it is published as the
+#: shortened copy (`tracker_jobs.fitted_body`).
+BODY_LIMIT = 65536
 
 CATEGORY_LABEL_COLOR = "ededed"
 #: The most labels the filing's read of the repository's labels asks for; a
@@ -160,11 +175,13 @@ SUMMARY = (
     "needs, such as its Item closed workflow, each time it runs."
 )
 
-#: The Actions variable naming the harness's repository, the secret the
+#: The Actions variable naming the harness's repository, the optional Actions
+#: variable naming the revision of it the workflow checks out, the secret the
 #: workflow checks a private harness out with, and the harness's entry point
 #: the workflow runs, whose presence in a repository's own root makes that
 #: repository the harness, which needs no variable.
 HARNESS_REPOSITORY_VARIABLE = "L5_HARNESS_REPOSITORY"
+HARNESS_REF_VARIABLE = "L5_HARNESS_REF"
 HARNESS_TOKEN_SECRET = "L5_HARNESS_TOKEN"
 HARNESS_ENTRY_POINT = "scripts/l5-tracker"
 
@@ -180,7 +197,13 @@ CLOSE_WORKFLOW = adapters.Offered(
            f"{HARNESS_REPOSITORY_VARIABLE} Actions variable names, as owner/name: set "
            "it in the repository's Settings, then Secrets and variables, then "
            f"Actions, and where the harness's repository is private set the "
-           f"{HARNESS_TOKEN_SECRET} secret there to a token that can read it."),
+           f"{HARNESS_TOKEN_SECRET} secret there to a token that can read it. "
+           f"It checks out the revision the {HARNESS_REF_VARIABLE} Actions "
+           "variable names there, a branch, a tag or a full commit SHA; while "
+           "that variable is unset it checks out the harness repository's "
+           "default branch as it stands at each push, so a change made there "
+           "reaches this repository's next merge, with permission to close its "
+           "issues, without a step on this repository's side."),
     needs_nothing_where=HARNESS_ENTRY_POINT)
 
 #: The close glue a repository copied by hand before the workflow existed.
@@ -206,7 +229,7 @@ CANNOT_CHANGE_AUTOMATIONS = (
     "deleting one")
 
 #: Where the configuration's settings are changed, as a setup item says it.
-CONFIG_WHERE = ".harness/config.yaml"
+CONFIG_WHERE = harness_config.CONFIG_PATH.as_posix()
 
 
 # --- the one service seam ------------------------------------------------
@@ -820,7 +843,28 @@ def _query(job: _Job, question: bytes) -> str:
 # item
 # ==========================================================================
 
+def _artifact_link(job: _Job, asked: tracker_jobs.ItemQuestion) -> str:
+    """The address of the committed artifact at the question's revision, on
+    the repository its push address names, read as the pass job reads that
+    address (`_repository`); "" where the address names no repository."""
+    if not asked.push_address:
+        return ""
+    where = _repository(job, {"remote_url": asked.push_address})
+    if where is None:
+        return ""
+    server, repo = where
+    host = server.host or GITHUB_SERVER
+    return (f"{tracker_jobs.link_scheme(asked.push_address)}://{host}/{repo}/blob/"
+            f"{quote(asked.revision, safe='')}/{quote(asked.path, safe='/')}")
+
+
 def _item(job: _Job, question: bytes) -> None:
+    """One half of the item question: the document, or the status.
+
+    A document is published by the size rule (`tracker_jobs.fitted_body`):
+    the full projection where the body then fits `BODY_LIMIT`, otherwise the
+    shortened copy linked to the committed artifact, otherwise nothing.
+    """
     settings = job.settings
     asked = tracker_jobs.read_item_question(job, question)
     key, story_id, status = asked.key, asked.story_id, asked.status
@@ -830,15 +874,17 @@ def _item(job: _Job, question: bytes) -> None:
         if read.returncode != 0:
             job.fail(f"the item {key} could not be read, so nothing was published onto it"
                      f"{_said(read)}")
-        updated = tracker_jobs.with_projection(read.stdout, story_id, asked.document)
+        updated = tracker_jobs.fitted_body(job, read.stdout, asked, BODY_LIMIT,
+                                           lambda: _artifact_link(job, asked))
         edited = job.gh(["issue", "edit", key, "--body-file", "-"], input=updated.encode("utf-8"))
         if edited.returncode != 0:
             job.fail(f"the item {key} could not be updated, so {story_id} was not "
                      f"published onto it{_said(edited)}")
+        return
 
-    option = tracker_jobs.moment_column(job, status, key) if status else ""
+    option = tracker_jobs.moment_column(job, status, key)
 
-    if status and job.project:
+    if job.project:
         field_name = settings["status_field"]
         viewed = job.read(["issue", "view", key, "--json", "url", "--jq", ".url // \"\""])
         url = viewed.stdout.strip()
@@ -1251,6 +1297,136 @@ def _close(job: _Job, question: bytes) -> str:
 
 
 # ==========================================================================
+# status
+# ==========================================================================
+
+#: The issue's own items on boards, read first because it is one page for
+#: almost every issue.
+_ISSUE_ITEMS_QUERY = """
+    query($node: ID!, $after: String) {
+      node(id: $node) {
+        ... on Issue {
+          projectItems(first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes { id project { id } }
+          }
+        }
+      }
+    }"""
+
+#: The board's own items, read where the issue's list names none on it. The
+#: issue's side answers only the boards the reading account may see from the
+#: issue, and a board owned elsewhere than the issue's repository — a user's
+#: board holding an organization's issue — need not be among them, while the
+#: board's own items name every issue it holds as their content. Reading both
+#: sides before answering "on no board" keeps a column that exists from being
+#: answered as none.
+_BOARD_ITEMS_QUERY = """
+    query($node: ID!, $after: String) {
+      node(id: $node) {
+        ... on ProjectV2 {
+          items(first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes { id project { id } content { ... on Issue { id } } }
+          }
+        }
+      }
+    }"""
+
+
+def _paged_items(job: _Job, node: str, query: str, connection_name: str, unknown: str,
+                 wanted) -> str:
+    """The id of the first board item `wanted` accepts, among every page of
+    the items `query` lists beneath `node`; "" where none is. Each read is
+    asked again as every read is; a page that cannot be read is a failure to
+    know, never an item on no board."""
+    cursor = ""
+    seen = set()
+    while True:
+        args = ["api", "graphql", "-f", f"node={node}"]
+        if cursor:
+            args += ["-f", f"after={cursor}"]
+        args += ["-f", f"query={query}"]
+        answered = job.read(args)
+        if answered.returncode != 0:
+            job.fail(f"{unknown}{_said(answered)}")
+        document = _json(answered.stdout)
+        try:
+            connection = document["data"]["node"][connection_name]
+            nodes = connection["nodes"]
+        except (TypeError, KeyError):
+            job.fail(unknown)
+        if not isinstance(nodes, list):
+            job.fail(unknown)
+        for one in nodes:
+            if isinstance(one, dict) and one.get("id") and wanted(one):
+                return str(one["id"])
+        info = connection.get("pageInfo") if isinstance(connection, dict) else None
+        if not (isinstance(info, dict) and info.get("hasNextPage")):
+            return ""
+        cursor = info.get("endCursor") or ""
+        if not cursor or cursor in seen:
+            job.fail(unknown)
+        seen.add(cursor)
+
+
+def _on_the_board(one: dict, project_id: str) -> bool:
+    project = one.get("project")
+    return isinstance(project, dict) and str(project.get("id") or "") == project_id
+
+
+def _board_item(job: _Job, issue: str, key: str) -> str:
+    """The id of the issue's item on the configured board, "" where the issue
+    is on no item of that board: the issue's own list of board items first,
+    and where it names none on the board, the board's own items, every page
+    of each list read. A page that cannot be read is a failure to know."""
+    unknown = (f"the items of project {job.project} could not be read, so whether {key} "
+               "is on it is not known")
+    found = _paged_items(job, issue, _ISSUE_ITEMS_QUERY, "projectItems", unknown,
+                         lambda one: _on_the_board(one, job.project_id))
+    if found:
+        return found
+
+    def holds_issue(one: dict) -> bool:
+        content = one.get("content")
+        return (_on_the_board(one, job.project_id) and isinstance(content, dict)
+                and str(content.get("id") or "") == issue)
+
+    return _paged_items(job, job.project_id, _BOARD_ITEMS_QUERY, "items", unknown,
+                        holds_issue)
+
+
+def _status(job: _Job, question: bytes) -> str:
+    """Which moments the item's Status stands for, read without writing.
+
+    The issue's state is read, and, where a board is configured, the board,
+    the issue's item on it — found among the issue's own board items, never by
+    adding it — and that item's field values, every page of them; the Status
+    is the value of the configured status field, matched by the one rule a
+    field name is matched by. An issue on no item of the board answers no
+    column. Every read is asked again as every read is, and one that cannot
+    be made fails the job: a column that cannot be read is not an empty one.
+    """
+    key = tracker_jobs.read_status_question(job, question)
+    read = job.read(["issue", "view", key, "--json", "id,state"])
+    document = _json(read.stdout) if read.returncode == 0 else None
+    if (not isinstance(document, dict) or not document.get("id")
+            or not isinstance(document.get("state"), str) or not document["state"]):
+        job.fail(f"the item {key} could not be read, so its column is not known{_said(read)}")
+    closed = document["state"].upper() != "OPEN"
+    if not job.project:
+        return tracker_jobs.status_answer(job, "", closed=closed, board=False)
+    job.read_the_project(cost=f"the column of {key} is not known")
+    item = _board_item(job, str(document["id"]), key)
+    if not item:
+        return tracker_jobs.status_answer(job, "", closed=closed, board=True)
+    job.item_id = item
+    job.read_the_item()
+    column = job.board_value(job.settings["status_field"])
+    return tracker_jobs.status_answer(job, column, closed=closed, board=True)
+
+
+# ==========================================================================
 # the runner
 # ==========================================================================
 
@@ -1262,7 +1438,7 @@ def run_job(job: str, question: bytes, settings: dict, *, timeout: float,
         job, question, lambda: _Job(settings, timeout, cwd, env),
         {tracker.SYNC: _sync, tracker.QUERY: _query, tracker.ITEM: _item,
          tracker.PASS: _pass, tracker.LOOKUP: _lookup, tracker.SETUP: _setup,
-         tracker.CLOSE: _close},
+         tracker.CLOSE: _close, tracker.STATUS: _status},
         stdout_limit=stdout_limit, stderr_limit=stderr_limit)
 
 

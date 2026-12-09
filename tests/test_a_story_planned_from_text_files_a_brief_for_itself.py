@@ -51,9 +51,12 @@ The subjects are kept apart:
     approval places, and the run's pre-flight, which refuses nothing for it;
   * **the completion attempt**: the same brief and the same key at approval
     and at completion, in another clone or the one that queued it, the key
-    committed alone, pushed and published as ready to merge — or, where the
-    push or the commit does not land, nothing published and nothing left
-    behind; and nothing attempted for a run that escalated or paused;
+    committed alone, pushed and published, and — in a question of its own
+    since story-307, asked whatever the publish answered — moved to ready to
+    merge; or, where the push or the commit does not land, nothing published
+    and nothing left behind, and a line saying how the board hears once the
+    branch is on the remote; and nothing attempted for a run that escalated
+    or paused;
   * **the announcement** that a brief is being filed, made before the
     tracker is asked anything.
 
@@ -83,6 +86,9 @@ reports:
     reporting a file planted there;
   * "nothing was published and no status sent" where a push or a commit did
     not land, beside the landed completion that publishes;
+  * "ready to merge was asked though the publish failed" beside the
+    publish's own failure line and the document question the same command
+    recorded;
   * "nothing was attempted for an escalated or paused run" beside the
     completed run that attempts it;
   * "the run itself filed nothing for the story" beside the completion
@@ -125,9 +131,13 @@ from test_a_fetched_brief_names_its_canonical_key_and_label import (
     recorded_on,
 )
 from test_a_planned_story_is_published_onto_its_item import (
+    REFUSES_A_DOCUMENT,
+    REFUSES_A_DOCUMENT_SAYING,
     one_publish,
     questions_asked,
     recording,
+    status_moves_asked,
+    the_document_question,
 )
 from test_a_renamed_kind_keeps_its_filed_briefs import (
     OLD_NAME,
@@ -392,12 +402,14 @@ IGNORED = "".join(f"{'/'.join(parts)}/\n"
 
 
 def a_target(tmp_path: Path, name: str, *, sync: str | None = LANDS,
-             query=None, **settings) -> Target:
+             query=None, item_does: str = "", **settings) -> Target:
     """A target configured with a sync command, a filed-query command and an
     item command, each a file this module wrote.
 
     `sync` None configures no sync command; `query` is what the filed-query
-    command does in place of answering, or `NO_QUERY` to configure none. The
+    command does in place of answering, or `NO_QUERY` to configure none;
+    `item_does` is what the item command runs once it has recorded a question,
+    as `recording` takes it — `REFUSES_A_DOCUMENT`, for one. The
     answers it gives by default are a canonical key and label for a reference
     it is asked about — beside the brief `tests/test_plan_from_a_brief.py`
     plans from, so a session given that brief can fetch it here too — and
@@ -457,7 +469,8 @@ def a_target(tmp_path: Path, name: str, *, sync: str | None = LANDS,
                                   upstream=True)
     # Written after the remote exists, at the path already configured, so it
     # can list what the remote holds at the moment of each publish.
-    assert recording(item_dir, questions, refs_from=planning.remote) == item_command
+    assert recording(item_dir, questions, refs_from=planning.remote,
+                     then=item_does) == item_command
     return Target(planning, sent_to, asked, questions, sync_behaviour,
                   query_behaviour, answers)
 
@@ -705,17 +718,23 @@ def test_the_brief_sent_is_the_one_composed_from_the_plan(linked):
 
 
 def test_the_publish_puts_the_committed_plan_onto_that_item_as_planned(linked):
-    """One invocation, made after the push landed, onto the canonical key, and
-    carrying the plan as committed and the planned status."""
+    """Made after the push landed, onto the canonical key: the publish carrying
+    the plan as committed, and — in a question of its own since story-307 —
+    the planned status. The publish's shortened copy carries the plan's
+    opening paragraphs, so a plan too long for its item still opens with
+    them."""
     target, story_id = linked.target, linked.story_id
 
-    assert len(questions_asked(target.questions)) == 1
+    assert len(questions_asked(target.questions)) == 2
     published = one_publish(target.questions)
     assert published["document"]["key"] == CANONICAL
     assert published["environment_key"] == CANONICAL
-    assert published["document"]["status"] == item_update.PLANNED
-    assert published["document"]["document"] == item_update.projection(
-        story_id, target.committed(story_id))
+    assert the_document_question(published["document"])["document"] == \
+        item_update.projection(story_id, target.committed(story_id))
+    assert all(paragraph in published["document"]["shortened"]
+               for paragraph in OPENING), published["document"]
+    assert status_moves_asked(target.questions, story_id) == [
+        {"key": CANONICAL, "story_id": story_id, "status": item_update.PLANNED}]
     branch = target.planning.planned_branch(story_id)
     assert f"refs/heads/{branch}" in published["refs"], published["refs"]
 
@@ -1071,8 +1090,9 @@ def test_a_plan_left_unapproved_is_filed_for_and_linked_when_l5_run_approves_it(
     assert target.planning.planned_paths(story_id) == [target.relative(story_id)]
     assert recorded_on(target.committed(story_id)) == (CANONICAL, LABEL)
     published = one_publish(target.questions)
-    assert published["document"]["key"] == CANONICAL
-    assert published["document"]["status"] == item_update.PLANNED
+    assert the_document_question(published["document"])["key"] == CANONICAL
+    assert status_moves_asked(target.questions, story_id) == [
+        {"key": CANONICAL, "story_id": story_id, "status": item_update.PLANNED}]
 
     name = named(story_id, CANONICAL, LABEL)
     subjects = subjects_on_the_story_branch(target.planning, story_id)
@@ -1443,8 +1463,8 @@ class Unlinked:
 
 
 def unlinked(tmp_path: Path, harness: Path, name: str, *,
-             sync: str = CANNOT_SETTLE, query=None) -> Unlinked:
-    target = a_target(tmp_path, name, sync=sync, query=query)
+             sync: str = CANNOT_SETTLE, query=None, item_does: str = "") -> Unlinked:
+    target = a_target(tmp_path, name, sync=sync, query=query, item_does=item_does)
     status, output, story_id = plan_from_text(target, harness)
     assert status == 0, output
     (key,) = keys_sent(target)
@@ -1527,11 +1547,16 @@ def test_a_brief_that_could_not_reach_the_tracker_is_linked_when_the_run_complet
         f"refs/heads/{plan.branch}"] == head
 
     published = one_publish(plan.target.questions)
-    assert published["document"]["key"] == CANONICAL
-    assert published["document"]["status"] == item_update.READY_TO_MERGE
-    assert published["document"]["document"] == item_update.projection(
-        plan.story_id, committed)
+    assert the_document_question(published["document"]) == {
+        "key": CANONICAL, "story_id": plan.story_id,
+        "document": item_update.projection(plan.story_id, committed)}
     assert f"{head}\trefs/heads/{plan.branch}" in published["refs"]
+    # Since story-307 ready_to_merge is a question of its own after the
+    # publish, and the publish names the revision the key's push landed at.
+    assert published["document"]["revision"] == head
+    assert status_moves_asked(plan.target.questions, plan.story_id) == [
+        {"key": CANONICAL, "story_id": plan.story_id,
+         "status": item_update.READY_TO_MERGE}]
 
     # Nothing was written into the run directory; the same comparison
     # reports a file planted there.
@@ -1544,6 +1569,37 @@ def test_a_brief_that_could_not_reach_the_tracker_is_linked_when_the_run_complet
     before, after = from_the_line_holding(printed, f"{KEY_FIELD}: {CANONICAL}")
     assert lines_naming_the_number(after, plan.story_id, name, subjects) == []
     assert lines_naming_the_number(before, plan.story_id, name, subjects) != []
+
+
+def test_a_copy_the_command_refuses_at_completion_still_leaves_ready_to_merge_asked(
+        tmp_path, planning_harness):
+    """Since story-307 the completion attempt asks ready_to_merge in a
+    question of its own, whatever the publish answered: an item command that
+    refuses every document question and answers every status one leaves the
+    item told the story is ready to merge, and each outcome is printed on a
+    line of its own, naming the story by its brief.
+
+    The document question the same command recorded, and the refusal's own
+    line, are the control that the publish did fail."""
+    plan = unlinked(tmp_path, planning_harness, "refuses-the-copy",
+                    item_does=REFUSES_A_DOCUMENT)
+    plan.target.sync_does(LANDS)
+    clone = a_clone_on_the_story_branch(tmp_path, plan)
+    as_completed(clone, plan)
+
+    printed = completed(plan, planning_harness, clone)
+
+    the_document_question(one_publish(plan.target.questions)["document"])
+    assert status_moves_asked(plan.target.questions, plan.story_id) == [
+        {"key": CANONICAL, "story_id": plan.story_id,
+         "status": item_update.READY_TO_MERGE}]
+    name = named(plan.story_id, CANONICAL, LABEL)
+    naming = [line for line in printed.splitlines() if name in line]
+    refused = [line for line in naming if REFUSES_A_DOCUMENT_SAYING in line]
+    assert len(refused) == 1, printed
+    told = [line for line in naming if REFUSES_A_DOCUMENT_SAYING not in line
+            and item_update.READY_TO_MERGE in line]
+    assert len(told) == 1, printed
 
 
 def test_the_completion_commit_is_not_taken_for_a_completion_escalation_pause_or_mid_run_commit(
@@ -1610,8 +1666,10 @@ def test_the_completion_attempt_in_the_checkout_that_filed_finds_the_entry_it_le
     assert keys_sent(plan.target) == [plan.key] * case["sent"], printed
     committed = git(tree, "show", f"HEAD:{plan.target.relative(plan.story_id)}")
     assert recorded_on(committed) == (CANONICAL, LABEL)
-    assert one_publish(plan.target.questions)["document"]["status"] \
-        == item_update.READY_TO_MERGE
+    the_document_question(one_publish(plan.target.questions)["document"])
+    assert status_moves_asked(plan.target.questions, plan.story_id) == [
+        {"key": CANONICAL, "story_id": plan.story_id,
+         "status": item_update.READY_TO_MERGE}]
 
 
 def test_a_push_that_did_not_land_publishes_nothing_sends_no_status_and_says_so(
@@ -1635,6 +1693,13 @@ def test_a_push_that_did_not_land_publishes_nothing_sends_no_status_and_says_so(
     assert questions_asked(plan.target.questions) == []
     assert any(CANONICAL in line and plan.branch in line
                for line in printed.splitlines()), printed
+    # Since story-307 the line saying no status was sent also says how the
+    # board hears once the branch is on the remote, in the one sentence the
+    # coordinator composes for every line withholding ready_to_merge.
+    hears = story_coordinator.board_hears_through_reconcile(
+        harness_config.load_config(clone), plan.branch)
+    assert any(CANONICAL in line and hears in line
+               for line in printed.splitlines()), (hears, printed)
 
 
 def test_a_push_that_exited_zero_without_moving_the_remote_announces_nothing_in_the_runs_words(
