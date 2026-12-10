@@ -2019,6 +2019,19 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "what the module had just written into it. Every absence it asserts of "
         "those texts is controlled against a copy with the violation planted "
         "and put back through the same reading",
+    "test_a_verdict_asking_for_both_kinds_of_fix_goes_back_once.py":
+        "every run it drives goes through a workflow the sibling modules build, "
+        "against a target under tmp_path, because the stages, the allowances, "
+        "the categories and the record names are inputs to how a passing "
+        "verdict's fixes go back. What it resolves live is what its criterion "
+        "about this harness's own text is about and nothing else: the prompt "
+        "under prompts/ of the stage each shipped workflow has make "
+        "corrections, found through that workflow's own declaration, because "
+        "the claim is that no stage this repository ships is told to make one "
+        "kind of fix where its pass carries both. A fixture prompt would say "
+        "back only what the module had written into it. The absence it asserts "
+        "of those paragraphs is controlled by the same reading over each with "
+        "its allowance for the other kind taken out",
     "test_a_worktree_is_named_for_its_story.py":
         "the one thing it resolves live is the subject of one criterion and "
         "could be nothing else: schemas/harness-config.schema.json's "
@@ -2264,7 +2277,8 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "What it resolves live is its subject and nothing else could be: the "
         "correctable and repairable sections of prompts/story-verifier.md and "
         "prompts/refactor-verifier.md, because the claim is that this "
-        "repository tells both its verifiers the deferral rule, the "
+        "repository tells both its verifiers that a repair which has to wait "
+        "is named for the returning verification, which must answer it, the "
         "blocked-path bound and the one-file-never-a-directory rule, and the "
         "repair-pass slot paragraph in each shipped writing-stage prompt, "
         "because the claim is that no stage this repository ships is told the "

@@ -503,16 +503,20 @@ def build_context(
         # correctable finding is told so by the coordinator's own record of
         # that pass, passed in for the reason the self-route evidence beside it
         # is: the artifact's name is keyed by the pass number, which is the
-        # coordinator's to compose. Defaulted to None so a call that omits it
-        # renders exactly what it rendered before.
+        # coordinator's to compose. The coordinator hands it to the stage that
+        # makes the corrections and the stages after it, so on a pass carrying
+        # repairs as well a stage that runs before that one is handed None.
+        # Defaulted to None so a call that omits it renders exactly what it
+        # rendered before.
         "correction_pass_result": correction_pass_result,
         # A stage the workflow re-entered because a passing verdict, whose
         # verification was given a passing fresh-clone run, carried repairable
-        # findings is told so by
-        # the coordinator's own record of that pass — the findings each with
-        # the stage its category resolved to. Passed in for the reason the
-        # correction-pass record beside it is, and defaulted to None so a call
-        # that omits it renders exactly what it rendered before.
+        # findings is told so by the coordinator's own record of that pass —
+        # the findings each with the stage its category resolved to. Every
+        # stage of the pass is handed it, beside the correction record where
+        # one pass carries both kinds. Passed in for the reason the
+        # correction-pass record is, and defaulted to None so a call that
+        # omits it renders exactly what it rendered before.
         "repair_pass_result": repair_pass_result,
         "retry_state": retry_state,
         # The command this stage may run to ask about its own required

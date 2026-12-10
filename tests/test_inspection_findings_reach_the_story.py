@@ -2888,12 +2888,14 @@ def test_every_accounting_call_site_reads_nothing_from_it():
     nothing in the stage loop: they word two events and decide nothing.
 
     Two call sites, and what the second is: the accounting made on the verdict,
-    and the amendment the repair block makes where it meets that pass's spent
-    allowance. That one is asked at the block rather than predicted above the
-    accounting because the clean-clone check sits between them and routes a
-    failed check away, so a prediction would record an abandonment by a pass
-    the run never reached. Both discard what they answer, which is the property
-    here; the count is what makes a third site somebody has to account for.
+    and the amendment made where the coordinator, deciding what the verdict
+    sends back, meets a spent repair allowance. That one is asked where the
+    allowance is met rather than predicted above the accounting because,
+    where no correction goes back, a red fresh-clone run or a roll-back holds
+    the repairs back before their allowance is met, so a prediction would
+    record an abandonment by a pass the run never considered. Both discard
+    what they answer, which is the property here; the count is what makes a
+    third site somebody has to account for.
     """
     calls = pre_stage_calls_in(
         COORDINATOR_SOURCE, story_inspection.account_after_verdict)

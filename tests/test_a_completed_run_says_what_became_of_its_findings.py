@@ -32,9 +32,10 @@ The subjects, in the order the criteria state them:
   * **the abandonment**, driven by the runs that spend one. One meets both
     allowances on the verdicts its own passes return to, which is the amending
     path; one meets an allowance already spent on the first verdict of a later
-    attempt, which is the writing path; and one meets both spent allowances on
-    a single verdict, where the repair block's amendment reads the record the
-    correction block's amendment has just written. In each of them, what the
+    attempt, which is the writing path; and one, whose one pass carried both
+    kinds and spent both, meets both spent allowances on a single verdict,
+    where the repairs' amendment reads the record the corrections' amendment
+    has just written. In each of them, what the
     allowance abandoned is recorded nowhere as acted on, is filed at the run's
     completion through the same call every other producer files through, and is
     named in the report with the allowance that ran out as its ground.
@@ -56,13 +57,15 @@ The subjects, in the order the criteria state them:
     the texts a reader consults to learn what the number means are held to
     saying which set each covers.
 
-  * **a pass the run never reached**, which abandons nothing. The clean-clone
-    check sits between the two pass blocks, so a verdict whose check fails is
-    routed away before the repair block; and a verdict the correction block
-    routes on defers its repairable findings to the verification that pass
-    returns to, which since story-221 must answer each of them. Each is
-    driven as a run, each beside a run differing from it in one respect only,
-    where the same spent allowance *is* met and recorded. The same question for
+  * **a pass the run never considered**, which abandons nothing. A verdict
+    asking for repairs alone over a red fresh-clone run has them held back
+    before their allowance is met. It is driven as a run beside a run
+    differing from it in the check passing, where the same spent allowance
+    *is* met and recorded. Beside corrections that go back, a spent repair
+    allowance is met on that very verdict, whether the fresh-clone run it was
+    given passed or was red: since story-310 the repair is
+    abandoned there rather than postponed to a verification that would be
+    asked about a repair no pass can make. The same question for
     the correction pass is asked of a verdict the routing refuses, whose
     escalation is made above the record rather than after it — on a later
     verdict of an accounted attempt, where the record already written is left
@@ -119,9 +122,9 @@ The workflow these runs execute is the sibling module's built definition with a
 repair pass declared beside the correction pass it already declares, so a single
 run can meet both allowances — which is what a story about what a spent
 allowance leaves behind needs and what no definition in the suite had. A second
-probe adds a clean-clone check to that one, because the check is what sits
-between the two pass blocks and a run cannot be routed out of a gap that is not
-there. Their stage names, artifact names, retry table and inspection
+probe adds a clean-clone check to that one, because a red run of it is what
+holds a verdict's repairs back and a run with no check declared has none to be
+red. Their stage names, artifact names, retry table and inspection
 declaration are the sibling's, derived and never written here. What this
 repository deploys is `tests/test_shipped_workflow_is_valid.py`'s subject.
 
@@ -169,19 +172,19 @@ FINDINGS_HEADING = "## Findings"
 COST_HEADING = "## Cost"
 ABANDONED = "abandoned"
 
-#: The event kinds the readings below look for by name — the check that sits
-#: between the two pass blocks failing, each pass meeting its spent allowance,
-#: the correction pass routing, and a verdict being recorded as passed, which is
-#: what says the two spent allowances were met on one verdict rather than on
-#: two. Each of the others is asserted present in some run below, so a renamed
-#: one fails that reading; the last is only ever asserted absent, so it is held
-#: against the execution history's own enum where that schema is loaded, and a
-#: renamed kind fails there rather than leaving a reading that quietly matches
-#: nothing.
+#: The event kinds the readings below look for by name — the fresh-clone check
+#: failing, each kind of fix meeting its spent allowance, the correction pass
+#: routing, and a verdict being recorded as passed, which is what says the two
+#: spent allowances were met on one verdict rather than on two. Each is
+#: asserted present in some run below, so a renamed one fails that reading; the
+#: last is held against the execution history's own enum too, where that schema
+#: is loaded, because the run that meets both on one verdict reads it as
+#: absent.
 CLEAN_CLONE_FAILED = "clean-clone-failed"
 REPAIR_RECORDED = "repair-pass-recorded"
 CORRECTION_RECORDED = "correction-pass-recorded"
 CORRECTION_ROUTED = "correction-pass-routed"
+REPAIR_ROUTED = "repair-pass-routed"
 VERIFICATION_PASSED = "verification-passed"
 
 
@@ -349,7 +352,7 @@ def repairing_entry(found: dict) -> dict:
 def passing(*, correctable=(), repairable=(), declining=()) -> dict:
     """A passing verdict carrying exactly what the caller asked for, so a
     verdict that names no correctable finding carries no such key at all and the
-    coordinator's correction block falls through as it does for a real one."""
+    coordinator sends no correction back for it, as it does for a real one."""
     verdict = dict(inspected.PASS)
     if correctable:
         verdict["correctable_findings"] = [dict(one) for one in correctable]
@@ -663,27 +666,37 @@ def both_allowances_spent(target, harness, tmp_path, filings):
     already written and a later verdict of the same attempt is what discovers
     the allowance is gone.
 
-    The first verdict asks for one routed finding to be corrected and another to
-    be repaired, so both are recorded as acted on, and the correction pass it
-    routes spends that allowance. The verdict the pass returns to asks for both
-    again: the correction allowance is now spent, so that finding is abandoned,
-    and the repair pass routes on the same verdict and spends the other
-    allowance. The verdict *it* returns to asks for the repair again, meets the
-    spent allowance, and the second finding is abandoned too.
+    The first verdict asks for one routed finding to be corrected, so it is
+    recorded as acted on, and the pass that goes back spends the correction
+    allowance. The verdict that pass returns to asks for it again and for the
+    other routed finding to be repaired: the correction allowance is now
+    spent, so the first finding is abandoned on that verdict, and the repair
+    goes back without it and spends the other allowance. The verdict *that*
+    pass returns to asks for the repair again, meets the spent allowance, and
+    the second finding is abandoned too. The first verdict asks for the
+    correction alone because one asking for both would spend both allowances
+    on one pass, which is the run further below.
     """
     asking_for_both = passing(correctable=[correcting(FOR_CORRECTION)],
                               repairable=[repairing_entry(FOR_REPAIR)])
     run = inspected.drive(
         target, harness, tmp_path,
         findings=[FOR_CORRECTION, FOR_REPAIR],
-        verdicts=[asking_for_both, asking_for_both,
+        verdicts=[passing(correctable=[correcting(FOR_CORRECTION)]),
+                  asking_for_both,
                   passing(repairable=[repairing_entry(FOR_REPAIR)])],
         name="both-allowances-spent")
     assert run.code == 0
     assert run.state["status"] == "completed"
-    # The premise: each allowance was spent once and met once.
+    # The premise: each allowance was spent once and met once, each on a
+    # verdict of its own, with the repair going back in between.
     assert run.state["correction_pass_count"] == ALLOWANCE
     assert run.state["repair_pass_count"] == ALLOWANCE
+    kinds = [one["event"] for one in story_coordinator.load_history(run.run_dir)]
+    assert kinds.count(CORRECTION_RECORDED) == kinds.count(REPAIR_RECORDED) == 1
+    between = kinds[kinds.index(CORRECTION_RECORDED):kinds.index(REPAIR_RECORDED)]
+    assert REPAIR_ROUTED in between
+    assert VERIFICATION_PASSED in between
     return run
 
 
@@ -1100,10 +1113,10 @@ def test_an_abandoned_finding_the_verdict_declined_records_both_grounds(
 # ==========================================================================
 # Both spent allowances met on one verdict
 #
-# One verdict can meet both, and the story says so: the correction block
-# abandons the finding no correction pass was left to run for and amends the
-# attempt's accounting, and the repair block below it abandons another and
-# amends the record that first amendment has just written. Every other run here
+# One verdict can meet both, and the story says so: the finding no correction
+# was left to be made for is abandoned and the attempt's accounting amended,
+# and then the finding no repair was left to be made for is abandoned and the
+# record that first amendment has just written amended in turn. Every other run here
 # meets one allowance per verdict, so this is the only arrangement in which the
 # amending path reads a record another abandonment amended — and what it is
 # worth is that the second amendment carries the first's entry forward instead
@@ -1134,22 +1147,16 @@ def both_allowances_met_on_one_verdict(on_one_verdict_target,
 
     The first verdict asks for one routed finding to be corrected and another to
     be repaired, so the attempt is accounted with both recorded as acted on, and
-    the correction pass it routes spends that allowance. The verdict that pass
-    returns to asks for the repair alone — nothing for the correction block to
-    meet an allowance about, so what the first verdict recorded is left as it
-    was — and the repair pass routes, spending the other. The verdict *that*
-    pass returns to asks for both again with nothing left for either: the
-    correction block abandons the first finding and the repair block below it
-    abandons the second, on the one verdict.
+    the one pass that carries both spends one of each allowance. The verdict
+    that pass returns to asks for both again with nothing left for either: the
+    first finding is abandoned and then the second, on the one verdict.
     """
     asking_for_both = passing(correctable=[correcting(FOR_CORRECTION)],
                               repairable=[repairing_entry(FOR_REPAIR)])
     run = inspected.drive(
         on_one_verdict_target, on_one_verdict_harness, tmp_path,
         findings=[FOR_CORRECTION, FOR_REPAIR],
-        verdicts=[asking_for_both,
-                  passing(repairable=[repairing_entry(FOR_REPAIR)]),
-                  asking_for_both],
+        verdicts=[asking_for_both, asking_for_both],
         name="both-allowances-on-one-verdict")
     assert run.code == 0
     assert run.state["status"] == "completed"
@@ -1157,8 +1164,8 @@ def both_allowances_met_on_one_verdict(on_one_verdict_target,
     assert run.state["repair_pass_count"] == ALLOWANCE
     # The premise this run exists for, and the whole of what distinguishes it
     # from the one above: each allowance was met once, and both were met on one
-    # verdict — the correction block's record first, the repair block's after
-    # it, with no verification recorded in between for the second to belong to.
+    # verdict — the corrections' record first, the repairs' after it, with no
+    # verification recorded in between for the second to belong to.
     kinds = [one["event"] for one in story_coordinator.load_history(run.run_dir)]
     assert kinds.count(CORRECTION_RECORDED) == 1
     assert kinds.count(REPAIR_RECORDED) == 1
@@ -1225,15 +1232,16 @@ def test_a_verdict_meeting_both_spent_allowances_accounts_for_both(
 
 
 # ==========================================================================
-# A pass the run never reached abandons nothing
+# A pass the run never considered abandons nothing, and one it cannot make does
 #
-# Two blocks decide what a spent allowance leaves behind, and the clean-clone
-# check sits between them: a verdict whose check fails takes the retry route
-# before the repair block is reached, and a verdict the correction block routes
-# on defers its repairable findings to the verification that pass returns to.
-# In both, the repair pass's allowance is never met, so nothing may be recorded
-# as abandoned by it — recording one would be exactly the false record this
-# story exists to remove, written the other way round.
+# A verdict asking for repairs alone over a red fresh-clone run has them held
+# back before their allowance is met, so nothing may be recorded as abandoned
+# by it — recording one would be exactly the false record this story exists to
+# remove, written the other way round. Beside corrections that go back the
+# allowance is met on that verdict, whatever the repairs would otherwise have
+# waited for: since story-310 a repair no pass is left to make is abandoned
+# there, where it used to be postponed to a verification that had to answer
+# for it.
 # ==========================================================================
 
 
@@ -1290,8 +1298,8 @@ def the_check_failed(checked_target, checked_harness, tmp_path, filings,
     The first verdict asks for the routed finding to be repaired and the pass
     routes, spending the allowance. The run before the verification that pass
     returns to is red, and that verdict asks again — so the repair is held
-    back, the run never reaches the block where the spent allowance is met,
-    and the run is refused at its end with the failure outstanding.
+    back, the spent allowance is never met, and the run is refused at its end
+    with the failure outstanding.
     """
     checks = failing_the_check_on(monkeypatch, 2)
     run = inspected.drive(
@@ -1314,9 +1322,8 @@ def the_check_failed(checked_target, checked_harness, tmp_path, filings,
 def test_a_verdict_whose_check_failed_abandons_nothing(the_check_failed):
     """The verdict named a routed finding for a repair with that allowance
     already spent, over a red fresh-clone run that holds the repair back — so
-    the run never reached the block that meets the allowance, and nothing
-    anywhere records the finding as abandoned by a pass the run did not
-    reach."""
+    the allowance was never met, and nothing anywhere records the finding as
+    abandoned by a pass the run did not consider."""
     run = the_check_failed
     recorded = inspected.accounting(run, 1)
     assert recorded["abandoned_slugs"] == []
@@ -1340,8 +1347,8 @@ def test_a_verdict_whose_check_failed_abandons_nothing(the_check_failed):
 def the_check_passed(checked_target, checked_harness, tmp_path, filings):
     """The control for the run above: the same definition, the same finding and
     the same two verdicts, with nothing substituted — so the check passes on
-    the second verdict too, the run reaches the repair block, and the allowance
-    it meets there is met."""
+    the second verdict too, nothing holds its repair back, and the spent
+    allowance is met."""
     run = inspected.drive(
         checked_target, checked_harness, tmp_path, findings=[FOR_REPAIR],
         verdicts=[asking_for_a_repair(), asking_for_a_repair()],
@@ -1356,8 +1363,8 @@ def the_check_passed(checked_target, checked_harness, tmp_path, filings):
 def test_the_same_verdict_with_the_check_passing_does_record_the_abandonment(
         the_check_passed, filings):
     """The control in the other direction. Identical to the run above in every
-    respect but the exit code the routing read, and here the repair block is
-    reached: the allowance it meets is recorded, the accounting moves the
+    respect but the exit code the routing read, and here the allowance is
+    met: it is recorded, the accounting moves the
     finding out of acted on and marks it abandoned, the count reaches the
     committed history and the account names it. So the silence beside this is
     the failed check's doing rather than a run in which nothing could have been
@@ -1378,23 +1385,16 @@ def test_the_same_verdict_with_the_check_passing_does_record_the_abandonment(
 
 @pytest.fixture
 def the_correction_pass_routed(target, harness, tmp_path, filings):
-    """A run whose spent repair allowance is named again on a verdict the
-    correction block routes on.
+    """A run whose spent repair allowance is named again on a verdict whose
+    correction goes back.
 
     The first verdict asks for one routed finding to be repaired and the pass
     routes, spending that allowance. The verdict it returns to asks for the
     repair again and asks for a second routed finding to be corrected, and the
-    correction allowance is untouched — so the correction block routes and the
-    run leaves the verdict there. The repairable finding is deferred to the
-    verification that pass returns to rather than left, and the block that
-    would meet the spent repair allowance is never reached on this verdict
-    either. The verdict the correction pass returns to carries nothing and the
-    run completes.
-
-    Since story-221 that last verdict owes an answer to the deferred repair,
-    and carrying nothing it gives none. The judging stage here declares no
-    re-run to send it back with, so the repair is treated as declined without
-    a reason — left, and not abandoned, because no allowance refused anything.
+    correction allowance is untouched — so the correction goes back, and the
+    repair, which no pass is left to make, is abandoned on that verdict rather
+    than postponed. The verdict the correction pass returns to carries nothing
+    and the run completes.
     """
     run = inspected.drive(
         target, harness, tmp_path, findings=[FOR_REPAIR, FOR_CORRECTION],
@@ -1410,56 +1410,140 @@ def the_correction_pass_routed(target, harness, tmp_path, filings):
     return run
 
 
-def test_a_verdict_the_correction_pass_routes_abandons_no_repairable_finding(
-        the_correction_pass_routed, the_check_passed):
-    """The deferral, held by driving a run because the predicate no longer
-    states it.
+def test_a_repair_asked_for_beside_a_correction_with_no_pass_left_is_abandoned(
+        the_correction_pass_routed, the_check_passed, filings):
+    """The spent repair allowance is met on the very verdict whose correction
+    goes back, through everything that records an abandonment elsewhere: the
+    event, the accounting, the committed count and the report's clause say of
+    the repair exactly what the run beside it, whose verdict asked for that
+    repair alone, leaves recorded. Nothing is postponed: the correction
+    record carries no repair for the next verification to answer, so none is
+    treated as left unanswered. The runs of
+    `tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py`
+    whose repair does wait are the control for both absences: the same record
+    carries it there, and the same reading of events.log finds the line.
 
-    Which block a run reaches is the run's business: the correction block
-    routes and the repair block below it is not reached, so a verdict naming a
-    repairable finding with that allowance spent leaves nothing recorded as
-    abandoned by it. The finding was deferred rather than left, and a record
-    saying a spent allowance abandoned it would be untrue of a pass the run
-    never asked for.
-
-    The control is the run beside it, where the same spent repair allowance is
-    met on a verdict no pass routed away from: there the block is reached and
-    the abandonment is recorded, so the absence here is the routing deciding.
-
-    What the accounting records otherwise follows story-221's rule, that the
-    latest verdict of the attempt to deal with a finding decides it. The
-    second routed finding, which the first verdict passed over, is acted on
-    once the second verdict names it for correction. The deferred repair,
-    which the verdict the correction pass returned to left unanswered, is
-    left without a reason — in the remainder and sent to the backlog, and in
-    no record of an abandonment.
+    The correction is untouched by it: the pass goes back carrying it alone,
+    and the second routed finding, which the first verdict passed over, is
+    acted on once the second verdict names it. The abandoned repair is filed
+    once at the run's completion, like every other.
     """
-    run = the_correction_pass_routed
+    run, alone = the_correction_pass_routed, the_check_passed
     recorded = inspected.accounting(run, 1)
-    assert recorded["abandoned_slugs"] == []
     assert recorded["acted_on_slugs"] == [FOR_CORRECTION["slug"]]
+    assert recorded["abandoned_slugs"] == [FOR_REPAIR["slug"]]
     assert recorded["remainder_slugs"] == [FOR_REPAIR["slug"]]
-    left = declined_entry(recorded, FOR_REPAIR["slug"])
-    assert left["reason_given"] is False
-    assert left[ABANDONED] is False
-    assert set(named_in(report_of(run), "backlog")) == {FOR_REPAIR["slug"]}
-    assert abandonment_records(run) == []
-    assert named_in(report_of(run), "abandoned") == {}
-    kinds = [one["event"] for one in story_coordinator.load_history(run.run_dir)]
-    assert CORRECTION_ROUTED in kinds
-    assert REPAIR_RECORDED not in kinds
+    assert declined_entry(recorded, FOR_REPAIR["slug"]) == declined_entry(
+        inspected.accounting(alone, 1), FOR_REPAIR["slug"])
+    assert declined_entry(recorded, FOR_REPAIR["slug"])[ABANDONED] is True
+    assert [one[ABANDONED] for one in abandonment_records(run)] == \
+        [one[ABANDONED] for one in abandonment_records(alone)] == [1]
+    assert named_in(report_of(run), "abandoned") == \
+        named_in(report_of(alone), "abandoned")
+    assert set(named_in(report_of(run), "repaired")) == {FOR_CORRECTION["slug"]}
+    assert inspected.filings_of(filings, FOR_REPAIR) == 2, "once for each run"
 
-    assert abandonment_records(the_check_passed) != []
-    assert inspected.accounting(the_check_passed, 1)["abandoned_slugs"] == \
-        [FOR_REPAIR["slug"]]
+    def recorded_for_the_spent_allowance(driven) -> list[str]:
+        return [one["message"] for one in
+                story_coordinator.load_history(driven.run_dir)
+                if one["event"] == REPAIR_RECORDED]
+
+    (said,) = recorded_for_the_spent_allowance(run)
+    assert [said] == recorded_for_the_spent_allowance(alone)
+
+    kinds = [one["event"] for one in story_coordinator.load_history(run.run_dir)]
+    assert kinds.count(CORRECTION_ROUTED) == 1
+    assert kinds.count(REPAIR_ROUTED) == ALLOWANCE
+    record = json.loads((
+        run.run_dir / story_coordinator.correction_pass_result_file(
+            inspected.CORRECTION_ARTIFACT, 1)).read_text(encoding="utf-8"))
+    assert [one["location"] for one in record["findings"]] == \
+        [correcting(FOR_CORRECTION)["location"]]
+    assert story_coordinator.DEFERRED_REPAIRABLE_FINDINGS not in record
+    assert not any("treated as declined without a reason" in line
+                   for line in run.messages), run.messages
+
+
+@pytest.fixture
+def a_red_run_beside_a_spent_allowance(tmp_path, filings, monkeypatch):
+    """The run above under the definition with the check declared, whose
+    second verification — the one asking for both — is given a red fresh-clone
+    run it passes over. So the repair has two reasons not to go back at once:
+    its allowance is spent, and the suite has not passed on the tree as it
+    stands, which is what postpones a repair that has a pass left."""
+    checks = failing_the_check_on(monkeypatch, 2)
+    run = inspected.drive(
+        inspected.build_target(tmp_path / "red-beside-target",
+                               workflow=CHECKED_WORKFLOW["name"]),
+        inspected.materialize(CHECKED_WORKFLOW, tmp_path / "red-beside-harness",
+                              rules=filed_once.RULES),
+        tmp_path, findings=[FOR_REPAIR, FOR_CORRECTION],
+        verdicts=[asking_for_a_repair(),
+                  passing(correctable=[correcting(FOR_CORRECTION)],
+                          repairable=[repairing_entry(FOR_REPAIR)]),
+                  inspected.PASS],
+        name="a-red-run-beside-a-spent-allowance")
+    assert run.code == 0
+    assert run.state["status"] == "completed"
+    assert run.state["repair_pass_count"] == ALLOWANCE
+    assert run.state["correction_pass_count"] == ALLOWANCE
+    # The suite the real check ran was green every time, so what makes the
+    # second run red is the substituted exit code.
+    assert checks and all(one.exit_code == 0 for one in checks)
+    return run
+
+
+def test_a_spent_repair_allowance_beside_a_correction_is_met_over_a_red_run_too(
+        a_red_run_beside_a_spent_allowance, the_correction_pass_routed, filings):
+    """The repair is abandoned on the verdict that met the spent allowance, as
+    it is in the run above, which differs in no check being declared and is the
+    control: what the two leave recorded of the repair is the same. It is not
+    postponed for the red run, which would put a repair no pass can make to
+    the next verification to answer for: the correction record carries none,
+    the routed event names none waiting, and none is later treated as left
+    unanswered. The correction goes back alone and is made.
+
+    The controls for those absences are the runs whose repair does wait over a
+    red run, in
+    `tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py`
+    and `tests/test_pass_grants_expire_with_the_pass.py`, read the same
+    way."""
+    run, unchecked = a_red_run_beside_a_spent_allowance, the_correction_pass_routed
+    history = story_coordinator.load_history(run.run_dir)
+    kinds = [one["event"] for one in history]
+    # The premise: the red run came before the verdict that met the allowance,
+    # and that verdict's correction went back.
+    assert kinds.count(CLEAN_CLONE_FAILED) == 1
+    assert kinds.index(CLEAN_CLONE_FAILED) < kinds.index(REPAIR_RECORDED) \
+        < kinds.index(CORRECTION_ROUTED)
+
+    recorded = inspected.accounting(run, 1)
+    assert recorded["acted_on_slugs"] == [FOR_CORRECTION["slug"]]
+    assert recorded["abandoned_slugs"] == [FOR_REPAIR["slug"]]
+    assert declined_entry(recorded, FOR_REPAIR["slug"]) == declined_entry(
+        inspected.accounting(unchecked, 1), FOR_REPAIR["slug"])
+    assert [one[ABANDONED] for one in abandonment_records(run)] == [1]
+    assert set(named_in(report_of(run), "abandoned")) == {FOR_REPAIR["slug"]}
+    assert set(named_in(report_of(run), "repaired")) == {FOR_CORRECTION["slug"]}
+    assert inspected.filings_of(filings, FOR_REPAIR) == 2, "once for each run"
+
+    record = json.loads((
+        run.run_dir / story_coordinator.correction_pass_result_file(
+            inspected.CORRECTION_ARTIFACT, 1)).read_text(encoding="utf-8"))
+    assert story_coordinator.DEFERRED_REPAIRABLE_FINDINGS not in record
+    (routed,) = [one["message"] for one in history
+                 if one["event"] == CORRECTION_ROUTED]
+    assert "deferring" not in routed
+    assert not any("treated as declined without a reason" in line
+                   for line in run.messages), run.messages
 
 
 # ==========================================================================
 # The correction pass's own version of the same question
 #
-# The repair pass's abandonment is recorded at its block because the clean-clone
-# check between the two blocks can route a verdict away before the block is
-# reached. The correction pass's is recorded above the accounting instead, and
+# The repairs' abandonment is recorded where their allowance is met because a
+# red fresh-clone run or a roll-back can hold a verdict's repairs back before it
+# is. The corrections' is recorded above the accounting instead, and
 # what makes that safe is not that nothing can end the run in between — two
 # refusals could, and each would have left a finding recorded as abandoned by a
 # pass the run never reached, with no spent-budget event beside it. It is that
@@ -1474,7 +1558,7 @@ def test_a_verdict_the_correction_pass_routes_abandons_no_repairable_finding(
 
 #: A category the definition's routing table does not declare, and a path shaped
 #: like the directory the changed file sits in. Either makes a verdict one the
-#: routing cannot route, which is what stops a run before its correction block;
+#: routing cannot route, which is what stops a run before any pass is decided;
 #: the directory is derived from the file rather than written, so a fixture that
 #: moved the change would move with it.
 UNDECLARED_CATEGORY = "zzz-account-no-such-category"
@@ -1494,9 +1578,9 @@ def asking_again_beside(entry, target, harness, tmp_path, name):
 
     The first verdict names the routed finding for a correction and the pass
     routes, spending the allowance and leaving the attempt accounted with that
-    finding acted on. The second names it again — so the correction block would
-    meet the spent allowance and abandon it — and carries `entry` beside it,
-    which is what decides whether the run reaches that block at all.
+    finding acted on. The second names it again — so the run would meet the
+    spent allowance and abandon it — and carries `entry` beside it, which is
+    what decides whether the run gets as far as the allowance at all.
     """
     return inspected.drive(
         target, harness, tmp_path, findings=[FOR_CORRECTION],
@@ -1515,8 +1599,8 @@ def test_a_verdict_the_routing_refuses_abandons_nothing(
     allowance already spent, and carries an entry the routing cannot route. The
     run escalates on the entry — and it escalates above the accounting, so the
     finding the first verdict acted on is still recorded as acted on, nothing is
-    recorded as abandoned, and no spent-budget event was written for a block the
-    run never entered.
+    recorded as abandoned, and no spent-budget event was written for an
+    allowance the run never met.
     """
     run = asking_again_beside(
         {**inspected.CORRECTABLE_FINDING, **UNROUTABLE[shape]},
@@ -1544,8 +1628,8 @@ def test_a_verdict_the_routing_refuses_abandons_nothing(
 def test_the_same_verdict_the_routing_can_route_does_record_the_abandonment(
         target, harness, tmp_path, filings):
     """The control. The same two verdicts with the second entry's category one
-    the definition declares: the run reaches the correction block, meets the
-    spent allowance there and records the abandonment, so the silence above is
+    the definition declares: the run gets as far as deciding a pass, meets the
+    spent allowance and records the abandonment, so the silence above is
     the refusal deciding rather than a run in which nothing could have been
     abandoned.
 
@@ -1915,7 +1999,7 @@ def abandoned_by(verdict: dict, state, kind: str,
 
 
 def test_a_verdict_that_did_not_pass_abandons_nothing():
-    """Both pass blocks are on the passing route, so a failed verdict meets no
+    """Only a passing verdict sends a pass back, so a failed verdict meets no
     allowance and leaves nothing behind for one."""
     failed = inspected.failing_naming(FOR_CORRECTION)
     spent = state_with(corrections=ALLOWANCE, repairs=ALLOWANCE)
@@ -1950,15 +2034,14 @@ def test_the_predicate_answers_about_the_pass_it_is_asked_about():
     asked about the repair pass the other alone, and the two grounds name
     their own allowance so a reader is told which one ran out.
 
-    Asking per pass is what took the ordering between the coordinator's two
-    blocks out of this predicate, and the two facts below are that removal:
-    the repair pass is answered about on the same terms whether or not the
-    correction block would route this verdict away, because which block the
-    run reaches is the run's business and not this reading's. What the
-    deferral and the clean-clone route between the blocks actually leave
-    recorded is held by driving a run rather than here — see the fixtures
-    above, where each allowance is met on the verdict its own pass returned
-    to.
+    Asking per pass is what keeps what the run does next out of this
+    predicate, and the facts below are that separation: the repair pass is
+    answered about on the same terms whether or not the verdict's correction
+    is going back, because whether a verdict's repairs get as far as their
+    allowance is the run's business and not this reading's. What a red run
+    holding repairs back, and a correction going back without them, actually
+    leave recorded is held by driving a run rather than here — see the
+    fixtures above.
     """
     asking_for_both = passing(correctable=[correcting(FOR_CORRECTION)],
                               repairable=[repairing_entry(FOR_REPAIR)])
@@ -1973,7 +2056,7 @@ def test_the_predicate_answers_about_the_pass_it_is_asked_about():
         for ground in abandoned.values():
             assert str(ALLOWANCE) in ground, kind
     # The same question with the correction allowance unspent — the state in
-    # which the correction block routes and the repair block is not reached —
+    # which the correction goes back and the repair is abandoned beside it —
     # answers about the repair pass exactly as above.
     assert abandoned_by(asking_for_both, state_with(repairs=ALLOWANCE),
                         REPAIR) == named[REPAIR]

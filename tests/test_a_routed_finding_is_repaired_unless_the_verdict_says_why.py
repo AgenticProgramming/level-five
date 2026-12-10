@@ -41,9 +41,9 @@ The subjects, in the order the criteria state them:
     remaining sentence of each walked passage to reading the same in both
     prompts. Those remaining sentences are shared mechanism — one file per
     finding, never a directory, never a blocked path, the bounds on reaching
-    outside the story's scope, both kinds routing as a correction pass — which
-    one coordinator runs for both workflows. What needed to diverge was two
-    sentences, not the paragraph.
+    outside the story's scope, everything a verdict asks for going back in one
+    pass save the repairs that must wait — which one coordinator runs for both
+    workflows. What needed to diverge was two sentences, not the paragraph.
 
   * **the verdict schema** accepts a `declined_findings` entry carrying a slug
     and a reason, refuses one missing either, and still accepts every shape it

@@ -1454,17 +1454,18 @@ def failing_on_met_guidance(entries: list[str]) -> dict:
     return conftest.placing_issues_under(decided.rejecting(SLUG, failed), entries)
 
 
-#: The repair pass's clearing of the guidance in force as it routes, taken
-#: out. Through the shipped routing no verification that a live repair pass
-#: returns to has guidance in force, because the pass clears it, so a failed
-#: verdict there never re-runs the verifier in place on defective guidance;
-#: with the clearing gone, the guidance a retry wrote is still in force when
-#: that verification fails. This is how the in-place re-run after a roll-back
-#: is reached, and the one change made to reach it.
+#: The clearing of the guidance in force a pass makes as it routes, taken out.
+#: Through the shipped routing no verification that a live pass returns to has
+#: guidance in force, because the pass clears it, so a failed verdict there
+#: never re-runs the verifier in place on defective guidance; with the clearing
+#: gone, the guidance a retry wrote is still in force when that verification
+#: fails. This is how the in-place re-run after a roll-back is reached, and the
+#: one change made to reach it. Anchored with the line after it, in the one
+#: place a passing verdict's findings send a run back from.
 REPAIR_KEEPS_THE_GUIDANCE = (
-    "                        # the pass runs back into.\n"
-    "                        state.guidance_in_force = []\n",
-    "                        # the pass runs back into.\n")
+    "    state.guidance_in_force = []\n"
+    "    state.routed_category, state.routed_stage = \"\", \"\"\n",
+    "    state.routed_category, state.routed_stage = \"\", \"\"\n")
 
 #: The roll-back's ending of the run its verification was given, taken out:
 #: with it gone, the verifier re-running its turn in place after a roll-back
