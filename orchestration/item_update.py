@@ -23,14 +23,18 @@ other tracker interaction is explicitly allowed to fail without stopping
 anything. So the item gets a copy, stamped with the story id it was taken from
 and saying plainly that the artifact in the repository is what runs and that an
 edit made on the item reaches nothing. Nothing in a run reads this back. What
-reaches this module is a plan's publish once its push has landed — at the end
-of `l5-plan`, when `l5-run` approves a plan planning left unapproved, and when
-`l5-run`, after a story's run has completed, records the key of the brief the
-story filed for itself where it could not be recorded at approval, all through
-the one publish `plan_approval` holds — and the coordinator's status
-move, which a run calls at the moments it reports, `l5-plan` calls, through
-`plan_approval`, when a session planned from a brief is about to start, that
-same publish calls once its document question has been asked, and
+reaches this module is a document question and a status question. The document
+question puts a plan's copy on its item, composed in one place,
+`plan_approval.publish_copy`. It is asked by a plan's publish once its push
+has landed — at the end of `l5-plan`, when `l5-run` approves a plan planning
+left unapproved, and when `l5-run`, after a story's run has completed, records
+the key of the brief the story filed for itself where it could not be recorded
+at approval — and by `l5-reconcile --apply`, for an item lacking its story's
+copy of a plan the remote holds, or of one this clone holds where the
+repository has no remote. The status question is the coordinator's
+status move, which a run calls at the moments it reports, `l5-plan` calls,
+through `plan_approval`, when a session planned from a brief is about to start,
+that same publish calls once its document question has been asked, and
 `l5-reconcile --apply` calls for an item behind its story's record; no resume,
 sweep or pre-flight check reaches it. Since story-235 the coordinator also runs
 the suite-pass command through `invoke`, the one invocation below: that command
@@ -67,8 +71,9 @@ where the address names a repository. Each built-in adapter does so by the rule
 **The harness knows the moments and their order, and what each means is not
 its business.** The tokens below are the words on the wire, named in the order
 the work reaches them. No run reads a moment back from a tracker; only
-`l5-reconcile` reads an item's moment back, through an adapter's status read,
-and moves an item only forward in that order. What a token means in a tracker —
+`l5-reconcile` reads an item back, through an adapter's status read, which
+answers its moment and which stories' copies it carries, and moves an item
+only forward in that order. What a token means in a tracker —
 an issue label, a project-board column, a row in a markdown table — stays the
 adapter's or the invoked command's business, exactly as what a key means is.
 
@@ -86,8 +91,11 @@ printed a page. The exit code is the whole of the answer: zero means the
 question's one half was done and any other code means it was not, with the
 exit code and a bounded tail of stderr carried back as the reason, which says
 what the command said and claims nothing about what it did before it stopped.
-**No exit code is read as a retry**, because nothing retries: a failure is
-reported and the run offer, the commit and the push it followed are untouched.
+**No exit code is read as a retry**, because nothing retries on its own: a
+failure is reported and the run offer, the commit and the push it followed are
+untouched. What a failure left undone is asked again only where a person runs
+`l5-reconcile --apply`, which finds it by reading the item rather than from
+any record of the failure.
 
 This module **raises on nothing**. Nothing configured, a tracker block the
 seam refuses, a command line that cannot be split, one that cannot be launched, one that exits non-zero and one that
@@ -122,8 +130,9 @@ KEY_ENVIRONMENT_VARIABLE = "L5_ITEM_KEY"
 #: way — the outbox's own states are pending, landed and failed. The harness
 #: knows these moments and the order the work reaches them in, and nothing
 #: more: what one means in a tracker is the adapter's or the command's. No run
-#: reads one back; `l5-reconcile` alone reads an item's moment back, and moves
-#: an item only forward in `STATUSES`.
+#: reads one back; `l5-reconcile` alone reads an item's moment back, beside the
+#: stories whose copies it carries, and moves an item only forward in
+#: `STATUSES`.
 
 #: A planning session for the brief is about to start. Sent by `l5-plan` alone,
 #: immediately before the session opens and only where the session was planned
@@ -131,7 +140,12 @@ KEY_ENVIRONMENT_VARIABLE = "L5_ITEM_KEY"
 #: does not succeed is one printed line and planning goes on.
 PLANNING = "planning"
 
-#: The planning session's artifact has been committed and pushed.
+#: The planning session's artifact has been committed and its push has landed.
+#: An approval whose push did not land sends nothing, because the plan then
+#: exists only in one clone; once the remote holds the plan, `l5-reconcile
+#: --apply` is how the item reaches it. Where there is no remote an approval
+#: sends nothing either, and `l5-reconcile --apply` is how the item reaches it
+#: at any time.
 PLANNED = "planned"
 
 #: The run for that story has begun. Sent on a fresh run only — a resumed run
@@ -316,7 +330,7 @@ def publish(key: str, story_id: str, document: str | None, config: dict,
     Nothing reads the command's stdout. Zero means the question's half was
     done; any other exit code means it was not, with that code and a bounded
     tail of the command's stderr as the reason, and no code is read as a retry,
-    because nothing retries.
+    because nothing retries on its own.
     """
     if document is None and status is None:
         return _not_published(

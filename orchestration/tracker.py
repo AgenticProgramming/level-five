@@ -5,7 +5,8 @@ filed or fetch one brief (`query`), say one thing about one item (`item`),
 record a passing suite run (`pass`), look a recorded pass up (`lookup`), say
 what the tracker still needs set up (`setup`), close the brief a merged story
 was planned from (`close`) and say, without writing, which of a story's
-moments one item's column stands for (`status`). `lookup`, `setup`, `close`
+moments one item's column stands for and which stories' copies of their plans
+the item carries (`status`). `lookup`, `setup`, `close`
 and `status` are carried only by an adapter; the others are carried one of
 three ways, and this module is the one place that decides which:
 
@@ -74,9 +75,11 @@ SETUP_TIMEOUT_SECONDS = 60.0
 #: close` once per story a push to the default branch brought. Its question
 #: carries one brief key, and it runs under item_update_timeout_seconds.
 CLOSE = "close"
-#: Which of a story's moments one item's column stands for, the column and
-#: whether the item is closed, asked by `l5-reconcile` once per story it
-#: compares. It reads and never writes; its question carries one item key,
+#: Which of a story's moments one item's column stands for, the column,
+#: whether the item is closed, whether a board is configured and which
+#: stories' copies of their plans the item carries, asked by `l5-reconcile`
+#: once per story it compares. It reads and never writes; its question
+#: carries one item key,
 #: its answer's shape is `tracker_jobs.status_answer`'s, and it runs under
 #: item_update_timeout_seconds.
 STATUS = "status"

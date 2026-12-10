@@ -7,7 +7,10 @@ job: carried only by a built-in adapter, it reads one item and answers which
 moments its column stands for, the column as the tracker shows it, whether the
 item is closed, and whether a board is configured at all — in one shape,
 `tracker_jobs` declaring its writer and its reader once. It never writes, and a
-read it cannot make fails it rather than answering an empty column.
+read it cannot make fails it rather than answering an empty column. Since
+story-308 it also answers which stories' copies of their plans the item
+carries, with a board and without one, from the one read of the item it
+already made.
 
 What is validated here is that job on both built-in adapters:
 
@@ -17,6 +20,9 @@ What is validated here is that job on both built-in adapters:
     list names none on it — and that item's Status value;
   * **GitLab**, against the suite's fake `glab`: the issue's state and its
     labels in the status scope;
+  * **the copies, on both**: the stories whose copies the item job put on an
+    item, answered with a board and without one, and a marker quoted as code
+    counted for no story;
   * **the answer's shape**, written by `status_answer` and read by
     `read_status_answer`, and refused where a document is not one;
   * **who carries the job**: an adapter, and never a configured command.
@@ -42,7 +48,11 @@ Every absence asserted here sits beside a presence the same reading reports:
   * "a configured command carries no status read" beside an adapter, which
     does, and beside the same commands carrying the jobs they are for;
   * "a malformed answer is refused" beside the unchanged answer, which is
-    read.
+    read;
+  * "an item carrying no copy answers none" beside the same item once the
+    item job has put one there;
+  * "a marker quoted as code counts for no story" beside the same lines on
+    lines of their own, which count for theirs.
 
 Nothing here reaches a network: every `gh` and `glab` the adapters start is
 the suite's fake, named in the environment they are handed.
@@ -50,6 +60,8 @@ the suite's fake, named in the environment they are handed.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
+from typing import Callable
 
 import pytest
 
@@ -74,6 +86,7 @@ GITLAB_COLUMN = {token: GITLAB_DEFAULTS[tracker_jobs.MOMENT_COLUMNS[token]]
                  for token in TOKENS}
 
 STORY = "story-xyzzy"
+ANOTHER_STORY = "story-xyzzy-beside"
 
 # ---------------------------------------------------------------------------
 # GitHub: a board this module writes
@@ -188,15 +201,17 @@ def test_on_github_a_closed_issue_is_answered_closed_beside_an_open_one(tmp_path
 
 def test_on_github_an_issue_on_no_item_of_the_board_answers_no_column(tmp_path):
     """The board holds another issue and not this one: no moments, no column,
-    a board configured. The control is the issue the board does hold, read by
-    the same job on the same fake."""
+    a board configured, and the story whose copy the issue carries all the
+    same, since being on no board takes nothing off its body. The control for
+    the column is the issue the board does hold, read by the same job on the
+    same fake."""
     environment, ledger = conftest.fake_tracker(tmp_path, projects=a_board())
     held = conftest.seed_tracker_issue(ledger)
-    not_held = conftest.seed_tracker_issue(ledger)
+    not_held = conftest.seed_tracker_issue(ledger, body=a_region(STORY))
     on_the_board(ledger, held, GITHUB_COLUMN[item_update.PLANNED])
 
     assert answered(read_on_github(environment, not_held)) == \
-        tracker_jobs.StatusAnswer((), "", False, True)
+        tracker_jobs.StatusAnswer((), "", False, True, (STORY,))
     assert answered(read_on_github(environment, held)).moments == (item_update.PLANNED,)
 
 
@@ -489,6 +504,131 @@ def test_a_status_question_naming_no_item_is_refused_by_both_adapters(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# Both adapters: the stories whose copies the item carries
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class OnAFake:
+    """One adapter over its fake: how to file an item with a body, read it
+    with a board configured or without one, put a story's copy on it through
+    the item job, and what the fake was asked — its writes, and its reads of
+    one item by itself."""
+
+    file: Callable[[str], str]
+    read: Callable[..., tracker_jobs.StatusAnswer]
+    publish: Callable[[str, str], conftest.TrackerRun]
+    writes: Callable[[], list]
+    item_reads: Callable[[], list]
+
+
+def a_copy_question(key: str, story_id: str) -> dict:
+    return {"key": key, "story_id": story_id,
+            "document": item_update.projection(story_id, "xyzzy: a plan")}
+
+
+def on_github(tmp_path) -> OnAFake:
+    environment, ledger = conftest.fake_tracker(tmp_path, projects=a_board())
+
+    def file(body: str) -> str:
+        url = conftest.seed_tracker_issue(ledger, body=body)
+        on_the_board(ledger, url, GITHUB_COLUMN[item_update.PLANNED])
+        return url
+
+    return OnAFake(
+        file,
+        lambda key, board=True: answered(
+            read_on_github(environment, key, block=None if board else NO_BOARD)),
+        lambda key, story_id: conftest.run_tracker_job(
+            ITEM_JOB, a_copy_question(key, story_id),
+            conftest.tracker_settings(**BOARD_BLOCK), environment),
+        lambda: gh_writes(ledger),
+        lambda: conftest.tracker_attempts(ledger, conftest.ISSUE_VIEW_CALL))
+
+
+def on_gitlab(tmp_path) -> OnAFake:
+    environment, ledger = conftest.fake_glab(tmp_path)
+    no_board = {**GITLAB_BLOCK, STATUS_SCOPE: ""}
+
+    def file(body: str) -> str:
+        return str(conftest.seed_glab_issue(
+            ledger, description=body,
+            labels=[in_scope(GITLAB_COLUMN[item_update.PLANNED])]))
+
+    return OnAFake(
+        file,
+        lambda key, board=True: answered(
+            read_on_gitlab(environment, key, block=None if board else no_board)),
+        lambda key, story_id: conftest.run_gitlab_job(
+            ITEM_JOB, a_copy_question(key, story_id),
+            conftest.gitlab_settings(**GITLAB_BLOCK), environment),
+        lambda: glab_writes(ledger),
+        lambda: conftest.glab_requests(ledger, conftest.GLAB_ISSUE_READ))
+
+
+ON_A_FAKE = {"github": on_github, "gitlab": on_gitlab}
+
+
+@pytest.mark.parametrize("board", [True, False], ids=["a-board", "no-board"])
+@pytest.mark.parametrize("adapter", list(ON_A_FAKE))
+def test_the_answer_names_each_story_whose_copy_the_item_job_put_on_the_item(
+        adapter, board, tmp_path):
+    """None at first; then each story's, as the item job puts it there. The
+    copies are answered from the one read of the item the job already made,
+    and reading writes nothing, where the publishes between do."""
+    fake = ON_A_FAKE[adapter](tmp_path)
+    key = fake.file("What the brief says.")
+
+    answer = fake.read(key, board=board)
+    assert answer.copies == ()
+    assert answer.board is board
+    assert len(fake.item_reads()) == 1
+    assert fake.writes() == []
+
+    for story_id, copies in ((STORY, (STORY,)), (ANOTHER_STORY, (STORY, ANOTHER_STORY))):
+        published = fake.publish(key, story_id)
+        assert published.returncode == 0, published.stderr
+        written, reads = len(fake.writes()), len(fake.item_reads())
+        assert written
+        assert fake.read(key, board=board).copies == copies
+        assert len(fake.item_reads()) == reads + 1
+        assert len(fake.writes()) == written
+
+
+def a_region(story_id: str) -> str:
+    """A story's copy as it stands on an item."""
+    begin, end = (tracker_jobs.marker_line(f"{prefix}{story_id}")
+                  for prefix in (tracker_jobs.STORY_BEGIN_PREFIX,
+                                 tracker_jobs.STORY_END_PREFIX))
+    return f"{begin}\nxyzzy: a copy of a plan\n{end}"
+
+
+#: Each way a body shows a copy's lines as code rather than carrying the copy.
+QUOTED_AS_CODE = {
+    "in a fenced block": lambda lines: f"```\n{lines}\n```",
+    "in a block left open": lambda lines: f"~~~\n{lines}",
+    "in an indented block":
+        lambda lines: "\n".join(f"    {line}" for line in lines.split("\n")),
+    "in a code span": lambda lines: f"Its copy starts at `{lines.split(chr(10))[0]}`.",
+}
+
+
+@pytest.mark.parametrize("quoted", list(QUOTED_AS_CODE))
+@pytest.mark.parametrize("adapter", list(ON_A_FAKE))
+def test_a_storys_marker_quoted_as_code_counts_for_no_story(adapter, quoted, tmp_path):
+    """The story whose copy stands on lines of its own above the quotation is
+    answered, and the quoted one is not; the control is the same lines
+    unquoted, which are the other story's copy."""
+    fake = ON_A_FAKE[adapter](tmp_path)
+    opening = f"What the brief says.\n\n{a_region(STORY)}\n\n"
+
+    quoting = fake.file(opening + QUOTED_AS_CODE[quoted](a_region(ANOTHER_STORY)))
+    carrying = fake.file(opening + a_region(ANOTHER_STORY))
+
+    assert fake.read(quoting).copies == (STORY,)
+    assert fake.read(carrying).copies == (STORY, ANOTHER_STORY)
+
+
+# ---------------------------------------------------------------------------
 # Who carries the status read
 # ---------------------------------------------------------------------------
 
@@ -519,32 +659,37 @@ def a_job(settings: dict) -> tracker_jobs.Job:
 
 @pytest.mark.parametrize("token", TOKENS)
 def test_what_the_answer_is_written_as_is_what_it_is_read_as(token):
-    """The writer reads the moments off the job's settings, and the reader
-    reads back exactly what it wrote."""
+    """The writer reads the moments off the job's settings and the copies off
+    the item's body, and the reader reads back exactly what it wrote."""
     settings = conftest.tracker_settings()
     column = settings[tracker_jobs.MOMENT_COLUMNS[token]]
 
-    written = tracker_jobs.status_answer(a_job(settings), column, closed=True, board=True)
+    written = tracker_jobs.status_answer(a_job(settings), column, closed=True, board=True,
+                                         body=a_region(STORY))
 
     assert tracker_jobs.read_status_answer(written) == \
-        tracker_jobs.StatusAnswer((token,), column, True, True)
+        tracker_jobs.StatusAnswer((token,), column, True, True, (STORY,))
 
 
 def test_an_answer_where_no_board_is_configured_carries_no_moment_and_no_column():
+    """The copies are answered all the same: they are read off the item's
+    body, which no board decides."""
     settings = conftest.tracker_settings()
     column = settings[tracker_jobs.MOMENT_COLUMNS[item_update.PLANNED]]
 
-    written = tracker_jobs.status_answer(a_job(settings), column, closed=False, board=False)
+    written = tracker_jobs.status_answer(a_job(settings), column, closed=False, board=False,
+                                         body=a_region(STORY))
 
     assert tracker_jobs.read_status_answer(written) == \
-        tracker_jobs.StatusAnswer((), "", False, False)
+        tracker_jobs.StatusAnswer((), "", False, False, (STORY,))
 
 
 #: An answer this module writes, every field well formed.
 WELL_FORMED = {tracker_jobs.STATUS_MOMENTS: [item_update.PLANNED],
                tracker_jobs.STATUS_COLUMN: "xyzzy column",
                tracker_jobs.STATUS_CLOSED: False,
-               tracker_jobs.STATUS_BOARD: True}
+               tracker_jobs.STATUS_BOARD: True,
+               tracker_jobs.STATUS_COPIES: [STORY, ANOTHER_STORY]}
 
 #: Each way an answer is not one: a field missing, or holding the wrong kind.
 MALFORMED = [
@@ -558,6 +703,8 @@ MALFORMED = [
     pytest.param({**WELL_FORMED, tracker_jobs.STATUS_COLUMN: None}, id="column-not-text"),
     pytest.param({**WELL_FORMED, tracker_jobs.STATUS_CLOSED: "no"}, id="closed-not-boolean"),
     pytest.param({**WELL_FORMED, tracker_jobs.STATUS_BOARD: 1}, id="board-not-boolean"),
+    pytest.param({**WELL_FORMED, tracker_jobs.STATUS_COPIES: STORY}, id="copies-not-a-list"),
+    pytest.param({**WELL_FORMED, tracker_jobs.STATUS_COPIES: [None]}, id="a-story-not-text"),
 ]
 
 
@@ -570,4 +717,5 @@ def test_a_document_that_is_not_an_answer_is_refused_by_the_reader(document):
         tracker_jobs.read_status_answer(words)
 
     assert tracker_jobs.read_status_answer(json.dumps(WELL_FORMED)) == \
-        tracker_jobs.StatusAnswer((item_update.PLANNED,), "xyzzy column", False, True)
+        tracker_jobs.StatusAnswer((item_update.PLANNED,), "xyzzy column", False, True,
+                                  (STORY, ANOTHER_STORY))

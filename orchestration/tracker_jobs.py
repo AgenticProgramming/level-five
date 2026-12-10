@@ -50,9 +50,11 @@ once, and both adapters use it:
   moment to its column, and back, the moments a column stands for
   (`moments_of`);
 - **the status read's answer**: which moments an item's column stands for,
-  the column, whether the item is closed and whether a board is configured at
-  all, written by `status_answer` and read by `read_status_answer`, each
-  adapter supplying the read of its own service;
+  the column, whether the item is closed, whether a board is configured at
+  all and which stories' copies the item carries, written by `status_answer`
+  and read by `read_status_answer`, each adapter supplying the read of its own
+  service and handing over the body it read, whose region markers are read as
+  a publish reads them (`copies_in`);
 - **the pass text** a passing suite run is recorded under, and the reading of
   it back;
 - **the reading of a remote URL** into the host and the repository path it
@@ -1116,15 +1118,48 @@ def fitted_body(job: Job, body: str, asked: ItemQuestion, limit: int, link) -> s
              "so nothing was published onto it")
 
 
+def _region_marker(line: str) -> tuple[str, str] | None:
+    """The marker of a story's region `line` is, as its prefix and the story
+    it names, read by `marker_value`, or None where it is not one."""
+    for prefix in (STORY_BEGIN_PREFIX, STORY_END_PREFIX):
+        story_id = marker_value(line, prefix)
+        if story_id is not None:
+            return prefix, story_id
+    return None
+
+
+def _region_lines(body: str) -> list[tuple[str, bool, tuple[str, str] | None]]:
+    """Each line of `body`, whether it stands inside a fenced code block, and
+    the region marker it is, None where it is none: the one reading of a
+    region's markers, by which a copy is placed (`with_projection`) and by
+    which the stories whose copies an item carries are named (`copies_in`). A marker is read only where it is a line of its
+    own outside every fenced code block, so one quoted in a fenced block, a
+    code span or an indented code block is none."""
+    lines = body.rstrip("\n").split("\n") if body.strip("\n") else []
+    fenced = markdown_fences.fenced_lines("\n".join(lines)) if lines else []
+    return [(line, inside, None if inside else _region_marker(line))
+            for line, inside in zip(lines, fenced)]
+
+
+def copies_in(body: str) -> list[str]:
+    """The stories whose copy `body` carries, each once, in the order their
+    regions begin: each story a region's begin marker names, read as
+    `with_projection` reads the region a later publish replaces."""
+    found: list[str] = []
+    for _, _, marker in _region_lines(body):
+        if marker and marker[0] == STORY_BEGIN_PREFIX and marker[1] \
+                and marker[1] not in found:
+            found.append(marker[1])
+    return found
+
+
 def with_projection(body: str, story_id: str, projection: str) -> str:
     """`body` with the story's earlier projection region replaced by `projection`.
 
     Every line outside the region is kept as it was, so the markers the sync
     and query jobs depend on are not disturbed; a body with no region gains
-    one at its end. A region's marker is read only where it is a line of its
-    own, trailing whitespace aside, outside every fenced code block, so a
-    copy of one quoted in a fenced block, a code span or an indented code
-    block is never taken for the region.
+    one at its end. The region's markers are read by `_region_lines`, so a
+    copy of one quoted as code is never taken for the region.
 
     Before the begin marker, a fence the kept body leaves open is closed,
     and before the end marker, one the whole text up to it leaves open, so
@@ -1141,14 +1176,12 @@ def with_projection(body: str, story_id: str, projection: str) -> str:
     """
     begin = marker_line(f"{STORY_BEGIN_PREFIX}{story_id}")
     end = marker_line(f"{STORY_END_PREFIX}{story_id}")
-    lines = body.rstrip("\n").split("\n") if body.strip("\n") else []
-    fenced = markdown_fences.fenced_lines("\n".join(lines)) if lines else []
     kept: list[str] = []
     skipping = removed = False
-    for line, inside in zip(lines, fenced):
-        if not inside and marker_value(line, STORY_BEGIN_PREFIX) == story_id:
+    for line, inside, marker in _region_lines(body):
+        if marker == (STORY_BEGIN_PREFIX, story_id):
             skipping = removed = True
-        elif not inside and marker_value(line, STORY_END_PREFIX) == story_id:
+        elif marker == (STORY_END_PREFIX, story_id):
             skipping = False
         elif not skipping:
             if removed and kept and not inside and _is_marker_line(line):
@@ -1182,12 +1215,14 @@ def moments_of(settings: dict, column: str) -> list[str]:
 # --- status --------------------------------------------------------------
 
 #: The status answer's fields: the moments the item's column stands for, the
-#: column as the tracker shows it, whether the item is closed, and whether a
-#: board the item job moves items on is configured at all.
+#: column as the tracker shows it, whether the item is closed, whether a
+#: board the item job moves items on is configured at all, and the stories
+#: whose copy of their plan the item carries.
 STATUS_MOMENTS = "moments"
 STATUS_COLUMN = "column"
 STATUS_CLOSED = "closed"
 STATUS_BOARD = "board"
+STATUS_COPIES = "copies"
 
 
 @dataclass(frozen=True)
@@ -1199,13 +1234,15 @@ class StatusAnswer:
     as the tracker shows it, "" where it is in none; `closed` says whether the
     item is closed; `board` says whether the tracker is configured with a
     board the item job moves items on — where it is not, no item is moved and
-    `moments` is always empty.
+    `moments` is always empty; `copies` are the stories whose copy of their
+    plan the item's body carries, answered with a board and without one.
     """
 
     moments: tuple[str, ...]
     column: str
     closed: bool
     board: bool
+    copies: tuple[str, ...] = ()
 
 
 def read_status_question(job: Job, question: bytes) -> str:
@@ -1219,12 +1256,16 @@ def read_status_question(job: Job, question: bytes) -> str:
     return key
 
 
-def status_answer(job: Job, column: str, *, closed: bool, board: bool) -> str:
+def status_answer(job: Job, column: str, *, closed: bool, board: bool,
+                  body: str = "") -> str:
     """The status read's answer: one JSON document, the moments read off the
-    job's settings for `column` through `moments_of`."""
+    job's settings for `column` through `moments_of`, and the stories whose
+    copies the item carries read off `body`, the item's body as the adapter
+    read it, through `copies_in`; an item with no body carries none."""
     return compact({STATUS_MOMENTS: moments_of(job.settings, column) if board else [],
                     STATUS_COLUMN: column if board else "",
-                    STATUS_CLOSED: bool(closed), STATUS_BOARD: bool(board)})
+                    STATUS_CLOSED: bool(closed), STATUS_BOARD: bool(board),
+                    STATUS_COPIES: copies_in(body)})
 
 
 def read_status_answer(words: str) -> StatusAnswer:
@@ -1233,17 +1274,18 @@ def read_status_answer(words: str) -> StatusAnswer:
     document = parsed(words)
     if not isinstance(document, dict):
         raise ValueError("the answer is not a JSON document")
-    moments = document.get(STATUS_MOMENTS)
-    if not isinstance(moments, list) or not all(isinstance(one, str) for one in moments):
-        raise ValueError(f"the answer carries no list of moments under {STATUS_MOMENTS!r}")
+    for field, held in ((STATUS_MOMENTS, "moments"), (STATUS_COPIES, "stories")):
+        listed = document.get(field)
+        if not isinstance(listed, list) or not all(isinstance(one, str) for one in listed):
+            raise ValueError(f"the answer carries no list of {held} under {field!r}")
     column = document.get(STATUS_COLUMN)
     if not isinstance(column, str):
         raise ValueError(f"the answer carries no column under {STATUS_COLUMN!r}")
     for field in (STATUS_CLOSED, STATUS_BOARD):
         if not isinstance(document.get(field), bool):
             raise ValueError(f"the answer carries no true or false under {field!r}")
-    return StatusAnswer(tuple(moments), column, document[STATUS_CLOSED],
-                        document[STATUS_BOARD])
+    return StatusAnswer(tuple(document[STATUS_MOMENTS]), column, document[STATUS_CLOSED],
+                        document[STATUS_BOARD], tuple(document[STATUS_COPIES]))
 
 
 # --- pass and lookup -----------------------------------------------------

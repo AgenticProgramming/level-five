@@ -437,7 +437,8 @@ def complete(story_id: str, harness_root: Path, target_root: Path) -> None:
     the status as two questions, through that one publish. Where it does not,
     it publishes nothing, sends no status and says what the run's completion
     says of a push that did not land, through `push_opening` and
-    `push_account`, and how the board hears once the branch is on the remote
+    `push_account`, and how the board gets the plan's copy and hears the
+    status once the branch is on the remote
     (`story_coordinator.board_hears_through_reconcile`), since nothing tells it
     on its own; where the commit fails the artifact is put back as it
     was. It writes nothing into the run directory, and nothing here changes
@@ -495,7 +496,8 @@ def complete(story_id: str, harness_root: Path, target_root: Path) -> None:
             print(
                 f"{process}: published nothing onto {key} and sent no status, "
                 f"because {story_coordinator.push_opening(push)}. "
-                f"{story_coordinator.board_hears_through_reconcile(config, branch)}"
+                + story_coordinator.board_hears_through_reconcile(
+                    config, branch, copy=True)
             )
             return
         if push.remote:

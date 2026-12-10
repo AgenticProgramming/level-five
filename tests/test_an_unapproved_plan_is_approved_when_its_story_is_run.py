@@ -49,7 +49,16 @@ where the refresh's fetch is started, and "a push that could not be read back
 does not say it could not push" beside a push the remote refused, where that
 is said. "The move to planned was asked though the publish failed" sits beside
 the publish's own failure line and the document question the same command
-recorded.
+recorded. "A push that landed says nothing of an item left as it was" sits
+beside the push that did not, whose approval says it, and "a story recording
+no brief, and a tracker carrying no item job, are told nothing" beside the
+same call over a story recording one under a tracker that carries it.
+
+Since story-308 an approval whose push did not land also says, for each story
+whose item would have been told, that the item was left as it was and how it
+catches up. What it says is compared with the one sentence the coordinator
+composes (`board_hears_through_reconcile`), whose own content is
+`tests/test_a_completed_run_pushes_its_branch.py`'s subject.
 """
 from __future__ import annotations
 
@@ -67,6 +76,7 @@ from pathlib import Path
 import pytest
 
 import brief_key as brief_key_field
+import gitlab_tracker
 import harness_config
 import item_update
 import plan_approval
@@ -75,6 +85,7 @@ import plan_mandate
 import requester
 import story_coordinator
 import story_ids
+import tracker_jobs
 import worktrees
 
 import conftest
@@ -129,6 +140,7 @@ from test_story_mandate import conferred_log_relative, planned_conferring_record
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 L5_RUN = HARNESS_ROOT / "scripts" / "l5-run"
 PLAN_APPROVAL = HARNESS_ROOT / "orchestration" / "plan_approval.py"
+RECONCILE = HARNESS_ROOT / "orchestration" / "reconcile.py"
 
 #: The process each approval names, read off the module that names them.
 AT_PLANNING = plan_mandate.RECORDED_BY
@@ -1496,6 +1508,195 @@ def test_a_key_the_artifact_already_carries_is_kept_and_published_instead(
 
 
 # --------------------------------------------------------------------------
+# What a push that did not land leaves untold, and how it catches up
+# --------------------------------------------------------------------------
+
+
+#: The status scope the target below names: its own value.
+ITEMS_SCOPE = "xyzzy-approval-status"
+
+
+@dataclass
+class OnATracker:
+    """A plan left unapproved whose key names an item on the fake `glab`, by
+    its address, and the environment a process asking that tracker is given."""
+
+    unapproved: Unapproved
+    environment: dict
+    ledger: Path
+    key: str
+    number: int
+
+    def item(self) -> dict:
+        """The item as the fake holds it now."""
+        return conftest.glab_issue(self.ledger, self.number)
+
+    def hears(self) -> str:
+        """How the board catches up with this story once its branch is on the
+        remote, in the sentence the coordinator composes for a plan."""
+        return story_coordinator.board_hears_through_reconcile(
+            self.unapproved.config(), self.unapproved.branch,
+            status=item_update.PLANNED, copy=True)
+
+
+def with_its_item_on_a_tracker(tmp_path: Path) -> OnATracker:
+    """A plan waiting for a run-time approval in a target naming the GitLab
+    adapter, its item in the planning column, where the session that planned
+    it left it."""
+    environment, ledger = conftest.fake_glab(tmp_path)
+    planning_column = gitlab_tracker.ADAPTER.defaults()[
+        tracker_jobs.MOMENT_COLUMNS[item_update.PLANNING]]
+    number = conftest.seed_glab_issue(
+        ledger, description="xyzzy: what the brief says",
+        labels=[conftest.gitlab_scoped(ITEMS_SCOPE, planning_column)])
+    key = conftest.glab_issue_address(number)
+    unapproved = leave_unapproved(tmp_path, declaring(PLANNED_WORKFLOW, key))
+    config_file = unapproved.planning.root / ".harness" / "config.yaml"
+    move_the_base(
+        unapproved.planning, ".harness/config.yaml",
+        config_file.read_text(encoding="utf-8").rstrip("\n") + "\n"
+        + conftest.gitlab_block_text(**{
+            conftest.gitlab_setting("project"): conftest.GLAB_REMOTE_PROJECT,
+            conftest.gitlab_setting("status_scope"): ITEMS_SCOPE}))
+    return OnATracker(unapproved, environment, ledger, key, number)
+
+
+def the_remote_refuses_the_push(patch, waiting: OnATracker, directory: Path) -> None:
+    refuse_updates_of(waiting.unapproved.planning.remote, waiting.unapproved.branch)
+
+
+def the_push_cannot_be_read_back(patch, waiting: OnATracker, directory: Path) -> None:
+    on_path(patch, git_that(directory, fails_only_the_read_back(READ_BACK_REFUSED),
+                            act="ls-remote"))
+
+
+DID_NOT_LAND = {"refused": the_remote_refuses_the_push,
+                "not confirmed": the_push_cannot_be_read_back}
+
+
+@pytest.mark.parametrize("why", list(DID_NOT_LAND))
+def test_an_approval_whose_push_did_not_land_says_the_item_was_left_and_how_it_catches_up(
+        why, tmp_path: Path, monkeypatch, capsys):
+    """One line names the item and the story, says nothing was copied onto it
+    and it was not moved to planned, and ends with how it catches up once the
+    branch is on the remote; and the tracker was asked nothing.
+
+    The control is the same approval whose push lands, in a target built
+    alike: its item is told, and nothing of this is said."""
+    waiting = with_its_item_on_a_tracker(tmp_path / "held-back")
+    story_id = waiting.unapproved.story_id
+    capsys.readouterr()
+    with monkeypatch.context() as patch, conftest.glab_environment(waiting.environment):
+        DID_NOT_LAND[why](patch, waiting, tmp_path / "a-git-that-does-not-land-it")
+        outcome = approve_here(waiting.unapproved, APPROVES)
+    printed = capsys.readouterr().out
+
+    assert outcome == plan_approval.Outcome(False, 1), printed
+    said = line_holding(printed, waiting.hears())
+    left = said[:said.index(waiting.hears())]
+    assert waiting.key in left and story_id in left, said
+    assert re.search(r"\bcopied\b", left), said
+    assert re.search(rf"\bnot\b.*\b{re.escape(item_update.PLANNED)}\b", left), said
+    assert conftest.glab_requests(waiting.ledger) == []
+
+    landed = with_its_item_on_a_tracker(tmp_path / "landed")
+    with conftest.glab_environment(landed.environment):
+        assert approve_here(landed.unapproved, APPROVES) == plan_approval.Outcome(True)
+    printed = capsys.readouterr().out
+    assert story_coordinator.reconcile_command() not in printed, printed
+    assert conftest.glab_requests(landed.ledger, conftest.GLAB_ISSUE_EDIT) != []
+
+
+def test_an_approval_in_a_repository_with_no_remote_says_the_item_waits_on_nothing(
+        tmp_path: Path, capsys):
+    """There is no remote for the branch to reach, so the sentence names the
+    command and no branch to wait for, as `l5-reconcile --apply` is how a card
+    there reaches planned at all."""
+    waiting = with_its_item_on_a_tracker(tmp_path)
+    planning = waiting.unapproved.planning
+    assert planning.git("remote", "remove", "origin").returncode == 0
+    capsys.readouterr()
+
+    with conftest.glab_environment(waiting.environment):
+        outcome = approve_here(waiting.unapproved, APPROVES, base="main")
+    printed = capsys.readouterr().out
+
+    assert outcome == plan_approval.Outcome(False, 1), printed
+    at_once = story_coordinator.board_hears_through_reconcile(
+        waiting.unapproved.config(), status=item_update.PLANNED, copy=True)
+    assert at_once != waiting.hears()
+    assert waiting.key in line_holding(printed, at_once)
+    assert waiting.hears() not in printed
+    assert conftest.glab_requests(waiting.ledger) == []
+
+
+#: What a tracker that carries the item job is configured with, each a way
+#: the harness can reach one.
+CARRIES_THE_ITEM_JOB = {
+    "a built-in adapter": conftest.gitlab_block(),
+    "a configured command": {item_update.COMMAND_KEY: "xyzzy-tells-the-item"},
+}
+
+
+def approved_on_its_branch(tmp_path: Path, key: str | None) -> tuple[Path, Path]:
+    """A tree standing on a story's branch with that story's plan in it,
+    recording `key` or none: the tree, and the plan."""
+    tree = tmp_path / ("recording-a-brief" if key else "recording-none")
+    plan = tree / harness_config.stories_dir({}) / "story-417.yaml"
+    plan.parent.mkdir(parents=True)
+    recorded = f"{brief_key_field.FIELD}: {key}\n" if key else ""
+    plan.write_text(f"story:\n  id: story-417\n{recorded}", encoding="utf-8")
+    conftest.init_repository(tree)
+    subprocess.run(["git", "-C", str(tree), "checkout", "-q", "-b",
+                    story_coordinator.story_branch({}, "story-417")], check=True)
+    return tree, plan
+
+
+@pytest.mark.parametrize("carries", list(CARRIES_THE_ITEM_JOB))
+def test_only_a_story_whose_item_would_have_been_told_is_spoken_of(
+        carries, tmp_path: Path, capsys):
+    """Nothing is said of a story recording no brief, nor of any story where
+    the tracker carries no item job: an approval would have told neither
+    anything. The control is the story recording one under a tracker that
+    does."""
+    tree, plan = approved_on_its_branch(tmp_path, OWN_KEY)
+    untold_tree, untold = approved_on_its_branch(tmp_path, None)
+    config = CARRIES_THE_ITEM_JOB[carries]
+    capsys.readouterr()
+
+    plan_approval.say_held_back(AT_RUN_TIME, [untold], config, untold_tree)
+    assert capsys.readouterr().out == ""
+    plan_approval.say_held_back(AT_RUN_TIME, [plan], {}, tree)
+    assert capsys.readouterr().out == ""
+
+    plan_approval.say_held_back(AT_RUN_TIME, [plan], config, tree)
+    assert OWN_KEY in capsys.readouterr().out
+
+
+def test_where_the_remotes_could_not_be_listed_the_item_still_waits_on_the_branch(
+        tmp_path: Path, monkeypatch, capsys):
+    """Git failing to list the remotes is not git answering that there are
+    none, so the sentence goes on naming the branch. The control is the same
+    tree once git answers that there are none."""
+    tree, plan = approved_on_its_branch(tmp_path, OWN_KEY)
+    config = CARRIES_THE_ITEM_JOB["a built-in adapter"]
+    branch = story_coordinator.story_branch({}, "story-417")
+    waits, at_once = (story_coordinator.board_hears_through_reconcile(
+        config, named, status=item_update.PLANNED, copy=True) for named in (branch, ""))
+    capsys.readouterr()
+
+    with monkeypatch.context() as unlisted:
+        cannot_list_the_remotes(unlisted, tmp_path / "unlisted")
+        plan_approval.say_held_back(AT_RUN_TIME, [plan], config, tree)
+    assert line_holding(capsys.readouterr().out, waits)
+
+    plan_approval.say_held_back(AT_RUN_TIME, [plan], config, tree)
+    printed = capsys.readouterr().out
+    assert waits not in printed
+    assert line_holding(printed, at_once)
+
+
+# --------------------------------------------------------------------------
 # Interrupts
 # --------------------------------------------------------------------------
 
@@ -1690,6 +1891,15 @@ ACTS = {
     "publish": ("item_update", "publish"),
 }
 
+#: The function that asks a wrapper's act for it, where the wrapper does not
+#: ask it itself. Since story-308 the document question an approval's publish
+#: asks is composed in `publish_copy`, because `l5-reconcile --apply` asks the
+#: same question for an item that lacks its story's copy, so l5-reconcile is
+#: held to that one composition too.
+ASKED_IN = {
+    "publish": "publish_copy",
+}
+
 
 #: The functions beside a wrapper that may reach its act for something other
 #: than the approval, each named, so the scan below still reports every other
@@ -1714,45 +1924,121 @@ def calls(source: str, name: str) -> bool:
     return re.search(rf"(?<![\w.]){re.escape(name)}\(", source) is not None
 
 
-def act_problems(approval: str, planning_script: str) -> list[str]:
-    """Where an act is reached other than through its one wrapper."""
+def act_problems(approval: str, planning_script: str, reconciling: str) -> list[str]:
+    """Where an act is reached other than through its one wrapper, or through
+    the one function a wrapper asks it in."""
     problems = []
     aliases = imported_as(approval)
     script_aliases = imported_as(planning_script)
+    reconcile_aliases = imported_as(reconciling)
     run_time = conftest.function_source(approval, "approve_waiting_plan")
     defined = {node.name for node in ast.parse(planning_script).body
                if isinstance(node, ast.FunctionDef)}
     for wrapper, (module, function) in ACTS.items():
-        body = conftest.function_source(approval, wrapper)
+        asked_in = ASKED_IN.get(wrapper, wrapper)
+        body = conftest.function_source(approval, asked_in)
         act = f"{aliases.get(module, module)}.{function}"
         if not calls(body, act):
-            problems.append(f"{wrapper} does not call {act}")
+            problems.append(f"{asked_in} does not call {act}")
+        if asked_in != wrapper and not calls(
+                conftest.function_source(approval, wrapper), asked_in):
+            problems.append(f"{wrapper} does not call {asked_in}")
         elsewhere = approval.replace(body, "")
         for reader in OTHER_READERS.get(wrapper, ()):
             elsewhere = elsewhere.replace(conftest.function_source(approval, reader), "")
         if calls(elsewhere, act):
-            problems.append(f"{act} is called outside {wrapper}")
+            problems.append(f"{act} is called outside {asked_in}")
         if calls(planning_script, f"{script_aliases.get(module, module)}.{function}"):
             problems.append(f"l5-plan calls {module}.{function} itself")
-        if wrapper in defined:
-            problems.append(f"l5-plan defines its own {wrapper}")
+        for name in dict.fromkeys((wrapper, asked_in)):
+            if name in defined:
+                problems.append(f"l5-plan defines its own {name}")
         if not calls(planning_script, f"plan_approval.{wrapper}"):
             problems.append(f"l5-plan does not call plan_approval.{wrapper}")
         if not calls(run_time, wrapper):
             problems.append(f"the run-time approval does not call {wrapper}")
+        if asked_in == wrapper:
+            continue
+        if calls(reconciling, f"{reconcile_aliases.get(module, module)}.{function}"):
+            problems.append(f"l5-reconcile calls {module}.{function} itself")
+        if not calls(reconciling, f"plan_approval.{asked_in}"):
+            problems.append(f"l5-reconcile does not call plan_approval.{asked_in}")
     return problems
 
 
+def the_sources() -> dict[str, str]:
+    """What the scan reads, by the argument each is given as."""
+    return {"approval": PLAN_APPROVAL.read_text(encoding="utf-8"),
+            "planning_script": L5_PLAN.read_text(encoding="utf-8"),
+            "reconciling": RECONCILE.read_text(encoding="utf-8")}
+
+
 def test_each_approval_act_has_one_implementation_both_places_call():
-    assert act_problems(PLAN_APPROVAL.read_text(encoding="utf-8"),
-                        L5_PLAN.read_text(encoding="utf-8")) == []
+    assert act_problems(**the_sources()) == []
 
 
 def test_the_act_scan_reports_a_second_implementation_in_the_planning_script():
-    script = L5_PLAN.read_text(encoding="utf-8") + (
+    planted = the_sources()
+    planted["planning_script"] += (
         "\n\ndef stamp(path, root):\n"
         "    return plan_mandate.confer(path, root)\n")
-    assert act_problems(PLAN_APPROVAL.read_text(encoding="utf-8"), script) == [
+    assert act_problems(**planted) == [
         "l5-plan calls plan_mandate.confer itself",
         "l5-plan defines its own stamp",
     ]
+
+
+#: A second composition of the document question, as source.
+A_SECOND_COMPOSITION = (
+    "\n\ndef {name}(key, story_id, text, config, root):\n"
+    "    return item_update.publish(key, story_id, text, config, root)\n")
+
+
+def composed_again_in_the_approval(sources: dict[str, str]) -> None:
+    sources["approval"] += A_SECOND_COMPOSITION.format(name="copy_again")
+
+
+def composed_in_publish_itself(sources: dict[str, str]) -> None:
+    publish = conftest.function_source(sources["approval"], "publish")
+    assert calls(publish, "publish_copy")
+    sources["approval"] = sources["approval"].replace(
+        publish, re.sub(r"(?<![\w.])publish_copy\(", "item_update.publish(", publish))
+
+
+def composed_again_in_the_planning_script(sources: dict[str, str]) -> None:
+    sources["planning_script"] += A_SECOND_COMPOSITION.format(name="publish_copy")
+
+
+def composed_again_in_l5_reconcile(sources: dict[str, str]) -> None:
+    assert calls(sources["reconciling"], "plan_approval.publish_copy")
+    sources["reconciling"] = sources["reconciling"].replace(
+        "plan_approval.publish_copy(", "item_update.publish(")
+
+
+#: Each place a second composition can be written, as what plants it there and
+#: what the scan reports of it.
+SECOND_COMPOSITIONS = {
+    "elsewhere in the approval module": (
+        composed_again_in_the_approval,
+        ["item_update.publish is called outside publish_copy"]),
+    "in the approval's publish itself": (
+        composed_in_publish_itself,
+        ["publish does not call publish_copy",
+         "item_update.publish is called outside publish_copy"]),
+    "in the planning script": (
+        composed_again_in_the_planning_script,
+        ["l5-plan calls item_update.publish itself",
+         "l5-plan defines its own publish_copy"]),
+    "in l5-reconcile": (
+        composed_again_in_l5_reconcile,
+        ["l5-reconcile calls item_update.publish itself",
+         "l5-reconcile does not call plan_approval.publish_copy"]),
+}
+
+
+@pytest.mark.parametrize("where", list(SECOND_COMPOSITIONS))
+def test_the_act_scan_reports_a_second_composition_of_the_document_question(where):
+    plant, reported = SECOND_COMPOSITIONS[where]
+    planted = the_sources()
+    plant(planted)
+    assert act_problems(**planted) == reported

@@ -84,7 +84,12 @@ item its committed artifact names, at either place, through one `publish`
 called the same way — the item of the brief it was planned from, or of the
 brief it filed for itself — which asks two questions: the document, shortened
 and linked where the whole would not fit, and then, whatever that answered,
-the status, through the coordinator's own status move. A session planned from
+the status, through the coordinator's own status move. The document question
+is composed once, in `publish_copy`, which `l5-reconcile --apply` asks too for
+an item that lacks its story's copy. Where an approval's push did not land or
+could not be confirmed nothing is published, and `say_held_back` says, at
+either place, which items were left as they were and how the board catches up.
+A session planned from
 a brief moves that brief's item to planning just before it opens, through the
 coordinator's own status move; a session planned from typed text has no item
 until its plan is approved, and so is moved nowhere then.
@@ -109,7 +114,7 @@ import sys
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Sequence, TextIO
+from typing import Iterator, Sequence, TextIO
 
 import brief_key as brief_key_field
 import exclusive_lock
@@ -742,6 +747,49 @@ def push(process: str, target_root: Path, remote: str) -> bool:
     return True
 
 
+def _tracks_no_remote(root: Path, branch: str) -> bool:
+    """Whether git answered that `branch` tracks no remote: it records none,
+    or records `.`, which is what git writes for a branch tracking another
+    branch of this repository. False where git could not say."""
+    stated = git_process.git(root, "config", f"branch.{branch}.remote")
+    # git config exits 1 for a setting nobody wrote, which is an answer.
+    return stated.returncode in (0, 1) and stated.stdout.strip() in ("", ".")
+
+
+def asked_for_the_plans_remote(
+    target_root: Path, branch: str
+) -> tuple[Path, str | None]:
+    """The tree and the branch `git_remote` is asked about for the remote that
+    should hold the plan on `branch`, once the approval that pushed it is over.
+
+    Both approval places push to the remote that answers for the developer's
+    checkout, because the story branch they cut tracks nothing, so it is the
+    checkout, the repository's primary tree, that is asked about: the same
+    answer from whichever of the repository's trees asks, the kept planning
+    worktree included. A branch recorded as tracking a remote is asked about
+    itself, and so is one git could not say that of, for `git_remote` to say
+    why.
+
+    The branch the checkout stands on is judged as the story's branch is.
+    Where it tracks no remote, the checkout is asked about as one standing on
+    no branch, which `git_remote` answers from the remotes git lists. So `.`,
+    which names this repository and would always hold the plan, is never the
+    remote asked.
+
+    The checkout is read as it stands now, not as it stood at the approval. In
+    a clone with several remotes, one that has since moved to a branch
+    resolving to another remote is asked about that other one.
+    """
+    if not _tracks_no_remote(target_root, branch):
+        return target_root, branch
+    checkout = worktrees.primary_root(target_root)
+    if _tracks_no_remote(checkout, git_remote.current_branch(checkout)):
+        # What git calls a checkout on no branch, which `git_remote.resolve`
+        # reads as a branch that tracks nothing.
+        return checkout, "HEAD"
+    return checkout, None
+
+
 #: The status `own_brief`'s completion attempt publishes a story under: the
 #: item-update seam's own token, reached through this module so the seam keeps
 #: the callers it declares.
@@ -770,8 +818,9 @@ def publish(
     What is published is the artifact as committed, read from disk after the
     stamp and the commit, so the projection carries what the run will read.
 
-    Two questions, each reported on a line of its own. The first carries the
-    document alone: the full projection, and beside it the shortened copy
+    Two questions, each reported on a line of its own. The first, which
+    `publish_copy` below composes, carries the document alone: the full
+    projection, and beside it the shortened copy
     `item_update.shortened_projection` composes from the description's opening
     paragraphs (`own_brief.opening_paragraphs`), with the revision the push
     landed at — this tree's HEAD, read now, after the push — the artifact's
@@ -795,20 +844,8 @@ def publish(
     reason to stop. A failure of either question prints its line naming the
     story and the reason, and the commit and the push are untouched by it.
     """
-    for artifact in artifacts:
+    for artifact, committed, parsed, brief_key in _naming_an_item(process, artifacts, names):
         story_id = artifact.stem
-        try:
-            committed = artifact.read_text(encoding="utf-8")
-        except OSError as error:
-            print(
-                f"{process}: did not publish {_named(names, story_id)}: the committed artifact "
-                f"could not be read: {error}"
-            )
-            continue
-        parsed = story_coordinator.read_story(committed).parsed
-        brief_key = brief_key_field.key_of(parsed)
-        if not brief_key:
-            continue
         named = brief_key_field.story_name_of(story_id, parsed)
         # The document and the status are two questions, the status asked
         # whatever the document's answered: a projection that cannot be
@@ -816,17 +853,9 @@ def publish(
         # read — never takes the move down with it, and the developer is told
         # each outcome.
         revision, path, address = _published_from(worktree, artifact, config, remote)
-        published = item_update.publish(
-            brief_key,
-            story_id,
-            item_update.projection(story_id, committed),
-            config,
-            worktree,
-            shortened=item_update.shortened_projection(
-                story_id, own_brief.opening_paragraphs(parsed), path, revision),
-            revision=revision,
-            path=path,
-            push_address=address,
+        published = publish_copy(
+            brief_key, story_id, committed, parsed, config, worktree,
+            revision=revision, path=path, push_address=address,
         )
         if published.published:
             print(
@@ -853,6 +882,109 @@ def publish(
                 f"{moved.reason}. The story is committed and pushed; nothing "
                 f"about the plan depends on this."
             )
+
+
+def _naming_an_item(
+    process: str, artifacts: Sequence[Path], names: dict[str, str] | None
+) -> Iterator[tuple[Path, str, dict | None, str]]:
+    """Each committed artifact naming an item, as the artifact, its text, the
+    coordinator's parse of it and the key it names the item by.
+
+    One reading for what an approval tells the items its plans name and for
+    what it says it left untold, so both speak of the same items. An artifact
+    carrying no key is passed over, and one that cannot be read is said.
+    """
+    for artifact in artifacts:
+        try:
+            committed = artifact.read_text(encoding="utf-8")
+        except OSError as error:
+            print(
+                f"{process}: did not publish {_named(names, artifact.stem)}: the committed "
+                f"artifact could not be read: {error}"
+            )
+            continue
+        parsed = story_coordinator.read_story(committed).parsed
+        brief_key = brief_key_field.key_of(parsed)
+        if brief_key:
+            yield artifact, committed, parsed, brief_key
+
+
+def publish_copy(
+    brief_key: str,
+    story_id: str,
+    committed: str,
+    parsed: dict | None,
+    config: dict,
+    root: Path,
+    *,
+    revision: str,
+    path: str,
+    push_address: str,
+) -> item_update.Published:
+    """Ask the document question: put the copy of one committed plan onto the
+    item `brief_key` names.
+
+    The one composition of that question, asked by `publish` above for an
+    approval and by `l5-reconcile --apply` for an item lacking its story's
+    copy, so a copy put back later is the copy the approval would have put
+    there. `committed` is the plan's text and `parsed` the coordinator's
+    reading of it; `revision` is the commit on the remote that carries it,
+    `path` its path in the repository and `push_address` where a push to that
+    remote lands, each "" where it could not be read. Prints nothing.
+    """
+    return item_update.publish(
+        brief_key,
+        story_id,
+        item_update.projection(story_id, committed),
+        config,
+        root,
+        shortened=item_update.shortened_projection(
+            story_id, own_brief.opening_paragraphs(parsed), path, revision),
+        revision=revision,
+        path=path,
+        push_address=push_address,
+    )
+
+
+def say_held_back(
+    process: str,
+    artifacts: Sequence[Path],
+    config: dict,
+    worktree: Path,
+    *,
+    names: dict[str, str] | None = None,
+    remote: str = "",
+) -> None:
+    """Say what an approval whose push did not land left untold on the board.
+
+    Called at both approval places where `push` answered that the push did not
+    land or could not be confirmed, in place of `publish`, with the arguments
+    `publish` is given. For every story whose item `publish` would have told,
+    one line says that nothing was copied onto the item and that it was not
+    moved to planned. A session that wrote several plans puts them all on one
+    branch, so how the board catches up is said for the story that branch is
+    named for, in the sentence `story_coordinator.board_hears_through_reconcile`
+    composes: once the branch is on the remote, or, where there is no remote
+    for it to reach, at once. A story recording no brief, and a configuration
+    whose tracker carries no item job, would have been told nothing, and
+    nothing is said of them.
+    """
+    branch = git_remote.current_branch(worktree)
+    asked = remote or git_remote.resolve(worktree)
+    no_remote = not asked and not git_remote.listing_problem(worktree)
+    for artifact, _, parsed, brief_key in _naming_an_item(process, artifacts, names):
+        if not story_coordinator.status_would_be_sent(brief_key, config):
+            continue
+        hears = ""
+        if story_coordinator.story_branch(config, artifact.stem) == branch:
+            hears = " " + story_coordinator.board_hears_through_reconcile(
+                config, "" if no_remote else branch,
+                status=item_update.PLANNED, copy=True)
+        print(
+            f"{process}: nothing was copied onto {brief_key} for "
+            f"{brief_key_field.story_name_of(artifact.stem, parsed)}, and it was "
+            f"not moved to {item_update.PLANNED}.{hears}"
+        )
 
 
 def _published_from(
@@ -1990,7 +2122,8 @@ def approve_waiting_plan(
     A failure stops and starts no run. Before the commits the plan is left
     uncommitted on the story branch, where the next run offers it again; after
     a failed push the commits stay on the local branch, as planning leaves
-    them. Reject, and the end of input, change nothing. An interrupt exits with
+    them, and `say_held_back` says the items were left as they were. Reject,
+    and the end of input, change nothing. An interrupt exits with
     `INTERRUPTED_EXIT_CODE` and undoes nothing.
     """
     process = plan_mandate.RUN_RECORDED_BY
@@ -2279,6 +2412,8 @@ def approve_waiting_plan(
             )
             return Outcome(False, 1)
         if not push(process, waiting.worktree, remote):
+            say_held_back(process, artifacts, config, waiting.worktree,
+                          names=names_of(plans), remote=remote)
             print(f"{process}: started no run.")
             return Outcome(False, 1)
         publish(process, artifacts, config, waiting.worktree, names=names_of(plans),
