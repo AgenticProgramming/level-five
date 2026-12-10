@@ -54,6 +54,14 @@ its report says. The subjects:
     sent on; resumed at the stage of the pass the ceiling stopped, it starts
     that pass's fix and names the finding repaired, while resumed past that
     stage and left alone it files the finding with the not-started ground;
+  * **a stop does not change what becomes of such a finding**: the verdict of
+    the first attempt after a resume that first deals with it, however many
+    said nothing of it before, decides it from where the verdicts before the
+    stop left it, so one left with a file of its fix refused or its decision
+    rejected is still left, and a decline by name decides one fixed, left or
+    never begun before the stop, as the same verdicts do in a run nothing
+    stops; what that verdict decided is what a later one goes on from, and a
+    later attempt of the resumed stretch is accounted afresh;
   * **the report's clause for a finding left without a classification**, which
     names it as left unfixed with nothing filed and never among the findings a
     verdict judged not worth filing;
@@ -62,8 +70,8 @@ its report says. The subjects:
   * **the entry point that records a started fix** — its one call site a bare
     statement, a second record changing nothing, and a record it cannot read
     costing that record and nothing else;
-  * **what the verifier is told**, in both shipped verifier prompts in the same
-    words and in the verdict schema, read as the subject they are, with the
+  * **what the verifier is told**, in both shipped verifier prompts, each as its
+    stage is given it, and in the verdict schema, read as the subject they are, with the
     Inspector's slug rule pointed to rather than restated.
 
 Every absence asserted here sits beside the run, the record or the text that
@@ -75,6 +83,11 @@ shows the same reading can see the thing it says is absent:
   * "no fix recorded as not started" beside the subject run whose record holds
     one, read by the same readers — for a resumed run, the stopped entry's
     own accounting read before the resume moved it;
+  * "nothing filed and no judgement kept" of a finding a retry's verdict
+    declines beside the same decline on the first attempt after a resume,
+    where the same reading finds both; and the same of one whose refused part
+    is made after the resume beside one left with that part still refused,
+    where that reading finds both too;
   * "the stage a resume entered past never ran" beside the same stop resumed
     at that stage, whose first invocation is that stage;
   * "no record keys the carried entry's location" beside an artifact keying
@@ -1377,6 +1390,214 @@ def test_a_resumed_run_that_starts_the_fix_its_carried_pass_asked_for_reports_it
 
 
 # ==========================================================================
+# A stop does not change what becomes of the checking stage's own finding
+# ==========================================================================
+
+
+def stopping(*verdicts: dict, costs: dict | None = None) -> dict:
+    """One stretch of a run the ceiling stops: at the stage the pass its last
+    verdict routes enters, each verdict having spent an equal part of the
+    ceiling, unless `costs` says what spends it."""
+    return {"verdicts": list(verdicts),
+            "costs": costs or {JUDGING: SPENT / len(verdicts)}}
+
+
+def finishing(*verdicts: dict, start_stage: str | None = None) -> dict:
+    """The stretch of a run that completes it, spending nothing."""
+    return {"verdicts": list(verdicts), "start_stage": start_stage}
+
+
+def without_a_stop(stretches: list[dict]) -> list[dict]:
+    """The same verdicts in the one stretch of a run nothing stops."""
+    return [finishing(*(one for stretch in stretches
+                        for one in stretch["verdicts"]))]
+
+
+def run_in(tmp_path: Path, name: str, stretches: list[dict]) -> inspected.Run:
+    """One completed run in these stretches, every one after the first a
+    resume of the stop before it, under a story whose scope holds one
+    directory back and a ceiling of one invocation's spending. The inspection
+    routes nothing on any attempt, so what the run accounts for is what its
+    checking stage raised."""
+    target, harness = fresh(tmp_path, name, ceiling=SPENT)
+    fixed.narrow_the_scope(target)
+    run = None
+    for number, stretch in enumerate(stretches):
+        if run is not None:
+            assert run.code == 2, run.messages
+            assert run.state["stopped_on_cost"] is True
+            filed_once.ready_to_resume(run, f"MARKER-RESUMED {name} {number}")
+        run = drive(target, harness, tmp_path, per_attempt=[[], []],
+                    name=f"{name}-{number}", **stretch)
+    assert run.code == 0, run.messages
+    assert run.state["status"] == "completed"
+    assert run.state["resume_count"] == len(stretches) - 1
+    return run
+
+
+#: What a run keeps of the judgement on a finding it left, by the names its
+#: history and the judgement log both give them.
+JUDGEMENT = "judgement"
+JUDGEMENT_WORDS = "judgement_words"
+FINDING_AS_WRITTEN = "finding_as_written"
+
+
+def ending_of(run, key: str) -> dict:
+    """Where a run says a finding ended: each clause of the report naming it
+    with the ground that clause states, every brief queued for it, and every
+    judgement kept of it."""
+    return {
+        "report": {clause: fixed.named(run, clause).get(key)
+                   for clause in reported.CLAUSES
+                   if key in fixed.clause(run, clause)},
+        "briefs": [one["payload"] for one in run.queue
+                   if one["payload"]["slug"] == key],
+        "judgements": [
+            {name: one.get(name)
+             for name in (JUDGEMENT, JUDGEMENT_WORDS, FINDING_AS_WRITTEN)}
+            for one in inspected.events_of_kind(
+                run, story_inspection.JUDGEMENT_EVENT)
+            if one["slug"] == key],
+    }
+
+
+DROPPING_OWN = declining(reason=LATER_REASON, dropped=LATER_DROP, slug=OWN_SLUG)
+DECLINING_OWN = declining(reason=LATER_REASON, slug=OWN_SLUG)
+#: The drop again, in an entry giving the finding in words of its own, as one
+#: raising a finding only to leave it does.
+NAMING_OWN_AGAIN = verdict(decline=[{
+    **DROPPING_OWN["declined_findings"][0],
+    story_inspection.RAISED_FIELD: "MARKER-NAMED-AGAIN the helper misses a case",
+    story_inspection.RAISED_PATHS: [OWN["path"]]}])
+ONE_FILE_REFUSED = verdict(repair=[fixed.OWN_REACHABLE, fixed.OWN_FROZEN])
+#: The one file the fix reaches is refused, beside a repair that routes a pass.
+ALL_REFUSED = verdict(repair=[fixed.OWN_FROZEN, fixed.UNRELATED])
+#: The refused part of that fix, asked for again by a verdict that judges the
+#: entry refusing it to be about something else.
+MADE_AFTER_ALL = verdict(repair=[fixed.bounds.judging(
+    fixed.OWN_FROZEN, fixed.bounds.SPEAKS_ELSEWHERE)])
+#: Nothing said of the finding, and a repair asked for that has nothing to do
+#: with it, so a pass is routed and another verdict follows.
+ELSEWHERE = verdict(repair=[fixed.UNRELATED])
+
+#: The clause of the report naming a finding, and the judgements kept of it.
+FILED = ("backlog", [story_inspection.LEFT_TO_BE_FILED])
+DROPPED = ("discarded", [story_inspection.DROPPED_NOT_WORTH])
+REPAIRED = ("repaired", [])
+
+#: What the verdicts of a run do with a finding the checking stage raised, as
+#: the stretches of the run that is stopped among them, with the clause naming
+#: it at the end and the judgements kept of it.
+ACROSS_A_STOP = {
+    "one file refused, then nothing said": (
+        [stopping(ONE_FILE_REFUSED), finishing(PASS)], *FILED),
+    "stopped twice before the next verdict": (
+        [stopping(ONE_FILE_REFUSED), stopping(costs={WRITING: SPENT}),
+         finishing(PASS)], *FILED),
+    "its decision rejected and its files being restored": (
+        [stopping(verdict(repair=[DECIDED_OWN]),
+                  verdict(repair=[OWN], reject={OWN_SLUG: fixed.REJECTION_REASON})),
+         finishing(PASS)], *FILED),
+    "corrected, then declined": (
+        [stopping(verdict(correct=[OWN])), finishing(DECLINING_OWN)], *FILED),
+    "corrected, then dropped": (
+        [stopping(verdict(correct=[OWN])), finishing(DROPPING_OWN)], *DROPPED),
+    "corrected, then raised again only to be left": (
+        [stopping(verdict(correct=[OWN])), finishing(NAMING_OWN_AGAIN)],
+        *DROPPED),
+    "refused, then dropped": (
+        [stopping(ALL_REFUSED), finishing(DROPPING_OWN)], *DROPPED),
+    "refused, then dropped two stretches later": (
+        [stopping(ALL_REFUSED), stopping(ELSEWHERE),
+         finishing(DROPPING_OWN)], *DROPPED),
+    "never started, then dropped": (
+        [stopping(verdict(repair=[OWN])),
+         finishing(DROPPING_OWN, start_stage=VALIDATING)], *DROPPED),
+    "corrected, then declined after an unrelated repair": (
+        [stopping(verdict(correct=[OWN])),
+         finishing(ELSEWHERE, DECLINING_OWN)], *FILED),
+    "corrected, then dropped after an unrelated repair": (
+        [stopping(verdict(correct=[OWN])),
+         finishing(ELSEWHERE, DROPPING_OWN)], *DROPPED),
+    "refused, then dropped after an unrelated repair": (
+        [stopping(ALL_REFUSED), finishing(ELSEWHERE, DROPPING_OWN)], *DROPPED),
+    "refused, then raised for another file after an unrelated repair": (
+        [stopping(ALL_REFUSED),
+         finishing(ELSEWHERE, verdict(repair=[fixed.OWN_THIRD]), PASS)], *FILED),
+    "refused, then made, then nothing said": (
+        [stopping(ALL_REFUSED), finishing(MADE_AFTER_ALL, PASS)], *REPAIRED),
+}
+
+
+@pytest.mark.parametrize("what", sorted(ACROSS_A_STOP))
+def test_a_stop_does_not_change_what_becomes_of_a_finding_the_run_had_dealt_with(
+        tmp_path, filings, what):
+    """The run is stopped by its ceiling at the stage a pass enters and
+    resumed, and the verdict that first deals with the finding after the
+    resume decides it from where the verdicts before the stop left it. That
+    may be the first verdict after the resume, or one that follows a verdict
+    saying nothing of the finding and asking for an unrelated repair. One left
+    with a file of its fix refused, or with its decision rejected, is filed
+    though the pass the resume carried names it and the verdict does not. One
+    the run had fixed, had left or had not begun to fix is left by a decline
+    naming it, and dropped where the decline drops it. A decline that gives
+    the finding again in other words is one of those, and the words kept are
+    the ones it was first raised in. A brief filed while a file of the fix is
+    refused names that file, though a verdict after the resume raised the
+    finding for another.
+
+    Once a verdict after the resume has dealt with the finding, where the stop
+    left it does not come back: one whose refused part is then made stays
+    repaired where the verdict after that says nothing of it.
+
+    The control is the same verdicts in a run nothing stops: the report, the
+    queue and the judgements kept all say the finding ended the same way
+    there. Where the resume enters past the stage that would have begun the
+    fix, that run makes it, and the decline decides the finding there too."""
+    stretches, clause, judgements = ACROSS_A_STOP[what]
+    ended = ending_of(run_in(tmp_path, "whole", without_a_stop(stretches)),
+                      OWN_SLUG)
+    filed = clause == "backlog"
+    assert list(ended["report"]) == [clause], ended
+    assert [one[JUDGEMENT] for one in ended["judgements"]] == judgements, ended
+    assert len(ended["briefs"]) == int(filed), ended
+    refused = {one["path"] for stretch in stretches
+               for said in stretch["verdicts"]
+               for one in said.get("repairable_findings", ())
+               if one == fixed.OWN_FROZEN}
+    for brief in ended["briefs"]:
+        assert refused <= set(brief["paths"]), brief
+
+    stopped = run_in(tmp_path, "stopped", stretches)
+    assert ending_of(stopped, OWN_SLUG) == ended
+    assert fixed.filed_once(filings, OWN_SLUG) == 2 * int(filed)
+
+
+def test_only_the_first_attempt_after_a_resume_looks_at_the_stretch_before(
+        tmp_path, filings):
+    """A stretch leaves the finding with its file refused. The resumed stretch
+    makes that part of the fix, its verification then fails, and the retry's
+    verdict declines the finding by name. A retry is accounted afresh, so the
+    decline names a finding its attempt does not hold and decides nothing: the
+    finding stays repaired, as it does in the same run without the stop.
+
+    The cases above in which the same decline comes on the first attempt after
+    the resume, whether on its first verdict or a later one, are the control:
+    there it leaves the finding, and the same reading finds the brief and the
+    judgement."""
+    stretches = [stopping(ALL_REFUSED), finishing(
+        MADE_AFTER_ALL, inspected.failing_into(inspected.RETRY_CATEGORY),
+        DECLINING_OWN)]
+    for name, these in (("whole", without_a_stop(stretches)),
+                        ("stopped", stretches)):
+        run = run_in(tmp_path, name, these)
+        assert run.state["retry_count"] == 1
+        assert ending_of(run, OWN_SLUG) == {
+            "report": {"repaired": ""}, "briefs": [], "judgements": []}, name
+    assert fixed.filed_once(filings, OWN_SLUG) == 0
+
+
+# ==========================================================================
 # A finding of its own left without a classification
 # ==========================================================================
 
@@ -1642,24 +1863,6 @@ def repairable(text: str) -> str:
     return paragraph_containing(text, REPAIRABLE_PHRASE)
 
 
-#: The words that find each sentence this story wrote, by the passage holding
-#: it — the reading the parity assertion compares.
-NEW_SENTENCES = {
-    "triage": (triage, ("A decline on any verification decides the finding",
-                        "seen fixed", "never starts",
-                        "Nothing routes on that array")),
-    "repairable": (repairable, ("the rule the Inspector's slugs follow",)),
-    "inspection": (fixed.inspection_passage,
-                   ("Declining one by name on a returning verification",)),
-}
-
-
-def new_sentences(text: str) -> tuple:
-    return tuple(
-        (key, tuple(sentence_carrying(read(text), needle) for needle in needles))
-        for key, (read, needles) in NEW_SENTENCES.items())
-
-
 @pytest.mark.parametrize("name", sorted(shipped_prompt_texts()))
 def test_each_prompt_says_the_latest_decline_decides_and_a_seen_fix_is_left_unnamed(
         name):
@@ -1714,28 +1917,6 @@ def test_each_prompt_points_its_own_slugs_at_the_inspectors_rule(name):
     assert "names the defect, and neither the fix nor the file" in derive
     assert "resumed run" in derive
     assert "decline the finding by that slug on a later verification" in derive
-
-
-def test_this_storys_sentences_read_the_same_in_both_prompts():
-    """Both shipped verifier prompts carry every sentence this story wrote,
-    in the same words — each found, so the equality is between found
-    sentences rather than between two empty readings."""
-    texts = shipped_prompt_texts()
-    assert len(texts) > 1, texts
-    assert len({new_sentences(text) for text in texts.values()}) == 1
-
-
-def test_the_comparison_tells_a_prompt_whose_sentence_drifted_apart():
-    """Control for the equality above: one prompt with one of this story's
-    sentences reworded on a line it occupies reads differently through the
-    same reading."""
-    texts = shipped_prompt_texts()
-    name = sorted(texts)[0]
-    drifted = texts[name].replace("a returning one included",
-                                  "a returning one among them", 1)
-    assert drifted != texts[name]
-    assert len({new_sentences(text)
-                for text in {**texts, name: drifted}.values()}) == 2
 
 
 def schema_description(*path: str) -> str:

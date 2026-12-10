@@ -130,14 +130,14 @@
     },
     "own_left": {
       "type": "array",
-      "description": "The findings the checking stage raised itself that the run leaves, each a left entry keyed by the finding's own key and carrying the finding as the checking stage wrote it. Written only where it holds one.",
+      "description": "The findings the checking stage raised itself that the run leaves, each a left entry keyed by the finding's own key and carrying the finding as the checking stage wrote it: one a verdict raised in an entry of its own and the run left unfixed, or one a verdict named only to leave it, in the declined entry itself. Written only where it holds one.",
       "items": {
         "type": "object",
         "description": "One left finding's entry, as _left_entry builds it, with the finding as written beside it.",
         "required": ["slug", "finding"],
         "properties": {
           "slug": {"type": "string", "description": "The finding's own key."},
-          "finding": {"type": "object", "description": "The finding as the checking stage wrote it, which its brief is filed from."},
+          "finding": {"type": "object", "description": "The finding as the checking stage wrote it, which its brief is filed from. One raised in a single entry of a verdict is that entry, where no other is kept beside it. One raised in several entries sharing its slug, as a wrong statement made in several files is raised, is the first of them with the others in a list under raised_elsewhere inside it, each as its verdict wrote it, and its brief is filed from them all. The entry for a file a bound refused stays among them while that file is owed, though a later verdict raised the finding for other files alone, so entries kept together may come from more than one verdict. One named only to be left holds what its declined entry said: the finding's words under finding, the files it is about under paths, empty where none were named, and its classification where it was given one; it says no location and no correction, which is how the two are told apart."},
           "reason_given": {"type": "boolean", "description": "Whether a reason was recorded for leaving the finding; the reason itself is under reason."},
           "reason": {"type": "string", "description": "The verdict's reason for leaving the finding, or the coordinator's ground for a cause it decided."},
           "dropped": {"type": "boolean", "description": "Whether the finding is dropped rather than filed, by either drop."},
@@ -181,7 +181,7 @@
         "properties": {
           "slug": {"type": "string", "description": "The routed slug, or the key of a finding of the checking stage's own."},
           "own": {"type": "boolean", "description": "Whether the finding is one the checking stage raised itself."},
-          "finding": {"type": "object", "description": "The finding as the checking stage wrote it, where it is one of its own and its words were at hand."}
+          "finding": {"type": "object", "description": "The finding as the checking stage wrote it, where it is one of its own and its words were at hand, in the form own_left's finding describes: one raised in several entries carries every one of them."}
         }
       }
     },
@@ -194,7 +194,7 @@
         "required": ["slug"],
         "properties": {
           "slug": {"type": "string", "description": "The finding's own key."},
-          "finding": {"type": "object", "description": "The finding as the checking stage wrote it, where its words were at hand."}
+          "finding": {"type": "object", "description": "The finding as the checking stage wrote it, where its words were at hand, in the form own_left's finding describes: one raised in several entries carries every one of them."}
         }
       }
     }

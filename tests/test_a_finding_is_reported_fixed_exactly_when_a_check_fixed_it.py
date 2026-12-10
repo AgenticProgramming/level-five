@@ -49,14 +49,19 @@ control run that differs from it in the one thing the case is about:
     named, since story-228 under a clause of its own; and a run that leaves
     none accounts, files and reports as a run that never raised one but for
     recording and naming the fix it made;
+  * **one of those raised in several files** under one slug, as a wrong
+    statement is raised once in every file that makes it, is kept whole and
+    filed as one brief about every one of those files, a file a bound refused
+    among them, which stays there while nothing has made that part of the fix,
+    whichever other file a later check raises the finding in;
   * **the rule itself**, driven as a function: written once and applied alike
     to a routed finding and to one of the checking stage's own, both writers
     of a left entry recording the same fields for the same situation, a
     later check that changes nothing writing nothing, and every move a later
     check makes reported in an accounting event naming the finding, the
     direction and the cause;
-  * **what this harness ships** — both verifier prompts, in the same words as
-    each other, the verdict, correction-pass and self-route schemas, the two
+  * **what this harness ships** — both verifier prompts, each as its stage is
+    given it, the verdict, correction-pass and self-route schemas, the two
     shipped workflows' budgets, each with a reason beside it, and the testing
     standard — read as the subject they are, with no configured value held to
     a number.
@@ -102,7 +107,6 @@ from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
     REPAIRABLE_PHRASE,
     flowed,
     paragraph_containing,
-    sentences,
     shipped_prompt_texts,
 )
 from test_a_small_finding_is_repaired_or_dropped_never_filed import (
@@ -878,16 +882,21 @@ def test_the_same_finding_a_later_verification_does_not_name_stays_as_left(
 # ==========================================================================
 
 
+def narrow_the_scope(target: Path) -> None:
+    """Give a target story-183's narrowed story, which names a directory in
+    scope.do_not_modify with a reason — so an extension into it is refused
+    until a verdict judges the reason to speak to another concern."""
+    path = target / ".harness" / "stories" / f"{STORY_ID}.yaml"
+    path.write_text(bounds.DECLARED_STORY, encoding="utf-8")
+    conftest.commit_setup(target, "narrow the story's scope for this run")
+
+
 @pytest.fixture
 def frozen_target(tmp_path):
-    """A target whose story names a directory in scope.do_not_modify with a
-    reason, through story-183's narrowed story — so an extension into it is
-    refused until a verdict judges the reason to speak to another concern."""
+    """A target whose story is the narrowed one."""
     def make(name: str) -> tuple[Path, Path]:
         target, harness = fresh(tmp_path, name)
-        path = target / ".harness" / "stories" / f"{STORY_ID}.yaml"
-        path.write_text(bounds.DECLARED_STORY, encoding="utf-8")
-        conftest.commit_setup(target, "narrow the story's scope for this run")
+        narrow_the_scope(target)
         return target, harness
     return make
 
@@ -1116,6 +1125,237 @@ def test_an_abandoned_finding_of_its_own_is_filed_from_its_classification(
     (filed,) = inspected.filed_events(run)
     assert filed["filed"] == 1
     assert UNCLASSIFIED not in filed["message"]
+
+
+def raised_in(*paths: str) -> list[dict]:
+    """The verifier's own finding raised once in each of `paths` under its one
+    slug, each entry in words and at a place of its own."""
+    return [{**OWN, "path": path,
+             "location": f"{path} - its opening line ({OWN_SLUG})",
+             "finding": f"MARKER-RAISED-{number} the count it gives is wrong",
+             "correction": f"MARKER-RAISED-FIX-{number} give the count the "
+                           f"code gives"}
+            for number, path in enumerate(paths)]
+
+
+SEVERAL_FILES = (inspected.SIBLING_FILE, inspected.CHANGED_FILE,
+                 inspected.CHANGED_TEST)
+DECLINING_OWN = verdict(decline=[{"slug": OWN_SLUG, "reason": DECLINE_REASON}])
+
+#: Each way a run leaves a finding it raised: the verdicts that raise the
+#: entries handed over and leave them, and the passes the run is allowed.
+LEAVING_OWN = {
+    "corrected, then declined": (
+        lambda raised: [verdict(correct=raised), DECLINING_OWN], {}),
+    "corrections spent": (
+        lambda raised: [verdict(correct=[correction_of(FOUND)]),
+                        verdict(correct=raised)], {"corrections": 1}),
+    "repaired, then declined": (
+        lambda raised: [verdict(repair=raised), DECLINING_OWN], {}),
+    "repairs spent": (
+        lambda raised: [verdict(repair=[repair_of(FOUND)]),
+                        verdict(repair=raised)], {"repairs": 1}),
+    "postponed behind a correction, then declined": (
+        lambda raised: [verdict(correct=[correction_of(FOUND)], repair=raised),
+                        DECLINING_OWN], {}),
+    "raised both ways with both spent": (
+        lambda raised: [verdict(correct=[correction_of(FOUND)]),
+                        verdict(repair=[repair_of(FOUND)]),
+                        verdict(repair=raised[:1], correct=raised[1:])],
+        {"corrections": 1, "repairs": 1}),
+}
+
+
+def as_raised(finding: dict) -> list[dict]:
+    """The entries a finding the accounting keeps was raised in, as the run
+    reads them back: one that held another inside it would differ from the
+    entry its verdict wrote."""
+    return list(story_inspection.entries_raising(finding))
+
+
+@pytest.mark.parametrize("left", sorted(LEAVING_OWN))
+def test_one_raised_in_several_files_is_filed_as_one_brief_about_all_of_them(
+        tmp_path, filings, left):
+    """A verdict raises one finding in three files, one entry to each under
+    one slug, and the run leaves it. The accounting keeps every entry as the
+    verdict wrote it, and one brief is filed: its paths are the files of every
+    entry, and it gives each entry's finding and correction once, each finding
+    beside the file it is about, and every place it was raised at.
+
+    The control is the same run raising it in the first file alone. Its record
+    is that entry and nothing more, and its brief is about that file, opening
+    on the finding's words with no file set before them."""
+    leaving, allowed = LEAVING_OWN[left]
+    raised = raised_in(*SEVERAL_FILES)
+    run = run_of(tmp_path, "in-several-files", leaving(raised), **allowed)
+    (own,) = own_left(run).values()
+    assert own["slug"] == OWN_SLUG
+    assert as_raised(own["finding"]) == raised
+    assert filed_once(filings, OWN_SLUG) == 1
+    brief = own_left_brief_in_the_queue(run)
+    assert sorted(brief["paths"]) == sorted(SEVERAL_FILES)
+    for one in raised:
+        (said,) = [part for part in brief["body"].split("\n\n")
+                   if one["finding"] in part]
+        assert one["path"] in said, said
+        for field in ("finding", "correction", "location"):
+            assert brief["body"].count(one[field]) == 1, (field, brief["body"])
+
+    (alone, *_) = raised
+    beside = run_of(tmp_path, "in-one-file", leaving([alone]), **allowed)
+    (own,) = own_left(beside).values()
+    assert own["finding"] == alone
+    assert filed_once(filings, OWN_SLUG) == 2
+    brief = own_left_brief_in_the_queue(beside)
+    assert brief["paths"] == [alone["path"]]
+    opening, correcting, *_ = brief["body"].split("\n\n")
+    assert opening == alone["finding"]
+    assert correcting.endswith(alone["correction"])
+
+
+def test_a_restatement_of_one_raised_in_several_files_still_names_every_file(
+        tmp_path):
+    """The verdict that declines it restates it. The restatement replaces the
+    title and the words of every entry, and the brief still names every file
+    and every place it was raised at. The case above whose repair is declined
+    with no restatement is the control for the words that are gone: its brief
+    carries them all."""
+    raised = raised_in(*SEVERAL_FILES)
+    restated = {"title": "MARKER-RESTATED-TITLE Every count is the code's",
+                "body": "MARKER-RESTATED-BODY each file gives a count of its own"}
+    run = run_of(tmp_path, "restated-in-several-files", [
+        verdict(repair=raised),
+        verdict(decline=[{"slug": OWN_SLUG, "reason": DECLINE_REASON,
+                          "restatement": restated}])])
+    brief = own_left_brief_in_the_queue(run)
+    assert brief["title"] == restated["title"]
+    assert brief["body"].count(restated["body"]) == 1, brief["body"]
+    assert sorted(brief["paths"]) == sorted(SEVERAL_FILES)
+    for one in raised:
+        assert one["location"] in brief["body"], brief["body"]
+        for field in ("finding", "correction"):
+            assert one[field] not in brief["body"], (field, brief["body"])
+
+
+#: The two entries of a finding of the verifier's own whose fix reaches a file
+#: no bound applies to and one under the story's reasoned entry, which is
+#: refused, and what the verification the pass returns to then says of it.
+OWN_REACHABLE, OWN_FROZEN = (
+    {**bounds.extending(path, CATEGORY, marker),
+     "location": f"{path} ({OWN_SLUG})", CLASSIFICATION: OWN_CLASSIFICATION}
+    for path, marker in (("docs/NOTES.md", "OWN-REACHABLE"),
+                         (bounds.FROZEN_FILE, "OWN-FROZEN")))
+AFTER_A_REFUSED_FILE = {
+    "says nothing of it": PASS,
+    "declines it by name": DECLINING_OWN,
+    "asks for the refused file again": verdict(repair=[OWN_FROZEN]),
+}
+
+
+@pytest.mark.parametrize("second", sorted(AFTER_A_REFUSED_FILE))
+def test_the_brief_of_one_with_a_refused_file_is_about_that_file(
+        frozen_target, tmp_path, filings, second):
+    """The verdict raises one finding in two files and a bound refuses the
+    second, so the repair pass carries the first alone. Whatever the
+    verification that pass returns to says of it, the refused file is the one
+    still to be fixed: the one brief filed names it and carries what is wrong
+    in it and the correction."""
+    name = f"own-refused-{second}".replace(" ", "-")
+    target, harness = frozen_target(name)
+    run = drive(target, harness, tmp_path,
+                [verdict(repair=[OWN_REACHABLE, OWN_FROZEN]),
+                 AFTER_A_REFUSED_FILE[second]], name=name)
+    assert run.code == 0, run.messages
+    assert run.state["status"] == "completed"
+    assert run.state["repair_pass_count"] == 1
+    assert inspected.events_of_kind(run, bounds.EXTENSION_REFUSED)
+    assert own_left(run)[OWN_SLUG]["refused_files"] == [bounds.FROZEN_FILE]
+    assert filed_once(filings, OWN_SLUG) == 1
+    brief = own_left_brief_in_the_queue(run)
+    assert bounds.FROZEN_FILE in brief["paths"]
+    for field in ("finding", "correction"):
+        assert brief["body"].count(OWN_FROZEN[field]) == 1, brief["body"]
+
+
+#: The same finding raised again: for the file its pass was let change, in
+#: other words, and for a file no earlier verdict raised it in.
+OWN_REACHED_AGAIN = {
+    **OWN_REACHABLE,
+    "finding": "MARKER-OWN-REACHED-AGAIN the rule is still stated the old way",
+    "correction": "MARKER-OWN-REACHED-AGAIN-FIX state it as the story left it"}
+OWN_THIRD = {**bounds.extending("docs/OTHER.md", CATEGORY, "OWN-THIRD"),
+             "location": f"docs/OTHER.md ({OWN_SLUG})",
+             CLASSIFICATION: OWN_CLASSIFICATION}
+
+#: Each way a verdict raises the finding for another file while the refused one
+#: is owed: the verdict before it, whose refused entry leads in one case and
+#: follows in the rest, the verdict itself, and the entries then kept.
+RAISED_FOR_ANOTHER_FILE = {
+    "the repaired file again": (
+        verdict(repair=[OWN_FROZEN, OWN_REACHABLE]),
+        verdict(repair=[OWN_REACHED_AGAIN]), [OWN_REACHED_AGAIN, OWN_FROZEN]),
+    "a third file": (
+        verdict(repair=[OWN_REACHABLE, OWN_FROZEN]),
+        verdict(repair=[OWN_THIRD]), [OWN_THIRD, OWN_FROZEN]),
+    "the words of the repaired file": (
+        verdict(repair=[OWN_REACHABLE, OWN_FROZEN]),
+        verdict(correct=[bounds.without_the_field(OWN_REACHED_AGAIN)]),
+        [bounds.without_the_field(OWN_REACHED_AGAIN), OWN_FROZEN]),
+    "the repair a correction postponed": (
+        verdict(correct=[correction_of(FOUND)],
+                repair=[OWN_REACHABLE, OWN_FROZEN]),
+        verdict(repair=[OWN_REACHABLE]), [OWN_REACHABLE, OWN_FROZEN]),
+}
+
+
+@pytest.mark.parametrize("again", sorted(RAISED_FOR_ANOTHER_FILE))
+def test_a_refused_file_stays_in_the_brief_where_another_is_raised_after_it(
+        frozen_target, tmp_path, filings, again):
+    """The first verdict raises the finding in two files and a bound refuses
+    one. The second raises it again for another file, as a verification has
+    to where the first verdict also carried a correction, which postponed the
+    repair the run could make. The third says nothing.
+
+    The refused file is still the one nobody fixed. The accounting keeps the
+    second verdict's entry and the refused file's, each as its verdict wrote
+    it, and the one brief filed names both files and gives, once, what is
+    wrong in each and its correction."""
+    first, second, kept = RAISED_FOR_ANOTHER_FILE[again]
+    name = f"own-raised-for-{again}".replace(" ", "-")
+    target, harness = frozen_target(name)
+    run = drive(target, harness, tmp_path, [first, second, PASS], name=name)
+    assert run.code == 0, run.messages
+    assert run.state["status"] == "completed"
+    assert inspected.events_of_kind(run, bounds.EXTENSION_REFUSED)
+    own = own_left(run)[OWN_SLUG]
+    assert own["refused_files"] == [bounds.FROZEN_FILE]
+    assert as_raised(own["finding"]) == kept
+    assert filed_once(filings, OWN_SLUG) == 1
+    brief = own_left_brief_in_the_queue(run)
+    assert sorted(brief["paths"]) == sorted(one["path"] for one in kept)
+    for one in kept:
+        for field in ("finding", "correction"):
+            assert brief["body"].count(one[field]) == 1, (field, brief["body"])
+
+
+def test_a_blocking_issue_naming_one_with_a_refused_file_replaces_none_of_its_words(
+        frozen_target, tmp_path):
+    """The verification the pass returns to fails, and its blocking issue
+    names the finding by its slug. No entry of that verdict raises it, and the
+    pass it returned from carried only the file it was let change, so the
+    attempt keeps both entries the first verdict wrote, with the refused file
+    owed. The case above, whose second verdict does raise it, is where the
+    kept entries change."""
+    name = "own-refused-then-blocking"
+    target, harness = frozen_target(name)
+    run = drive(target, harness, tmp_path,
+                [verdict(repair=[OWN_REACHABLE, OWN_FROZEN]),
+                 inspected.failing_naming({"slug": OWN_SLUG}), PASS], name=name)
+    assert run.code == 0, run.messages
+    assert run.state["retry_count"] == 1
+    own = own_left(run)[OWN_SLUG]
+    assert own["refused_files"] == [bounds.FROZEN_FILE]
+    assert as_raised(own["finding"]) == [OWN_REACHABLE, OWN_FROZEN]
 
 
 def test_the_same_finding_without_a_classification_is_dropped_with_that_reason(
@@ -1529,48 +1769,6 @@ def test_each_prompt_says_a_later_naming_counts(name):
     assert "the latest verification of this attempt to deal with it left" in filed
 
 
-#: The words that find each sentence this story wrote, by the passage holding
-#: it — the reading the parity assertion compares.
-STORY_SENTENCES = {
-    "repair slot": (repair_slot, ("leaves the finding, routed or",
-                                  "Restoring alone leaves the finding")),
-    "repairable": (repairable_passage, ("Every finding you raise yourself",
-                                        "must answer each of them",
-                                        "sent back once")),
-    "inspection": (inspection_passage, (LATER_NAMING, "after your verdict")),
-}
-
-
-def story_sentences(text: str) -> tuple:
-    return tuple(
-        (key, tuple(sentence_carrying(read(text), needle) for needle in needles))
-        for key, (read, needles) in STORY_SENTENCES.items())
-
-
-def test_this_storys_sentences_read_the_same_in_both_prompts():
-    """Both shipped verifier prompts carry every sentence this story wrote, in
-    the same words — each found, so the equality is between found sentences
-    rather than between two empty readings."""
-    texts = shipped_prompt_texts()
-    assert len(texts) > 1, texts
-    readings = {story_sentences(text) for text in texts.values()}
-    assert len(readings) == 1, readings
-
-
-def test_the_comparison_tells_a_prompt_whose_sentence_drifted_apart():
-    """Control for the equality above: one prompt with one of this story's
-    sentences reworded on a line it occupies reads differently through the
-    same reading."""
-    texts = shipped_prompt_texts()
-    name = sorted(texts)[0]
-    drifted = texts[name].replace("leaves one unanswered is sent back once",
-                                  "leaves one unanswered at all is sent back "
-                                  "once", 1)
-    assert drifted != texts[name]
-    readings = {story_sentences(text) for text in {**texts, name: drifted}.values()}
-    assert len(readings) == 2
-
-
 # ==========================================================================
 # The schemas this harness ships
 # ==========================================================================
@@ -1582,10 +1780,13 @@ VOCABULARY = story_inspection._CLASSIFIED_BY_VOCABULARY
 
 
 def finding_items() -> dict:
-    """The two kinds of finding a verdict carries, by field."""
+    """The entries of a verdict a finding may be raised in, by field: the two
+    kinds acted on, and, since story-309, the declined entry that raises one
+    only to leave it."""
     properties = VERDICT_SCHEMA["properties"]
     return {field: properties[field]["items"]
-            for field in ("correctable_findings", "repairable_findings")}
+            for field in ("correctable_findings", "repairable_findings",
+                          "declined_findings")}
 
 
 def vocabulary_differences(classification: dict, brief: dict) -> list[str]:

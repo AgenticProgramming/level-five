@@ -43,10 +43,10 @@ restated at each assertion below:
     routing table sends back to its documenting stage — the subject is this
     deployment's own wording, and a built table would assert the builder's
     arguments back to itself;
-  * that `prompts/story-verifier.md` — the template this repository ships — declares
-    both documenter placeholders, says in its role layer that the documenter's
-    output is part of the verifier's subject, and restates no category,
-    destination or `when` of its own.
+  * that the verifier's prompt this repository ships, read as its stage is
+    given it, declares both documenter placeholders, says among the stage's
+    responsibilities that the documenter's output is part of the verifier's
+    subject, and restates no category, destination or `when` of its own.
 
 The declaration-level statement of the *order* this deployment ships moved to
 `tests/test_shipped_workflow_is_valid.py`, where the rest of this deployment's
@@ -73,9 +73,8 @@ red under the order this story replaced:
   * "the reordered workflow has no routing problems" sits beside the same
     check over the old order with the route left in place, which reports the
     documentation route by name;
-  * "`prompts/story-verifier.md` restates no category, destination or `when`" sits
-    beside the prompt rendered from that same template, which carries all
-    three;
+  * "the verifier's prompt restates no category, destination or `when`" sits
+    beside the prompt rendered from that same text, which carries all three;
   * "the verifier's prompt carries the documenter's artifacts" sits beside
     the same template rendered against a run directory holding neither,
     where both placeholders resolve to the optional-placeholder None.
@@ -208,7 +207,7 @@ ROUTES = SHIPPED_VERIFIER["on_failure"]["retry_routing"]
 # single workflow owns; the declaration is what the coordinator loads, so it
 # is what this reads.
 VERIFIER_TEMPLATE_PATH = REPO_ROOT / "prompts" / SHIPPED_VERIFIER["prompt"]
-VERIFIER_TEMPLATE = VERIFIER_TEMPLATE_PATH.read_text(encoding="utf-8")
+VERIFIER_TEMPLATE = conftest.prompt_as_given(VERIFIER_TEMPLATE_PATH)
 
 RULES = harness_config.load_rules(REPO_ROOT)
 MAX_RETRIES = RULES["max_retries"]
@@ -738,13 +737,13 @@ def test_the_template_declares_both_placeholders():
     assert "{{documenter_changed_files}}" in VERIFIER_TEMPLATE
 
 
-def test_the_role_layer_says_the_documenters_output_is_part_of_the_subject():
+def test_the_responsibilities_say_the_documenters_output_is_part_of_the_subject():
     """Positive, and shipped for the same reason as the assertion above: the
     template must say it, so it fails on its own if the sentence is dropped."""
-    role = VERIFIER_TEMPLATE.split("[Role Layer]", 1)[1].split("[Workflow Layer]", 1)[0]
+    stated = VERIFIER_TEMPLATE.split("your responsibilities are", 1)[1]
     # Whitespace-collapsed, so a sentence the template hard-wraps reads as
     # one sentence rather than as whatever the wrap happened to split.
-    responsibilities = " ".join(role.split("Do not:", 1)[0].lower().split())
+    responsibilities = " ".join(stated.split("Do not:", 1)[0].lower().split())
     assert "documentation report" in responsibilities
     assert "changed-files record" in responsibilities
     assert "documenter" in responsibilities

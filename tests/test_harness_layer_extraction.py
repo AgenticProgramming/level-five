@@ -21,6 +21,13 @@ reaches those and no others, so this module holds its reach beside the other
 two's; what it and each reader's own text say is held in
 `tests/test_a_planned_section_is_kept_as_intent.py`.
 
+story-309 added a fourth, prompts/verifier-layer.md: every sentence the stage
+that judges a run is told whichever workflow it judges under. It reaches that
+stage of each shipped workflow and no other stage, and carries placeholders of
+its own, so its reach is read off each of the pieces between them. That
+nothing in it is stated again in a template naming it is held in
+`tests/test_the_verifier_prompts_state_shared_text_once.py`.
+
 The prompt templates and the shared partials are live harness artifacts, and
 what this module asserts is what this repository ships, so they are read as
 its subject rather than stood in for by a fixture. The reach assertions are
@@ -59,7 +66,9 @@ Every absence asserted here carries a demonstration that it can fail:
     render was made from;
   * "an absent section-status partial leaves its key unset" sits beside the
     same assembly against the shipped harness root, which sets it to the
-    partial's text.
+    partial's text;
+  * "no other stage is given the verifiers' text" sits beside the same search
+    over the judging stage's prompt, which finds it.
 """
 import json
 import re
@@ -180,10 +189,10 @@ def test_stage_templates_use_placeholder_not_the_literal_block(harness_root):
 
 
 def test_verifier_and_non_stage_prompts_are_intact(harness_root):
-    """AC3: verifier keeps its distinct evidence-discipline harness layer and
-    is not switched to the shared placeholder; planner and assist have no
-    harness layer at all."""
-    verifier = context_assembler.load_template(harness_root, "story-verifier.md")
+    """AC3: verifier keeps its distinct evidence-discipline harness layer,
+    which the text both verifiers are given states, and is not switched to the
+    shared placeholder; planner and assist have no harness layer at all."""
+    verifier = conftest.prompt_as_given("story-verifier.md", harness_root)
     assert "{{harness_layer}}" not in verifier
     assert "All verification claims must:" in verifier      # its own, distinct block
     assert "All work must:" not in verifier
@@ -728,16 +737,11 @@ def test_every_story_workflow_reader_a_run_renders_carries_the_partial(
         carried_and_resolved(stage["prompt"], prompts[stage["name"]])
 
 
-@pytest.mark.parametrize(
-    "workflow_name",
-    [name for name in SHIPPED_WORKFLOWS if name != WORKFLOW["name"]])
-def test_every_other_workflows_readers_carry_the_partial_as_assembled(
-    workflow_name, target_root, harness_root,
-):
-    """The other shipped workflows' reading stages, rendered as the
-    coordinator renders every stage prompt: the context `build_context`
-    assembles for that workflow, put through `render`."""
-    workflow = SHIPPED_WORKFLOWS[workflow_name]
+def assembled_prompts(workflow: dict, target_root: Path,
+                      harness_root: Path) -> dict[str, str]:
+    """Each stage's prompt, by stage name, rendered as the coordinator renders
+    every stage prompt: the context `build_context` assembles for the
+    workflow, put through `render`."""
     config = harness_config.load_config(target_root)
     story_text = (target_root / ".harness" / "stories"
                   / "story-001.yaml").read_text(encoding="utf-8")
@@ -751,11 +755,23 @@ def test_every_other_workflows_readers_carry_the_partial_as_assembled(
         target_root=target_root, harness_root=harness_root, config=config,
         rules=harness_config.load_rules(harness_root), workflow=workflow,
         retry_count=0)
+    return {stage["name"]: context_assembler.render(
+        context_assembler.load_template(harness_root, stage["prompt"]), context)
+        for stage in workflow["stages"]}
+
+
+@pytest.mark.parametrize(
+    "workflow_name",
+    [name for name in SHIPPED_WORKFLOWS if name != WORKFLOW["name"]])
+def test_every_other_workflows_readers_carry_the_partial_as_assembled(
+    workflow_name, target_root, harness_root,
+):
+    """The other shipped workflows' reading stages, rendered as the
+    coordinator renders every stage prompt."""
+    workflow = SHIPPED_WORKFLOWS[workflow_name]
+    prompts = assembled_prompts(workflow, target_root, harness_root)
     for stage in reading_stages(workflow):
-        rendered = context_assembler.render(
-            context_assembler.load_template(harness_root, stage["prompt"]),
-            context)
-        carried_and_resolved(stage["prompt"], rendered)
+        carried_and_resolved(stage["prompt"], prompts[stage["name"]])
 
 
 @pytest.mark.parametrize("mode", list(INSPECTOR_MODES))
@@ -802,3 +818,78 @@ def test_an_absent_section_status_partial_renders_as_none(
     # and not a key the assembly never sets.
     present, _ = _build(target_root, harness_root)
     assert present.get(SECTION_STATUS_KEY) == section_status_partial()
+
+
+# --------------------------------------------------------------------------
+# story-309: the text every stage that judges a run is given
+# --------------------------------------------------------------------------
+
+VERIFIER_LAYER = context_assembler.VERIFIER_LAYER
+(VERIFIER_KEY,) = [key for key, file in context_assembler.SHARED_TEXTS.items()
+                   if file == VERIFIER_LAYER]
+VERIFIER_PLACEHOLDER = "{{" + VERIFIER_KEY + "}}"
+
+
+def verifier_text_pieces() -> list[str]:
+    """The verifiers' shared text in the pieces its own placeholders part it
+    into, in order: what a render carries of it word for word."""
+    text = context_assembler.load_template(REPO_ROOT, VERIFIER_LAYER)
+    pieces = [one for one in context_assembler.PLACEHOLDER.split(text)[::2]
+              if one.strip()]
+    assert len(pieces) > 1, pieces
+    return pieces
+
+
+def pieces_missing(rendered: str) -> list[str]:
+    """The pieces of the shared text `rendered` does not carry after the ones
+    before them, empty where it carries the whole text in order."""
+    missing, at = [], 0
+    for piece in verifier_text_pieces():
+        found = rendered.find(piece, at)
+        if found < 0:
+            missing.append(piece)
+        else:
+            at = found + len(piece)
+    return missing
+
+
+@pytest.mark.parametrize("workflow_name", sorted(SHIPPED_WORKFLOWS))
+def test_the_verifiers_text_reaches_the_stage_that_judges_and_no_other(
+    workflow_name, target_root, harness_root,
+):
+    """Under each shipped workflow the judging stage's template names the text
+    once and its prompt carries every piece of it in order, the one it opens
+    on once; and no other stage's template names it, and no other stage's
+    prompt carries the piece it opens on. The same search over the judging
+    stage's prompt reports every piece cut out of a copy of it."""
+    workflow = SHIPPED_WORKFLOWS[workflow_name]
+    prompts = assembled_prompts(workflow, target_root, harness_root)
+    pieces = verifier_text_pieces()
+    for stage in workflow["stages"]:
+        template = context_assembler.load_template(harness_root, stage["prompt"])
+        judges = stage["name"] == conftest.VERIFYING_STAGE
+        assert template.count(VERIFIER_PLACEHOLDER) == judges, stage["name"]
+        assert prompts[stage["name"]].count(pieces[0]) == judges, stage["name"]
+
+    judging = prompts[conftest.VERIFYING_STAGE]
+    assert pieces_missing(judging) == []
+    for piece in pieces:
+        assert piece in pieces_missing(judging.replace(piece, "", 1)), piece
+
+
+@pytest.mark.parametrize(
+    "workflow_name",
+    [name for name in SHIPPED_WORKFLOWS if name != WORKFLOW["name"]])
+def test_no_stage_of_any_other_workflow_is_given_a_placeholder_nothing_filled(
+    workflow_name, target_root, harness_root,
+):
+    """What the run above shows of the story workflow's prompts, of every
+    stage of each other one, the shared texts' own placeholders among them.
+    Each template carries some, so the empty result is the render's doing."""
+    workflow = SHIPPED_WORKFLOWS[workflow_name]
+    prompts = assembled_prompts(workflow, target_root, harness_root)
+    for stage in workflow["stages"]:
+        assert context_assembler.PLACEHOLDER.search(
+            context_assembler.load_template(harness_root, stage["prompt"]))
+        left = context_assembler.PLACEHOLDER.findall(prompts[stage["name"]])
+        assert left == [], (stage["name"], left)

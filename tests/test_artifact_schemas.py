@@ -503,7 +503,7 @@ def stages_declaring_schemas(harness_root: Path) -> dict:
 
 def test_each_prompt_injects_the_schema_for_every_artifact_it_must_write(harness_root):
     for stage_name, stage in stages_declaring_schemas(harness_root).items():
-        text = (harness_root / "prompts" / stage["prompt"]).read_text(encoding="utf-8")
+        text = conftest.prompt_as_given(stage["prompt"], harness_root)
         for artifact, schema_name in stage["schemas"].items():
             placeholder = "{{" + schema_name.replace("-", "_") + "_schema}}"
             assert placeholder in text, (stage_name, artifact)
