@@ -53,16 +53,16 @@ its report says. The subjects:
     and resumed past the second, the run files the second's fix as never
     started rather than reporting it made; and a state file holding the
     single note a run kept before that is read as that note;
-  * **a fix with several parts counts as made only once every part of it is
-    started** — a finding two stages share, as two code fixes or as a code fix
-    beside a wording fix, is filed once as never started where a resume enters
-    past either stage, and is started after all where a later resume of the
-    same pass runs the stage the earlier one passed over; the same holds of a
-    part postponed to a later verification, which stays owed once the wording
-    fix beside it is made and is answered in a resumed entry by the slug the
-    earlier entry routed it under, its account then the one a run never
-    stopped gives; a finding so left and asked for again in the resumed entry
-    is fixed there and filed nowhere;
+  * **a fix with several parts counts as made only once every part its pass
+    carries or postpones is started** — a finding two stages share, as two
+    code fixes or as a code fix beside a wording fix, is filed once as never
+    started where a resume enters past either stage, and is started after all
+    where a later resume of the same pass runs the stage the earlier one
+    passed over; the same holds of a part postponed to a later verification,
+    which stays owed once the wording fix beside it is made and is answered in
+    a resumed entry by the slug the earlier entry routed it under, its account
+    then the one a run never stopped gives; a finding so left and asked for
+    again in the resumed entry is fixed there and filed nowhere;
   * **a run that paused at the stage a pass entered** — that stage passed the
     ceiling and then did not run, so its fix is owed again; continued at the
     stage the run makes it, and continued past the stage the finding is filed

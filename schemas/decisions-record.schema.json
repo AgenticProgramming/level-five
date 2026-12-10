@@ -173,7 +173,7 @@
     },
     "not_started": {
       "type": "array",
-      "description": "The fixes asked for that the run has not started, or of which it has not started a part. Each was asked for by a verdict of the attempt or, for a finding the attempt's inspection routed, by a verdict of a later entry of a resumed run. One a pass carries is removed once every stage that makes a part of it has passed the run ceiling check, and one a retry carries once the stage the retry enters has. One with a part left to a stage the run entered past, or postponed to a later verification, stays, and one whose stage of a pass was refused, so that the run paused, is put back. Written only where it holds one.",
+      "description": "The fixes asked for that the run has not started, or of which it has not started a part. Each was asked for by a verdict of the attempt or, for a finding the attempt's inspection routed, by a verdict of a later entry of a resumed run. One a pass carries is removed once every stage that makes a part of it has passed the run ceiling check, and one a retry carries once the stage the retry enters has. One with a part left to a stage the run entered past, or postponed to a later verification, stays until a later verdict names the finding again, and only what that verdict asks for then has to be started. One whose stage of a pass was refused, so that the run paused, is put back. Written only where it holds one.",
       "items": {
         "type": "object",
         "description": "One fix not started.",

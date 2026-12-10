@@ -97,13 +97,15 @@ records it as not started, and `record_started_fixes` removes it from that
 record once the pass or retry carrying it is routed and every stage that makes
 a part of it has passed the run ceiling check — not when an earlier stage of
 the same pass does — so a fix the run never started, or a part of which it
-never started, reads as left. A stage of a pass that passes the check and is
-then refused, so that the run pauses, did not run, and
-`record_fixes_taken_back` puts its fixes back on the record. The notes of the
-fixes to start, one for each stage that makes any, are kept on the run's
-state, so a stop does not lose one: where the noted stage passes the ceiling
-in a later entry, the start is recorded in the accounting of the entry and
-attempt that asked for it, wherever the resume moved that accounting. A
+never started, reads as left. That holds until a later verdict names the
+finding again: from then on only what that verdict asks for has to be
+started. A stage of a pass that passes the check and is then refused, so that
+the run pauses, did not run, and `record_fixes_taken_back` puts its fixes back
+on the record. The notes of the fixes to start, one for each stage that makes
+any, are kept on the run's state, so a stop does not lose one: where the noted
+stage passes the ceiling in a later entry, the start is recorded in the
+accounting of the entry and attempt that asked for it, wherever the resume
+moved that accounting. A
 finding an earlier entry's inspection routed goes on being followed in that
 earlier entry's accounting for the rest of the run, whether a pass the resume
 carried brought it into a later entry or a verdict there names its slug: what

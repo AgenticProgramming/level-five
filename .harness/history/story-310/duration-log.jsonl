@@ -34,3 +34,8 @@
 {"story_id": "story-310", "operation": "tester", "duration_seconds": 387.413, "timestamp": "2026-12-10 09:04:07"}
 {"story_id": "story-310", "operation": "documenter", "duration_seconds": 421.931, "timestamp": "2026-12-10 10:01:33"}
 {"story_id": "story-310", "operation": "clean-clone", "duration_seconds": 1822.063, "timestamp": "2026-12-10 10:31:57"}
+{"story_id": "story-310", "operation": "inspection", "duration_seconds": 427.911, "timestamp": "2026-12-10 11:27:36"}
+{"story_id": "story-310", "operation": "verifier", "duration_seconds": 1467.038, "timestamp": "2026-12-10 11:52:03"}
+{"story_id": "story-310", "operation": "documenter", "duration_seconds": 934.573, "timestamp": "2026-12-10 12:07:37"}
+{"story_id": "story-310", "operation": "clean-clone", "duration_seconds": 2417.722, "timestamp": "2026-12-10 12:47:58"}
+{"story_id": "story-310", "operation": "verifier", "duration_seconds": 1202.352, "timestamp": "2026-12-10 13:08:00"}

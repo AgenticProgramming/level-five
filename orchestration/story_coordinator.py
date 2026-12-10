@@ -10374,7 +10374,10 @@ def note_fixes_to_start(
     the run whose verdict asked for them, so the start is recorded against
     that entry's accounting wherever a resume has since moved it. The notes
     replace whatever was noted before: a fix still waiting when the run is
-    sent back again was never started, and stays recorded as that.
+    sent back again was never started, and stays recorded as that unless the
+    new notes name its finding too. The finding then counts as started once
+    every part of its fix they hold has started, whatever the earlier notes
+    held.
     """
     noted = list(fixes.items())
     if postponed:
