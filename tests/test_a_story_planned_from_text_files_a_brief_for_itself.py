@@ -123,6 +123,7 @@ import plan_validation
 import schema_validator
 import story_brief
 import story_coordinator
+import tracker
 
 from test_a_fetched_brief_names_its_canonical_key_and_label import (
     CANONICAL,
@@ -1700,6 +1701,55 @@ def test_a_push_that_did_not_land_publishes_nothing_sends_no_status_and_says_so(
         harness_config.load_config(clone), plan.branch)
     assert any(CANONICAL in line and hears in line
                for line in printed.splitlines()), (hears, printed)
+
+
+def names_an_adapter(tree: Path) -> dict:
+    """Rewrite the tree's configuration to name the GitLab adapter in place of
+    its tracker commands, and return it as it then reads."""
+    config_file = tree / ".harness" / "config.yaml"
+    commands = tuple(f"{key}:" for key in tracker.COMMAND_KEYS.values())
+    kept = [line for line in config_file.read_text(encoding="utf-8").splitlines()
+            if not line.startswith(commands)]
+    config_file.write_text(
+        "\n".join(kept) + "\n" + conftest.gitlab_block_text(**{
+            conftest.gitlab_setting("project"): conftest.GLAB_REMOTE_PROJECT}),
+        encoding="utf-8")
+    return harness_config.load_config(tree)
+
+
+def test_a_push_that_did_not_land_says_the_plans_copy_catches_up_beside_the_status(
+        tmp_path, planning_harness):
+    """Since story-308 the line saying nothing was published says how the copy
+    catches up too. The sentence speaks of the copy only where the tracker is
+    an adapter `l5-reconcile` can read, so the clone the run completed in names
+    one: the brief is filed on the fake `glab`, its key committed, and the push
+    refused.
+
+    The control is the sentence a completed run's own withheld status ends
+    with, which names the branch and the command alike and speaks of no copy;
+    the line carries the other."""
+    plan = unlinked(tmp_path, planning_harness, "unpushed-adapter")
+    clone = a_clone_on_the_story_branch(tmp_path, plan)
+    config = names_an_adapter(clone)
+    as_completed(clone, plan)
+    environment, ledger = conftest.fake_glab(tmp_path)
+    refuse_updates_of(plan.target.planning.remote, plan.branch)
+
+    with conftest.glab_environment(environment):
+        printed = completed(plan, planning_harness, clone)
+
+    (issue,) = conftest.glab_issues(ledger)
+    key, _ = recorded_on(git(clone, "show", f"HEAD:{plan.target.relative(plan.story_id)}"))
+    assert key == str(issue["iid"]), printed
+    with_the_copy, the_move_alone = (
+        story_coordinator.board_hears_through_reconcile(config, plan.branch, copy=copy)
+        for copy in (True, False))
+    assert with_the_copy != the_move_alone
+    assert any(line.endswith(with_the_copy) for line in printed.splitlines()), printed
+    assert the_move_alone not in printed
+    # Nothing was copied onto the issue and it was not moved.
+    assert conftest.glab_requests(ledger, conftest.GLAB_ISSUE_EDIT) == []
+    assert conftest.glab_requests(ledger, conftest.GLAB_ISSUE_CREATE) != []
 
 
 def test_a_push_that_exited_zero_without_moving_the_remote_announces_nothing_in_the_runs_words(

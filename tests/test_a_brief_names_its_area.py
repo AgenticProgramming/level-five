@@ -43,8 +43,10 @@ subjects are kept apart deliberately:
   * **the board.** The GitHub adapter's sync job is run end to end, in
     process, against the fake `gh` that `tests/conftest.py` wrote, on a board
     this module gives an Area column to — so "writes through the existing
-    mechanism and adds no new failure path" is watched happening rather than
-    read off the source.
+    mechanism" is watched happening rather than read off the source. Since
+    story-304 a board lacking the column, or the option, leaves the filing
+    pending with its issue made, and a later sync lands it once the board
+    has them.
 
 Every absence asserted here carries a demonstration that it can fail:
 
@@ -113,6 +115,7 @@ from pathlib import Path
 
 import pytest
 
+import command_transport
 import conftest
 import filed_query
 import inspection
@@ -150,10 +153,12 @@ from test_filed_query import (  # noqa: F401 - the stub tracker and the pair
     BOTH_SYNC_COPIES,
     CLASSIFICATION,
     THIS_REPOSITORY,
+    TRANSIENT_EXIT,
     a_brief_carrying,
     a_filed_brief,
     board_field_value,
     board_items,
+    ledger_state,
     project_calls,
     rewrite_the_board,
     setting,
@@ -1622,54 +1627,92 @@ def test_a_brief_that_named_no_area_writes_nothing_there_and_still_lands(
     classification_written(ledger, brief)
 
 
+def waits_with_its_issue_made(ledger: Path, waiting, brief: dict) -> str:
+    """What a filing the board cannot yet hold whole leaves, asserted: the
+    entry pending, stderr naming the area's field and the brief's area, the
+    one issue it made named on stdout, the item on the board with every
+    field beside the area written, and nothing in the area's field. Answers
+    the issue's address."""
+    assert waiting.returncode == TRANSIENT_EXIT, (waiting.returncode, waiting.stderr)
+    assert THE_BOARDS_AREA_FIELD in waiting.stderr, waiting.stderr
+    assert brief[AREA] in waiting.stderr, waiting.stderr
+    (issue,) = ledger_state(ledger)["issues"]
+    assert command_transport.item_made(waiting.stdout) == issue["url"], waiting.stdout
+    assert len(board_items(ledger)) == 1
+    assert board_field_value(ledger, THE_BOARDS_AREA_FIELD) == ""
+    classification_written(ledger, brief)
+    return issue["url"]
+
+
+def lands_on_the_same_issue(ledger: Path, landed, url: str) -> None:
+    """A later sync of the same entry, the board now able to hold its area,
+    asserted: it lands on the issue already made, makes no second one, and
+    writes the area to that issue's item."""
+    assert landed.returncode == 0, landed.stderr
+    assert landed.stdout.strip().splitlines()[-1] == url
+    assert len(ledger_state(ledger)["issues"]) == 1
+    assert len(board_items(ledger)) == 1
+    assert board_field_value(ledger, THE_BOARDS_AREA_FIELD) == AN_AREA
+
+
 @pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
-def test_a_board_with_no_area_field_costs_that_field_and_nothing_else(
+def test_a_board_with_no_area_field_leaves_the_filing_pending_until_it_has_one(
         copy, tmp_path):
-    """No new failure path: a board this harness cannot configure is said on
-    stderr and skipped.
+    """story-304 retires story-110's rule that a missing field costs that
+    field alone: a part with a board field is held nowhere else, so a brief
+    landed without it could never be fetched back whole.
 
     gh cannot create a project field, so a column the board does not have is
-    exactly what a target that has not added one looks like — which is every
-    target today. The entry is created, the item is on the board, every other
-    field is written, and the exit is zero.
+    what a target that has not added one looks like. The issue is made and
+    named, the item is on the board with every other field written, and the
+    entry waits, pending, saying which field and which value. Its control is
+    the second half: once the board has the column, the next sync of the same
+    entry lands on the issue already made and writes the area there.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_brief_carrying(**{AREA: AN_AREA})
 
-    result = sync_to_the_board(copy, tmp_path, environment,
+    waiting = sync_to_the_board(copy, tmp_path, environment,
+                                key="k-no-area-field", payload=brief,
+                                overrides=area_settings_for(copy))
+    url = waits_with_its_issue_made(ledger, waiting, brief)
+
+    board_offering_the_area(ledger, AN_AREA, ANOTHER_AREA)
+    landed = sync_to_the_board(copy, tmp_path, environment,
                                key="k-no-area-field", payload=brief,
                                overrides=area_settings_for(copy))
-
-    assert result.returncode == 0, result.stderr
-    assert THE_BOARDS_AREA_FIELD in result.stderr
-    assert board_field_value(ledger, THE_BOARDS_AREA_FIELD) == ""
-    assert len(board_items(ledger)) == 1
-    classification_written(ledger, brief)
+    lands_on_the_same_issue(ledger, landed, url)
 
 
 @pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
-def test_an_area_field_that_lacks_the_option_costs_that_field_and_nothing_else(
+def test_an_area_field_that_lacks_the_option_leaves_the_filing_pending_until_it_has_one(
         copy, tmp_path):
     """The same answer for a column that does not offer the name.
 
     This is the ordinary case for a free-text vocabulary: the target's document
-    gains a name and the board has not been given the matching option yet. It
-    is said on stderr, naming both the field and the value, and the entry lands
-    with everything else written.
+    gains a name and the board has not been given the matching option yet. The
+    entry waits, pending, naming both the field and the value, with its issue
+    made and everything else written. Its control is the second half: once the
+    column offers the name, the next sync lands on the same issue and writes
+    the area.
     """
     environment, ledger = stub_tracker(tmp_path)
     board_offering_the_area(ledger, ANOTHER_AREA)
     brief = a_brief_carrying(**{AREA: AN_AREA})
 
-    result = sync_to_the_board(copy, tmp_path, environment,
+    waiting = sync_to_the_board(copy, tmp_path, environment,
+                                key="k-no-area-option", payload=brief,
+                                overrides=area_settings_for(copy))
+    url = waits_with_its_issue_made(ledger, waiting, brief)
+
+    def offering_the_name(project):
+        (field,) = [one for one in project["fields"] if one["id"] == THE_AREA_FIELDS_ID]
+        field["options"].append({"id": "opt-area-the-name", "name": AN_AREA})
+    rewrite_the_board(ledger, offering_the_name)
+    landed = sync_to_the_board(copy, tmp_path, environment,
                                key="k-no-area-option", payload=brief,
                                overrides=area_settings_for(copy))
-
-    assert result.returncode == 0, result.stderr
-    assert THE_BOARDS_AREA_FIELD in result.stderr
-    assert AN_AREA in result.stderr
-    assert board_field_value(ledger, THE_BOARDS_AREA_FIELD) == ""
-    classification_written(ledger, brief)
+    lands_on_the_same_issue(ledger, landed, url)
 
 
 def field_ids_written(ledger: Path) -> list[str]:

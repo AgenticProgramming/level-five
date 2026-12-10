@@ -68,6 +68,7 @@ import filed_query
 import harness_config
 import schema_validator
 import story_brief
+import tracker_jobs
 
 #: The shape a command answers a brief-fetch question with.
 ENVELOPE_SCHEMA = "fetched-brief"
@@ -357,11 +358,12 @@ def render(brief: dict, key: str) -> str:
         lines.append("The paths this is about:")
         lines.extend(f"  - {path}" for path in paths)
 
+    # A brief filed since each part was held once carries this list in its
+    # body, under the same words; one filed before carries it apart.
     not_in_scope = brief.get("not_in_scope") or ()
     if not_in_scope:
         lines.append("")
-        lines.append("What a story planned from this should deliberately "
-                     "leave alone:")
+        lines.append(f"{tracker_jobs.NOT_IN_SCOPE_HEADING}:")
         lines.extend(f"  - {one}" for one in not_in_scope)
 
     lines.append("")

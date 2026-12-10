@@ -86,12 +86,17 @@ superseded wording, carried as a literal — except in the description of
 not_in_scope, whose known-defect rule has the cut alone. What that description
 says reads the field is also asked of the code: the fetch's render is shown
 carrying a brief's entries, and the field is shown named by no other module of
-the harness's source.
+the harness's source but the one carrying a brief to its tracker and back,
+which story-304 made write the list into a filed issue's text and which is
+shown deciding nothing by it.
 
 Nothing here invokes a model and nothing here runs the suite.
 """
 from __future__ import annotations
 
+import base64
+import dataclasses
+import json
 import re
 from pathlib import Path
 
@@ -105,6 +110,7 @@ import filed_query
 import inspection
 import schema_validator
 import story_parser
+import tracker_jobs
 
 import test_a_brief_is_not_only_a_defect as contract
 import test_a_brief_is_titled_for_its_end_state as titled
@@ -1233,6 +1239,25 @@ def names_the_field(source: str, field: str) -> bool:
     return field in _non_docstring_string_constants(source)
 
 
+def source_path(module) -> str:
+    """A module of the harness's source, by its path from the repository root."""
+    return Path(module.__file__).resolve().relative_to(REPO_ROOT).as_posix()
+
+
+def a_sync_entry(payload: dict) -> bytes:
+    """An entry as the outbox hands one to a sync, carrying `payload`."""
+    return json.dumps({"key": "zzz-1", "identity": {"kind": "finding"},
+                       "state": "pending", "payload": payload}).encode("utf-8")
+
+
+def an_older_issue_body(brief: dict) -> str:
+    """An issue's body as a filing wrote one before story-304: the brief's
+    body, then the whole brief encoded under the payload marker."""
+    encoded = base64.b64encode(json.dumps(brief).encode("utf-8")).decode("ascii")
+    return f"{brief['body']}\n\n" + tracker_jobs.marker_line(
+        tracker_jobs.PAYLOAD_MARKER_PREFIX + encoded)
+
+
 def test_what_the_not_in_scope_description_says_reads_the_field_is_true():
     """The description says no check reads the field, and that the fetch
     l5-plan makes for a brief renders it into the request a planning session
@@ -1241,9 +1266,21 @@ def test_what_the_not_in_scope_description_says_reads_the_field_is_true():
     The render carries a brief's entries, and the same brief carrying none is
     rendered with none of them — the control that the entries reached the
     render from the field. Across the harness's source the field is named by
-    the module that renders it and by no other; the control for that absence
-    is the same reading over another module's source with a read of the field
-    planted in it, which is reported."""
+    the module that renders it, by the module that carries a brief to its
+    tracker and back, and by no other; the control for that absence is the
+    same reading over another module's source with a read of the field
+    planted in it, which is reported.
+
+    Since story-304 the filing writes the list into a filed issue's visible
+    text under its heading, and a fetch of an issue filed before that hands
+    back the copy of the list the issue carries, so `tracker_jobs` names the
+    field. What it does with it is asked too, since a name alone would let a
+    check hide there: a filing of a brief with entries differs from the same
+    filing without them in its body alone, which carries each entry, and a
+    fetch of an older issue whose copy carries them differs from one whose
+    copy does not in that field alone. A check deciding anything by the field
+    — refusing the entry, routing it, writing a marker — would differ
+    elsewhere and be reported."""
     field = NOT_IN_SCOPE
     entries = ["the queue's layout, which stays correct as it is"]
     carried = brief_fetch.render(contract.brief(**{field: entries}), "zzz-1")
@@ -1253,13 +1290,28 @@ def test_what_the_not_in_scope_description_says_reads_the_field_is_true():
         assert entry not in bare
 
     sources = harness_sources()
-    renderer = Path(brief_fetch.__file__).resolve().relative_to(
-        REPO_ROOT).as_posix()
-    assert [path for path, text in sources.items()
-            if names_the_field(text, field)] == [renderer]
+    carriers = sorted(source_path(module) for module in (brief_fetch, tracker_jobs))
+    assert sorted(path for path, text in sources.items()
+                  if names_the_field(text, field)) == carriers
 
-    other = Path(inspection.__file__).resolve().relative_to(
-        REPO_ROOT).as_posix()
+    job = tracker_jobs.Job(conftest.tracker_settings(), 60.0, None, {})
+    filed_with, filed_without = (
+        tracker_jobs.read_entry(job, a_sync_entry(brief))
+        for brief in (contract.brief(**{field: entries}), contract.brief()))
+    for entry in entries:
+        assert entry in filed_with.body
+        assert entry not in filed_without.body
+    assert dataclasses.replace(filed_with, body=filed_without.body,
+                               document=filed_without.document) == filed_without
+
+    fetched_with, fetched_without = (
+        json.loads(tracker_jobs.fetched(job, "7", "7", an_older_issue_body(brief),
+                                        address="", is_home=lambda: True, home="zzz"))
+        for brief in (contract.brief(**{field: entries}), contract.brief()))
+    assert fetched_with["brief"].pop(field) == entries
+    assert fetched_with == fetched_without
+
+    other = source_path(inspection)
     assert not names_the_field(sources[other], field)
     assert names_the_field(
         sources[other] + f"\n\nleft_alone = brief.get({field!r})\n", field)

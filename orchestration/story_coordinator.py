@@ -16983,39 +16983,51 @@ def reconcile_command() -> str:
 
     The one composition of the command every line naming it prints: the
     completion's line withholding ready_to_merge, the refusal's line saying
-    the remote holds a finished branch, and `own_brief.complete`'s line saying
-    it sent no status. Each names it as how the board hears once the branch is
-    on the remote, because nothing tells the board on its own. Joined by
-    `launching.printed_command`, so on Windows it is written for PowerShell.
+    the remote holds a finished branch, `own_brief.complete`'s line saying it
+    published nothing and sent no status, the line an approval whose push did
+    not land says of each item it left as it was
+    (`plan_approval.say_held_back`), and `l5-reconcile`'s own closing line.
+    The lines of a push that did not land name it as how the board hears once
+    the branch is on the remote, because nothing tells the board on its own.
+    Joined by `launching.printed_command`, so on Windows it is written for
+    PowerShell.
     """
     return launching.printed_command([str(RECONCILE_SCRIPT), "--apply"])
 
 
-def board_hears_through_reconcile(config: dict, branch: str = "") -> str:
-    """The sentence naming how a board hears of a finished story once its
-    branch is on the remote, for every line that withholds or could not send
-    ready_to_merge, or says the remote holds a finished branch, so none of
-    them implies the board will hear on its own.
+def board_hears_through_reconcile(
+    config: dict, branch: str = "", *,
+    status: str = item_update.READY_TO_MERGE, copy: bool = False,
+) -> str:
+    """The sentence naming how a board catches up with a story it was not told
+    of, for every line that withholds or could not send a moment, or says the
+    remote holds a finished branch, so none of them implies the board will
+    hear on its own.
 
-    `branch` names the branch not yet known to be on the remote, and is empty
-    where the remote already holds it. Where the configuration names a
-    built-in adapter the sentence names `reconcile_command`; where the item
-    job is a configured command it says nothing in the harness tells the
+    `status` is the moment the line speaks of: ready to merge for a completed
+    run, and planned for an approval whose push did not land. `copy` says the
+    story's copy of its plan waits beside the move, so the sentence says the
+    command puts it on the item too. `branch` names the branch not yet known
+    to be on the remote, and is empty where there is nothing to wait for: the
+    remote already holds it, or there is no remote. Where the configuration
+    names a built-in adapter the sentence names `reconcile_command`; where the
+    item job is a configured command it says nothing in the harness tells the
     board, because `l5-reconcile` reads an item through an adapter alone.
     """
     if tracker.adapter_named(config):
         when = f"once {branch} is on the remote, " if branch else ""
+        does = (f"copies the plan onto the story's item and moves the item to {status}"
+                if copy else f"moves the story's item to {status}")
         return (
             f"Nothing tells the board on its own: {when}running "
             f"{reconcile_command()}{launching.where_printed_commands_run()} "
-            f"from this repository moves the story's item to "
-            f"{item_update.READY_TO_MERGE}."
+            f"from this repository {does}."
         )
     return (
         f"Nothing in the harness tells the board on its own: l5-reconcile, "
-        f"which moves an item to {item_update.READY_TO_MERGE}, reads the "
-        f"tracker through a built-in adapter, and this configuration reaches "
-        f"it through a command."
+        f"which catches an item up to {status}, reads the tracker through a "
+        f"built-in adapter, and this configuration reaches it through a "
+        f"command."
     )
 
 

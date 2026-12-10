@@ -396,14 +396,19 @@ def github_with_a_brief_elsewhere(tmp_path: Path) -> tuple[dict, Path, str, int]
     """The fake `gh` holding an issue of its own repository, written by a
     person, and an issue of another repository carrying the same number and
     the brief the sync job filed: the environment, the ledger, the other
-    issue's address and the number the two share."""
+    issue's address and the number the two share.
+
+    The other issue carries the filed issue's title as well as its body,
+    since a brief's title is held as its issue's own title (story-304)."""
     environment, ledger, _url, number = github_with_a_brief(tmp_path)
-    filed = issues_here(ledger)[0]["body"]
+    (filed,) = issues_here(ledger)
     address = conftest.seed_tracker_issue_elsewhere(ledger, OTHER_REPOSITORY, number,
-                                                    body=filed)
+                                                    body=filed["body"])
 
     def by_a_person(state: dict) -> None:
         state["issues"][0]["body"] = A_PERSONS_TEXT
+        (there,) = [one for one in state["issues_elsewhere"] if one["url"] == address]
+        there["title"] = filed["title"]
     conftest.rewrite_tracker_ledger(ledger, by_a_person)
     return environment, ledger, address, number
 

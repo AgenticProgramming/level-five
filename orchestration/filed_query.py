@@ -283,9 +283,10 @@ def run_bounded(settings: Settings, question: str,
     reading of it: one byte past
     `MAX_STDOUT_BYTES` so an answer that reaches the bound can be told from one
     that exceeds it without the whole of it being read, and the end of stderr
-    — its last `tracker.ERROR_READ_BYTES` bytes, cut by `tracker.tail` —
-    carried back in the reason a non-zero exit gives, so a long error reaches
-    the reason by its last words.
+    — its last `tracker.ERROR_READ_BYTES` bytes, read back by
+    `tracker.said_in_read` — carried back in the reason a non-zero exit
+    gives, so a long error reaches the reason by its last words, opening with
+    the cut mark wherever that read came back full.
 
     What it does **not** hold is what an answer means: parsing it, holding it
     to a shape and deciding what an empty one says are the caller's, because
@@ -306,10 +307,9 @@ def run_bounded(settings: Settings, question: str,
             f"and was killed: {settings.command}"
         )
     raw = run.stdout
-    stderr = run.stderr.decode("utf-8", "replace")
 
     if run.returncode != 0:
-        said = tracker.tail(stderr)
+        said = tracker.said_in_read(run.stderr)
         return None, (
             f"the command exited {run.returncode} and did not answer"
             + (f": {said}" if said else "")

@@ -11,8 +11,9 @@ inward:
   * **the answer carries the kind.** The filed query carries each item's
     reported kind, bounded like every other text field and empty where none
     was reported; the answer's shape declares it as optional; and the
-    GitHub adapter's query reports the kind each item recorded and leaves
-    the field out for an item recording no payload.
+    GitHub adapter's query reports the kind each item recorded — in the
+    marker a filing writes it in, or an older issue's encoded copy — and
+    leaves the field out for an item recording neither.
   * **recognition on every filing path.** The broad inspection's tracker,
     landed and queued tiers, hand filing's tracker and local checks, the
     post-story inspection, and end-of-run filing — whose queue entries carry
@@ -44,7 +45,7 @@ looks for: no kind named in a report beside the same filing with the kind
 reported, which names it; no other keys on an entry beside the same entry
 written when the kind is reported; no ask made beside the same filing with
 something to file, which asks once; no field in an answer about an item
-recording no payload beside the item recording one, which carries it.
+recording no kind beside the items recording one, which carry it.
 """
 from __future__ import annotations
 
@@ -62,6 +63,7 @@ import outbox
 import schema_validator
 import story_brief
 import story_inspection
+import tracker_jobs
 
 from test_a_record_commit_that_fails_is_reported import events_log_lines
 from test_a_renamed_kind_keeps_its_filed_briefs import (
@@ -81,7 +83,7 @@ from test_an_inspection_records_what_it_cost import (  # noqa: F401 - shared
     finding as a_post_story_finding,
     harness,
 )
-from test_brief_fetch import PAYLOAD_MARKER
+from test_brief_fetch import PAYLOAD_MARKER, encoded_copy_line
 from test_filed_query import (
     AT_ITS_DEFAULTS,
     ASKED,
@@ -234,29 +236,49 @@ def test_a_reported_kind_past_the_per_field_bound_is_shortened_and_says_so(
     assert whole.excluded == ()
 
 
+def without_the_kind_marker(body: str) -> str:
+    """`body` with the line recording the kind its brief was filed under
+    taken out."""
+    return "\n".join(line for line in body.splitlines()
+                     if tracker_jobs.CATEGORY_MARKER_PREFIX not in line)
+
+
 def test_the_adapters_query_reports_the_kind_each_item_recorded(tmp_path):
-    """Read from the payload the item records, through the decoding the
-    fetch answer uses. An item recording no payload is reported without the
-    field at all — read off the job's own stdout, where an absent field
-    and an empty one differ — beside the item recording one, which carries
-    the kind it was filed under. The harness's own query then carries what
-    the adapter reported."""
+    """Read from the marker a filing records the kind its brief was filed
+    under in, and, for an issue filed before that marker was written, from
+    the encoded copy of its brief it carries, through the decoding the fetch
+    answer uses. The older issue's copy carries a kind unlike the one filed,
+    so what is reported for it is the copy's. An item recording neither is
+    reported without the field at all — read off the job's own stdout, where
+    an absent field and an empty one differ — beside the items recording
+    one, which carry the kind each was filed under. The harness's own query
+    then carries what the adapter reported."""
     environment, ledger = stub_tracker(tmp_path)
     recorded = file_through_the_adapter(
-        tmp_path, environment, key="zzz-records-its-payload",
+        tmp_path, environment, key="zzz-records-its-kind",
+        payload={**a_filed_brief(), "paths": [ASKED[0]]})
+    older = file_through_the_adapter(
+        tmp_path, environment, key="zzz-records-an-encoded-copy",
         payload={**a_filed_brief(), "paths": [ASKED[0]]})
     stripped = file_through_the_adapter(
-        tmp_path, environment, key="zzz-will-record-no-payload",
+        tmp_path, environment, key="zzz-will-record-no-kind",
         payload={**a_filed_brief(), "paths": [ASKED[1]]})
+    assert GONE != a_filed_brief()[FIELD]
 
-    def without_the_payload(state: dict) -> None:
+    def as_older_and_stripped(state: dict) -> None:
         for issue in state["issues"]:
-            if issue["url"] == stripped:
-                issue["body"] = "\n".join(
-                    line for line in issue["body"].splitlines()
-                    if PAYLOAD_MARKER not in line)
+            if issue["url"] == older:
+                issue["body"] = (f"{without_the_kind_marker(issue['body'])}\n"
+                                 f"{encoded_copy_line({**a_filed_brief(), FIELD: GONE})}")
+            elif issue["url"] == stripped:
+                issue["body"] = without_the_kind_marker(issue["body"])
 
-    conftest.rewrite_tracker_ledger(ledger, without_the_payload)
+    conftest.rewrite_tracker_ledger(ledger, as_older_and_stripped)
+    bodies = {issue["url"]: issue["body"] for issue in ledger_state(ledger)["issues"]}
+    assert tracker_jobs.CATEGORY_MARKER_PREFIX in bodies[recorded]
+    assert PAYLOAD_MARKER not in bodies[recorded]
+    assert tracker_jobs.CATEGORY_MARKER_PREFIX not in bodies[stripped]
+    assert PAYLOAD_MARKER not in bodies[stripped]
 
     answered = conftest.run_tracker_job(
         QUERY_JOB, {"paths": list(ASKED)}, conftest.tracker_settings(),
@@ -264,12 +286,13 @@ def test_the_adapters_query_reports_the_kind_each_item_recorded(tmp_path):
     assert answered.returncode == 0, answered.stderr
     items = {item["key"]: item for item in json.loads(answered.stdout)["items"]}
     assert items[recorded][FIELD] == a_filed_brief()[FIELD]
+    assert items[older][FIELD] == GONE
     assert FIELD not in items[stripped], items[stripped]
 
     answer = asked_the_adapter(tmp_path, environment)
     assert answer.answered is True, answer.reason
     carried = {item.key: getattr(item, FIELD) for item in answer.items}
-    assert carried == {recorded: a_filed_brief()[FIELD], stripped: ""}
+    assert carried == {recorded: a_filed_brief()[FIELD], older: GONE, stripped: ""}
 
 
 # ==========================================================================
