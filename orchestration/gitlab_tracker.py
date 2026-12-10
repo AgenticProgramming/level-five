@@ -43,9 +43,30 @@ an HTTP status out of glab's words. The token is glab's — its login, or
 
 **A board's columns are labels.** A story's column and each part of a brief's
 classification are written as a scoped label, `<scope>::<value>`, under the
-scope the configuration names; an empty scope writes that label nowhere. GitLab
-holds only one label per scope on Premium and Ultimate, so a move removes every
-other label in the status scope itself, the same on every tier.
+scope the configuration names; an empty status scope writes no status label.
+GitLab holds only one label per scope on Premium and Ultimate, so a move
+removes every other label in the status scope itself, the same on every tier.
+
+**A brief is held once, where GitLab keeps it.** Its title and description
+are the issue's, each part of its classification is in its scoped label
+where its `*_scope` is set (`_Job.classification_columns`) and otherwise in a
+hidden marker in the description, and its key, paths, slug and the kind it
+was filed under are in markers (`tracker_jobs.read_entry`). The kind's own
+label, under `category_label_prefix`, is applied only where no scope holds
+the kind, and a filing tried again applies it only where the issue carries no
+kind label, as it adds a scoped label only where the issue holds none in that
+scope. A fetch reads each part back from the issue's labels and description
+as they are now (`tracker_jobs.fetched`), so a label a person corrects
+reaches the next plan; more than one label in one classification scope, or
+more than one kind label, fails the fetch naming them rather than answering a
+guess. The "Blocked by" lines the adapter writes are left out of the body read
+back, for a fetch and for the dedupe's summary alike (`_without_blocked_by`),
+since they are the adapter's words and not the brief's. A line is taken for
+one only where it stands directly above the key marker and names nothing but
+an issue's address after those words, as the adapter writes it; any other
+line opening with them is the brief's own and stays, a brief's last line
+among them. An issue filed before this carries an encoded copy of its brief,
+read only for a part it holds nowhere else.
 
 **A dependency is a blocking link or a related one.** GitLab records one issue
 blocking another only on Premium and Ultimate. With `dependency_link: blocks`
@@ -202,9 +223,12 @@ _T = adapters.TEXT
 
 
 def _scope_setting(part: str) -> adapters.Setting:
+    elsewhere = ("its label, under category_label_prefix" if part == "category"
+                 else "a hidden marker in the issue's text")
     return adapters.Setting(
         f"{part}_scope", _T, "",
-        f"The scope a brief's {part} is written under as a scoped label; empty writes none.")
+        f"The scope a brief's {part} is held under as a scoped label, and read back "
+        f"from by a fetch; empty holds it in {elsewhere} instead.")
 
 
 SETTINGS: tuple[adapters.Setting, ...] = (
@@ -273,8 +297,10 @@ SUMMARY = (
     "--hostname for a self-managed GitLab) or given a token in GITLAB_TOKEN, and "
     "nothing else; the harness never reads the token. A board's columns are "
     "labels on GitLab, so a story's column and a brief's classification are "
-    "written as scoped labels, <scope>::<value>, and an empty scope or column "
-    "writes that label nowhere. GitLab makes any label the project lacks. "
+    "written as scoped labels, <scope>::<value>. An empty column writes no "
+    "status label; a part of a brief's classification with no scope is held in a "
+    "hidden marker in the issue's text instead, and the kind in its own label. "
+    "GitLab makes any label the project lacks. "
     "GitLab's adapter offers no file for closing a merged story's brief: with "
     "close_merged_briefs at yes, a brief is closed only once a job of the "
     "project's own CI runs l5-tracker close --before \"$CI_COMMIT_BEFORE_SHA\" "
@@ -324,11 +350,7 @@ def scope_of(label: str) -> str:
 
 
 def _labels(issue: dict) -> list[str]:
-    held = issue.get("labels")
-    if not isinstance(held, list):
-        return []
-    return [one if isinstance(one, str) else str(one.get("name") or "")
-            for one in held if isinstance(one, (str, dict))]
+    return tracker_jobs.label_names(issue.get("labels"))
 
 
 def _segment(project: str) -> str:
@@ -426,6 +448,21 @@ class _Job(tracker_jobs.Job):
 
     def service(self, args: list[str], *, input: bytes | None, timeout: float) -> GlabResult:
         return run_glab(args, input=input, timeout=timeout, cwd=self.cwd, env=self.env)
+
+    def classification_columns(self) -> tuple[str, ...]:
+        """The parts of a brief's classification held in a scoped label:
+        each whose `*_scope` is set."""
+        return tuple(part for part in tracker_jobs.CLASSIFICATION
+                     if self.settings[f"{part}_scope"])
+
+    def own_label(self, label: str) -> bool:
+        """The filing label, the rejection label, and every label in a scope
+        the settings name, the status scope included."""
+        settings = self.settings
+        named = {settings["label"], settings["rejected_label"]} - {""}
+        scopes = {settings["status_scope"],
+                  *(settings[f"{part}_scope"] for part in tracker_jobs.CLASSIFICATION)} - {""}
+        return label in named or scope_of(label) in scopes
 
     def _args(self, method: str, endpoint: str, host: str, has_body: bool) -> list[str]:
         args = ["api", "--method", method]
@@ -655,13 +692,17 @@ def _filed_under(job: _Job, key: str, searched: str) -> dict | None:
 
 
 def _wanted_labels(job: _Job, entry: tracker_jobs.Entry) -> list[tuple[str, str]]:
-    """Each label a filing carries, with the scope it is held one-to in, "" for none."""
+    """Each label a filing carries, with the scope it is held one-to in, "" for none.
+
+    The kind's own label, under `category_label_prefix`, is among them only
+    where no scope holds the kind: it is then the kind's one visible place,
+    and beside a category scope it would be a second one."""
     settings = job.settings
     wanted: list[tuple[str, str]] = []
     if settings["label"]:
         wanted.append((settings["label"], ""))
     category = entry.classification["category"]
-    if category:
+    if category and "category" not in job.classification_columns():
         wanted.append((f"{settings['category_label_prefix']}{category}", ""))
     for part in tracker_jobs.CLASSIFICATION:
         scope, value = settings[f"{part}_scope"], entry.classification[part]
@@ -697,11 +738,16 @@ def _create(job: _Job, entry: tracker_jobs.Entry) -> dict:
 def _add_missing_labels(job: _Job, entry: tracker_jobs.Entry, issue: dict,
                         address: str) -> None:
     """On an issue found under its own key, add in one edit whatever label it
-    lacks: a scoped label only where it holds none in that scope."""
+    lacks: a scoped label only where it holds none in that scope, and the
+    kind's own label only where it carries no kind label
+    (`tracker_jobs.kind_labels`), so a value or a kind somebody corrected
+    while the filing waited stays as they left it."""
     held = _labels(issue)
     scopes = {scope_of(one) for one in held}
+    shows_a_kind = bool(tracker_jobs.kind_labels(job, held))
     missing = [label for label, scope in _wanted_labels(job, entry)
-               if label not in held and not (scope and scope in scopes)]
+               if label not in held and not (scope and scope in scopes)
+               and not (shows_a_kind and tracker_jobs.kind_labels(job, [label]))]
     if not missing:
         return
     added = job.write("PUT", f"projects/{job.project()}/issues/{issue.get('iid')}",
@@ -709,6 +755,59 @@ def _add_missing_labels(job: _Job, entry: tracker_jobs.Entry, issue: dict,
     if added.returncode != 0:
         job.fail(f"the issue is filed at {address} but the labels {', '.join(missing)} "
                  f"could not be added{said(added)}")
+
+
+def _key_marker_at(rows: list[str], fenced: list[bool]) -> int | None:
+    """Where the first key marker outside every fenced code block stands
+    among `rows`, the line the adapter's Blocked-by lines go above; None
+    where there is none."""
+    return next((index for index, (row, inside) in enumerate(zip(rows, fenced))
+                 if not inside and tracker_jobs.marker_value(row, KEY_MARKER_PREFIX) is not None),
+                None)
+
+
+def _is_blocked_by_line(row: str) -> bool:
+    """Whether `row` reads as `_record_blockers` writes a blocker's line:
+    `BLOCKED_BY`, a space and one word that is an issue's address, trailing
+    white space aside. The word is held to carrying no white space because
+    `_ADDRESS` lets anything follow a `?` or a `#`."""
+    opening = f"{BLOCKED_BY} "
+    named = row[len(opening):].rstrip()
+    return (row.startswith(opening) and named.split() == [named]
+            and _ADDRESS.match(named) is not None)
+
+
+def _without_blocked_by(description: str) -> str:
+    """`description` as the brief's text: less the Blocked-by lines the
+    adapter wrote into it, with the blank line written after each.
+
+    A line is the adapter's only where both its place and its wording say so.
+    It stands directly above the first key marker outside every fenced code
+    block, with nothing between but blank lines and other such lines, which is
+    where `_with_blocked_by` writes it; and it names an issue's address and
+    nothing more, which is what `_record_blockers` writes
+    (`_is_blocked_by_line`). The first line above that is neither blank nor
+    worded so ends the reading: it is the brief's own, whatever words it opens
+    with, and it stays with everything above it. A description with no such
+    key marker is answered as it is.
+
+    Two lines are still misread. A brief's own last line that is exactly those
+    words and an issue's address is left out, since it reads the same as the
+    adapter's. A line naming its blocker by number, which the adapter writes
+    only where GitLab answered no address for the blocker, stays.
+
+    The one reading of a description as a brief's text, for a fetch's body and
+    the dedupe's summary alike."""
+    rows = description.split("\n")
+    marker = _key_marker_at(rows, markdown_fences.fenced_lines(description))
+    if marker is None:
+        return description
+    first = at = marker
+    while at and (not rows[at - 1].strip() or _is_blocked_by_line(rows[at - 1])):
+        at -= 1
+        if rows[at].strip():
+            first = at
+    return "\n".join(rows[:first] + rows[marker:])
 
 
 def _with_blocked_by(description: str, lines: list[str]) -> str | None:
@@ -727,9 +826,7 @@ def _with_blocked_by(description: str, lines: list[str]) -> str | None:
     if not missing:
         return None
     added = [row for line in missing for row in (line, "")]
-    opening = f"<!-- {KEY_MARKER_PREFIX}"
-    at = next((index for index, (row, inside) in enumerate(zip(rows, fenced))
-               if not inside and row.startswith(opening)), None)
+    at = _key_marker_at(rows, fenced)
     if at is None:
         closing = markdown_fences.closing_fence(description)
         return "\n".join(rows + ([closing] if closing else []) + [""] + added).rstrip("\n")
@@ -893,16 +990,43 @@ def _briefs(job: _Job) -> list[dict]:
                      and (not label or _carries(one, label))]
 
 
+def _scoped_values(job: _Job, key: str, issue: dict) -> dict:
+    """The value each part of a brief's classification held in a scoped label
+    carries on `issue`: the label's value after its scope, "" where the issue
+    carries none in that scope. More than one in a scope is never guessed
+    between: the fetch fails naming them."""
+    labels = _labels(issue)
+    values = {}
+    for part in job.classification_columns():
+        scope = job.settings[f"{part}_scope"]
+        held = [one for one in labels if scope_of(one) == scope]
+        if len(held) > 1:
+            job.fail(f"the item {key} carries more than one label in the scope {scope} "
+                     f"({', '.join(held)}), so its brief's {part} cannot be told and no "
+                     "brief is answered")
+        values[part] = held[0][len(scope) + len(SCOPE_SEPARATOR):] if held else ""
+    return values
+
+
 def _fetch(job: _Job, key: str) -> str:
+    """The brief the issue `key` names holds, under the key
+    `tracker_jobs.fetched` decides. The issue is read once: its title,
+    description and labels are where its brief is held, a classification
+    part's scoped label among them (`_scoped_values`), so no board is read and
+    nothing is written. The description is read less the Blocked-by lines the
+    adapter wrote into it (`_without_blocked_by`), so the body answered is the
+    one the brief was filed with."""
     where = job.where(key)
     if where is None:
         job.fail(f"the item {key} is not an issue reference ({REFERENCE_FORMS}), so its "
                  "brief is not known")
     issue = job.issue(where, f"the item {key} could not be read, so its brief is not known")
     return tracker_jobs.fetched(job, key, str(issue.get("iid")),
-                                str(issue.get("description") or ""),
+                                _without_blocked_by(str(issue.get("description") or "")),
                                 address=str(issue.get("web_url") or ""),
-                                is_home=lambda: job.holds(issue, key), home=HOME)
+                                is_home=lambda: job.holds(issue, key), home=HOME,
+                                title=str(issue.get("title") or ""), labels=_labels(issue),
+                                columns=lambda: _scoped_values(job, key, issue))
 
 
 def _query(job: _Job, question: bytes) -> str:
@@ -913,14 +1037,16 @@ def _query(job: _Job, question: bytes) -> str:
         return tracker_jobs.NO_ITEMS
     # A brief is reported only where `filed_item` attributes it an asked
     # path, as the GitHub adapter's query reports, so a path marker quoted
-    # in a fenced code block reports nothing.
+    # in a fenced code block reports nothing. Its description is read as a
+    # fetch reads it, so the summary is the body a fetch answers.
     wanted: dict[str, dict] = {}
     for issue in _briefs(job):
         key = str(issue.get("web_url") or issue.get("iid"))
         if key in wanted:
             continue
         item = tracker_jobs.filed_item(key, str(issue.get("title") or ""),
-                                       str(issue.get("description") or ""), asked.asked)
+                                       _without_blocked_by(str(issue.get("description") or "")),
+                                       asked.asked)
         if any(item["paths"]):
             wanted[key] = item
     return tracker_jobs.items_answer([wanted[key] for key in sorted(wanted)])
@@ -1205,8 +1331,12 @@ def _from_settings(job: _Job, asked) -> list:
     for part in tracker_jobs.CLASSIFICATION:
         name = f"{part}_scope"
         if not settings[name]:
+            held = ("its kind label" if part == "category"
+                    else "a hidden marker in the issue's text")
             needed.append(tracker_jobs.Needed(
-                f"{name} is empty", f"a brief's {part} is written as no label",
+                f"{name} is empty",
+                f"a brief's {part} is held in {held} rather than a scoped label, so no "
+                "board list or label filter shows it",
                 f"the tracker block's {name} in {CONFIG_WHERE}: the scope its label is "
                 "written under"))
     return needed

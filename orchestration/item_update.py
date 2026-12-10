@@ -175,9 +175,10 @@ DEFAULT_TIMEOUT_SECONDS = 60.0
 #: How much of a command's stderr is carried back in the reason it did not
 #: publish, held by reference to the one bound in `tracker`. The last
 #: `tracker.ERROR_READ_BYTES` bytes of the command's stderr are read, and the
-#: reason carries their end, cut by `tracker.tail` — so a command that said
-#: more than that has its last words carried, the ones that say why it
-#: stopped, as the filed query's reason does.
+#: reason carries their end, read back by `tracker.said_in_read` — so a
+#: command that said more than that has its last words carried, the ones that
+#: say why it stopped, opening with the cut mark, as the filed query's reason
+#: does.
 ERROR_TAIL_LENGTH = tracker.ERROR_TAIL_LENGTH
 
 
@@ -424,13 +425,11 @@ def invoke(command, timeout: float, question: dict,
             f"the command ran past its bound of {timeout} seconds and was "
             f"killed: {carrier.describe()}"
         )
-    stderr = run.stderr.decode("utf-8", "replace")
-
     if run.returncode != 0:
         # The code and the command's words, and nothing more: a command that
         # exited non-zero may have written something before it stopped, so
         # the reason claims nothing about what it did.
-        said = tracker.tail(stderr)
+        said = tracker.said_in_read(run.stderr)
         return _not_published(
             f"the command exited {run.returncode}"
             + (f": {said}" if said else " and said nothing")
