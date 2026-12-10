@@ -37,7 +37,10 @@ all go through it.
 What a job said on stderr when it failed is kept by its end, through `tail`
 and the one bound it cuts to, `ERROR_TAIL_LENGTH`: every tracker module that
 carries a job's words into a reason shortens them here rather than with a
-copy of its own.
+copy of its own. Where only the end of stderr was read — its last
+`ERROR_READ_BYTES` bytes — `said_in_read` is the one reading of it back: a
+character the read split at its start is dropped, and a read that came back
+full opens with `CUT_MARK`, since words may have come before it.
 """
 from __future__ import annotations
 
@@ -86,26 +89,59 @@ JOBS = (SYNC, QUERY, ITEM, PASS, LOOKUP, SETUP, CLOSE, STATUS)
 #: one statement of the bound; a module naming it holds it by reference.
 ERROR_TAIL_LENGTH = 2048
 
-#: How many bytes of a configured command's stderr are read back, from its
-#: end, for a reason cut to `ERROR_TAIL_LENGTH` characters: twice the tail,
-#: so a character spread over several bytes still leaves a whole tail to cut.
-ERROR_READ_BYTES = ERROR_TAIL_LENGTH * 2
+#: The most bytes UTF-8 spends on one character.
+UTF8_WIDEST_CHARACTER_BYTES = 4
+
+#: How many bytes of a tracker job's stderr are read back, from its end, for
+#: a reason cut to `ERROR_TAIL_LENGTH` characters: enough for every one of
+#: those characters to be one of UTF-8's widest, so a tail written wholly in
+#: them is still read whole.
+ERROR_READ_BYTES = ERROR_TAIL_LENGTH * UTF8_WIDEST_CHARACTER_BYTES
 
 #: What opens a text `tail` cut, so a reader sees that words came before it.
 CUT_MARK = "…"
 
+#: The bits a byte that continues a UTF-8 character carries in its top two:
+#: such a byte opens no character, so a read that begins on one began inside
+#: a character.
+_CONTINUATION_MASK, _CONTINUATION_BITS = 0xC0, 0x80
 
-def tail(text: str, limit: int = ERROR_TAIL_LENGTH) -> str:
+
+def tail(text: str, limit: int = ERROR_TAIL_LENGTH, *, cut: bool = False) -> str:
     """The end of `text`, stripped, cut to its last `limit` characters.
 
     The one shortening every tracker module carries a job's words through:
     where anything was cut, the text opens with `CUT_MARK`, so the bound is
-    visible. A limit of zero keeps nothing of the words but the mark.
+    visible. `cut` says words were already cut before `text` was handed
+    over, so it opens with the mark however short it is. A limit of zero
+    keeps nothing of the words but the mark.
     """
     text = (text or "").strip()
-    if len(text) <= limit:
+    if len(text) <= limit and not cut:
         return text
-    return CUT_MARK + text[len(text) - max(0, limit):]
+    return CUT_MARK + text[max(0, len(text) - max(0, limit)):]
+
+
+def said_in_read(stderr: bytes, limit: int = ERROR_READ_BYTES) -> str:
+    """What a job said on stderr, from a read of its last `limit` bytes,
+    cut to its end by `tail`.
+
+    The one reading back of a limited read, for every caller that holds a
+    job's stderr to `limit`. Where the read came back full — `limit` bytes,
+    so words may have come before them — the bytes a character the read
+    split leaves at its start are dropped rather than decoded into a
+    replacement character, and the text opens with `CUT_MARK` whether or not
+    `tail` cut anything more. A read that came back short is the whole of
+    what was said, and is cut only where `tail` cuts it.
+    """
+    full = len(stderr) >= limit
+    if full:
+        start = 0
+        while (start < min(len(stderr), UTF8_WIDEST_CHARACTER_BYTES - 1)
+               and stderr[start] & _CONTINUATION_MASK == _CONTINUATION_BITS):
+            start += 1
+        stderr = stderr[start:]
+    return tail(stderr.decode("utf-8", "replace"), cut=full)
 
 
 def shipped() -> dict:

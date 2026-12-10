@@ -6,15 +6,27 @@ services. Everything about those jobs that is not about a service is here,
 once, and both adapters use it:
 
 - **the markers** an item's body carries (`l5-sync-key: `, `l5-path: `,
-  `l5-payload: `, and the `l5-story-begin`/`l5-story-end` projection region),
-  how a filed body is composed from an entry and how a recorded payload and a
-  filed item are read back out of one. A marker is read only where it is a
-  line of its own outside every fenced code block (`markdown_fences`), since
-  GitHub and GitLab show one quoted in a fenced block, a code span or an
-  indented code block as code, and none of those is a marker line of its own
-  outside a fence; and before the markers are
-  written, a fence the brief's body or a story's copy leaves open is closed,
-  so the markers written are read back;
+  `l5-slug: `, `l5-category: ` and a marker for each other part of a brief's
+  classification no column holds, such as `l5-severity: `, and the
+  `l5-story-begin`/`l5-story-end` projection region), with the one reader of
+  a marker line's value (`marker_value`); how a filed body is composed from
+  an entry (`read_entry`); and how a brief and a filed item are read back out
+  of an issue (`fetched`, `filed_item`), through the one reader of an issue's
+  brief body (`brief_body`). **A brief is held once**, where the tracker
+  already keeps it: its title and body as the issue's own, what a story
+  should leave alone under a heading in that body
+  (`NOT_IN_SCOPE_HEADING`), each part of its classification in the column
+  the adapter's settings give it (`Job.classification_columns`) or, where
+  none does, in its marker, and the key, paths, slug and the kind it was
+  filed under in markers. No encoded copy is written; an issue filed before
+  this carries one (`l5-payload: `), which is read for a part it holds
+  nowhere else. A marker is read only where it is a line of its own outside
+  every fenced code block (`markdown_fences`), since GitHub and GitLab show
+  one quoted in a fenced block, a code span or an indented code block as
+  code, and none of those is a marker line of its own outside a fence; and
+  before the markers are written, a fence the brief's body or a story's copy
+  leaves open is closed, so the markers written are read back, and a value
+  no marker line can hold is refused before anything is written;
 - **the issue filed under a key**: of the issues a search for the key
   answered, the earliest filed whose body carries the key's marker as a line
   of its own (`issue_filed_under`). An issue carrying the marker whose number
@@ -100,12 +112,21 @@ import tracker
 
 #: The markers an item's body carries; sync writes them and query reads them.
 PATH_MARKER_PREFIX = "l5-path: "
-PAYLOAD_MARKER_PREFIX = "l5-payload: "
 KEY_MARKER_PREFIX = "l5-sync-key: "
+SLUG_MARKER_PREFIX = "l5-slug: "
+#: The marker an issue filed before each part of its brief was held once
+#: carries the whole brief under, encoded. Nothing writes it any longer; it is
+#: read for a part such an issue holds nowhere else.
+PAYLOAD_MARKER_PREFIX = "l5-payload: "
 
 #: What opens and closes a story's projection region, with the story id after.
 STORY_BEGIN_PREFIX = "l5-story-begin: "
 STORY_END_PREFIX = "l5-story-end: "
+
+#: The words a brief's list of what a story should leave alone is written
+#: under: as a heading in a filed issue's visible text, and in the request a
+#: planning session is given for a brief that carries the list apart.
+NOT_IN_SCOPE_HEADING = "What a story planned from this should deliberately leave alone"
 
 PASS_CONTEXT = "l5/suite-pass"
 PASS_TEXT_LIMIT = 140
@@ -120,6 +141,19 @@ JOB_NAMES = (tracker.SYNC, tracker.QUERY, tracker.ITEM, tracker.PASS, tracker.LO
 #: an entry's payload names them.
 CLASSIFICATION = ("category", "severity", "confidence", "effort", "workflow", "area")
 
+#: The marker each part of the classification is held in where no column
+#: holds it. The category's marker is written on every filing, since it
+#: records the kind the brief was filed under, which a person correcting the
+#: kind does not change.
+CLASSIFICATION_MARKER_PREFIXES = {part: f"l5-{part}: " for part in CLASSIFICATION}
+CATEGORY_MARKER_PREFIX = CLASSIFICATION_MARKER_PREFIXES["category"]
+
+#: Every marker that is the harness's own line in an issue's body rather than
+#: part of the brief's text: a fetch and the dedupe's summary drop each one.
+HARNESS_MARKER_PREFIXES = (KEY_MARKER_PREFIX, PATH_MARKER_PREFIX, SLUG_MARKER_PREFIX,
+                           PAYLOAD_MARKER_PREFIX, *CLASSIFICATION_MARKER_PREFIXES.values(),
+                           STORY_BEGIN_PREFIX, STORY_END_PREFIX)
+
 #: The tokens a story's moment is named by, and the setting naming its column.
 MOMENT_COLUMNS = {
     "planning": "planning_column",
@@ -130,11 +164,14 @@ MOMENT_COLUMNS = {
 
 _T = adapters.TEXT
 
-#: The filing label and the prefix of a brief's category label.
+#: The filing label and the prefix of a brief's kind label.
 FILING_SETTINGS: tuple[adapters.Setting, ...] = (
     adapters.Setting("label", _T, "l5", "The label every filed issue carries."),
     adapters.Setting("category_label_prefix", _T, "l5-",
-                     "The prefix a brief's category label is applied under."),
+                     "The prefix a brief's kind label is applied under. The label is "
+                     "applied only where no column holds the kind — on GitHub no "
+                     "project or no category_field, on GitLab no category_scope — and "
+                     "is then the kind's one visible place, which a fetch reads back."),
 )
 
 #: The routing setting whose emptiness turns routing off, and the routing
@@ -289,30 +326,97 @@ def parsed(words: str):
         return None
 
 
+#: What opens and closes the comment a marker line is written as.
+_MARKER_OPENING, _MARKER_CLOSING = "<!-- ", " -->"
+
+
 def marker_line(marker: str) -> str:
     """The line a body carries `marker` on."""
-    return f"<!-- {marker} -->"
+    return f"{_MARKER_OPENING}{marker}{_MARKER_CLOSING}"
+
+
+def marker_value(line: str, prefix: str) -> str | None:
+    """The value `line` carries as the marker `prefix` names, trailing
+    whitespace aside, or None where it is not that marker's line.
+
+    The one reader of a marker line's value, for every marker the harness
+    writes. Whether the line stands outside every fenced code block is the
+    caller's to ask (`markdown_fences`), since that is a question about the
+    text around it."""
+    line = line.rstrip()
+    start = f"{_MARKER_OPENING}{prefix}"
+    if (len(line) >= len(start) + len(_MARKER_CLOSING) and line.startswith(start)
+            and line.endswith(_MARKER_CLOSING)):
+        return line[len(start):len(line) - len(_MARKER_CLOSING)]
+    return None
+
+
+def marker_values(body: str, prefix: str) -> list[str]:
+    """Every value `body` carries under `prefix` on a line of its own outside
+    every fenced code block, in order."""
+    found = (marker_value(line, prefix) for line in markdown_fences.unfenced_lines(body or ""))
+    return [value for value in found if value is not None]
+
+
+def holds_in_a_marker(value: str) -> bool:
+    """Whether a marker line can hold `value`: it carries no line break and
+    no `-->`, which would end the comment before the value does."""
+    return not ("\n" in value or "\r" in value or "-->" in value)
 
 
 def recorded_payload(body: str, marker: str):
     """The payload last recorded under `marker` on a line outside every fenced
     code block, None where none is; raises if undecodable."""
-    start, end = f"<!-- {marker}", " -->"
-    found = None
-    for line in markdown_fences.unfenced_lines(body):
-        if line.startswith(start) and line.endswith(end):
-            found = line[len(start):-len(end)]
-    if found is None:
+    found = marker_values(body, marker)
+    if not found:
         return None
-    return json.loads(base64.b64decode(found, validate=True).decode("utf-8"))
+    return json.loads(base64.b64decode(found[-1], validate=True).decode("utf-8"))
 
 
 def carries_key_marker(body: str, key: str) -> bool:
     """Whether `body` carries the key marker for `key` as a line of its own,
     outside every fenced code block."""
-    wanted = marker_line(f"{KEY_MARKER_PREFIX}{key}")
-    return any(line.rstrip() == wanted
-               for line in markdown_fences.unfenced_lines(body or ""))
+    return key in marker_values(body, KEY_MARKER_PREFIX)
+
+
+def _is_marker_line(line: str) -> bool:
+    """Whether `line` is one of the harness's own marker lines
+    (`HARNESS_MARKER_PREFIXES`), whether it stands outside every fenced code
+    block being the caller's to ask."""
+    return any(marker_value(line, prefix) is not None for prefix in HARNESS_MARKER_PREFIXES)
+
+
+def brief_body(body: str) -> str:
+    """An issue's body as the brief's text: the body less the harness's own
+    lines — each marker line outside every fenced code block
+    (`HARNESS_MARKER_PREFIXES`), an older issue's encoded copy among them, and
+    every story's projection region, its begin and end markers included —
+    with the blank lines left at its end dropped.
+
+    The one reader of an issue's brief body: a fetch answers it as the
+    brief's body, and the dedupe answers it as an item's summary. A closer
+    the filing wrote after a fence the brief's body left open is the brief's
+    text, so a body filed open comes back closed."""
+    rows = markdown_fences.lines(body or "")
+    fenced = markdown_fences.fenced_lines(body or "")
+    kept: list[str] = []
+    region = None
+    for row, inside in zip(rows, fenced):
+        if region is not None:
+            if not inside and marker_value(row, STORY_END_PREFIX) == region:
+                region = None
+            continue
+        if not inside:
+            begun = marker_value(row, STORY_BEGIN_PREFIX)
+            if begun is not None:
+                region = begun
+                continue
+            if _is_marker_line(row):
+                continue
+        kept.append(row)
+    while kept and not kept[-1].strip():
+        kept.pop()
+    return "\n".join(kept)
 
 
 #: An issue's number written as a whole number: decimal digits alone.
@@ -399,6 +503,12 @@ class Job:
     entry, set by the adapter's sync the moment it is known: a sync that
     answers transiently after that names it on stdout, so the queue records
     where the entry's item already is.
+
+    `classification_columns` and `own_label` are the adapter's to answer:
+    which parts of a brief's classification its settings hold in a column of
+    the tracker's own, and which labels it applies for itself rather than for
+    a brief's kind. A job that answers neither holds every part in a marker
+    and owns only the filing label.
     """
 
     def __init__(self, settings: dict, timeout: float, cwd, env, *, clock=time):
@@ -411,6 +521,17 @@ class Job:
         self.out: list[str] = []
         self.fail_code = 1
         self.made = ""
+
+    def classification_columns(self) -> tuple[str, ...]:
+        """The parts of `CLASSIFICATION` a column of the tracker holds, in
+        declared order; every other part is held in its marker."""
+        return ()
+
+    def own_label(self, label: str) -> bool:
+        """Whether `label` is one the adapter applies for itself, which is
+        never read as a brief's kind label."""
+        filing = self.settings.get("label") or ""
+        return bool(filing) and label == filing
 
     def say(self, line: str) -> None:
         self.err.append(line)
@@ -547,7 +668,8 @@ class Entry:
     `body` is the body an item is filed with, the markers composed into it;
     `marker` is the key marker it carries; `column` is the column routing
     chose; `classification` holds each of `CLASSIFICATION` as text, empty
-    where the payload names none; `document` is the entry as handed over.
+    where the payload names none, for the adapter to write to each part's
+    column; `document` is the entry as handed over.
     """
 
     key: str
@@ -561,12 +683,38 @@ class Entry:
     document: dict
 
 
+def _closed(text_: str) -> str:
+    """`text_` with the fence it leaves open at the top level closed, so a
+    line written after it stands outside every fenced code block; a text
+    leaving none open is answered as it is."""
+    closing = markdown_fences.closing_fence(text_)
+    return f"{text_}\n{closing}" if closing else text_
+
+
+def not_in_scope_section(entries: list[str]) -> str:
+    """What a filed issue's visible text carries for a brief's list of what a
+    story should leave alone: `NOT_IN_SCOPE_HEADING` as a heading, then a
+    bullet per entry, a line break inside an entry kept inside its bullet."""
+    bullets = "\n".join("- " + one.replace("\n", "\n  ") for one in entries)
+    return f"## {NOT_IN_SCOPE_HEADING}\n\n{bullets}"
+
+
 def read_entry(job: Job, question: bytes) -> Entry:
     """The entry on stdin, read and composed for filing, or the reason it cannot be.
 
     The body filed is the brief's body, with any fenced code block it leaves
-    open closed, followed by the key marker, a marker per path and the
-    payload marker.
+    open closed; then, where the brief carries a list of what a story should
+    leave alone, that list under `NOT_IN_SCOPE_HEADING`; then, each a line of
+    its own after a blank line, the key marker, a marker per path, the slug's
+    marker, the category's marker recording the kind the brief was filed
+    under, and the marker of each other part of the classification no column
+    holds (`Job.classification_columns`). No encoded copy of the brief is
+    written: each part is held once, the title and body as the issue's own,
+    each part with a column in that column, and the rest in its marker.
+
+    A value one of those markers would carry that no marker line can hold
+    (`holds_in_a_marker`) refuses the entry, naming its part, before anything
+    is written.
     """
     entry = parsed(question.decode("utf-8", "replace"))
     if not isinstance(entry, dict):
@@ -578,25 +726,35 @@ def read_entry(job: Job, question: bytes) -> Entry:
     payload = payload if isinstance(payload, dict) else {}
 
     title = text(payload.get("title")) or f"l5: {key}"
-    body = text(payload.get("body"))
     classification = {name: text(payload.get(name)) for name in CLASSIFICATION}
-
-    marker = f"{KEY_MARKER_PREFIX}{key}"
-    # A fence the brief's body leaves open is closed first, so the markers
-    # below stand outside it and a later sync reads them; a body leaving none
-    # open is filed exactly as before.
-    closing = markdown_fences.closing_fence(body)
-    if closing:
-        body += f"\n{closing}"
-    body += f"\n\n{marker_line(marker)}"
     raw_paths = payload.get("paths")
     paths = [one for one in (text(p) for p in raw_paths) if one] \
         if isinstance(raw_paths, list) else []
-    for one in paths:
-        body += f"\n{marker_line(PATH_MARKER_PREFIX + one)}"
+    raw_scope = payload.get("not_in_scope")
+    not_in_scope = [one for one in (text(e) for e in raw_scope) if one] \
+        if isinstance(raw_scope, list) else []
+
+    columns = job.classification_columns()
+    marked = [("key", KEY_MARKER_PREFIX, key)]
+    marked += [("path", PATH_MARKER_PREFIX, one) for one in paths]
+    marked += [("slug", SLUG_MARKER_PREFIX, text(payload.get("slug")))]
+    marked += [(part, CLASSIFICATION_MARKER_PREFIXES[part], classification[part])
+               for part in CLASSIFICATION if part == "category" or part not in columns]
+    marked = [one for one in marked if one[2]]
+    for part, _, value in marked:
+        if not holds_in_a_marker(value):
+            raise Failure(1, f"the entry's {part}, {value!r}, carries a line break or "
+                             "-->, which no marker line can hold, so nothing was written")
+
+    marker = f"{KEY_MARKER_PREFIX}{key}"
+    # A fence the brief's body leaves open is closed first, and one the list
+    # of what to leave alone leaves open after it, so the markers below stand
+    # outside every fence and a later sync reads them.
+    body = _closed(text(payload.get("body")))
+    if not_in_scope:
+        body = _closed(f"{body}\n\n{not_in_scope_section(not_in_scope)}")
+    body += "\n\n" + "\n".join(marker_line(prefix + value) for _, prefix, value in marked)
     column = routed_column(job.settings, classification["category"], paths)
-    encoded = base64.b64encode(compact(payload).encode("utf-8")).decode("ascii")
-    body += f"\n\n{marker_line(PAYLOAD_MARKER_PREFIX + encoded)}"
 
     aliases = entry.get("aliases")
     aliases = [text(one) for one in aliases] if isinstance(aliases, list) else []
@@ -665,10 +823,111 @@ def uncompared(job: Job, key: str, home: str, why: str):
              f"is answered for it{why}")
 
 
+def label_names(held) -> list[str]:
+    """The names of the labels a service answered for an issue, each a name
+    or an object carrying one; none where it answered no list."""
+    if not isinstance(held, list):
+        return []
+    return [one if isinstance(one, str) else str(one.get("name") or "")
+            for one in held if isinstance(one, (str, dict))]
+
+
+def kind_labels(job: Job, labels) -> list[str]:
+    """Those of `labels` that count as a brief's kind label: each carrying
+    `category_label_prefix` that is not the adapter's own (`Job.own_label`).
+
+    The one rule for which labels name a kind. A fetch reads the kind from
+    what it answers (`_kind_label`), and a filing tried again asks it whether
+    the issue already shows a kind, which it then leaves as it is, so a kind
+    label somebody corrected while the filing waited stays the only one."""
+    prefix = job.settings["category_label_prefix"]
+    return [one for one in labels if one.startswith(prefix) and not job.own_label(one)]
+
+
+def _kind_label(job: Job, key: str, labels) -> str:
+    """The kind the issue's one kind label (`kind_labels`) names, less the
+    prefix; "" where it carries none. More than one is never guessed between:
+    the fetch fails naming them."""
+    kinds = kind_labels(job, labels)
+    if len(kinds) > 1:
+        job.fail(f"the item {key} carries more than one kind label ({', '.join(kinds)}), "
+                 "so which kind its brief is cannot be told and no brief is answered")
+    return kinds[0][len(job.settings["category_label_prefix"]):] if kinds else ""
+
+
+def _held(value) -> bool:
+    return value is not None and value != ""
+
+
+def _as_severity(value):
+    """A severity read as text answered as the integer it names; any other
+    value as it is, so the story-brief schema names what is wrong with it."""
+    if isinstance(value, str) and _WHOLE_NUMBER.fullmatch(value):
+        return int(value)
+    return value
+
+
+def _brief_of(job: Job, key: str, body: str, copy: dict | None, *, title: str,
+              labels, columns) -> dict:
+    """The brief the issue holds, each part read from where the issue holds
+    it now, as `fetched` describes."""
+    copy = copy or {}
+    held = job.classification_columns()
+    in_columns = columns() if held else {}
+    brief: dict = {"title": title or copy.get("title") or ""}
+    slug = (marker_values(body, SLUG_MARKER_PREFIX) or [""])[-1] or copy.get("slug")
+    if _held(slug):
+        brief["slug"] = slug
+    brief["body"] = brief_body(body)
+    for part in CLASSIFICATION:
+        value = in_columns.get(part, "") if part in held else ""
+        if not value and part == "category":
+            value = _kind_label(job, key, labels)
+        if not value:
+            value = (marker_values(body, CLASSIFICATION_MARKER_PREFIXES[part]) or [""])[-1]
+        if not value:
+            value = copy.get(part)
+        if _held(value):
+            brief[part] = _as_severity(value) if part == "severity" else value
+    paths = marker_values(body, PATH_MARKER_PREFIX) or copy.get("paths")
+    if paths:
+        brief["paths"] = paths
+    for part in ("not_in_scope", "blocked_by"):
+        if _held(copy.get(part)):
+            brief[part] = copy[part]
+    return brief
+
+
 def fetched(job: Job, key: str, number: str, body: str, *, address: str,
-            is_home, home: str) -> str:
+            is_home, home: str, title: str = "", labels=(), columns=None) -> str:
     """The fetch question's answer: the key the item is recorded under, its
-    label and the brief recorded on it.
+    label and the brief the issue holds.
+
+    The brief is composed from the issue, each part read from where the issue
+    holds it now, so a value a person corrects on the board is what the next
+    plan reads:
+
+    - the title is the issue's `title`, and the body is the issue's `body`
+      as `brief_body` reads it, the harness's own lines dropped;
+    - each part of the classification is the first of: its column's value,
+      where the adapter holds that part in a column
+      (`Job.classification_columns`) and the item holds one there, read by
+      `columns()`, which answers each such part's value, "" where the item
+      holds none; for the kind, its kind label among `labels` (`_kind_label`);
+      the part's marker, the category's marker for the kind; and the
+      encoded copy an issue filed before this reading carries, where it
+      carries one. A severity read as text is answered as an integer;
+    - the slug is its marker's, else the encoded copy's; the paths are the
+      path markers', in order, else the encoded copy's; and the list of what
+      to leave alone and the blockers come only from an encoded copy, since a
+      brief filed now carries the first in its body and its blockers in the
+      tracker's own record.
+
+    An issue carrying neither a key marker nor an encoded copy holds no
+    brief, and is answered without one. `columns` is called only for an
+    issue that holds a brief and an adapter holding some part in a column,
+    so a fetch reads the board only then; it fails the fetch where what it
+    reads cannot be read. Nothing is written.
 
     The key is the one that names the item when it is handed back to the same
     adapter's item job, decided once here for every adapter:
@@ -682,12 +941,15 @@ def fetched(job: Job, key: str, number: str, body: str, *, address: str,
       `uncompared`, and where the issue is elsewhere and the service answered
       no address for it, the fetch fails here; either way no key is answered.
 
-    `is_home` is called only for a key not in number form, so a fetch by a
-    number makes no request beyond reading the issue. The label is always `#`
-    and the number.
+    `is_home` is called only for a key not in number form, so the key of a
+    fetch by a number is decided with no request beyond reading the issue;
+    the board is read only where `columns` is called, as above. The label is
+    always `#` and the number.
     """
     try:
-        brief = recorded_payload(body, PAYLOAD_MARKER_PREFIX)
+        copy = recorded_payload(body, PAYLOAD_MARKER_PREFIX)
+        if copy is not None and not isinstance(copy, dict):
+            raise ValueError("the payload is not a JSON object")
     except Exception:  # noqa: BLE001 - an undecodable payload is this answer's failure
         job.fail(f"the payload recorded against {key} could not be decoded")
     if number_form(key) is not None or is_home():
@@ -698,38 +960,41 @@ def fetched(job: Job, key: str, number: str, body: str, *, address: str,
         job.fail(f"the item {key} is not in {home}, and no address was answered for it, "
                  "so no key names it")
     answer = {"key": answered, "label": f"#{number}"}
-    if brief is not None:
-        answer["brief"] = brief
+    if copy is not None or marker_values(body, KEY_MARKER_PREFIX):
+        answer["brief"] = _brief_of(job, key, body, copy, title=title, labels=labels,
+                                    columns=columns or dict)
     return compact(answer)
 
 
 def filed_item(key: str, title: str, body: str, asked) -> dict:
-    """One item of the dedupe answer: the asked paths it carries, its body without
-    path or payload markers, and its kind from the recorded payload.
+    """One item of the dedupe answer: the asked paths it carries, its body as
+    a fetch reads it, and the kind it was filed under.
 
     A path is attributed only where its marker is a line of its own, trailing
     whitespace aside, outside every fenced code block, as the kind is read
-    only from a payload on such a line, so a brief quoting another's markers
+    only from a marker on such a line, so a brief quoting another's markers
     in a fenced block, a code span or an indented code block is not
-    attributed its paths. The summary drops every line carrying a path or
-    payload marker wherever it sits, which only shortens what the inspector
-    reads.
+    attributed its paths. The kind is the category marker's, which records
+    the kind the brief was filed under, or, for an issue filed before that
+    marker was written, its encoded copy's; a kind a person corrected on the
+    board is not it, since what a brief is filed under does not change. The
+    summary is the body exactly as a fetch answers it (`brief_body`).
     """
-    kept = [line for line in body.split("\n")
-            if f"<!-- {PATH_MARKER_PREFIX}" not in line
-            and f"<!-- {PAYLOAD_MARKER_PREFIX}" not in line]
-    unfenced = {line.rstrip() for line in markdown_fences.unfenced_lines(body)}
+    carried = set(marker_values(body, PATH_MARKER_PREFIX))
     item = {
         "key": key,
         "title": title,
-        "summary": "\n".join(kept),
-        "paths": [one for one in asked
-                  if marker_line(PATH_MARKER_PREFIX + one) in unfenced],
+        "summary": brief_body(body),
+        "paths": [one for one in asked if one in carried],
     }
-    try:
-        kind = recorded_payload(body, PAYLOAD_MARKER_PREFIX).get("category")
-    except Exception:  # noqa: BLE001 - no usable payload is no kind
-        kind = None
+    kinds = marker_values(body, CATEGORY_MARKER_PREFIX)
+    if kinds:
+        kind = kinds[-1]
+    else:
+        try:
+            kind = recorded_payload(body, PAYLOAD_MARKER_PREFIX).get("category")
+        except Exception:  # noqa: BLE001 - no usable payload is no kind
+            kind = None
     if isinstance(kind, str) and kind:
         item["category"] = kind
     return item
@@ -859,32 +1124,38 @@ def with_projection(body: str, story_id: str, projection: str) -> str:
     one at its end. A region's marker is read only where it is a line of its
     own, trailing whitespace aside, outside every fenced code block, so a
     copy of one quoted in a fenced block, a code span or an indented code
-    block is never taken for the region. Before the begin marker, a fence the kept body leaves open is
-    closed, and before the end marker, one the projection leaves open, so
+    block is never taken for the region.
+
+    Before the begin marker, a fence the kept body leaves open is closed,
+    and before the end marker, one the whole text up to it leaves open, so
     both markers stand outside a fence and the next publish finds the
-    region; a body and a projection leaving none open are written exactly
-    as before.
+    region. The text is read whole, rather than the projection alone,
+    because a projection can read differently in place than on its own:
+    where the body leaves a raw HTML block open, a line holding `<pre>` with
+    no `</pre>` after it, the projection's first lines belong to that block,
+    and a fence that opens and closes in the projection alone can be left
+    open by the text. Taking a region out changes how the lines after it
+    read in the same way, so a marker kept after one, another story's among
+    them, has a fence left open ahead of it closed too. A text leaving none
+    open before a marker is written exactly as before.
     """
     begin = marker_line(f"{STORY_BEGIN_PREFIX}{story_id}")
     end = marker_line(f"{STORY_END_PREFIX}{story_id}")
     lines = body.rstrip("\n").split("\n") if body.strip("\n") else []
     fenced = markdown_fences.fenced_lines("\n".join(lines)) if lines else []
-    kept, skipping = [], False
+    kept: list[str] = []
+    skipping = removed = False
     for line, inside in zip(lines, fenced):
-        if not inside and line.rstrip() == begin:
-            skipping = True
-        elif not inside and line.rstrip() == end:
+        if not inside and marker_value(line, STORY_BEGIN_PREFIX) == story_id:
+            skipping = removed = True
+        elif not inside and marker_value(line, STORY_END_PREFIX) == story_id:
             skipping = False
         elif not skipping:
+            if removed and kept and not inside and _is_marker_line(line):
+                kept = _closed("\n".join(kept)).split("\n")
             kept.append(line)
-    head = "\n".join(kept).rstrip("\n")
-    closing = markdown_fences.closing_fence(head)
-    if closing:
-        head += f"\n{closing}"
-    closing = markdown_fences.closing_fence(projection)
-    if closing:
-        projection += f"\n{closing}"
-    return head + "\n" + f"\n{begin}\n\n" + projection + f"\n\n{end}\n"
+    head = _closed("\n".join(kept).rstrip("\n"))
+    return _closed(f"{head}\n\n{begin}\n\n{projection}") + f"\n\n{end}\n"
 
 
 def moment_column(job: Job, status: str, key: str) -> str:
