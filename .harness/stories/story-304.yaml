@@ -1,0 +1,189 @@
+story:
+  id: story-304
+  title: A brief filed to the tracker is held once, in the tracker's own fields and markers, and those markers are read the way GitHub and GitLab show the issue
+  description: |
+    When the harness files a brief on GitHub or GitLab, it stores the brief twice in the same issue: its classification (kind, severity, confidence, effort, workflow, area) in the board's columns, where people sort and correct it, and the whole brief again as a hidden encoded copy in the description, which is what planning reads back. Nothing keeps the two in step, so correcting a brief on the board leaves the planner reading the old values. Separately, the harness's reading of code blocks around its hidden markers misses two shapes GitHub and GitLab both show as code (a block opened on a list item's line, and a closing fence followed by a tab), so an issue can stop being found under its key and be filed twice; and a long error from a tracker command, in a script whose characters take several bytes, can lose the mark that says it was cut.
+
+    After this story each part of a brief is held once, where the tracker already keeps it. The title and description are the issue's own. Each part of the classification goes in its board column, or, where none is configured, in a hidden marker in the issue's text. The parts a machine matches on (the key, the paths, the slug and the kind the brief was filed under) go in hidden markers. The encoded copy is no longer written. Planning reads each part from where the issue holds it now, so a correction made on the board reaches the next plan, and reads an older brief's encoded copy only for a part held nowhere else. What a story should leave alone moves into the issue's visible text under a heading. A board that lacks a column or option a brief needs makes the filing wait, saying why, instead of quietly dropping that part. The kind's label is written only where no category column is configured. Code blocks are read by the rules GitHub and GitLab display by, inside list items, quotes and HTML blocks as well as at the top level, and a cut error is marked whenever its read came back full.
+
+    It leaves alone what a brief contains and which parts it must have, the key a brief is filed under and the search that finds briefs by path, the briefs already filed (nothing is rewritten; they are read as they are), each repository's choice of board and column names, the rule that a marker counts only outside a code block, and repositories that reach their tracker through commands of their own. This story is planned from the brief filed under 673, which carries the work filed as #391 and #665.
+
+    Decisions made in planning, which the developer approved:
+    - Chosen by the developer: what a story should leave alone is written into the issue's visible text under a heading, and reaches the planner as part of the body; a brief filed from now on is fetched with no separate list. The heading's words are stated once, and are the words planning already renders an older brief's list under.
+    - Chosen by the developer: the kind's label (category_label_prefix followed by the kind) is applied only where no category column is configured: on GitHub, no project or no category_field; on GitLab, no category_scope. Where none is, the label is the kind's one visible place, and a fetch reads it back.
+    - A classification part with no column configured is held in a hidden marker, so every brief can be fetched whatever the repository configures; GitHub's adapter configures no board by default.
+    - A filing waits, the entry pending with a reason naming the field and the value, while the board lacks a field or option for any part the brief carries, area included, rather than landing a brief that can never be fetched. This retires story-110's rule that a missing field costs that field alone.
+    - Each part is read from where the issue holds it now, and an older brief's encoded copy only for a part held nowhere else, so a correction made on the board also reaches the planner for briefs filed before this change; their slug and their list of what to leave alone still come from the copy.
+    - The dedupe also reads the encoded copy today, for the kind each issue was filed under, which lets a filing recognise a brief whose kind was renamed without being recorded. That kind is part of what a brief is filed under, like its slug, so it gets a hidden marker of its own: the key was built from the kind at filing, while the column holds the kind as a person may correct it.
+    - A brief's blockers stay held by the tracker's own dependency record. A brief filed from now on is fetched without blocked_by, which planning never shows.
+    - Folded in: the code-block reading follows CommonMark in HTML blocks and block quotes as well as list items, because the property the brief asks for, read as GitHub and GitLab show it, covers them; and the two copies of reading a limited error back, in filed_query and item_update, become one.
+    - #391's question of the shipped template against the installed copy no longer arises: since story-290 the code is the harness's adapters, and the column names are each repository's tracker settings.
+
+    Where it lives today. tracker_jobs.read_entry (orchestration/tracker_jobs.py:551) composes the filed body: the brief's body, the closer of a fence it leaves open, the key marker, a marker per path, then the l5-payload marker carrying the whole payload base64-encoded. fetched (:655) decodes that marker and answers it as the brief. filed_item (:693) reads the dedupe kind from the payload and drops path and payload marker lines for its summary. github_tracker._sync (orchestration/github_tracker.py:570) always applies the kind's label (:623) and writes each configured board field through _set_board_field (:450), which skips a field or option the board lacks with a line on stderr; _fetch (:771) reads the issue's body alone. gitlab_tracker._wanted_labels (orchestration/gitlab_tracker.py:578) adds the kind's label and a scoped label per configured scope, and _fetch (:817) reads the description alone.
+
+    What a filing writes. read_entry composes the brief's body; the closer of a fence the body leaves open; where the brief carries not_in_scope entries, the heading and one bullet per entry; then, each a line of its own, the key marker, a marker per path, a slug marker, a category marker recording the kind the brief was filed under, and a marker for each classification part that has no column. No encoded copy is written. Which parts have a column is the adapter's to say: on GitHub, a part whose *_field is set while project is set; on GitLab, a part whose *_scope is set. A value a marker line cannot hold, one carrying a line break or the comment's closing -->, refuses the entry before anything is written, naming the part, as read_entry's other refusals do. On GitHub, each part with a column is written there where the item's field is empty, as now; a field the board lacks, or an option the field lacks, fails the filing transiently (the entry pending, the issue made named) with a reason naming the field and the value, for every part the brief carries. The kind's label is applied only where the category has no column, on GitHub and for GitLab's kind label beside its scoped labels.
+
+    What a fetch answers. fetched composes the brief from the issue. The title is the issue's title. The body is the issue's body less the harness's own lines (its marker lines outside fenced blocks, an encoded copy's line among them, and every story copy region), trailing blank lines dropped. Each classification part comes from the first of: its column's value, where a column is configured and the item holds one; for the kind, its label, where exactly one label carries the configured prefix besides the adapter's own labels; the part's marker (the category marker for the kind); the encoded copy, where the issue carries one. Severity is answered as an integer. The slug comes from its marker, else the encoded copy; the paths from the path markers in order, else the encoded copy's; not_in_scope and blocked_by only from an encoded copy. An issue carrying neither the key marker nor an encoded copy answers no brief, as an issue carrying no payload does now. More than one label in one classification scope (GitLab), or more than one kind label, fails the fetch naming them, and so does a board or item read that fails after its attempts. The fetch writes nothing and reads the board only where some part has a column; on GitHub it finds the issue's item on the configured board by reading the issue's project items, and reads its values through the existing read_the_item.
+
+    What the dedupe reports. filed_item reports the kind from the category marker, else from an older issue's encoded copy, and a summary that is the body exactly as a fetch reads it. One reader of an issue's brief body serves the fetch and the summary, and one reader of a marker line's value serves every marker.
+
+    The code blocks. markdown_fences decides which lines are fenced as CommonMark decides it, which is how GitHub and GitLab display a text: at the top level; in list items, bullet and ordered and nested, with a block opened on the item's own line or a later one and closed by its closing fence or by the end of the item; in block quotes; and in HTML blocks, inside which a fence line is not a fence. A closing fence may be followed by any spaces and tabs, and tabs in indentation count as CommonMark counts them. closing_fence answers a closer only where the text leaves a top-level fence open: a block inside a list item or a quote is ended by the unindented marker line the writer puts after a blank line, so an appended closer can no longer open a new block around the markers. Every marker reader and writer goes through this module already, as does tests/conftest.py's document reader.
+
+    The error tail. tracker.ERROR_READ_BYTES (orchestration/tracker.py:84) is twice ERROR_TAIL_LENGTH. It becomes wide enough for UTF-8's widest character, four bytes, and one helper in tracker reads a limited stderr back: where the read came back full, it drops a character the cut split at its start and the text opens with CUT_MARK. filed_query.run_bounded (orchestration/filed_query.py:267) and item_update (orchestration/item_update.py:336), which each decode and cut today, use it.
+
+    What the documents say. These are made true: the module docstrings of tracker_jobs, github_tracker, gitlab_tracker and markdown_fences, and the docstrings of read_entry, fetched and filed_item; GitHub's *_field setting description ("A field or option the board lacks is skipped"), GitLab's *_scope ("empty writes none") and category_label_prefix's; GitLab's SUMMARY; the setup items both adapters list for an empty or missing column ("written nowhere", "written to no board field", "written as no label"); the ERROR_READ_BYTES comment and the stderr passages in filed_query and item_update; README.md:279 ("Issues the script filed carry the same markers the adapter writes"); and in .harness/docs/ARCHITECTURE.md the entries for tracker_jobs.py and markdown_fences.py (:235-236), :2816, :2912, "A filed brief carries its classification" (:3364), "What both adapters share" (:3822), the area section (:3940), story-227's account of the reported kind (:4407) and "A marker is read only outside a code block" (:4850).
+
+    What the change would break, question by question.
+    - A second implementation. The fetch's body reader would repeat the dedupe summary's marker filter, so one reader serves both; filed_query and item_update each decode and cut a limited read, so one helper serves both; GitHub already reads an item's field values in read_the_item, which the fetch reuses; and recorded_payload's loop becomes the one reader of a marker line's value. The machinery that validates the system was searched too: tests/conftest.py's fake gh, fake glab and document reader, and the filing and fetching helpers in tests/test_brief_fetch.py and tests/test_filed_query.py. The fake gh answers an item's field values but not an issue's project items; the tester extends it and reuses those helpers rather than writing second ones.
+    - Another path doing the same job. The GitHub and GitLab adapters both file and fetch, so the composition and reading are shared in tracker_jobs and each adapter reads its own columns. The configured-command route is unchanged: a sync_command is still handed the payload, and level-five-mobile, which files through its own copy of the deleted script, keeps doing so; its issues would be read from their encoded copy if it moved to the adapter. The projection writer and GitLab's Blocked-by writer place text beside the markers and keep every line outside their own region, so the new markers survive. Looked in: the source directories, tests/, both architecture documents, README.md, plugin/, templates/, the installed plugin copies under ~/.claude/plugins, and the sibling level-five-mobile and website checkouts.
+    - The second time through. A retried sync finds its issue by key and writes a column only where it is empty; a filing waiting on a missing field or option lands on the same issue once the board has it; markers are written once, at creation; a fetch of a brief a story was published onto drops the story's copy; a column configured after filing falls back to the brief's marker. The stray closer the old reading added exists only in issues filed since story-298 merged on 2026-12-07 whose brief opened a block on a list line; none of the 519 issues on this tracker does, and none holds an HTML block or a closer ending in a tab, so nothing filed here needs repair.
+    - Whether the validation can fail. Each case sits beside a control: the round trip with columns and without; a column edited after filing being what the fetch answers; no encoded copy in a new issue; an older issue's parts read where it holds them; a missing field or option pending beside a board that has it; each fence case beside the same text at the top level; a multi-byte tail beside a short error.
+    - An absent, unwritable or unreadable value. A missing field or option leaves the entry pending, naming them in what l5-sync and l5-status print; a cleared column with no marker refuses the plan naming the part; an unreadable board or item fails the fetch rather than reading as nothing filed; ambiguous labels fail it naming them; a value no marker can hold refuses the entry before anything is written; an undecodable encoded copy fails the fetch as now.
+    - Written statements made untrue. Listed under "What the documents say", found in the places listed above.
+  workflow: story-workflow
+
+tasks:
+  - Filing. Change read_entry and both adapters' syncs as "What a filing writes" says.
+  - Fetch. Change fetched and both adapters' _fetch as "What a fetch answers" says, GitHub finding the issue's item on the configured board and reusing read_the_item.
+  - Dedupe. Change filed_item's kind and summary as "What the dedupe reports" says, through one reader of an issue's brief body and one reader of a marker line's value.
+  - State the not-in-scope heading's words once, used by the filing and by brief_fetch.render.
+  - Make the code-block reading follow CommonMark as "The code blocks" says.
+  - Add the error-tail helper to tracker, widen the read, and have filed_query and item_update use it.
+  - Make true the code-side statements listed under "What the documents say", README.md included.
+  - Make the architecture document's sections listed there describe the new behaviour.
+  - Write the tests the verification requirements list, extending the fake gh to answer an issue's project items, and rewrite the tests asserting the behaviours this story deliberately removes: an encoded copy written, a missing field or option skipped, and the kind's label applied beside a category column.
+
+acceptance_criteria:
+  - A brief filed through either adapter leaves an issue carrying no encoded copy of the brief.
+  - A brief filed through either adapter, with every classification column configured and with none, is fetched back with the title, slug, body, category, severity, confidence, effort, workflow, paths and area it was filed with, and satisfies the story-brief schema; its body carries each of its not_in_scope entries under the heading, and a fence the filed body left open comes back closed.
+  - A brief's kind is shown in one place a person reads it, its category column where one is configured and otherwise its label; each other classification part is held in one place, its column where one is configured and otherwise a hidden marker in the issue's text; and the kind it was filed under, its slug and each of its paths are each held in a hidden marker.
+  - A value a person changes in a part's column after filing, and where no category column is configured a changed kind label, is what the next fetch answers for that part.
+  - An issue filed before this change, carrying an encoded copy, is fetched with each part it holds elsewhere read from there and only the rest from its copy, and still satisfies the story-brief schema.
+  - A filing whose brief carries a part its configured column cannot hold, the field or the option missing, is left pending with a reason naming the field and the value, and a later sync lands it on the issue already made once the board has them.
+  - An entry carrying a value no marker line can hold is refused before anything is written to the tracker, naming the part.
+  - An issue carrying more than one label in a classification scope, or more than one kind label, is never answered a guess; the fetch fails naming them.
+  - The dedupe answer reports each issue's kind as the kind it was filed under, and a summary that is the body a fetch answers.
+  - Which lines of a text lie inside a fenced code block is decided as CommonMark decides it, wherever "The code blocks" lists, and every marker a writer writes lies outside every fenced code block as CommonMark reads the whole text it leaves.
+  - An issue whose brief holds a block opened on a list item is found under its key, counted by the dedupe for its paths, and fetched.
+  - The reason a tracker command's or adapter job's long error gives ends with its last words, opens with the cut mark whenever the limited read of its stderr came back full, and never opens with a character the cut split, whatever the width of its characters.
+  - Every statement listed under "What the documents say" describes what the code does.
+
+technical_plan:
+  likely_file_changes:
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: The filed body, the fetched brief, the dedupe item, the marker prefixes, the one body reader and marker reader, and the heading's words.
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: The label rule, the filing waiting on a missing field or option, the fetch reading the issue's item and labels, the setting description and setup items.
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: The label rule, the fetch reading scoped and kind labels, the setting description, SUMMARY and setup items.
+    - file: orchestration/markdown_fences.py
+      stage: implementer
+      reason: Fences read as CommonMark reads them in list items, block quotes and HTML blocks, and closers followed by tabs.
+    - file: orchestration/tracker.py
+      stage: implementer
+      reason: The wider limited read and the one helper reading it back.
+    - file: orchestration/filed_query.py
+      stage: implementer
+      reason: Reads a command's limited stderr through the new helper.
+    - file: orchestration/item_update.py
+      stage: implementer
+      reason: Reads a command's limited stderr through the new helper.
+    - file: orchestration/brief_fetch.py
+      stage: implementer
+      reason: render takes the not-in-scope heading's words from their one statement.
+    - file: README.md
+      stage: implementer
+      reason: The paragraph on issues the deleted script filed.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sections "What the documents say" lists.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The fake gh answers an issue's project items and the fields a fetch now asks of an issue.
+    - file: tests/test_a_filed_brief_is_held_once_where_its_tracker_keeps_it.py
+      stage: tester
+      reason: The held-once criteria on both adapters, each beside its control.
+    - file: tests/test_a_marker_quoted_in_a_code_block_is_not_read_as_one.py
+      stage: tester
+      reason: The CommonMark fence cases and the writers' markers read back.
+    - file: tests/test_a_tracker_commands_long_error_keeps_its_end.py
+      stage: tester
+      reason: The multi-byte error tail.
+    - file: tests/test_brief_fetch.py
+      stage: tester
+      reason: Its payload tests rewritten to the new filing and to an older issue's encoded copy.
+    - file: tests/test_filed_query.py
+      stage: tester
+      reason: Payload-based dedupe cases adapted to the category marker and the summary.
+    - file: tests/test_the_github_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: Skipped-field and label cases adapted to the new rules.
+    - file: tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: Label and payload cases adapted to the new rules.
+    - file: tests/test_each_github_setting_governs_what_the_adapter_does.py
+      stage: tester
+      reason: The category_label_prefix and field scenarios under the new rules.
+    - file: tests/test_each_gitlab_setting_governs_what_the_adapter_does.py
+      stage: tester
+      reason: The category_label_prefix and scope scenarios under the new rules.
+    - file: tests/test_a_kind_missing_from_the_list_is_tried_as_an_old_name.py
+      stage: tester
+      reason: The query's reported kind now read from the category marker.
+    - file: tests/test_a_planned_story_is_published_onto_its_item.py
+      stage: tester
+      reason: Cases assuming an encoded copy in the filed body.
+    - file: tests/test_a_fetched_brief_names_its_canonical_key_and_label.py
+      stage: tester
+      reason: Cases assuming an encoded copy in the filed body.
+
+scope:
+  modify:
+    - orchestration/tracker_jobs.py
+    - orchestration/github_tracker.py
+    - orchestration/gitlab_tracker.py
+    - orchestration/markdown_fences.py
+    - orchestration/tracker.py
+    - orchestration/filed_query.py
+    - orchestration/item_update.py
+    - orchestration/brief_fetch.py
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - schemas/story-brief.schema.json (what a brief carries, which parts are required and the shape a fetched brief is validated against stay as they are; its descriptions stay true, since a not_in_scope list held in the body is still rendered into the planning request)
+    - schemas/fetched-brief.schema.json and schemas/filed-items.schema.json (the brief is still answered whole in the contract's shape, and an item's kind is still read from the item)
+    - orchestration/story_brief.py and orchestration/outbox.py (the identity and the key built from it stay as they are, so every brief already filed is found under the key it carries)
+    - schemas/harness-config.schema.json and templates/config.yaml (the contract for a repository's own tracker commands stays as it is, so a repository filing through commands of its own keeps working unchanged)
+    - .harness/config.yaml (this repository's tracker block already names every column, so no line needs writing, and a fresh resume with installed code must not meet a setting it does not know)
+    - orchestration/command_transport.py and orchestration/outbox_sweep.py (what pending, landed and failed mean and how a waiting entry's reason is shown stay as they are; a filing waiting on a board field reaches them as any transient answer does)
+    - orchestration/inspection.py and orchestration/story_inspection.py (they read each filed item's kind as the dedupe reports it, and the dedupe still reports the kind a brief was filed under)
+    - plugin/skills/file-a-brief/SKILL.md (what it tells a session about filing a brief and its paths stays true, since a hand-filed brief goes through the same sync)
+
+verification_requirements:
+  - Tests on both adapters, through the fake gh and fake glab, establish the criteria above, each failing without its part of the change and beside its control. They cover the round trip with columns and without; no encoded copy written; a column edit and a label edit reaching the fetch; an older issue's parts read where it holds them; a missing field and a missing option leaving the entry pending and then landing once the board has them; a value no marker can hold refused; the label applied only without a category column; ambiguous labels refused; and the dedupe's kind and summary.
+  - The fence tests use examples from the CommonMark specification's sections on fenced code blocks, list items, block quotes and HTML blocks, including a block opened on a list item's line, an item's block ended by the item's end, and a closer followed by a tab, each beside the same text at the top level, and a filing of a body ending in each shape whose markers are read back.
+  - The error-tail test plants distinct first and last words in a long error of three- and four-byte characters, through a configured command and through an adapter job, beside a short error that carries no mark.
+  - The tests that asserted an encoded copy written, a missing field or option skipped, or the kind's label applied beside a category column now assert the new behaviour, and no other test is loosened.
+  - Each statement listed under "What the documents say" is checked against the code.
+
+constraints:
+  - The story-brief schema, the fetched-brief envelope, the filed-items shape, the identity a brief is filed under and the key built from it, the scoped search by path, and the formats of the key and path markers stay as they are.
+  - No sync or fetch rewrites an issue already filed, and nothing overwrites a column value a person set.
+  - A marker counts only where it is a line of its own outside every fenced code block.
+  - The configured-command route, meaning what a sync_command is handed and what a filed_query_command must answer, stays exactly as it is.
+  - A fetch writes nothing, reads the board only where some part has a column configured, and asks every board read again as every read is asked.
+  - A number the harness declares is written in a message or comment only from its constant.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-08 21:20:44
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 673
+brief_label: #673

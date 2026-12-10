@@ -79,17 +79,19 @@ implementation. The subjects are kept apart deliberately:
     left where it is; and an item whose field values could not be read is
     answered transiently rather than overwritten.
 
-  * **the classification a filed brief carries.** A brief's category reaches
-    the issue as a second label beside the one every entry gets, and its
-    category, severity, confidence, effort and workflow reach the board as
-    five single-select fields. The values driven are resolved from
+  * **the classification a filed brief carries.** A brief's category,
+    severity, confidence, effort and workflow reach the board as
+    single-select fields, and its kind is shown in one place: its board
+    field where one is named, and otherwise its label beside the one every
+    entry gets. The values driven are resolved from
     `schemas/story-brief.schema.json`'s enums and from the harness's own
     workflow listing rather than written here, so a category added to the
     schema is a case in the sweep without this module being edited. The two
-    rules that differ are driven apart: a label the repository does not have
-    is created and then applied, while a field the board does not have — or an
-    option it does not offer — costs that field alone and the entry still
-    lands.
+    rules that differ are driven apart: a kind label the repository does not
+    have is created and then applied, while a field the board does not have
+    — or an option it does not offer — leaves the filing pending, the issue
+    it made named, until the board has it, when the next sync lands on that
+    same issue. Where the board lacks more than one, the reason names each.
 
   * **the column a filed brief lands in.** Routing rather than a verdict:
     this repository's tracker block is driven with nothing beside it over a
@@ -143,6 +145,11 @@ Every absence asserted here carries a demonstration that it can fail:
     reports each;
   * "a payload carrying no category adds no label and creates none" sits beside
     the same filing of a brief, which does both;
+  * "no kind label beside a category field" sits beside the same brief filed
+    where no board field holds the kind, which carries the label;
+  * "the field the board lacks is not written" sits beside the next sync of
+    the same entry once the board has the field or the option, which writes
+    it on the same issue;
   * "the field the board already reports is not edited" sits beside a field
     cleared on the same item, which is written by the same filing;
   * "the label the sync job creates is what lets it be applied" sits beside
@@ -1369,9 +1376,11 @@ def test_the_import_scan_reports_a_caller_when_there_is_one(tmp_path):
 #: they were first filed — by the script this harness used to install and by
 #: the GitHub adapter alike. Written here rather than read out of the subject,
 #: as a digest every key already filed was built with is: the claim is that
-#: the adapter writes what is already on the tracker, so items filed before it
-#: stay findable, and a test that read the value out of its own subject would
-#: pass whatever it had been changed to.
+#: the adapter writes and reads what is already on the tracker, so items filed
+#: before it stay findable and fetchable, and a test that read the value out
+#: of its own subject would pass whatever it had been changed to. The payload
+#: is no longer written; an issue filed before carries it, and a fetch reads
+#: it for a part such an issue holds nowhere else.
 PATH_MARKER = "l5-path: "
 KEY_MARKER = "l5-sync-key: "
 PAYLOAD_MARKER = "l5-payload: "
@@ -1380,10 +1389,12 @@ PAYLOAD_MARKER = "l5-payload: "
 def test_the_adapter_writes_the_markers_every_filed_item_already_carries():
     """Declared once in the adapter, and the strings already on the tracker.
 
-    The sync job writes each of them and the query job searches the path
-    marker and decodes the payload marker by the same declaration, which the
-    drives below establish end to end: a brief filed by the sync job is found
-    by the query job and fetched back whole.
+    The sync job writes the key and path markers and the query job searches
+    the path marker by the same declaration, which the drives below establish
+    end to end: a brief filed by the sync job is found by the query job and
+    fetched back whole. The payload marker is the one an issue filed before
+    each part of a brief was held once carries, and a fetch decodes it by the
+    same declaration.
     """
     assert github_tracker.PATH_MARKER_PREFIX == PATH_MARKER
     assert github_tracker.KEY_MARKER_PREFIX == KEY_MARKER
@@ -1786,8 +1797,9 @@ def label_calls(ledger: Path) -> list[tuple[str, str]]:
     """Every label create and label add, in order, with the label it named.
 
     Since story-290 a filing creates the filing label before it creates the
-    issue, as well as a category's label after it, so which label a call
-    named is what tells the two creates apart.
+    issue, as well as a brief's kind label after it where no board field
+    holds the kind, so which label a call named is what tells the two creates
+    apart.
     """
     named = []
     for call in issue_calls(ledger):
@@ -2292,7 +2304,8 @@ def test_the_defaults_with_no_project_configured_file_exactly_as_before(
 
 
 # --------------------------------------------------------------------------
-# The classification a filed brief carries: one label and five board fields
+# The classification a filed brief carries: its kind, shown in its board field
+# or, where no board field is named for it, in its label, and its other parts
 #
 # The same two readings of the settings are driven, for the same reason. What
 # is written is the payload's own classification, and the values driven are
@@ -2307,8 +2320,19 @@ def a_brief_carrying(**overrides) -> dict:
     return {**a_filed_brief(), **overrides}
 
 
+#: The setting naming the board field a brief's kind is held in, read out of
+#: the classification table rather than written here.
+CATEGORY_FIELD_SETTING = next(one.setting for one in CLASSIFICATION
+                              if one.payload_field == "category")
+
+#: What a run sets beside either reading so that no board field holds a
+#: brief's kind: the kind's label is then its one visible place, and the
+#: filing makes the label work the tests below are about.
+HELD_BY_ITS_LABEL = {CATEGORY_FIELD_SETTING: ""}
+
+
 def labels_of(copy: str) -> tuple[str, str]:
-    """The label every entry gets and the prefix a category's label carries.
+    """The label every entry gets and the prefix a brief's kind label carries.
 
     Read out of whichever settings are being driven rather than written here,
     so this repository's block is held to its own values and the defaults to
@@ -2358,22 +2382,37 @@ def board_without_the_option(ledger: Path, field_name: str,
 
 
 @pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
-def test_a_filed_brief_carries_its_category_as_a_second_label(copy, tmp_path):
-    """The label a developer scanning the tracker reads the category off.
+def test_a_filed_briefs_kind_is_its_label_only_where_no_board_field_holds_it(
+        copy, tmp_path):
+    """A brief's kind is shown in one place a person reads and corrects it.
 
-    Beside the label every entry has always carried rather than in place of it,
-    and made of the configured prefix and the payload's own category — neither
-    of which this test writes: both are read out of the settings being driven.
+    Where a board field holds the kind, the field is that place: the kind is
+    written there, and the issue carries the label every entry carries and
+    no kind label beside it, so the two can never disagree. Where no board
+    field holds it, the kind's label — the configured prefix and the
+    payload's own kind, neither written here — is that place, beside the
+    label every entry carries. Each side is the other's control: the same
+    settings and the same brief, differing only in the category field, apply
+    the label on one side and not on the other.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_filed_brief()
     every_entry, prefix = labels_of(copy)
+    kind_label = f"{prefix}{brief['category']}"
 
-    result = sync_to_the_board(copy, tmp_path, environment, key="k-labelled",
-                               payload=brief)
-    assert result.returncode == 0, result.stderr
-    assert issue_labels(ledger) == [every_entry,
-                                    f"{prefix}{brief['category']}"]
+    in_a_field = sync_to_the_board(copy, tmp_path, environment, key="k-in-a-field",
+                                   payload=brief)
+    assert in_a_field.returncode == 0, in_a_field.stderr
+    assert board_field_value(ledger, CATEGORY_AXIS.field_name) == brief["category"]
+    assert issue_labels(ledger, 0) == [every_entry]
+    assert (LABEL_CREATE_CALL, kind_label) not in label_calls(ledger)
+    assert kind_label not in repository_labels(ledger)
+
+    by_its_label = sync_to_the_board(copy, tmp_path, environment, key="k-by-its-label",
+                                     payload=brief, overrides=HELD_BY_ITS_LABEL)
+    assert by_its_label.returncode == 0, by_its_label.stderr
+    assert issue_labels(ledger, 1) == [every_entry, kind_label]
+    assert gh_column_key(CATEGORY_AXIS.field_name) not in board_items(ledger)[1]
 
 
 @pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
@@ -2392,7 +2431,9 @@ def test_a_category_whose_label_the_repository_lacks_is_created_then_applied(
     label is refused the add, so the create here is what the filing rests on.
 
     Since story-290 the filing label is created too, once, before the issue
-    is; the category's label is still created and then applied after it.
+    is; the kind's label is still created and then applied after it. Driven
+    where no board field holds the kind, the one case a kind label is
+    applied in.
     """
     environment, ledger = stub_tracker(tmp_path)
     assert repository_labels(ledger) == []
@@ -2401,7 +2442,7 @@ def test_a_category_whose_label_the_repository_lacks_is_created_then_applied(
     expected = f"{prefix}{brief['category']}"
 
     result = sync_to_the_board(copy, tmp_path, environment, key="k-new-label",
-                               payload=brief)
+                               payload=brief, overrides=HELD_BY_ITS_LABEL)
     assert result.returncode == 0, result.stderr
     assert repository_labels(ledger) == [every_entry, expected]
     assert expected in issue_labels(ledger)
@@ -2427,8 +2468,9 @@ def test_the_same_filing_fails_when_the_create_makes_nothing(copy, tmp_path):
     The repository starts holding the filing label: the fake refuses an issue
     create naming a label the repository lacks, as gh does, and every label
     create here makes nothing, so without it the filing would stop at the
-    issue's creation rather than reach the category's label, which is this
-    control's subject.
+    issue's creation rather than reach the kind's label, which is this
+    control's subject. Driven where no board field holds the kind, as the
+    filing it controls is.
     """
     environment, ledger = stub_tracker(tmp_path)
     every_entry, _ = labels_of(copy)
@@ -2436,7 +2478,8 @@ def test_the_same_filing_fails_when_the_create_makes_nothing(copy, tmp_path):
         ledger, lambda state: state["labels"].append(every_entry))
     result = sync_to_the_board(copy, tmp_path, environment,
                                key="k-no-create", payload=a_filed_brief(),
-                               breaking={EMPTY_VARIABLE: LABEL_CREATE_CALL})
+                               breaking={EMPTY_VARIABLE: LABEL_CREATE_CALL},
+                               overrides=HELD_BY_ITS_LABEL)
 
     assert result.returncode == TRANSIENT_EXIT, (result.returncode,
                                                  result.stderr)
@@ -2746,11 +2789,12 @@ def test_an_empty_filing_label_creates_none_and_files_an_issue_carrying_none(
 @pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_an_entry_carrying_no_category_adds_no_label_and_creates_none(
         copy, tmp_path):
-    """A non-brief entry gets no category label: it adds none and creates none.
+    """A non-brief entry gets no kind label: it adds none and creates none.
 
     The one label call it makes is the filing label's create, which every
     filing makes before its issue since story-290, so the issue can be
-    created carrying it.
+    created carrying it. Both drives are made where no board field holds the
+    kind, the one case a brief's kind label is applied in.
 
     The control is in the same drive: the same settings and the same fake over
     a payload that *is* a brief does create a label and does add one, so the
@@ -2759,14 +2803,15 @@ def test_an_entry_carrying_no_category_adds_no_label_and_creates_none(
     environment, ledger = stub_tracker(tmp_path)
     every_entry, _ = labels_of(copy)
 
-    plain = sync_to_the_board(copy, tmp_path, environment, key="k-no-category")
+    plain = sync_to_the_board(copy, tmp_path, environment, key="k-no-category",
+                              overrides=HELD_BY_ITS_LABEL)
     assert plain.returncode == 0, plain.stderr
     assert issue_labels(ledger) == [every_entry]
     assert repository_labels(ledger) == [every_entry]
     assert label_calls(ledger) == [(LABEL_CREATE_CALL, every_entry)]
 
     brief = sync_to_the_board(copy, tmp_path, environment, key="k-a-brief",
-                              payload=a_filed_brief())
+                              payload=a_filed_brief(), overrides=HELD_BY_ITS_LABEL)
     assert brief.returncode == 0, brief.stderr
     assert len(issue_labels(ledger, 1)) == 2, issue_labels(ledger, 1)
     assert repository_labels(ledger) != [every_entry]
@@ -2779,17 +2824,18 @@ def test_a_second_brief_of_the_same_category_files_over_the_label_it_made(
 
     The fake refuses a create over a label that already exists unless the
     create says it means to update it, as gh does — so a second brief of one
-    category landing here is the create being genuinely idempotent rather than
-    the case never arising.
+    kind landing here is the create being genuinely idempotent rather than
+    the case never arising. Driven where no board field holds the kind, the
+    one case a kind label is created in.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_filed_brief()
 
     first = sync_to_the_board(copy, tmp_path, environment, key="k-one",
-                              payload=brief)
+                              payload=brief, overrides=HELD_BY_ITS_LABEL)
     assert first.returncode == 0, first.stderr
     second = sync_to_the_board(copy, tmp_path, environment, key="k-two",
-                               payload=brief)
+                               payload=brief, overrides=HELD_BY_ITS_LABEL)
     assert second.returncode == 0, second.stderr
 
     every_entry, prefix = labels_of(copy)
@@ -2815,17 +2861,27 @@ def test_a_label_call_that_fails_after_the_issue_exists_is_transient(
     which is what puts the failing call below the issue's creation: since
     story-290 a first filing also makes a label create above it, for the
     filing label, and the fake refuses a call by its name wherever it is made.
+    Both runs are made where no board field holds the kind, so the kind's
+    label work below the issue's creation is made at all. The kind's label is
+    taken off the issue between them, because a filing tried again leaves an
+    issue that already carries a kind label as it is: with the label still on
+    it, the second run would make no label call for the fake to refuse.
     """
     environment, ledger = stub_tracker(tmp_path)
+    _, prefix = labels_of(copy)
+    kind_label = f"{prefix}{a_filed_brief()['category']}"
     filed = sync_to_the_board(copy, tmp_path, environment, key="k-label-fails",
-                              payload=a_filed_brief())
+                              payload=a_filed_brief(), overrides=HELD_BY_ITS_LABEL)
     assert filed.returncode == 0, filed.stderr
+    conftest.rewrite_tracker_ledger(
+        ledger, lambda state: state["issues"][0]["labels"].remove(kind_label))
     made_before = len(issue_calls(ledger, call))
     assert len(ledger_state(ledger)["issues"]) == 1
 
     result = sync_to_the_board(copy, tmp_path, environment, key="k-label-fails",
                                payload=a_filed_brief(),
-                               breaking={FAIL_VARIABLE: call})
+                               breaking={FAIL_VARIABLE: call},
+                               overrides=HELD_BY_ITS_LABEL)
 
     assert result.returncode == TRANSIENT_EXIT, (result.returncode,
                                                  result.stderr)
@@ -2882,6 +2938,11 @@ def test_every_value_the_schema_and_the_harness_allow_reaches_the_board(
     Driven on this repository's tracker block, which is the one this
     deployment files with; that the defaults behave identically is what the
     parametrization over both readings above holds.
+
+    A kind reaches the one place it is held: the board field this block
+    names, with no kind label beside it, and, filed again where no board
+    field holds the kind, its label, which is the control for the label's
+    absence beside the field.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_brief_carrying(**{axis.payload_field: member})
@@ -2894,66 +2955,167 @@ def test_every_value_the_schema_and_the_harness_allow_reaches_the_board(
 
     if axis.payload_field == "category":
         _, prefix = labels_of(THIS_REPOSITORY)
-        assert f"{prefix}{value}" in issue_labels(ledger)
+        assert f"{prefix}{value}" not in issue_labels(ledger, 0)
+        labelled = sync_to_the_board(THIS_REPOSITORY, tmp_path, environment,
+                                     key=f"k-labelled-{value}", payload=brief,
+                                     overrides=HELD_BY_ITS_LABEL)
+        assert labelled.returncode == 0, labelled.stderr
+        assert f"{prefix}{value}" in issue_labels(ledger, 1)
+
+
+def a_classification_field(field_name: str) -> dict:
+    """The classification field named `field_name` as the seeded board holds
+    it, every option it offers included."""
+    (found,) = [one for one in classification_fields() if one["name"] == field_name]
+    return found
+
+
+def board_with_the_field_again(ledger: Path, field_name: str) -> None:
+    """The board gaining the field `board_without_the_field` took away."""
+    rewrite_the_board(ledger, lambda project: project["fields"].append(
+        a_classification_field(field_name)))
+
+
+def board_with_the_option_again(ledger: Path, field_name: str, option_name: str) -> None:
+    """The board's field gaining the option `board_without_the_option` took away."""
+    (option,) = [one for one in a_classification_field(field_name)["options"]
+                 if one["name"] == option_name]
+
+    def give(project):
+        for field in project["fields"]:
+            if field["name"] == field_name:
+                field["options"].append(option)
+    rewrite_the_board(ledger, give)
+
+
+def assert_waiting_on_the_board(result: conftest.TrackerRun, ledger: Path, brief: dict,
+                                lacking: tuple[Axis, ...], copy: str) -> str:
+    """That `result` is a filing left pending because the board cannot hold
+    the parts of `brief` in `lacking`: the transient code, the issue it made
+    named on stdout as the queue reads an item already made, stderr naming
+    the field and the value of each, one issue and one board item, none of
+    those parts on it, and every other part and the Status written. Answers
+    the issue's address."""
+    assert result.returncode == TRANSIENT_EXIT, (result.returncode, result.stderr)
+    (issue,) = ledger_state(ledger)["issues"]
+    assert command_transport.item_made(result.stdout) == issue["url"], result.stdout
+    for axis in lacking:
+        assert axis.field_name in result.stderr, result.stderr
+        assert str(brief[axis.payload_field]) in result.stderr, result.stderr
+    assert len(board_items(ledger)) == 1
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
+        the_column_a_filing_lands_in(copy)
+    for axis in CLASSIFICATION:
+        held = "" if axis in lacking else str(brief[axis.payload_field])
+        assert board_field_value(ledger, axis.field_name) == held, axis.field_name
+    return issue["url"]
+
+
+def assert_landed_on_the_same_issue(result: conftest.TrackerRun, ledger: Path, brief: dict,
+                                    lacking, url: str) -> None:
+    """That `result` is the next sync of the waiting filing, once the board
+    has what it lacked: it lands on the issue already made, no second one,
+    and writes the part the board could not hold before."""
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == url
+    assert len(ledger_state(ledger)["issues"]) == 1, "a second issue was created"
+    assert len(board_items(ledger)) == 1
+    assert board_field_value(ledger, lacking.field_name) == \
+        str(brief[lacking.payload_field])
 
 
 @pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
-def test_a_field_the_project_does_not_have_costs_that_field_alone(
+def test_a_field_the_project_does_not_have_leaves_the_filing_pending_until_the_board_has_it(
         copy, tmp_path):
-    """A board without a column is not a filing that failed.
+    """A part of a brief the board cannot hold is never quietly dropped.
 
-    gh cannot create a project field, so a field the board does not have is
-    said on stderr and skipped: the issue is created, the item is on the board,
-    every other field is written and the entry lands. The control is the
-    assertion above, where the same drive against a board that *has* the field
-    writes it.
+    Each part of a brief's classification a board field holds is held there
+    and nowhere else, so a field the board does not have — gh cannot create
+    one — leaves the filing pending rather than landing a brief a fetch could
+    never read back whole: the issue is made and named, the item is on the
+    board with every other part written, and the reason names the field and
+    the value. The control is the next sync of the same entry once the board
+    has the field: it lands on the same issue and writes the part.
     """
     environment, ledger = stub_tracker(tmp_path)
     missing = CLASSIFICATION[1]
     board_without_the_field(ledger, missing.field_name)
     brief = a_filed_brief()
 
-    result = sync_to_the_board(copy, tmp_path, environment, key="k-no-field",
+    waiting = sync_to_the_board(copy, tmp_path, environment, key="k-no-field",
+                                payload=brief)
+
+    url = assert_waiting_on_the_board(waiting, ledger, brief, (missing,), copy)
+
+    board_with_the_field_again(ledger, missing.field_name)
+    landed = sync_to_the_board(copy, tmp_path, environment, key="k-no-field",
                                payload=brief)
 
-    assert result.returncode == 0, result.stderr
-    assert missing.field_name in result.stderr
-    assert board_field_value(ledger, missing.field_name) == ""
-    assert len(board_items(ledger)) == 1
-    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
-        the_column_a_filing_lands_in(copy)
-    for axis in CLASSIFICATION:
-        if axis is not missing:
-            assert board_field_value(ledger, axis.field_name) == \
-                str(brief[axis.payload_field]), axis.field_name
+    assert_landed_on_the_same_issue(landed, ledger, brief, missing, url)
 
 
 @pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
-def test_a_field_whose_options_lack_the_value_costs_that_field_alone(
+def test_a_field_whose_options_lack_the_value_leaves_the_filing_pending_until_the_board_has_it(
         copy, tmp_path):
-    """A column that does not offer the value is the same answer as no column.
+    """A column that does not offer the value waits as no column does.
 
     The field is there and the option is not, which is what a board configured
-    before a category was added to the schema looks like. It is said on stderr
-    and skipped; the entry lands with everything else written.
+    before a category was added to the schema looks like. The filing is left
+    pending, the issue made named, with a reason naming the field and the
+    value, and every other part written; the next sync once the field offers
+    the option lands on the same issue and writes it, which is the control.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_filed_brief()
     narrowed = CLASSIFICATION[2]
-    board_without_the_option(ledger, narrowed.field_name,
-                             str(brief[narrowed.payload_field]))
+    lacked = str(brief[narrowed.payload_field])
+    board_without_the_option(ledger, narrowed.field_name, lacked)
 
-    result = sync_to_the_board(copy, tmp_path, environment, key="k-no-option",
+    waiting = sync_to_the_board(copy, tmp_path, environment, key="k-no-option",
+                                payload=brief)
+
+    url = assert_waiting_on_the_board(waiting, ledger, brief, (narrowed,), copy)
+
+    board_with_the_option_again(ledger, narrowed.field_name, lacked)
+    landed = sync_to_the_board(copy, tmp_path, environment, key="k-no-option",
                                payload=brief)
 
-    assert result.returncode == 0, result.stderr
-    assert narrowed.field_name in result.stderr
-    assert str(brief[narrowed.payload_field]) in result.stderr
-    assert board_field_value(ledger, narrowed.field_name) == ""
-    for axis in CLASSIFICATION:
-        if axis is not narrowed:
-            assert board_field_value(ledger, axis.field_name) == \
-                str(brief[axis.payload_field]), axis.field_name
+    assert_landed_on_the_same_issue(landed, ledger, brief, narrowed, url)
+
+
+@pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
+def test_a_filing_the_board_lacks_several_parts_for_names_each_of_them(copy, tmp_path):
+    """Everything the board lacks is named at once, so one look at the reason
+    is enough to put the board right.
+
+    The board has no field for the brief's kind and its workflow's field does
+    not offer the brief's workflow. Named one at a time, the second would be
+    learned of only after the first was mended and another sync had run. The
+    kind and the workflow are the parts taken because each value is a word of
+    its own, which a short one, such as a severity's digit, is not: that could
+    stand in the reason for another cause. Once the board has both, the next
+    sync lands on the same issue and writes both, which is the control.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    brief = a_filed_brief()
+    missing, narrowed = (next(one for one in CLASSIFICATION if one.payload_field == part)
+                         for part in ("category", "workflow"))
+    lacked = str(brief[narrowed.payload_field])
+    board_without_the_field(ledger, missing.field_name)
+    board_without_the_option(ledger, narrowed.field_name, lacked)
+
+    waiting = sync_to_the_board(copy, tmp_path, environment, key="k-two-lacks",
+                                payload=brief)
+
+    url = assert_waiting_on_the_board(waiting, ledger, brief, (missing, narrowed), copy)
+
+    board_with_the_field_again(ledger, missing.field_name)
+    board_with_the_option_again(ledger, narrowed.field_name, lacked)
+    landed = sync_to_the_board(copy, tmp_path, environment, key="k-two-lacks",
+                               payload=brief)
+
+    for axis in (missing, narrowed):
+        assert_landed_on_the_same_issue(landed, ledger, brief, axis, url)
 
 
 @pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
@@ -3083,13 +3245,14 @@ def test_a_status_field_configured_in_another_case_is_resolved_and_written(
 @pytest.mark.parametrize("copy", BOTH_SYNC_COPIES)
 def test_a_classification_field_configured_in_another_case_reaches_the_board(
         copy, tmp_path):
-    """The same disagreement on a classification field, where it was quieter.
+    """The same disagreement on a classification field.
 
-    A classification field whose id resolves to nothing is said on stderr and
-    skipped, so the filing exits 0 and the value is simply written nowhere —
-    the failure a developer reads as a board that is merely missing a column's
-    value. Driven at the same axis the rest of the brief is driven at, so the
-    value on the board can only have come from the payload.
+    A classification field whose id resolves to nothing leaves the filing
+    pending as a board lacking that field would, so a field the board does
+    have, configured in another case, would hold every filing back for a
+    field that is already there. Driven at the same axis the rest of the
+    brief is driven at, so the value on the board can only have come from the
+    payload.
     """
     environment, ledger = stub_tracker(tmp_path)
     axis = CLASSIFICATION[0]
@@ -3323,32 +3486,43 @@ def test_a_retry_reaches_the_label_work_and_the_field_work(copy, tmp_path):
 
     The first filing is failed at the item-add, below the issue's creation
     and below the label add, so the entry is left with an issue, a label and no
-    board item. The second filing finds that issue and must go on to do
-    both — the label work is idempotent over what is already there, and the
-    field work is what the first one never reached — without creating a second
-    issue.
+    board item. The kind's label is taken off the issue before the second
+    filing, because a filing tried again leaves an issue that already carries
+    a kind label as it is: with the label still on it, the second filing would
+    have no label to apply, and the label asserted at the end would be the
+    first one's. The second filing finds that issue and must go on to do both,
+    applying the label the issue now lacks and writing the fields the first
+    one never reached, without creating a second issue. Both filings are made
+    where no board field holds the kind, so the kind's label is the label work
+    there is, and every other part of the classification is the field work.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_filed_brief()
+    _, prefix = labels_of(copy)
+    kind_label = f"{prefix}{brief['category']}"
 
     failed = sync_to_the_board(copy, tmp_path, environment, key="k-finished",
                                payload=brief,
-                               breaking={FAIL_VARIABLE: ITEM_ADD_CALL})
+                               breaking={FAIL_VARIABLE: ITEM_ADD_CALL},
+                               overrides=HELD_BY_ITS_LABEL)
     assert failed.returncode == TRANSIENT_EXIT, failed.stderr
     assert board_items(ledger) == []
     created = ledger_state(ledger)["issues"][0]["url"]
+    conftest.rewrite_tracker_ledger(
+        ledger, lambda state: state["issues"][0]["labels"].remove(kind_label))
+    assert kind_label not in issue_labels(ledger)
 
     retried = sync_to_the_board(copy, tmp_path, environment, key="k-finished",
-                                payload=brief)
+                                payload=brief, overrides=HELD_BY_ITS_LABEL)
     assert retried.returncode == 0, retried.stderr
     assert retried.stdout.strip().splitlines()[-1] == created
     assert len(ledger_state(ledger)["issues"]) == 1, "a second issue was created"
 
-    _, prefix = labels_of(copy)
-    assert f"{prefix}{brief['category']}" in issue_labels(ledger)
+    assert kind_label in issue_labels(ledger)
     for axis in CLASSIFICATION:
-        assert board_field_value(ledger, axis.field_name) == \
-            str(brief[axis.payload_field]), axis.field_name
+        if axis is not CATEGORY_AXIS:
+            assert board_field_value(ledger, axis.field_name) == \
+                str(brief[axis.payload_field]), axis.field_name
 
 
 def test_the_defaults_with_nothing_configured_write_no_field(tmp_path):
@@ -3496,9 +3670,10 @@ def test_a_filed_brief_lands_in_the_column_its_classification_decides(
 
     This repository's tracker block is handed to the sync job with nothing
     beside it, so the column the item reaches is the one that block's own
-    settings decide. The label and the category field are asserted beside it,
-    because routing moves where a brief lands and nothing else about how it
-    is filed.
+    settings decide. The labels and the category field are asserted beside
+    it, because routing moves where a brief lands and nothing else about how
+    it is filed: the kind is in the category field this block names, and the
+    issue carries exactly the label every entry carries.
     """
     environment, ledger = stub_tracker(tmp_path)
 
@@ -3510,10 +3685,10 @@ def test_a_filed_brief_lands_in_the_column_its_classification_decides(
     items = board_items(ledger)
     assert len(items) == 1, items
     assert items[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == column
+    every_entry, _ = labels_of(THIS_REPOSITORY)
+    assert issue_labels(ledger) == [every_entry]
     if category is not None:
         assert board_field_value(ledger, CATEGORY_AXIS.field_name) == category
-        _, prefix = labels_of(THIS_REPOSITORY)
-        assert f"{prefix}{category}" in issue_labels(ledger)
 
 
 @pytest.mark.parametrize("category,paths,column", ROUTED)
@@ -3736,9 +3911,11 @@ def test_this_repositorys_own_block_files_and_its_query_and_fetch_answer_for_it(
     assert unrelated.answered is True, unrelated.reason
     assert unrelated.items == ()
 
-    # The payload comes back whole rather than as a title and a body, which is
-    # what the payload marker exists for: every field the brief was filed with
-    # is the field it is fetched with.
+    # The brief comes back whole rather than as a title and a body: each part
+    # is read back from where the issue holds it — its title and body, the
+    # board's fields this block names, and the markers for its slug and paths
+    # — so every field the brief was filed with is the field it is fetched
+    # with.
     assert fetched.brief is not None, fetched.reason
     assert fetched.brief == brief
 

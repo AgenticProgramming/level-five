@@ -23,9 +23,9 @@ The subjects, in the order the criteria state them:
 
   * **the verifier prompt of the workflow that declares a stage whose work is
     validation** — found through that declaration rather than named — carries
-    the instruction in its `repairable_findings` paragraph, beside the sentence
-    about a fix spanning files that the instruction extends. It says what the
-    second finding names, what ties it to the first, and the bound that keeps it
+    the instruction in a passage of its workflow layer, after the one saying a
+    repair pass reaches the stage that writes the assertion. It says which kind
+    of finding it is asked for beside, what the second finding names, what ties it to the first, and the bound that keeps it
     honest: ask for it only where the fix is owned by a stage that runs before
     the one whose work is validation, because the pair moves the entry to the
     earliest of the two and an assertion asked for beside a later fix would be
@@ -82,17 +82,14 @@ demonstration mutates a copy of the *whole* shipped prompt and puts it back
 through the same reading the shipped assertion makes — mutating an extracted
 string would prove only that `str.replace` works:
 
-  * "the paragraph carries the instruction" sits beside a copy with the
-    statement cut out of it and a copy whose statement drops the bound, both of
-    which the same paragraph-and-sentence reading reports;
+  * "the prompt carries the instruction" sits beside a copy with the passage
+    cut out of it and a copy whose passage drops the bound, both of which the
+    same reading reports;
   * "the other prompt carries no such instruction" sits beside a copy of that
     whole prompt with the statement planted where the first prompt carries it,
     which the same reading does find;
   * "the instruction names no stage and no category" sits beside a copy whose
     instruction names one, which the same reading reports;
-  * "the parity walk reports nothing today" sits beside copies with the
-    statement removed and with it planted in the other prompt, each of which the
-    same walk reports;
   * every run-level claim sits beside the same run with the second finding
     dropped from the verdict.
 
@@ -112,17 +109,16 @@ from agent_runner import AgentResult
 from conftest import StageRef, workflow_stage
 from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
     ASSERTION_REQUEST_PHRASE,
-    REPAIRABLE_PHRASE,
+    NEW_VALIDATION_PHRASE,
     flowed,
-    paragraph_containing,
-    parity_problems,
-    prompts_that_may_carry_the_divergence,
+    passages_about,
     sentences,
     shipped_prompt_texts,
-)
-from test_a_verdict_repairs_a_finding_needing_new_validation import (
     the_carrying_prompt,
     the_other_prompt,
+    with_the_passage_cut,
+    with_the_passage_planted,
+    workflow_passages,
 )
 from test_repair_pass import (
     GRANT_EVENT,
@@ -145,11 +141,13 @@ from test_repair_pass import (
 
 
 #: What the instruction must say. Each is a claim it makes rather than a way of
-#: spelling it: that a second finding is recorded beside the first, what that
+#: spelling it: which kind of finding the ask extends, that a second finding is
+#: recorded beside the first, what that
 #: finding names, and what ties it to the first. A rewording that keeps all of
 #: them is the same instruction; one that drops any of them stops asking for the
 #: assertion the repair needs.
 ASKS_FOR = (
+    "the fix a repairable finding names",
     "record a second finding beside it",
     "naming the file the assertion belongs in",
     "the category that owns that file",
@@ -163,102 +161,51 @@ ASKS_FOR = (
 #: are both required, because a bound with no reason beside it is the first
 #: thing a rewrite drops.
 BOUNDED_BY = (
-    "ask for it only where the fix is owned by a stage that runs before",
+    "Ask for it only where the fix is owned by a stage that runs before",
     "written before the fix it validates landed",
 )
 
 
 def instruction_problems(text: str) -> list[str]:
     """Everything wrong with the way `text` asks for the assertion its repair
-    needs: empty when the repairable paragraph carries exactly one statement
-    about a fix needing standing validation that does not exist yet and that
-    statement makes every claim `ASKS_FOR` and `BOUNDED_BY` name.
+    needs: empty when its workflow layer carries exactly one passage about a
+    fix needing standing validation that does not exist yet and that passage
+    makes every claim `ASKS_FOR` and `BOUNDED_BY` name.
 
     A function rather than a test body so the controls can put mutated copies of
-    the whole prompt through the same paragraph-and-sentence reading the shipped
-    assertion makes. It reports rather than asserts, because one of the ways the
-    instruction can go wrong is to vanish, and a reading that raised on that
-    could not be shown to report it.
+    the whole prompt through the same reading the shipped assertion makes. It
+    reports rather than asserts, because one of the ways the instruction can go
+    wrong is to vanish, and a reading that raised on that could not be shown to
+    report it.
     """
-    carrying = [one
-                for one in sentences(paragraph_containing(text,
-                                                          REPAIRABLE_PHRASE))
-                if ASSERTION_REQUEST_PHRASE in one]
+    carrying = passages_about(text, ASSERTION_REQUEST_PHRASE)
     if len(carrying) != 1:
-        return [f"the repairable paragraph carries {len(carrying)} statements "
-                f"about a fix that {ASSERTION_REQUEST_PHRASE}"]
-    (statement,) = carrying
+        return [f"the workflow layer carries {len(carrying)} passages about a "
+                f"fix that {ASSERTION_REQUEST_PHRASE}"]
+    (passage,) = carrying
     return [f"the instruction does not say {words!r}"
-            for words in ASKS_FOR + BOUNDED_BY if words not in statement]
+            for words in ASKS_FOR + BOUNDED_BY if words not in passage]
 
 
 def the_instruction(text: str) -> str:
     """The instruction as `text` words it — so a control planting it elsewhere
-    plants the real sentence rather than an imitation of it."""
-    (statement,) = [
-        one for one in sentences(paragraph_containing(text, REPAIRABLE_PHRASE))
-        if ASSERTION_REQUEST_PHRASE in one]
-    return statement
-
-
-# ==========================================================================
-# Mutating a copy of a whole shipped prompt
-# ==========================================================================
-
-
-def _as_the_file_wraps_it(words: str, *,
-                          and_the_gap_after: bool = False) -> re.Pattern:
-    """`words` as a hard-wrapped file carries them: every gap between words may
-    be any whitespace, so a clause that straddles a line break is still matched
-    and the mutation follows the prompt when it is rewrapped instead of going
-    quietly stale. `and_the_gap_after` takes the whitespace that follows too,
-    which is what a caller cutting a whole sentence out of a paragraph wants."""
-    pattern = r"\s+".join(re.escape(word) for word in words.split())
-    return re.compile(pattern + (r"\s*" if and_the_gap_after else ""))
-
-
-def with_the_instruction_removed(text: str) -> str:
-    """A copy of the whole prompt with the instruction cut out of it.
-
-    The span is computed from the text rather than written here: the sentence is
-    found by its own words in the flowed paragraph and matched back against the
-    file, so everything the file carries either side of it is byte for byte what
-    it was. The sentence and the gap after it go, and one space takes their
-    place, so the paragraph reads as it did before the instruction was added
-    rather than closing up over a sentence boundary.
-    """
-    wrapped = _as_the_file_wraps_it(the_instruction(text),
-                                    and_the_gap_after=True)
-    cut, replaced = wrapped.subn(" ", text, count=1)
-    assert replaced == 1 and cut != text, the_instruction(text)
-    return cut
+    plants the real passage rather than an imitation of it."""
+    (passage,) = passages_about(text, ASSERTION_REQUEST_PHRASE)
+    return passage
 
 
 def with_the_bound_dropped(text: str) -> str:
     """A copy of the whole prompt whose instruction asks for the assertion
     whatever stage owns the fix — the shape the defect would really take, since
-    the ask survives and only the bound on it goes."""
-    dropped, replaced = _as_the_file_wraps_it(BOUNDED_BY[0]).subn(
-        "ask for it wherever a fix is owned by a stage", text, count=1)
+    the ask survives and only the bound on it goes. The bound is matched as a
+    hard-wrapped file carries it, so the mutation follows the prompt when it is
+    rewrapped instead of going quietly stale."""
+    bound = re.compile(r"\s+".join(re.escape(word)
+                                   for word in BOUNDED_BY[0].split()))
+    dropped, replaced = bound.subn(
+        "Ask for it wherever a fix is owned by a stage", text, count=1)
     assert replaced == 1 and dropped != text
     return dropped
-
-
-#: Where the instruction belongs in the paragraph both prompts share: the
-#: sentence about a fix spanning files is the mechanism it extends, and the
-#: prompt that carries the instruction carries it immediately after that
-#: sentence. Matched on that sentence's closing words, which both prompts carry
-#: on one line, so the control plants the statement where the real one sits.
-ANCHOR = "running forward through the rest."
-
-
-def with_the_instruction_planted(text: str, statement: str) -> str:
-    """A copy of the whole prompt with `statement` planted into its repairable
-    paragraph, immediately after the sentence the instruction extends."""
-    assert text.count(ANCHOR) == 1, ANCHOR
-    planted = text.replace(ANCHOR, f"{ANCHOR} {statement}", 1)
-    assert planted != text
-    return planted
 
 
 # ==========================================================================
@@ -266,46 +213,41 @@ def with_the_instruction_planted(text: str, statement: str) -> str:
 # ==========================================================================
 
 
-def test_the_repairable_paragraph_asks_for_the_assertion_by_its_file():
-    """The first two criteria: the paragraph where a repairable finding is
-    composed instructs that where a fix needs standing validation that does not
-    exist yet a second finding is recorded beside the first, naming the file the
-    assertion belongs in and the category that owns that file, tied to the first
-    by the same location — and bounds the ask to a fix owned by a stage that runs
-    before the one whose work is validation."""
+def test_the_prompt_asks_for_the_assertion_by_its_file():
+    """The first two criteria: the prompt instructs that where the fix a
+    repairable finding names needs standing validation that does not exist yet a
+    second finding is recorded beside it, naming the file the assertion belongs
+    in and the category that owns that file, tied to the first by the same
+    location — and bounds the ask to a fix owned by a stage that runs before the
+    one whose work is validation."""
     assert instruction_problems(
         shipped_prompt_texts()[the_carrying_prompt()]) == []
 
 
-def test_the_instruction_sits_beside_the_sentence_it_extends():
-    """Where it sits is part of the ask reaching the verifier: the instruction
-    extends the rule that a fix spanning files is one finding per file sharing
-    one location, and it follows that sentence immediately rather than sitting a
-    hundred lines above the field it is about."""
+def test_the_instruction_follows_the_passage_it_extends():
+    """Where it sits is part of the ask reaching the verifier: the passage
+    before it says that a repair pass reaches the stage that writes the
+    assertion, which is what makes asking for one worth anything, so the two
+    are read together rather than a hundred lines apart."""
     text = shipped_prompt_texts()[the_carrying_prompt()]
-    paragraph = sentences(paragraph_containing(text, REPAIRABLE_PHRASE))
-    spanning = [index for index, one in enumerate(paragraph)
-                if ANCHOR.rstrip(".") in one]
-    instruction = paragraph.index(the_instruction(text))
-    assert spanning == [instruction - 1], (spanning, instruction)
+    passages = [flowed(one) for one in workflow_passages(text)]
+    (extended,) = passages_about(text, NEW_VALIDATION_PHRASE)
+    assert passages.index(the_instruction(text)) == passages.index(extended) + 1
 
 
 def test_the_reading_reports_the_instruction_cut_out_of_the_whole_prompt():
-    """Control for the assertion above. The instruction is cut out of a copy of
-    the whole shipped prompt and the same paragraph-and-sentence reading is run
-    again over that copy, which reports it — so a clean result is a fact about
-    the prompt rather than about a reading that has stopped finding the
-    paragraph or a search that matches nothing."""
+    """Control for the first assertion. The instruction is cut out of a copy of
+    the whole shipped prompt and the same reading is run again over that copy,
+    which reports it — so a clean result is a fact about the prompt rather than
+    about a reading that has stopped finding the workflow layer or a search that
+    matches nothing."""
     text = shipped_prompt_texts()[the_carrying_prompt()]
-    assert instruction_problems(text) == []
-    cut = with_the_instruction_removed(text)
-    assert ASSERTION_REQUEST_PHRASE not in flowed(cut)
+    cut = with_the_passage_cut(text, ASSERTION_REQUEST_PHRASE)
     assert instruction_problems(cut), cut
-    # And the cut took the instruction and nothing else: the sentence it
-    # extends, and the one after it, are still there to be read.
-    paragraph = paragraph_containing(cut, REPAIRABLE_PHRASE)
-    assert ANCHOR in paragraph
-    assert "Name the category that owns the fix" in paragraph
+    # And the cut took the instruction and nothing else: the passage it extends
+    # is still there to be read.
+    assert passages_about(cut, NEW_VALIDATION_PHRASE) \
+        == passages_about(text, NEW_VALIDATION_PHRASE)
 
 
 def test_the_reading_reports_the_bound_dropped_from_the_instruction():
@@ -328,7 +270,7 @@ def test_the_reading_reports_the_bound_dropped_from_the_instruction():
 #: aside legitimate rather than a judgement written here is asserted by the test
 #: that sets them aside: each is a phrase this prompt already uses outside the
 #: instruction.
-BORROWED = ("the stage whose work is validation", "standing validation")
+BORROWED = ("stage whose work is validation", "standing validation")
 
 
 def routing_vocabulary() -> set[str]:
@@ -404,52 +346,10 @@ def test_the_instruction_is_found_when_it_is_planted_in_the_other_prompt():
     is found there by the same reading — so its absence is a fact about the
     shipped prompt rather than about a search matching nothing."""
     texts = shipped_prompt_texts()
-    planted = with_the_instruction_planted(
+    planted = with_the_passage_planted(
         texts[the_other_prompt()],
         the_instruction(texts[the_carrying_prompt()]))
     assert instruction_problems(planted) == [], planted
-
-
-# ==========================================================================
-# What the widened parity walk reports about this statement
-# ==========================================================================
-
-
-def test_the_parity_walk_reports_the_instruction_missing_where_it_belongs():
-    """The sixth criterion for this statement, first half. The walk permits the
-    instruction in one prompt; it does not stop caring whether it is there. Cut
-    out of a copy of the whole prompt, its absence is reported — which is what
-    makes the permission a widening rather than a hole."""
-    texts = shipped_prompt_texts()
-    permitted = prompts_that_may_carry_the_divergence()
-    carrier = the_carrying_prompt()
-    assert parity_problems(texts, permitted) == []
-
-    cut = {**texts, carrier: with_the_instruction_removed(texts[carrier])}
-    reported = parity_problems(cut, permitted)
-    assert any(problem.startswith(f"{carrier}:") for problem in reported), \
-        reported
-    assert any(ASSERTION_REQUEST_PHRASE in problem for problem in reported), \
-        reported
-
-
-def test_the_parity_walk_reports_the_instruction_in_the_prompt_it_is_false_of():
-    """The second half, and the one the passage comparison alone cannot make:
-    planted into the other prompt the instruction makes the two paragraphs agree
-    again, so only a walk that knows which prompt may carry it reports the
-    spread. This is what stops an instruction true of one workflow reaching the
-    verifier of a workflow it is false of."""
-    texts = shipped_prompt_texts()
-    permitted = prompts_that_may_carry_the_divergence()
-    other = the_other_prompt()
-    spread = {**texts,
-              other: with_the_instruction_planted(
-                  texts[other], the_instruction(texts[the_carrying_prompt()]))}
-    reported = parity_problems(spread, permitted)
-    assert any(problem.startswith(f"{other}:") for problem in reported), \
-        reported
-    assert any(ASSERTION_REQUEST_PHRASE in problem for problem in reported), \
-        reported
 
 
 # ==========================================================================

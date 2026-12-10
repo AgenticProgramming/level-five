@@ -43,7 +43,9 @@ Every absence asserted here carries a demonstration that it can fail:
     publish's own failure line, so the move was asked of a command that did
     refuse the document;
   * "a rejected plan and a refused push publish nothing" sit beside the
-    approved, pushed session that publishes;
+    approved, pushed session that publishes; and, since story-308, "a push
+    that landed says nothing of an item left as it was" sits beside the
+    refused push whose session says it;
   * "what was published is not the text the session wrote" sits beside the
     equality that shows what *was* published — the artifact as committed;
   * "the markers the sync and query jobs wrote survive a publish" is
@@ -89,6 +91,7 @@ import plan_mandate
 import story_coordinator
 import story_ids
 import tracker
+import tracker_jobs
 
 from conftest import (  # the shared kill bounds and helpers, from their one home
     KILL_BOUND_SECONDS,
@@ -110,6 +113,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     THIS_REPOSITORY,
     THIS_REPOSITORYS_SETTINGS,
     THIS_TARGETS_STATUS_FIELD,
+    a_filed_brief,
     asked_the_adapter,
     board_items,
     bodies,
@@ -841,11 +845,16 @@ MAY_REACH_THE_SEAM = {
         "and publishes nothing",
     # story-307: l5-reconcile reads the moments and their order, holds each
     # status read to the item-update bound, and moves an item through the
-    # coordinator's one status move rather than asking the seam itself.
+    # coordinator's one status move rather than asking the seam itself. Since
+    # story-308 it also puts back a copy an item lacks, through the approval
+    # module's one composition of the document question, which
+    # tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py holds
+    # it to.
     str(Path("orchestration") / "reconcile.py"):
         "reads the moments and their order, judges the bound each status read "
-        "is held to through item_update.bound_from, and moves an item only "
-        "through the coordinator's status move",
+        "is held to through item_update.bound_from, moves an item only "
+        "through the coordinator's status move, and puts back a missing copy "
+        "only through the approval module's document question",
 }
 
 
@@ -938,16 +947,26 @@ def story_markers(story_id: str) -> tuple[str, str]:
             STORY_END_MARKER.format(story_id=story_id))
 
 
-def sync_markers() -> list[str]:
-    """Every marker the sync job writes into a body, as the adapter declares them.
+#: The harness's markers no filing writes: the encoded copy's, which only an
+#: issue filed before a brief was held once carries, and the two a publish
+#: writes around a story's copy.
+NOT_WRITTEN_BY_A_FILING = (tracker_jobs.PAYLOAD_MARKER_PREFIX,
+                           tracker_jobs.STORY_BEGIN_PREFIX,
+                           tracker_jobs.STORY_END_PREFIX)
 
-    Read from the adapter's own declaration, so a marker added to it is one a
+
+def sync_markers() -> list[str]:
+    """Every marker the sync job writes into a body, as `tracker_jobs` declares them.
+
+    The harness's markers it declares, less those a filing does not write. One
+    filing writes them all only for a brief carrying every part, under settings
+    that name a column for none, since a part a column holds has no marker but
+    the kind's. Read from that declaration, so a marker added to it is one a
     publish is required to leave alone without this module being edited.
     """
-    found = [github_tracker.KEY_MARKER_PREFIX,
-             github_tracker.PATH_MARKER_PREFIX,
-             github_tracker.PAYLOAD_MARKER_PREFIX]
-    assert all(found), found
+    found = [marker for marker in tracker_jobs.HARNESS_MARKER_PREFIXES
+             if marker not in NOT_WRITTEN_BY_A_FILING]
+    assert found and all(found), found
     return found
 
 
@@ -1100,26 +1119,33 @@ def test_publishing_one_document_twice_leaves_the_body_where_it_was(tmp_path):
 def test_the_markers_the_other_two_jobs_depend_on_survive_a_publish(tmp_path):
     """Filing, dedupe and brief fetch keep working over a published item.
 
-    The markers are asserted to be on the body *before* the publish as well as
-    after it, so their presence afterwards is the publish leaving them alone
-    rather than a search that would have found them anywhere.
+    The brief carries every part and is filed at the adapter's defaults, which
+    name no board, so every marker a filing writes is on the item. Each is
+    asserted to be on the body *before* the publish, and each line carrying
+    one to be a line of it still after, so their presence afterwards is the
+    publish leaving them alone rather than a search that would have found them
+    anywhere.
     """
     environment, ledger = stub_tracker(tmp_path)
-    item = an_item_already_filed(tmp_path, environment)
+    item = file_through_the_adapter(
+        tmp_path, environment, key="k-1",
+        payload={**a_filed_brief(), "area": "xyzzy-area"})
 
-    before = bodies(ledger)[0]
-    declared = sync_markers()
-    present = [marker for marker in declared if marker in before]
-    assert present, declared
+    before = bodies(ledger)[0].split("\n")
+    written = {marker: [line for line in before if marker in line]
+               for marker in sync_markers()}
+    for marker, lines in written.items():
+        assert lines, (marker, before)
 
     result = publish_through_the_adapter(
         tmp_path, environment, key=item, story_id=STORY,
         document=item_update.projection(STORY, ARTIFACT))
     assert result.returncode == 0, result.stderr
 
-    after = bodies(ledger)[0]
-    for marker in present:
-        assert marker in after, marker
+    after = bodies(ledger)[0].split("\n")
+    for marker, lines in written.items():
+        for line in lines:
+            assert line in after, (marker, line, after)
 
 
 def test_the_query_still_finds_an_item_that_was_published_onto(tmp_path):
@@ -1680,6 +1706,58 @@ def test_a_push_that_failed_publishes_nothing(tmp_path, planning_harness):
     refs = remote_refs(session.planning.remote)
     assert refs.get(f"refs/heads/{branch}") == refs["refs/heads/main"], refs
     assert "refusing" in output, output
+
+
+def test_a_push_that_failed_says_each_item_was_left_and_how_the_branchs_story_catches_up(
+        tmp_path, planning_harness):
+    """Since story-308 the developer is told what the failed push left
+    untold. A session that wrote two plans puts them on one branch, so each
+    story has a line saying nothing was copied onto its item and it was not
+    moved to planned, and the line of the story the branch is named for alone
+    ends with how the board catches up, in the sentence the coordinator
+    composes for a plan under this target's configuration.
+
+    The control is the same session over a target built alike whose push
+    lands: both plans are published, and nothing of this is said. What the
+    sentence says where an adapter is named, and at the approval a run makes,
+    `tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py` holds.
+    """
+    two_plans = ((relative_artifact(), planned(ADDING["name"])),
+                 (artifact_relative(SECOND_ID),
+                  story_text(ADDING["name"], story_id=SECOND_ID, mandate=False)))
+    session = a_publishing_target(tmp_path, "held-back")
+    config = harness_config.load_config(session.planning.root)
+    branch = story_coordinator.story_branch(config, PLANNED_ID)
+    hears = story_coordinator.board_hears_through_reconcile(
+        config, branch, status=item_update.PLANNED, copy=True)
+    refuse_updates_of(session.planning.remote, branch)
+
+    status, output = plan_session(session, planning_harness, "--brief", KEY,
+                                  artifacts=two_plans)
+
+    assert status != 0, output
+    assert publishes_asked(session.questions) == []
+
+    def left_untold(printed: str, story_id: str) -> list[str]:
+        """The lines naming the story that say its item was not moved to
+        planned."""
+        return [line for line in printed.splitlines() if f"({story_id})" in line
+                and re.search(rf"\bnot\b.*\b{re.escape(item_update.PLANNED)}\b", line)]
+
+    (named_for,) = left_untold(output, PLANNED_ID)
+    (beside,) = left_untold(output, SECOND_ID)
+    for line in (named_for, beside):
+        assert KEY in line and re.search(r"\bcopied\b", line), line
+    assert named_for.endswith(hears), named_for
+    assert hears not in beside, beside
+
+    landed = a_publishing_target(tmp_path, "not-held-back")
+    status, output = plan_session(landed, planning_harness, "--brief", KEY,
+                                  artifacts=two_plans)
+    assert status == 0, output
+    assert len(publishes_asked(landed.questions)) == len(two_plans)
+    assert hears not in output, output
+    assert left_untold(output, PLANNED_ID) == left_untold(output, SECOND_ID) == [], output
 
 
 # --------------------------------------------------------------------------

@@ -46,6 +46,12 @@ The subjects are kept apart deliberately:
   * **the wait between attempts.** It is the configured number of seconds,
     once before each further attempt, and a write is never waited for.
 
+  * **the fetch's read of the items a board holds**, which is how the query
+    job finds a brief's item where a part of its classification is held in
+    a board field. Refused once, it is asked again and the brief comes back
+    whole; refused throughout, the fetch fails rather than taking the board
+    for one holding nothing, which would answer a brief its markers hold.
+
   * **the settings.** The attempt count and the wait are declared by the
     adapter, read in one place and named nowhere else in it, and this
     repository's block sets neither.
@@ -67,6 +73,9 @@ Every absence asserted here carries a demonstration that it can fail:
     cannot count past it;
   * "no write is waited for" sits beside a read refused throughout, which is
     waited for before each further attempt;
+  * "the fetch answered no brief" sits beside the same fetch with nothing
+    refused, which answers the brief whole, and beside the same single
+    refusal given the declared attempts, where the brief comes back;
   * "neither setting is named outside the one place that reads it" sits beside
     a source whose sync job names one, which the same scan reports.
 
@@ -118,6 +127,7 @@ from test_filed_query import (
 )
 
 GRAPHQL_CALL = conftest.GRAPHQL_CALL
+BOARD_ITEMS_CALL = conftest.BOARD_ITEMS_CALL
 ISSUE_CREATE_CALL = conftest.ISSUE_CREATE_CALL
 ISSUE_LIST_CALL = conftest.ISSUE_LIST_CALL
 ISSUE_VIEW_CALL = conftest.ISSUE_VIEW_CALL
@@ -127,6 +137,10 @@ LABEL_CREATE_CALL = conftest.LABEL_CREATE_CALL
 #: The setting that holds the wait between attempts, resolved against the
 #: adapter's declaration so a rename fails here, naming it.
 READ_WAIT_SETTING = setting("read_retry_seconds")
+
+#: The setting naming the board field a brief's kind is held in, resolved the
+#: same way; empty, the kind is held in its label instead.
+CATEGORY_FIELD_SETTING = setting("category_field")
 
 #: The two settings the adapter's read reads.
 THE_TWO_SETTINGS = (READ_ATTEMPTS_SETTING, READ_WAIT_SETTING)
@@ -494,11 +508,17 @@ def test_a_refused_write_is_not_repeated(call, tmp_path):
     an item already there rather than adding a second one, and it is left
     alone too, so the writes are one rule rather than a rule with an
     exception.
+
+    The drive holds the kind in its label rather than in a board field, its
+    category field set empty: since story-304 the kind's label is applied
+    only where no board field holds the kind, so that is the filing that
+    makes every one of these writes, the label add among them.
     """
     environment, ledger = stub_tracker(tmp_path)
     result = sync_to_the_board(THIS_REPOSITORY, tmp_path, environment,
                                key="k-a-write-was-refused",
-                               payload=a_filed_brief(), breaking=refused(call))
+                               payload=a_filed_brief(), breaking=refused(call),
+                               overrides={CATEGORY_FIELD_SETTING: ""})
 
     assert result.returncode == TRANSIENT_EXIT, (result.returncode,
                                                  result.stderr)
@@ -668,7 +688,96 @@ def test_given_one_attempt_that_same_search_costs_the_fallback(
 
 
 # ==========================================================================
-# 7. The two settings, as the adapter declares and reads them
+# 7. The fetch's read of the items a board holds
+# ==========================================================================
+
+
+def a_fetch_whose_board_items_read_is_refused(root: Path, breaking: dict,
+                                              overrides: dict | None = None, *,
+                                              on_the_board: bool):
+    """The query job asked for one brief under this repository's block, which
+    holds every part of a brief's classification in a board field, so the
+    fetch reads the items the board holds to find the brief's own.
+
+    `on_the_board`, the brief is filed through that block: its item is on
+    the board, and only its item holds those parts. Otherwise it is filed
+    under the adapter's defaults, which name no board: the board holds no
+    item for it, and the brief's markers hold every part, so a fetch reading
+    a refused read as an empty board would answer the brief whole.
+
+    `breaking` and `overrides` reach the fetch alone. Answers the fetch's
+    result and the reads of the board's items the fetch made."""
+    environment, ledger = stub_tracker(root)
+    if on_the_board:
+        url = file_through_the_adapter(root, environment, key="k-a-brief-on-the-board",
+                                       payload=a_filed_brief(), copy=THIS_REPOSITORY)
+        assert board_items(ledger), "the filing put no item on the board"
+    else:
+        url = file_through_the_adapter(root, environment, key="k-a-brief-off-the-board",
+                                       payload=a_filed_brief())
+        # The control for this absence is the branch above, where the same
+        # reading finds the item the filing put there.
+        assert board_items(ledger) == [], "the filing put an item on the board"
+    before = len(attempts(ledger, BOARD_ITEMS_CALL))
+    result = conftest.run_tracker_job(
+        QUERY_JOB, {"key": url}, settings_of(THIS_REPOSITORY, **(overrides or {})),
+        {**environment, **breaking}, cwd=root)
+    return result, attempts(ledger, BOARD_ITEMS_CALL)[before:]
+
+
+def test_a_brief_whose_board_items_read_was_refused_once_still_comes_back_whole(tmp_path):
+    """The read that finds the brief's item on the board is a read like
+    every other, asked again when it is refused.
+
+    The brief's classification is held only in its item's fields, so the
+    whole brief coming back is the second attempt finding the item."""
+    result, asked = a_fetch_whose_board_items_read_is_refused(
+        tmp_path, refused(BOARD_ITEMS_CALL, times=1), on_the_board=True)
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["brief"] == a_filed_brief()
+    assert asked == [BOARD_ITEMS_CALL] * 2
+
+
+def test_that_same_refusal_ends_the_fetch_given_one_attempt(tmp_path):
+    """The control for the test above: the same fetch and the same single
+    refusal, with the read given one attempt, ends without a brief, the
+    board's items asked for once."""
+    result, asked = a_fetch_whose_board_items_read_is_refused(
+        tmp_path, refused(BOARD_ITEMS_CALL, times=1), given_one_attempt(),
+        on_the_board=True)
+
+    assert result.returncode != 0, result.stdout
+    assert result.stdout.strip() == ""
+    assert result.stderr.strip()
+    assert asked == [BOARD_ITEMS_CALL]
+
+
+def test_a_board_items_read_refused_throughout_fails_the_fetch(tmp_path):
+    """A board that cannot be read is a failure to know where the brief is
+    held, not a board holding nothing for it.
+
+    The brief is filed where its markers hold every part and the board holds
+    no item for it, so a fetch that took the refused read for an empty board
+    would answer it whole. The control is the same fetch with nothing
+    refused, which does answer it whole, so the failure is the refusal's."""
+    answered, asked_once = a_fetch_whose_board_items_read_is_refused(
+        tmp_path / "answered", {}, on_the_board=False)
+    assert answered.returncode == 0, answered.stderr
+    assert json.loads(answered.stdout)["brief"] == a_filed_brief()
+    assert asked_once == [BOARD_ITEMS_CALL]
+
+    result, asked = a_fetch_whose_board_items_read_is_refused(
+        tmp_path / "refused", refused(BOARD_ITEMS_CALL), on_the_board=False)
+
+    assert result.returncode != 0, result.stdout
+    assert result.stdout.strip() == ""
+    assert result.stderr.strip()
+    assert asked == [BOARD_ITEMS_CALL] * READ_ATTEMPTS
+
+
+# ==========================================================================
+# 8. The two settings, as the adapter declares and reads them
 # ==========================================================================
 
 

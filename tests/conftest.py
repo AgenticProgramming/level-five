@@ -23,6 +23,7 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 # disappearance it exists to prevent.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import context_assembler  # noqa: E402
 import harness_config  # noqa: E402
 import markdown_fences  # noqa: E402
 import plan_approval  # noqa: E402
@@ -3360,6 +3361,41 @@ Granted commands:
 """
 
 
+def shared_texts_named(template: str) -> list[str]:
+    """The files of the shared texts a stage's template names, read off the
+    harness's own table of them."""
+    named = set(context_assembler.PLACEHOLDER.findall(template))
+    return [file for placeholder, file in context_assembler.SHARED_TEXTS.items()
+            if placeholder in named]
+
+
+def prompt_as_given(prompt: str | Path, root: Path = HARNESS_ROOT) -> str:
+    """A stage's prompt as the stage is given it: its template with every
+    shared text the template names put in place.
+
+    The one reader of what a prompt states. A sentence may be in the template
+    or in a shared text the template names, and may move between the two, so a
+    test asking what a stage is told reads it here and never off one file. The
+    placeholders a run fills with its own state are left as written, so a test
+    can still find the slot something is rendered under.
+
+    `prompt` is a template's file name, read beneath `root`, or the path of
+    one, read where it is with the shared texts beside it.
+    """
+    path = Path(prompt)
+    if not path.is_absolute():
+        path = Path(root) / "prompts" / path
+
+    def put_in_place(match: re.Match[str]) -> str:
+        name = context_assembler.SHARED_TEXTS.get(match.group(1))
+        if name is None:
+            return match.group(0)
+        return (path.parent / name).read_text(encoding="utf-8")
+
+    return context_assembler.PLACEHOLDER.sub(
+        put_in_place, path.read_text(encoding="utf-8"))
+
+
 def built_stage_prompt(stage_name: str) -> str:
     """The template `materialize_workflow` writes for a stage it was given.
 
@@ -3420,6 +3456,13 @@ def materialize_workflow(workflow: dict, root: Path, *,
     for stage in workflow["stages"]:
         text = supplied.get(stage["name"], built_stage_prompt(stage["name"]))
         (prompt_dir / stage["prompt"]).write_text(text, encoding="utf-8")
+        # A run refuses a stage whose template names a shared text that is not
+        # there, so the root carries each one a template names: the shipped
+        # one, unless the caller wrote its own.
+        for name in shared_texts_named(text):
+            if not (prompt_dir / name).exists():
+                shutil.copyfile(shipped_root / "prompts" / name,
+                                prompt_dir / name)
 
     if rules is None:
         if not (root / "rules").exists():
@@ -4034,9 +4077,9 @@ TRACKER_POSTS_AS_VARIABLE = "L5_STUB_POSTS_AS"
 TRACKER_STUB_ACCOUNT = "the-stubs-own-account"
 
 #: How many nodes one page of a GraphQL connection carries — an item's field
-#: values and an issue's blockers alike. Unset, a page holds them all; set
-#: small, an answer arrives over several pages, which is what makes "read
-#: whole, by paging" something the fake can show.
+#: values, an issue's blockers and the items a board holds alike. Unset, a
+#: page holds them all; set small, an answer arrives over several pages,
+#: which is what makes "read whole, by paging" something the fake can show.
 TRACKER_PAGE_SIZE_VARIABLE = "L5_STUB_PAGE_SIZE"
 
 #: How a test makes the fake take its time: a comma-separated list of a call
@@ -4059,6 +4102,12 @@ ISSUE_LIST_CALL = "issue-list"
 BATCHED_SEARCH_CALL = "batched-search"
 #: The read of one item's own board field values.
 GRAPHQL_CALL = "api-graphql"
+#: The key an item among a project's items carries, set true, where the item
+#: is archived, as GitHub names the item's own flag. The fake's read of the
+#: items a board holds answers it only where that read asks for archived
+#: items. A board field's key is its name lower-cased (`board_key`), so this
+#: key, which is not, cannot be taken for one.
+BOARD_ITEM_ARCHIVED_KEY = "isArchived"
 STATUS_READ_CALL = "status-read"
 STATUS_CREATE_CALL = "status-create"
 #: The read of what an issue is blocked by, and the write adding a blocker.
@@ -4120,7 +4169,9 @@ implementation:
                       reads a search's issues whole.
   issue view          one issue by URL or number: with --jq, the one field
                       asked for, bare; without, a JSON object of the fields
-                      asked for (id, number, url, body, title, state).
+                      asked for (id, number, url, body, title, state,
+                      labels), its labels each an object carrying its name,
+                      as gh answers them.
                       An issue of another repository is reached by its
                       address alone, and a number reaches only the
                       repository the fake stands for. An address is read as
@@ -4150,17 +4201,30 @@ implementation:
                       already there) and one single-select value set by ids.
   issue close         closes one issue of the repository the fake stands
                       for, by number or URL, whatever its state.
-  api graphql         an item's field values by its node id, an issue's
-                      blockers by its node id, both paged with an `after`
-                      cursor, addBlockedBy, and a board's automations (its
+  api graphql         an item's field values by its node id, archived or not,
+                      an issue's blockers by its node id, the items a board
+                      holds (`items`, each an item's id and, as `content`,
+                      the node id of the issue it stands for) by the board's
+                      node id, each paged with an `after` cursor,
+                      addBlockedBy, and a board's automations (its
                       `workflows`, each a name and whether it is enabled)
                       by the board's node id; the board items an issue is
-                      on, by the issue's node id, each its id and its
-                      board's, leaving out an item marked unseen from its
-                      issue; and the items a board holds, by the board's
-                      node id, each its id, its board's and the issue it
-                      holds, both paged with an `after` cursor; any other
-                      query is refused.
+                      on (`projectItems`), by the issue's node id, each its
+                      id and its board's, leaving out an item marked unseen
+                      from its issue, paged with an `after` cursor; any other
+                      query is refused. GitHub answered an issue's own
+                      `projectItems` with none for issues on a board owned by
+                      the signed-in account in a repository an organization
+                      owns, which that mark stands for. The items a board
+                      holds are those in the states the query's
+                      `archivedStates` names, ARCHIVED and NOT_ARCHIVED, and
+                      NOT_ARCHIVED alone where it names none, as GitHub's
+                      schema defaults it: an archived item is answered only
+                      where ARCHIVED is named. A query or mutation declaring a
+                      variable it requires ($name: Type!, with no default)
+                      that the call does not pass is refused in GitHub's
+                      words, as GitHub refuses it, whatever else the call
+                      passes.
   api (statuses)      a commit's statuses read newest first, and one status
                       posted, created by POSTS_AS or the stub's account.
   browse --no-browser the address of the repository the fake stands for,
@@ -4300,8 +4364,21 @@ def organization_variables_asked(argv):
     return None
 
 
+def lacking_variables(asked):
+    """What GitHub says of each variable the call's query or mutation
+    requires and the call does not pass: one it declares non-null, as
+    $name: Type!, with no default."""
+    declared = asked.get("query", "").split("{")[0]
+    return ["Variable $%s of type %s was provided invalid value" % (one, kind)
+            for one, kind, default in re.findall(
+                r"[$](\\w+)\\s*:\\s*([\\w\\[\\]!]+)\\s*(=?)", declared)
+            if kind.endswith("!") and not default and one not in asked]
+
+
 def graphql_call(argv):
     asked = variables(argv)
+    if lacking_variables(asked):
+        return "a graphql query lacking a variable it requires"
     if "blocking" in asked and "addBlockedBy" in asked.get("query", ""):
         return "@DEPENDENCY_ADD@"
     if "issue" in asked and "blockedBy" in asked.get("query", ""):
@@ -4310,12 +4387,25 @@ def graphql_call(argv):
         return "@GRAPHQL@"
     if "project" in asked and "workflows" in asked.get("query", ""):
         return "@WORKFLOWS_READ@"
+    if "project" in asked and re.search(r"(?:^|[^A-Za-z])items[(]", asked.get("query", "")):
+        return "@BOARD_ITEMS@"
     if "node" in asked and "projectItems" in asked.get("query", ""):
         return "@ISSUE_ITEMS@"
-    if ("node" in asked and "ProjectV2 {" in asked.get("query", "")
-            and "items(" in asked.get("query", "")):
-        return "@BOARD_ITEMS@"
     return "a graphql query the stub does not answer"
+
+
+def archived_states(query):
+    """The item states a read of a board's items asks for: the names inside
+    the query's archivedStates argument, or NOT_ARCHIVED alone where it names
+    none, as GitHub's schema defaults the argument."""
+    found = re.search(r"archivedStates[ ,:\\t\\n]*\\[([^\\]]*)\\]", query)
+    if found is None:
+        return {"NOT_ARCHIVED"}
+    return set(re.findall(r"[A-Z_]+", found.group(1)))
+
+
+def item_state(item):
+    return "ARCHIVED" if item.get("@ARCHIVED@") else "NOT_ARCHIVED"
 
 
 def call_name(argv):
@@ -4481,6 +4571,7 @@ elif argv[:2] == ["issue", "view"]:
         refuse("GraphQL: Could not resolve to an issue or pull request with "
                "the number of %s." % argv[2])
     shown = dict(found, id=node_of(found))
+    shown["labels"] = [{"name": one} for one in found.get("labels") or []]
     asked_for = [one for one in (flag(argv, "--json", "") or "").split(",") if one]
     if "--jq" in argv:
         print(shown.get(asked_for[0]) or "" if asked_for else shown["body"])
@@ -4630,6 +4721,25 @@ elif argv[:2] == ["api", "graphql"]:
                 if held:
                     nodes.append({"name": held, "field": {"name": field["name"]}})
             print(json.dumps({"data": {"node": {"fieldValues": page(nodes, asked)}}}))
+    elif name == "@BOARD_ITEMS@":
+        state["calls"].append({"command": name, "argv": argv})
+        save()
+        if told_to_fail(name):
+            refuse("the stub was told to fail at %s" % name)
+        held = [project for project in projects.values()
+                if project["id"] == asked.get("project")]
+        if not held:
+            refuse("GraphQL: Could not resolve to a node with the global id "
+                   "of '%s'" % asked.get("project"))
+        states = archived_states(asked.get("query", ""))
+        nodes = []
+        for item in held[0]["items"]:
+            if item_state(item) not in states:
+                continue
+            standing_for = issue_by(item["url"])
+            nodes.append({"id": item["id"],
+                          "content": {"id": node_of(standing_for)} if standing_for else {}})
+        print(json.dumps({"data": {"node": {"items": page(nodes, asked)}}}))
     elif name in ("@DEPENDENCY_READ@", "@DEPENDENCY_ADD@"):
         state["dependency_calls"].append({"command": name, "argv": argv})
         save()
@@ -4663,6 +4773,8 @@ elif argv[:2] == ["api", "graphql"]:
             nodes = [{"name": one["name"], "enabled": one["enabled"]}
                      for one in held[0].get("workflows", [])]
             print(json.dumps({"data": {"node": {"workflows": {"nodes": nodes}}}}))
+    elif lacking_variables(asked):
+        refuse("gh: " + "\\n".join(lacking_variables(asked)))
     elif name == "@ISSUE_ITEMS@":
         state["calls"].append({"command": name, "argv": argv})
         save()
@@ -4676,22 +4788,6 @@ elif argv[:2] == ["api", "graphql"]:
                      for project in projects.values() for one in project["items"]
                      if one.get("url") == issue["url"] and not one.get("@UNSEEN@")]
             print(json.dumps({"data": {"node": {"projectItems": page(nodes, asked)}}}))
-    elif name == "@BOARD_ITEMS@":
-        state["calls"].append({"command": name, "argv": argv})
-        save()
-        if told_to_fail(name):
-            refuse("the stub was told to fail at %s" % name)
-        held = [project for project in projects.values()
-                if project["id"] == asked.get("node")]
-        if not held:
-            print(json.dumps({"data": {"node": None}}))
-        else:
-            nodes = []
-            for one in held[0]["items"]:
-                content = issue_by(one.get("url") or "")
-                nodes.append({"id": one["id"], "project": {"id": held[0]["id"]},
-                              "content": {"id": node_of(content)} if content else {}})
-            print(json.dumps({"data": {"node": {"items": page(nodes, asked)}}}))
     else:
         refuse("the stub was asked for a graphql query it does not answer: %s"
                % " ".join(argv))
@@ -4810,6 +4906,7 @@ _FAKE_GH_NAMES = {
     "@ISSUE_LIST@": ISSUE_LIST_CALL,
     "@BATCHED_SEARCH@": BATCHED_SEARCH_CALL,
     "@GRAPHQL@": GRAPHQL_CALL,
+    "@ARCHIVED@": BOARD_ITEM_ARCHIVED_KEY,
     "@STATUS_READ@": STATUS_READ_CALL,
     "@STATUS_CREATE@": STATUS_CREATE_CALL,
     "@DEPENDENCY_READ@": DEPENDENCY_READ_CALL,

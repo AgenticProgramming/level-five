@@ -71,8 +71,8 @@ The subjects, in the order the criteria state them:
     accounting written before this story reads as carrying none of its fields;
   * **a verdict carrying none of the new fields** is accounted, filed and
     reported as before apart from the passage, and nothing routes on them;
-  * **the shipped texts**: both verifier prompts, in the same words; the
-    verdict schema; the assistant's prompt; the history declaration.
+  * **the shipped texts**: both verifier prompts, each as its stage is given
+    it; the verdict schema; the assistant's prompt; the history declaration.
 
 Every absence asserted here carries a demonstration that it can fail:
 
@@ -131,11 +131,10 @@ fake Inspector and stage runner — so every stage,
 artifact, category and workflow name is read off those fixtures. The prompts,
 the schemas and the assistant's prompt are what this harness ships and are
 read here as the subject, through the readers the sibling modules already
-share rather than through a path joined here — so the live-artifact scan in
-`tests/test_baseline_honesty.py`, which reports a module joining such a path
-itself, does not report this one, and the declaration held equal to that scan
-does not list it, as it does not list the sibling modules whose readers these
-are. Nothing here reads this repository's history. The judgement log is
+share rather than through a path joined here. The live-artifact scan in
+`tests/test_baseline_honesty.py` reports a prompt read that way, so this
+module is on the declared list there, with its reason. Nothing here reads this
+repository's history. The judgement log is
 located through the history declaration and never by a filename. Nothing here
 reaches a model: the inspection module's guard on `agent_runner.run_agent` is
 installed for every test.
@@ -149,6 +148,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+import conftest
 
 import harness_config
 import inspection
@@ -166,7 +166,6 @@ import test_what_became_of_a_finding_is_true_on_every_path as every_path
 from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
     DECLINED,
     DEFAULT_OPENING,
-    PERMITTED_DIVERGENCE_PHRASES,
     REASON,
     VERDICT_SCHEMA,
     flowed,
@@ -2462,7 +2461,7 @@ def test_each_verifier_prompt_says_what_a_decline_now_does(prompt, statement):
     """The twelfth criterion, one statement at a time, in each shipped
     verifier prompt's triage paragraph."""
     opening, carried = NEW_STATEMENTS[statement]
-    sentence = sentence_carrying(triage(prompt.read_text(encoding="utf-8")),
+    sentence = sentence_carrying(triage(conftest.prompt_as_given(prompt)),
                                  opening)
     for words in carried:
         assert words in sentence, (words, sentence)
@@ -2474,42 +2473,10 @@ def test_each_inspection_slot_says_the_brief_closes_with_the_judgement(prompt):
     for one closes with what the verification made of it, names both drop
     fields, says a drop as wrong is kept for the developer to overrule, and
     says a drop field without words drops nothing."""
-    slot = slot_paragraph(prompt.read_text(encoding="utf-8"))
+    slot = slot_paragraph(conftest.prompt_as_given(prompt))
     for words in ("closes with what your verification made of it", NOT_WORTH,
                   WRONG, "overrule", "drops nothing"):
         assert words in slot, (words, slot)
-
-
-def test_the_new_statements_read_the_same_in_both_prompts():
-    """Each new statement is the same sentence in each shipped verifier
-    prompt, and the slot paragraph is the same paragraph; none of them is a
-    sentence the parity walk sets aside, so the walk holds them too."""
-    texts = {prompt.name: prompt.read_text(encoding="utf-8")
-             for prompt in verifier_prompts()}
-    assert len(texts) > 1, texts
-    for statement, (opening, _) in NEW_STATEMENTS.items():
-        found = {name: sentence_carrying(triage(text), opening)
-                 for name, text in texts.items()}
-        assert len(set(found.values())) == 1, (statement, found)
-        for phrase in PERMITTED_DIVERGENCE_PHRASES:
-            assert phrase not in next(iter(found.values())), (statement, phrase)
-    assert len({slot_paragraph(text) for text in texts.values()}) == 1
-
-
-def test_the_same_comparison_tells_a_reworded_statement_apart():
-    """Control for the equality above: one word of a new statement changed
-    in a copy of one prompt gives a sentence the other prompt does not carry,
-    and the statement's own reading reports the word gone."""
-    first, second = verifier_prompts()[:2]
-    text = first.read_text(encoding="utf-8")
-    opening, carried = NEW_STATEMENTS["a finding wrong on the evidence is dropped and kept"]
-    reworded = text.replace("for the developer to overrule",
-                            "for the developer to reverse", 1)
-    assert reworded != text
-    changed = sentence_carrying(triage(reworded), opening)
-    assert changed != sentence_carrying(
-        triage(second.read_text(encoding="utf-8")), opening)
-    assert "overrule" not in changed
 
 
 #: The wordings this story superseded, each of which said or implied that
@@ -2536,7 +2503,7 @@ def shipped_drop_texts() -> dict[str, str]:
     """Each shipped text that says what drops a finding: both verifier
     prompts, and the verdict schema's descriptions of the declined findings,
     their reason and both drop fields."""
-    texts = {prompt.name: prompt.read_text(encoding="utf-8")
+    texts = {prompt.name: conftest.prompt_as_given(prompt)
              for prompt in verifier_prompts()}
     texts[DECLINED] = VERDICT_SCHEMA["properties"][DECLINED]["description"]
     for field in (REASON, *DROP_FIELDS):
@@ -2563,7 +2530,7 @@ def test_the_same_reading_reports_a_superseded_wording_planted_back(planted):
     """Control for the absence above: each superseded wording, planted into a
     copy of a shipped prompt across a line break, is reported by the same
     reading."""
-    text = verifier_prompts()[0].read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(verifier_prompts()[0])
     head, _, tail = planted.partition(" ")
     planted_text = f"{text}\n\n{head}\n{tail}.\n"
     assert says_one_drop(planted_text) == [planted]

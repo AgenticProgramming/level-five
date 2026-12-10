@@ -60,10 +60,12 @@ implementation. The subjects are kept apart deliberately:
     is held to is `schemas/story-brief.schema.json` and nothing else, so a
     malformed brief is required to be named by the field that failed.
 
-  * **the GitHub adapter.** The adapter's sync job records the payload and its
-    query job reads it back, in process, against the fake `gh`
+  * **the GitHub adapter.** The adapter's sync job files the brief and its
+    fetch reads it back, in process, against the fake `gh`
     `tests/conftest.py` writes -- so "a filed brief comes back whole" is a
-    fact about what the pair does rather than about what its names say. The
+    fact about what the pair does rather than about what its names say. Since
+    story-304 a filing records no encoded copy of the brief, and the marker
+    an older issue's copy is carried under is still the one a fetch reads. The
     fetch answers an issue's number as the key and `#` and that number as the
     label, and a failure to read the issue is a failure to answer rather than
     a brief that is not there.
@@ -91,8 +93,13 @@ Every absence asserted here carries a demonstration that it can fail:
   * "no run, resume or sweep path reaches the fetch" sits beside a throwaway
     root whose run path reaches it through a module between, which the same
     graph scan reports;
-  * "an item carrying no payload answers with no brief" sits beside the same
-    item with its payload marker intact, which answers with the brief;
+  * "a filing records no encoded copy" sits beside an older issue's body,
+    whose copy the same reading finds;
+  * "an item carrying neither the key marker nor a copy answers with no
+    brief" sits beside the same item with its key marker intact, and beside
+    it carrying an older issue's copy, each of which answers with a brief;
+  * "the dedupe summary carries none of the harness's markers" sits beside
+    the issue it was read from, which carries each of them;
   * "a failure to read the issue is a refusal that says so" sits beside the
     same fetch against a tracker that reads it, which answers with the brief;
   * "the backgrounded child is gone, and wrote nothing" sits beside the same
@@ -109,6 +116,7 @@ environment.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -168,6 +176,7 @@ import plan_approval
 import plan_validation
 import schema_validator
 import story_coordinator
+import tracker_jobs
 
 #: What the modules say about themselves, read off them so this file names no
 #: key, bound or schema of its own.
@@ -1080,9 +1089,14 @@ def test_the_fetch_reads_no_configuration_key_of_its_own(tmp_path):
 # environment, so nothing reaches a network.
 # ==========================================================================
 
-#: The adapter's own name for the payload marker: what it records a brief's
-#: payload under and reads it back by.
+#: The adapter's own name for the payload marker: what an issue filed before
+#: story-304 carries its brief's encoded copy under, and what a fetch reads
+#: such a copy back by.
 PAYLOAD_MARKER = github_tracker.PAYLOAD_MARKER_PREFIX
+
+#: The adapter's own name for the key marker: an issue carrying it holds a
+#: brief, whether or not it carries an encoded copy.
+KEY_MARKER = github_tracker.KEY_MARKER_PREFIX
 
 #: The string a filed brief's payload has been recorded under since story-096,
 #: written here rather than read out of the subject: the claim is that the
@@ -1091,13 +1105,46 @@ PAYLOAD_MARKER = github_tracker.PAYLOAD_MARKER_PREFIX
 THE_PAYLOAD_MARKER_SINCE_STORY_096 = "l5-payload: "
 
 
-def test_the_adapter_records_a_payload_under_the_marker_filed_briefs_carry(
-        tmp_path):
-    """One statement of the marker, the one the adapter writes and reads by, and
-    the one every brief filed before the adapter existed carries.
+def filed_back(brief: dict) -> dict:
+    """`brief` as a fetch answers it once the adapter has filed it.
 
-    Observed in what a filing leaves in the issue: exactly one line records the
-    payload, under that marker, and the brief it records is the brief filed.
+    Every part comes back as it was filed, except the list of what a story
+    should leave alone: since story-304 a filing writes it into the issue's
+    visible text, under the heading `tracker_jobs` states the words of, and a
+    fetch answers it as part of the body. The layout — a blank line, the
+    heading, a blank line and a bullet per entry — is worked out by hand for
+    the brief given."""
+    back = {name: value for name, value in brief.items() if name != "not_in_scope"}
+    entries = brief.get("not_in_scope") or []
+    if entries:
+        bullets = "\n".join(f"- {one}" for one in entries)
+        back["body"] = (f"{brief['body']}\n\n## {tracker_jobs.NOT_IN_SCOPE_HEADING}"
+                        f"\n\n{bullets}")
+    return back
+
+
+def encoded_copy_line(payload: dict) -> str:
+    """The line an issue filed before story-304 carries its whole brief on,
+    encoded, under the marker those issues were written with."""
+    encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+    return tracker_jobs.marker_line(f"{THE_PAYLOAD_MARKER_SINCE_STORY_096}{encoded}")
+
+
+def carrying_a_copy(body: str) -> list[str]:
+    """Every line of `body` that carries an encoded copy of a brief."""
+    return [line for line in body.splitlines() if PAYLOAD_MARKER in line]
+
+
+def test_a_filing_records_no_encoded_copy_and_an_older_issues_copy_is_read_under_its_marker(
+        tmp_path):
+    """story-304: a brief filed now is held once, so no line of the issue
+    records an encoded copy of it — and the marker the issues filed before it
+    carry their copy under is still the one the adapter reads such a copy by.
+
+    The absence's control is the same reading of an older issue's body, which
+    finds the one line carrying its copy and decodes it to the brief it holds:
+    so the reading sees a copy where one is, and the issue filed now carries
+    none. The brief filed now still comes back from what the issue holds.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_brief()
@@ -1107,9 +1154,14 @@ def test_the_adapter_records_a_payload_under_the_marker_filed_briefs_carry(
 
     assert PAYLOAD_MARKER == THE_PAYLOAD_MARKER_SINCE_STORY_096
     body = bodies(ledger)[0]
-    recording = [line for line in body.splitlines() if PAYLOAD_MARKER in line]
-    assert len(recording) == 1, recording
-    assert github_tracker.recorded_payload(body, PAYLOAD_MARKER) == brief
+    assert carrying_a_copy(body) == []
+    assert github_tracker.recorded_payload(body, PAYLOAD_MARKER) is None
+    assert tracker_jobs.carries_key_marker(body, "brief-0")
+    # The control: an older issue's body, the same brief's words and its
+    # encoded copy, is seen carrying one, and the copy reads back whole.
+    older = f"{brief['body']}\n\n{encoded_copy_line(brief)}"
+    assert len(carrying_a_copy(older)) == 1
+    assert github_tracker.recorded_payload(older, PAYLOAD_MARKER) == brief
 
 
 def test_the_payload_marker_is_not_the_path_marker():
@@ -1154,7 +1206,9 @@ def test_a_brief_filed_through_the_adapter_comes_back_whole(tmp_path, harness):
     harness's own fetch with the adapter configured, so what is asserted is a
     brief the adapter recorded and answered -- every field, including the
     ones a title and a body alone would have thrown away, and a body longer
-    than the dedupe answer's per-field bound.
+    than the dedupe answer's per-field bound. Since story-304 the list of what
+    a story should leave alone comes back in the body, under its heading
+    (`filed_back`), rather than apart.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_brief(body="the evidence, at length. " * 400)
@@ -1167,23 +1221,34 @@ def test_a_brief_filed_through_the_adapter_comes_back_whole(tmp_path, harness):
         lambda: brief_fetch.fetch(url, the_adapter(), tmp_path, harness))
 
     assert answer.fetched is True, answer.reason
-    assert answer.brief == brief
+    assert answer.brief == filed_back(brief)
 
 
-def test_an_item_carrying_no_payload_answers_that_the_key_did_not_resolve(
+def without_the_key_marker(state: dict) -> None:
+    """The fake's first issue with its key marker's line taken out: an item
+    filed by something other than the harness, or before it marked one."""
+    issue = state["issues"][0]
+    issue["body"] = "\n".join(line for line in issue["body"].splitlines()
+                              if KEY_MARKER not in line)
+
+
+def test_an_item_carrying_neither_the_key_marker_nor_a_copy_answers_that_the_key_did_not_resolve(
         tmp_path, harness):
-    """An item filed before the payload marker existed, or by something else:
-    the adapter ran and looked, and there is nothing under that key.
+    """An item filed by something else, carrying neither the key marker a
+    filing writes nor an older issue's encoded copy: the adapter ran and
+    looked, and there is nothing under that key.
 
-    Its control is the fetch above, and the first half here: the same item
-    with its payload marker intact answers with the brief, so the refusal is
-    the missing payload rather than an adapter that answers nothing.
+    Its controls are the first and last halves here: the same item as filed,
+    its key marker intact, answers with the brief, and the same item without
+    its key marker but carrying an older issue's encoded copy answers with one
+    too — so the refusal is the missing key marker and copy rather than an
+    adapter that answers nothing.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_brief()
     url = file_through_the_adapter(tmp_path, environment,
                                    key="brief-2", payload=brief)
-    assert any(PAYLOAD_MARKER in body for body in bodies(ledger))
+    assert all(KEY_MARKER in body for body in bodies(ledger))
 
     whole = with_the_adapter(
         environment,
@@ -1192,12 +1257,8 @@ def test_an_item_carrying_no_payload_answers_that_the_key_did_not_resolve(
 
     # Read and written back through the shared shape rather than as a bare
     # list, because the fake's ledger holds a board beside the issues.
-    def without_the_payload(state: dict) -> None:
-        issue = state["issues"][0]
-        issue["body"] = "\n".join(line for line in issue["body"].splitlines()
-                                  if PAYLOAD_MARKER not in line)
-
-    conftest.rewrite_tracker_ledger(ledger, without_the_payload)
+    conftest.rewrite_tracker_ledger(ledger, without_the_key_marker)
+    assert not any(KEY_MARKER in body or PAYLOAD_MARKER in body for body in bodies(ledger))
 
     answer = with_the_adapter(
         environment,
@@ -1205,6 +1266,17 @@ def test_an_item_carrying_no_payload_answers_that_the_key_did_not_resolve(
 
     assert refused(answer)
     assert "did not resolve" in answer.reason
+
+    # The control: an older issue's encoded copy holds a brief on its own.
+    def with_an_encoded_copy(state: dict) -> None:
+        issue = state["issues"][0]
+        issue["body"] = f"{issue['body']}\n{encoded_copy_line(brief)}"
+
+    conftest.rewrite_tracker_ledger(ledger, with_an_encoded_copy)
+    older = with_the_adapter(
+        environment,
+        lambda: brief_fetch.fetch(url, the_adapter(), tmp_path, harness))
+    assert older.fetched is True, older.reason
 
 
 def test_a_failure_to_read_the_issue_is_a_failure_to_answer(tmp_path, harness):
@@ -1241,11 +1313,12 @@ def test_the_adapter_answers_both_questions_and_neither_changed_the_other(
     """One adapter, two questions.
 
     The dedupe question still answers with the item filed against the paths,
-    and the payload marker does not leak into the summary it composes -- the
-    encoded document is not prose a reader wants in a tracker summary. The
-    fetch answers with the brief.
+    and its summary is the body exactly as the fetch answers it: none of the
+    harness's own marker lines leak into it, though the issue carries them --
+    they are not prose a reader wants in a tracker summary. The fetch answers
+    with the brief.
     """
-    environment, _ = stub_tracker(tmp_path)
+    environment, ledger = stub_tracker(tmp_path)
     brief = a_brief()
     url = file_through_the_adapter(tmp_path, environment,
                                    key="brief-3", payload=brief)
@@ -1262,7 +1335,14 @@ def test_the_adapter_answers_both_questions_and_neither_changed_the_other(
     assert [item.key for item in dedupe.items] == [url]
     assert dedupe.items[0].title == brief["title"]
     assert set(dedupe.items[0].paths) == set(brief["paths"])
-    assert PAYLOAD_MARKER not in dedupe.items[0].summary
 
     assert fetch.fetched is True, fetch.reason
-    assert fetch.brief == brief
+    assert fetch.brief == filed_back(brief)
+
+    summary = dedupe.items[0].summary
+    assert summary == fetch.brief["body"]
+    for marker in (KEY_MARKER, PATH_MARKER, tracker_jobs.SLUG_MARKER_PREFIX,
+                   tracker_jobs.CATEGORY_MARKER_PREFIX):
+        # The control: the issue the summary was read from carries the marker.
+        assert marker in bodies(ledger)[0], marker
+        assert marker not in summary, marker

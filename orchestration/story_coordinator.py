@@ -11267,8 +11267,10 @@ def verdict_entry_of(entry):
     coordinator's, not the verdict's. A correction record's entries carry
     none, and come back as they are. A reader keeping the finding's words —
     the accounting, and through it the judgement log's copy of the finding as
-    written — takes the entry through this, so it keeps no key the verdict did
-    not write. Anything that is not a mapping is handed back as it is.
+    written — takes the entry through this, so each entry it keeps carries no
+    key the verdict did not write; where several entries raised one finding,
+    `own_findings_of` gathers them afterwards under a key of its own inside
+    the first. Anything that is not a mapping is handed back as it is.
     """
     if not isinstance(entry, dict):
         return entry
@@ -13774,15 +13776,23 @@ def own_findings_of(
     routed_slugs=(), *sources, carried=(), routed_before=()
 ) -> dict[str, dict]:
     """The findings the checking stage raised itself, keyed by their own
-    keys, as it wrote them — first source first and first finding winning.
+    keys, as it wrote them, each kept whole.
 
-    The sources are lists of verdict entries: the verdict's correctable and
-    repairable findings as written. `carried` are lists of entries a live pass
-    record carries — the repairs a live correction pass postponed, and the
-    findings the live repair and correction records carry, which
-    `fixes_live_passes_carry` reads — read after the sources, so a finding
-    a later verdict leaves without naming it again is still recorded in the
-    words that described it, whichever kind of fix it was carried as.
+    The sources are lists of verdict entries: the verdict's repairable and
+    correctable findings as written. A verdict raises one finding in several
+    entries sharing its slug where a fix spans files, or where a wrong
+    statement is made in several, so every entry of one key across the sources
+    is kept, as `story_inspection.raised_together` keeps them: the first entry
+    with the others inside it, and the entry alone where there is one.
+
+    `carried` are lists of entries a live pass record carries — the repairs a
+    live correction pass postponed, and the findings the live repair and
+    correction records carry, which `fixes_live_passes_carry` reads — each
+    list gathered the same way and used only for a key neither the sources nor
+    an earlier list named, so a finding a later verdict leaves without naming
+    it again is still recorded in the words that described it, whichever kind
+    of fix it was carried as. One pass may carry the parts of one finding as
+    both kinds, so a caller hands the entries of one pass in one list.
 
     The verdict's own entries are read against `routed_slugs`: the slugs this
     attempt's inspection routed, with those the run goes on following in an
@@ -13797,16 +13807,25 @@ def own_findings_of(
     checking stage's own even where an inspection once used the slug: on an
     attempt that was then retried, or in an entry that stopped before its
     first verdict.
+
+    A finding the verdict names only to leave, in a declined entry, is not
+    here: no entry raises it, so the accounting reads it off the verdict
+    itself, through `story_inspection.raised_only_to_be_left`.
     """
     found: dict[str, dict] = {}
     carried_routed = tuple(routed_slugs) + tuple(routed_before)
-    for source, routed in [(one, routed_slugs) for one in sources] + [
-        (one, carried_routed) for one in carried
+    for lists, routed in [(sources, routed_slugs)] + [
+        ((one,), carried_routed) for one in carried
     ]:
-        for finding in source or ():
-            key = story_inspection.own_finding_key(finding, routed)
-            if key and key not in found:
-                found[key] = finding
+        raised: dict[str, list] = {}
+        for source in lists:
+            for finding in source or ():
+                key = story_inspection.own_finding_key(finding, routed)
+                if key:
+                    raised.setdefault(key, []).append(finding)
+        for key, entries in raised.items():
+            if key not in found:
+                found[key] = story_inspection.raised_together(entries)
     return found
 
 
@@ -13830,7 +13849,7 @@ def fixes_live_passes_carry(
     for another reason is among them, because a part of its fix may have been
     refused or abandoned, its decision rejected or its repair put back while
     the pass went on; the accounting takes it as that entry left it, from what
-    `story_inspection.own_findings_before` answers.
+    `story_inspection.own_findings_decided` answers.
 
     A record the state says exists and that cannot be read raises, as it does
     for every reader of a pass record.
@@ -13925,14 +13944,17 @@ def _account_undone_repairs(
 @dataclass(frozen=True)
 class Postponement:
     """What a correction pass postponed and what the verification it returned
-    to said about each: the postponed findings by key, the keys it asked for
-    again, the keys it declined by name, and the keys it left unanswered.
+    to said about each: the postponed findings by key, the first entry of each
+    standing for it, the keys it asked for again, the keys it declined by
+    name, and the keys it left unanswered. `entries` is every repair the pass
+    postponed, so a finding raised in several entries can be recorded whole.
     """
 
     findings: dict
     asked: tuple
     declined: tuple
     unanswered: tuple
+    entries: tuple = ()
 
 
 def postponed_repairs(
@@ -13981,7 +14003,8 @@ def postponed_repairs(
             declined.append(key)
         else:
             unanswered.append(key)
-    return Postponement(findings, tuple(asked), tuple(declined), tuple(unanswered))
+    return Postponement(findings, tuple(asked), tuple(declined),
+                        tuple(unanswered), entries=tuple(deferred))
 
 
 def declined_by_name(verdict: dict) -> set[str]:
@@ -16023,6 +16046,21 @@ def _refuse_bad_applies_when(workflow: dict, problems: list[str]) -> int:
     )
 
 
+def _refuse_unreadable_prompts(workflow: dict, problems: list[str]) -> int:
+    """Refuse a workflow one of whose stages cannot be given its prompt.
+
+    Thin, like every other caller of `refuse`. Each problem names the stage
+    and the file, a stage's own template or a shared text that template names,
+    so what has to be put back is what the developer reads.
+    """
+    return refuse(
+        f"Workflow '{workflow['name']}' has a stage whose prompt cannot be read:",
+        problems,
+        "Put each file back where the harness keeps its prompts, readable and "
+        "in UTF-8, before running a story under this workflow.",
+    )
+
+
 def _budget_stopped(run_dir: Path, stage_name: str, reason: str) -> None:
     """Say that the run stopped on a cost ceiling, in its own event kind.
 
@@ -17689,39 +17727,51 @@ def reconcile_command() -> str:
 
     The one composition of the command every line naming it prints: the
     completion's line withholding ready_to_merge, the refusal's line saying
-    the remote holds a finished branch, and `own_brief.complete`'s line saying
-    it sent no status. Each names it as how the board hears once the branch is
-    on the remote, because nothing tells the board on its own. Joined by
-    `launching.printed_command`, so on Windows it is written for PowerShell.
+    the remote holds a finished branch, `own_brief.complete`'s line saying it
+    published nothing and sent no status, the line an approval whose push did
+    not land says of each item it left as it was
+    (`plan_approval.say_held_back`), and `l5-reconcile`'s own closing line.
+    The lines of a push that did not land name it as how the board hears once
+    the branch is on the remote, because nothing tells the board on its own.
+    Joined by `launching.printed_command`, so on Windows it is written for
+    PowerShell.
     """
     return launching.printed_command([str(RECONCILE_SCRIPT), "--apply"])
 
 
-def board_hears_through_reconcile(config: dict, branch: str = "") -> str:
-    """The sentence naming how a board hears of a finished story once its
-    branch is on the remote, for every line that withholds or could not send
-    ready_to_merge, or says the remote holds a finished branch, so none of
-    them implies the board will hear on its own.
+def board_hears_through_reconcile(
+    config: dict, branch: str = "", *,
+    status: str = item_update.READY_TO_MERGE, copy: bool = False,
+) -> str:
+    """The sentence naming how a board catches up with a story it was not told
+    of, for every line that withholds or could not send a moment, or says the
+    remote holds a finished branch, so none of them implies the board will
+    hear on its own.
 
-    `branch` names the branch not yet known to be on the remote, and is empty
-    where the remote already holds it. Where the configuration names a
-    built-in adapter the sentence names `reconcile_command`; where the item
-    job is a configured command it says nothing in the harness tells the
+    `status` is the moment the line speaks of: ready to merge for a completed
+    run, and planned for an approval whose push did not land. `copy` says the
+    story's copy of its plan waits beside the move, so the sentence says the
+    command puts it on the item too. `branch` names the branch not yet known
+    to be on the remote, and is empty where there is nothing to wait for: the
+    remote already holds it, or there is no remote. Where the configuration
+    names a built-in adapter the sentence names `reconcile_command`; where the
+    item job is a configured command it says nothing in the harness tells the
     board, because `l5-reconcile` reads an item through an adapter alone.
     """
     if tracker.adapter_named(config):
         when = f"once {branch} is on the remote, " if branch else ""
+        does = (f"copies the plan onto the story's item and moves the item to {status}"
+                if copy else f"moves the story's item to {status}")
         return (
             f"Nothing tells the board on its own: {when}running "
             f"{reconcile_command()}{launching.where_printed_commands_run()} "
-            f"from this repository moves the story's item to "
-            f"{item_update.READY_TO_MERGE}."
+            f"from this repository {does}."
         )
     return (
         f"Nothing in the harness tells the board on its own: l5-reconcile, "
-        f"which moves an item to {item_update.READY_TO_MERGE}, reads the "
-        f"tracker through a built-in adapter, and this configuration reaches "
-        f"it through a command."
+        f"which catches an item up to {status}, reads the tracker through a "
+        f"built-in adapter, and this configuration reaches it through a "
+        f"command."
     )
 
 
@@ -18120,7 +18170,10 @@ def removed_tests_recorded(run_dir: Path) -> tuple[list[dict], str]:
 
 def removed_tests_section(run_dir: Path) -> str:
     """The completion report's account of the existing tests this run removed,
-    each with the criterion it meets and why, in the record's own words.
+    because its story called for it or a verification of the run that passed
+    asked for it, each with the criterion it meets and why, in the record's
+    own words. The record does not say which of the two a removal was, so the
+    account says it of neither.
 
     Present only where the record this run ends with lists a removal, so the
     report of a run that removed no test is byte for byte what it was before
@@ -18143,8 +18196,9 @@ def removed_tests_section(run_dir: Path) -> str:
         if not removed:
             return ""
         lines = [
-            "The existing tests this run removed because its story called for "
-            "removing them, each with the criterion it meets in the "
+            "The existing tests this run removed, because its story called "
+            "for removing them or because a verification of the run that "
+            "passed asked for it, each with the criterion it meets in the "
             "repository's testing standards and why, as the record the run "
             "ended with lists them:"
         ]
@@ -18625,12 +18679,14 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
         # A workflow declaring an inspection inspected each attempt's change
         # before its declaring stage and filed none of it: what those
         # inspections held, and what the final verdict left unanswered, is
-        # filed here, once, from the final attempt — in the same position and
-        # for the same two reasons, below the commit so the durability of the
-        # work never waits on a queue and above the sweep so the same sweep
-        # drains what this filed. It must not refuse, for the reason its
-        # neighbour must not: it returns nothing and raises on no path, so
-        # nothing below it is conditional on it having worked.
+        # filed here, once, from the final attempt, and so is a finding a
+        # verdict named only to be left and classified, whichever attempt
+        # named it. It is in the same position and for the same two reasons,
+        # below the commit so the durability of the work never waits on a
+        # queue and above the sweep so the same sweep drains what this filed.
+        # It must not refuse, for the reason its neighbour must not: it
+        # returns nothing and raises on no path, so nothing below it is
+        # conditional on it having worked.
         story_inspection.file_at_completion(
             run_dir, target_root, config or {}, harness_root, state.story_id,
             stages or [],
@@ -19879,6 +19935,19 @@ def run_story(
     purpose_problems = applies_when_problems(workflow)
     if purpose_problems:
         return _refuse_bad_applies_when(workflow, purpose_problems)
+
+    # And every stage's template with the shared texts it names, read here
+    # once and rendered from what was read for as long as the run goes. A
+    # stage whose instructions cannot be read would be handed a prompt missing
+    # them after the stages before it had been paid for, so the run is refused
+    # instead; and a prompt file changed while the run goes, by a merge to the
+    # checkout the harness runs from, changes nothing a later stage is given.
+    # A resume comes through here too, and reads them again.
+    stage_prompts, prompt_problems = context_assembler.read_stage_prompts(
+        harness_root, stages
+    )
+    if prompt_problems:
+        return _refuse_unreadable_prompts(workflow, prompt_problems)
 
     # Conformance is one question, agreement with this workflow another. A
     # stage exception is checked against the workflow that was selected, so it
@@ -21449,6 +21518,7 @@ def run_story(
                         else None
                     ),
                     stage=name,
+                    prompts=stage_prompts,
                 )
             except schema_validator.UnloadableVocabulary as unloadable:
                 return _escalate(
@@ -21460,8 +21530,8 @@ def run_story(
                     harness_root=harness_root,
                     duration_seconds=elapsed(),
                 )
-            template = context_assembler.load_template(harness_root, stage["prompt"])
-            prompt = context_assembler.render(template, context)
+            # From the texts read at the run's start, never from the files.
+            prompt = context_assembler.render(stage_prompts[stage["prompt"]], context)
             # A self-route does not move the attempt number, so the re-run's prompt
             # would otherwise be written over the prompt the failed invocation was
             # actually given — the evidence a re-run exists to build on. The try
@@ -22812,19 +22882,23 @@ def run_story(
                     routed_named,
                     repairable_as_written,
                     verdict.get("correctable_findings") or [],
-                    carried=(
-                        list(postponement.findings.values()),
-                        *fixes_live_passes_carry(
+                    # One list, because one pass can have carried or
+                    # postponed the parts of one finding as both kinds, and
+                    # a finding is kept whole.
+                    carried=([
+                        *postponement.entries,
+                        *(entry for carried in fixes_live_passes_carry(
                             run_dir, stages, state, attempt,
-                            declared_inspection),
-                    ),
+                            declared_inspection) for entry in carried),
+                    ],),
                     routed_before=followed_slugs,
                 )
                 story_inspection.account_after_verdict(
                     run_dir, target_root, config or {}, harness_root,
                     state.story_id, artifact=declared_inspection,
                     attempt=attempt, verdict=verdict, abandoned=abandoned,
-                    own_findings=own_findings, **accounting_facts,
+                    own_findings=own_findings, followed=followed_slugs,
+                    **accounting_facts,
                 )
                 story_inspection.account_for_carried_findings(
                     run_dir, artifact=declared_inspection,
@@ -23015,6 +23089,7 @@ def run_story(
                                 attempt=attempt, verdict=verdict,
                                 abandoned=abandoned,
                                 own_findings=own_findings,
+                                followed=followed_slugs,
                                 **accounting_facts,
                             )
                             story_inspection.account_for_carried_findings(

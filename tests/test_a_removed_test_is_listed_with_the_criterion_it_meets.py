@@ -27,6 +27,10 @@ The subjects, in the order the criteria state them:
   * **the completion report of a run whose validating stage was entered
     twice** lists the removals of the record the run ended with.
 
+Since story-309 a removal may also be one a verification of the run that
+passed asked for. The record does not say which of the two asked, so the
+section opens by naming both, and is true of either.
+
 Every run here is driven through `story_coordinator.run_story` with
 `tests/test_coordinator_runs_the_suite.py`'s fake runner, workflow and
 target — reused rather than copied — against a harness root and targets built
@@ -271,6 +275,22 @@ def test_a_run_listing_removals_reports_each_with_its_criterion_and_reason(
     for entry, (_, item) in zip(REMOVALS, found):
         assert entry[CRITERION] in item, item
         assert entry[REASON] in item, item
+
+
+#: What may have asked for a removal, in the words the section opens on.
+WHAT_MAY_ASK = ("its story called for removing them",
+                "a verification of the run that passed asked for it")
+
+
+def test_the_section_opens_on_what_may_have_asked_for_a_removal(
+        removing, removing_none):
+    """story-309: before it lists any test, the section says the run removed
+    them because its story called for it or because a verification of the run
+    that passed asked for it, so it is true of a removal either asked for."""
+    section = section_beside(removing.report, removing_none.report)
+    opening = " ".join(section[:section.index(FIRST[TEST])].split())
+    for asker in WHAT_MAY_ASK:
+        assert asker in opening, opening
 
 
 def test_a_run_listing_none_has_the_report_it_had_without_the_section(

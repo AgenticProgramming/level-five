@@ -21,6 +21,18 @@ long error reached the reason by its middle. This module holds:
   * **one shortening, cut to one bound.** `tracker.tail` keeps the end of a
     text, marks a cut, and keeps a text within the bound whole.
 
+  * **a long error in wide characters keeps its end and its mark (#673).**
+    An error written in three-byte and four-byte characters, between
+    distinct first and last words, reaches the reason through a configured
+    query and item command and through an adapter's query and item job
+    alike: it ends with its last words, opens with the cut mark, and opens
+    on a whole character rather than on one the limited read split. One
+    error is written wholly in four-byte characters, so the read comes back
+    full while what it holds fits the tail: the mark is then owed to the
+    read alone, and what follows it is as much of the error's end as the tail
+    holds, less the one character the read split. Beside them, a short error of the same characters reaches
+    the reason whole and carries no mark.
+
   * **the bound and the shortening are each written once.** A scan of
     `orchestration/` and `scripts/` reports a module other than `tracker`
     that writes the tail bound's number again under its name, or writes a
@@ -40,6 +52,7 @@ from pathlib import Path
 
 import pytest
 
+import adapters
 import conftest
 import filed_query
 import item_update
@@ -264,6 +277,182 @@ def test_the_shortening_cuts_to_the_one_declared_bound_by_default():
     assert cut.startswith(tracker.CUT_MARK)
     assert len(cut) == len(tracker.CUT_MARK) + tracker.ERROR_TAIL_LENGTH
     assert cut.endswith(LAST_WORDS)
+
+
+# ===========================================================================
+# A long error in wide characters keeps its end and its mark
+# ===========================================================================
+
+#: A character of each width UTF-8 spends more than one byte on, by the
+#: width its test names: a euro sign and a grinning face.
+WIDE = {3: "\u20ac", 4: "\U0001F600"}
+
+#: Last words written wholly in four-byte characters — "end" in mathematical
+#: fraktur letters — so an error can be four-byte to its very end.
+WIDE_LAST_WORDS = "\U0001D522\U0001D52B\U0001D521"
+
+#: The text a decoder puts in place of bytes that are no whole character.
+REPLACEMENT = "\ufffd"
+
+#: A byte that continues a UTF-8 character has these as its top two bits.
+CONTINUATION_MASK, CONTINUATION_BITS = 0xC0, 0x80
+
+
+def a_wide_command(directory: Path, error: str) -> Path:
+    """A program this module writes: it reads its question, writes `error`
+    and a line feed on stderr as UTF-8 bytes whatever the system's own
+    encoding, and exits `REFUSED`."""
+    directory.mkdir(parents=True, exist_ok=True)
+    script = directory / "says-it-wide.py"
+    script.write_text(
+        "import sys\n"
+        "sys.stdin.read()\n"
+        f"sys.stderr.buffer.write({error!r}.encode('utf-8') + b'\\n')\n"
+        "sys.stderr.flush()\n"
+        f"sys.exit({REFUSED})\n", encoding="utf-8")
+    return script
+
+
+def an_adapter_job(job: str, error: str) -> tracker.AdapterJob:
+    """`job` carried out by an adapter of this module's own, as the tracker
+    seam hands one over: its runner is `tracker_jobs.run`, as a shipped
+    adapter's is, and its one job fails with `error` as its words."""
+    def fails(_state, _question):
+        raise tracker_jobs.Failure(REFUSED, error)
+
+    def runner(name, question, _settings, *, timeout, cwd=None, env=None,
+               stdout_limit=None, stderr_limit=None):
+        return tracker_jobs.run(name, question, make_job, {name: fails},
+                                stdout_limit=stdout_limit, stderr_limit=stderr_limit)
+
+    adapter = adapters.Adapter(name="xyzzy-says-it-wide", settings=(), runner=runner)
+    return tracker.AdapterJob(adapters.Chosen(adapter, {}), job)
+
+
+def reason_through(route: str, error: str, directory: Path) -> str:
+    """The reason the route named gives for a job that failed saying `error`:
+    a configured query or item command, or an adapter's query or item job."""
+    configured = route.startswith("a-configured")
+    if route.endswith("query"):
+        carrier = (tracker.Command(conftest.interpreter_command(a_wide_command(directory, error)))
+                   if configured else an_adapter_job(tracker.QUERY, error))
+        settings = filed_query.Settings(command=carrier.describe(), timeout=BOUND,
+                                        max_items=filed_query.DEFAULT_MAX_ITEMS, carrier=carrier)
+        text, reason = filed_query.run_bounded(settings, "{}", directory)
+        assert text is None
+        return reason
+    carrier = (conftest.interpreter_command(a_wide_command(directory, error))
+               if configured else an_adapter_job(tracker.ITEM, error))
+    answer = item_update.invoke(carrier, BOUND, {"key": "xyzzy"}, directory)
+    assert answer.published is False
+    return answer.reason
+
+
+ROUTES = ["a-configured-query", "a-configured-item", "an-adapter-query", "an-adapter-item"]
+
+
+def what_the_read_holds(error: str) -> bytes:
+    """The bytes a limited read of the job's stderr holds: the last
+    `tracker.ERROR_READ_BYTES` of the error and the line feed after it."""
+    return f"{error}\n".encode("utf-8")[-tracker.ERROR_READ_BYTES:]
+
+
+def splits_a_character(read: bytes) -> bool:
+    """Whether `read` begins inside a character: on a byte that continues one."""
+    return bool(read) and read[0] & CONTINUATION_MASK == CONTINUATION_BITS
+
+
+def a_long_wide_error(width: int) -> str:
+    """An error far longer than the read, its first and last words those
+    every long error here carries and everything between them characters
+    `width` bytes wide, padded so that the read begins inside one."""
+    after = f" {LAST_WORDS}\n".encode("utf-8")
+    padding = "" if (tracker.ERROR_READ_BYTES - len(after)) % width else " "
+    return f"{FIRST_WORDS} {WIDE[width] * tracker.ERROR_READ_BYTES}{padding} {LAST_WORDS}"
+
+
+def an_error_four_bytes_wide_to_its_end() -> str:
+    """An error whose every character the read reaches is four bytes wide,
+    its last words included, long enough that the read comes back full."""
+    return f"{FIRST_WORDS} {WIDE[4] * tracker.ERROR_READ_BYTES}{WIDE_LAST_WORDS}"
+
+
+def after_the_mark(reason: str) -> str:
+    """What `reason` carries after the cut mark: the error's end as kept."""
+    assert tracker.CUT_MARK in reason, reason[:200]
+    return reason[reason.index(tracker.CUT_MARK) + len(tracker.CUT_MARK):]
+
+
+def assert_cut_on_a_whole_character(reason: str, error: str, *, last_words: str,
+                                    wide: str) -> None:
+    """What every long wide error's reason is held to: its end, its mark, a
+    whole character after the mark, and no replacement character anywhere."""
+    read = what_the_read_holds(error)
+    # The premise, worked out from UTF-8's definition: the read is full and
+    # begins inside a character, which decoded as it stands opens with a
+    # replacement character. That is also the control for the absence below:
+    # the same bytes decoded naively do carry one.
+    assert len(f"{error}\n".encode("utf-8")) > tracker.ERROR_READ_BYTES
+    assert splits_a_character(read)
+    assert read.decode("utf-8", "replace").startswith(REPLACEMENT)
+
+    assert reason.rstrip().endswith(last_words), reason[-200:]
+    assert FIRST_WORDS not in reason
+    kept = after_the_mark(reason)
+    assert kept.startswith(wide), kept[:20]
+    assert REPLACEMENT not in reason
+
+
+@pytest.mark.parametrize("width", sorted(WIDE))
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_long_error_in_wide_characters_keeps_its_end_and_opens_on_the_mark(
+        route, width, tmp_path):
+    assert len(WIDE[width].encode("utf-8")) == width
+    error = a_long_wide_error(width)
+
+    reason = reason_through(route, error, tmp_path)
+
+    assert_cut_on_a_whole_character(reason, error, last_words=LAST_WORDS, wide=WIDE[width])
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_full_read_that_fits_the_tail_still_opens_on_the_mark(route, tmp_path):
+    """The mark is owed to the read: what the full read holds, decoded whole,
+    is no longer than the tail, so the shortening alone would cut nothing and
+    mark nothing, and only the read's having come back full says that words
+    came before it.
+
+    The read reaches far enough back for the tail to be whole in the widest
+    characters UTF-8 has: what follows the mark is the tail's full length,
+    less the one character the read split at its start and dropped. A shorter
+    read would keep less of the error's end and still open on the mark."""
+    assert {len(one.encode("utf-8")) for one in WIDE_LAST_WORDS} == {4}
+    error = an_error_four_bytes_wide_to_its_end()
+    fits = what_the_read_holds(error).decode("utf-8", "ignore").strip()
+    assert len(fits) <= tracker.ERROR_TAIL_LENGTH
+    assert tracker.tail(fits) == fits
+
+    reason = reason_through(route, error, tmp_path)
+
+    assert_cut_on_a_whole_character(reason, error, last_words=WIDE_LAST_WORDS, wide=WIDE[4])
+    assert len(after_the_mark(reason).rstrip()) >= tracker.ERROR_TAIL_LENGTH - 1
+
+
+@pytest.mark.parametrize("width", sorted(WIDE))
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_short_error_in_wide_characters_reaches_the_reason_whole_and_unmarked(
+        route, width, tmp_path):
+    """The control for the two cases above: an error well within the read,
+    written in the same characters, comes back whole, its first words
+    included, with no mark, so the mark and the missing first words there
+    are the cut's."""
+    short = f"{FIRST_WORDS} {WIDE[width] * len(FIRST_WORDS)} {LAST_WORDS}"
+    assert len(f"{short}\n".encode("utf-8")) < tracker.ERROR_READ_BYTES
+
+    reason = reason_through(route, short, tmp_path)
+
+    assert short in reason
+    assert tracker.CUT_MARK not in reason
 
 
 # ===========================================================================

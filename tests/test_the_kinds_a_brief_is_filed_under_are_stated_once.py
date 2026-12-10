@@ -102,6 +102,9 @@ from test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it import (
     OWN,
     verdict,
 )
+from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
+    verifier_prompts,
+)
 
 REPO_ROOT = conftest.HARNESS_ROOT
 SHIPPED_SCHEMAS = REPO_ROOT / "schemas"
@@ -617,9 +620,16 @@ def test_the_coordinators_artifact_check_holds_a_verdict_to_the_vocabulary(
 # The prompts
 # --------------------------------------------------------------------------
 
-#: Every shipped template, by name, as it ships.
-TEMPLATES = {path.name: path.read_text(encoding="utf-8")
-             for path in sorted(SHIPPED_PROMPTS.glob("*.md"))}
+#: Every text under prompts/, by file name, as it ships.
+PROMPT_FILES = {path.name: path.read_text(encoding="utf-8")
+                for path in sorted(SHIPPED_PROMPTS.glob("*.md"))}
+
+#: Every shipped template an agent's prompt is rendered from, by name, as the
+#: agent is given it: each shared text the template names put in its place. A
+#: shared text is no agent's prompt, so none is here by itself; what one says
+#: is asked of every template naming it.
+TEMPLATES = {name: conftest.prompt_as_given(name) for name in PROMPT_FILES
+             if name not in context_assembler.SHARED_TEXTS.values()}
 
 #: The placeholder each shape referring to the vocabulary is handed in under,
 #: derived the way `schema_context` derives it from the file name.
@@ -646,7 +656,9 @@ TOLD = sorted(name for name, text in TEMPLATES.items()
 def test_every_prompt_handed_such_a_shape_is_told_the_kinds():
     """The shapes no longer list the kinds, so a prompt handed one is told
     them beside it. The control strips the kinds from each such template in
-    turn and shows the same reading report it."""
+    turn and shows the same reading report it. The prompts told them include
+    the Inspector's, the assist agent's and every shipped workflow's
+    verifier's, so the cases below cannot lose one of those unnoticed."""
     assert untold(TEMPLATES) == []
     handed = [name for name, text in TEMPLATES.items()
               if any(shape in text for shape in REFERRING_PLACEHOLDERS)]
@@ -656,7 +668,8 @@ def test_every_prompt_handed_such_a_shape_is_told_the_kinds():
         for kinds in KIND_PLACEHOLDERS:
             stripped[name] = stripped[name].replace(kinds, "")
         assert untold(stripped) == [name], name
-    assert inspection.INSPECTOR_PROMPT in TOLD and ASSIST_TEMPLATE in TOLD, TOLD
+    assert {inspection.INSPECTOR_PROMPT, ASSIST_TEMPLATE,
+            *(prompt.name for prompt in verifier_prompts())} <= set(TOLD), TOLD
 
 
 def inspector_prompt(root: Path, tmp_path: Path) -> str:
@@ -773,7 +786,7 @@ SHIPPED_TEXTS = {
     **{f"schemas/{name}.schema.json":
        (SHIPPED_SCHEMAS / f"{name}.schema.json").read_text(encoding="utf-8")
        for name in schema_validator.shipped_schemas()},
-    **{f"prompts/{name}": text for name, text in TEMPLATES.items()},
+    **{f"prompts/{name}": text for name, text in PROMPT_FILES.items()},
     **{str(path.relative_to(REPO_ROOT)): path.read_text(encoding="utf-8")
        for path in sorted(SHIPPED_PLUGIN.glob("skills/*/SKILL.md"))},
 }

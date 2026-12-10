@@ -91,9 +91,7 @@ input produced the opposite:
     beside the completion the same recognition takes and an escalation the
     coordinator composes, which its recognizer takes;
   * "a line the base changed after the cut is not the story's" sits beside the
-    same reading taken against the base's tip, which counts it;
-  * "both prompts read the same" sits beside a copy of one with a sentence
-    reworded, which the same reading tells apart.
+    same reading taken against the base's tip, which counts it.
 
 Nothing here reaches a model: the sibling module's guard on
 `agent_runner.run_agent` is installed for every test, and the stages run
@@ -136,7 +134,6 @@ from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
     flowed,
     paragraph_containing,
     sentences,
-    shipped_prompt_texts,
     verifier_prompts,
 )
 from test_a_small_finding_is_repaired_or_dropped_never_filed import sentence_carrying
@@ -2408,59 +2405,6 @@ def test_each_new_kind_is_declared_and_spelled_in_exactly_one_function():
     assert len(kind_spellings(doubled)[CHECKPOINTED]) == 2
 
 
-#: The passages the exception is stated in, each by the reading that finds
-#: it, and the words that find its sentences within them.
-PASSAGES = {
-    "default": lambda text: paragraph_containing(text, DEFAULT_OPENING),
-    "repairable": lambda text: paragraph_containing(text, REPAIRABLE_PHRASE),
-    "repair-pass slot": decided.repair_slot_paragraph,
-}
-NEEDLES = (
-    "predates the story",
-    f"`{MARK}`",
-    "story's own code",
-    "checkpoint",
-    "rolls it back",
-)
-
-
-def exception_sentences(text: str) -> tuple:
-    """Every sentence of the passages carrying one of the needles, passage by
-    passage — the reading the parity assertion compares."""
-    return tuple(
-        (key, tuple(one for one in sentences(read(text))
-                    if any(needle in one for needle in NEEDLES)))
-        for key, read in PASSAGES.items())
-
-
-def test_both_verifier_prompts_state_the_exception_in_the_same_words():
-    """Each shipped verifier prompt states the exception in every passage the
-    rule is stated in, and the sentences read the same in both. Each passage
-    is asserted to carry some, so equality is between found sentences rather
-    than between two empty readings."""
-    texts = shipped_prompt_texts()
-    assert len(texts) > 1, texts
-    found = {name: exception_sentences(text) for name, text in texts.items()}
-    for name, passages in found.items():
-        for key, carried in passages:
-            assert carried, (name, key)
-    assert len(set(found.values())) == 1, found
-
-
-def test_the_comparison_tells_a_prompt_whose_exception_drifted_apart():
-    """Control for the equality above: a copy of one shipped prompt with one
-    of the exception's sentences reworded, put back through the same reading
-    beside the other prompt, reads differently."""
-    texts = shipped_prompt_texts()
-    name = sorted(texts)[0]
-    drifted = texts[name].replace("need not predict which lines",
-                                  "need not foresee which lines", 1)
-    assert drifted != texts[name]
-    found = {exception_sentences(text)
-             for text in {**texts, name: drifted}.values()}
-    assert len(found) == 2
-
-
 @pytest.mark.parametrize("prompt", verifier_prompts(), ids=lambda p: p.name)
 def test_each_prompt_says_how_a_decision_rests_on_the_storys_own_code(
         prompt: Path):
@@ -2469,7 +2413,7 @@ def test_each_prompt_says_how_a_decision_rests_on_the_storys_own_code(
     decision before anything is spent, and what it does with one it accepts;
     and keeps a choice about code that predates the story to a source. The
     grounds sentence narrows its first ground to such a choice."""
-    text = prompt.read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(prompt)
     repairable = paragraph_containing(text, REPAIRABLE_PHRASE)
     marking = sentence_carrying(repairable, f"`{MARK}`")
     assert f"{LEVELS[0]} confidence" in marking
@@ -2493,7 +2437,7 @@ def test_each_prompt_tells_the_returning_verification_that_rejecting_rolls_back(
     judge a decision carrying the mark — against what the record says of its
     repair — and that rejecting one rolls it back to the checkpoint as a
     commit of its own before the clean-clone check."""
-    slot = decided.repair_slot_paragraph(prompt.read_text(encoding="utf-8"))
+    slot = decided.repair_slot_paragraph(conftest.prompt_as_given(prompt))
     judging = sentence_carrying(slot, f"`{MARK}`")
     assert "judge" in judging
     assert f"`{STORY_CODE}`" in judging

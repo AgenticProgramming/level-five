@@ -1370,8 +1370,7 @@ def test_every_coordinator_suite_record_declares_the_output_path(stem):
 # --------------------------------------------------------------------------
 
 
-VERIFIER_PROMPT = (REPO_ROOT / "prompts" / "story-verifier.md").read_text(
-    encoding="utf-8")
+VERIFIER_PROMPT = conftest.prompt_as_given("story-verifier.md")
 TESTER_PROMPT = (REPO_ROOT / "prompts" / "story-tester.md").read_text(
     encoding="utf-8")
 

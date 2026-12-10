@@ -2954,7 +2954,7 @@ def test_the_judging_prompt_asks_for_the_slug_and_says_what_an_unnamed_one_becom
     entry raised from a routed finding name the finding's slug in its
     location, and says why: a routed finding the verdict does not name is filed
     as a brief."""
-    text = prompt.read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(prompt)
     marker = f"{{{{{FINDINGS_FIELD}}}}}"
     introducing = text[:text.index(marker)].rstrip().split("\n\n")[-1]
     assert "`slug`" in introducing, introducing

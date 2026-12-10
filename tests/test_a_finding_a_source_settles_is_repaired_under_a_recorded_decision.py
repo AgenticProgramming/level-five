@@ -43,8 +43,8 @@ The subjects, in the order the criteria state them:
     allowance any repairable finding spends, and a decided repair postponed
     while its verdict's corrections go back records nothing until a pass
     carrying it routes;
-  * **what this harness ships** — both verifier prompts, in the same words as
-    each other, the schemas' descriptions, the event kinds and the history
+  * **what this harness ships** — both verifier prompts, each as its stage is
+    given it, the schemas' descriptions, the event kinds and the history
     declaration — read as the subject they are.
 
 Every absence asserted here is demonstrated to be able to fail:
@@ -68,9 +68,7 @@ Every absence asserted here is demonstrated to be able to fail:
     deferred decision records nothing" sits beside the run whose returning
     verification raises it again, which records it once;
   * "the decision log is committed as it stands" sits beside the same reader
-    over a line written after the commit, which it reports;
-  * "both prompts read the same" sits beside a copy of one with a sentence
-    reworded, which the same comparison tells apart.
+    over a line written after the commit, which it reports.
 
 Nothing here reaches a model: the sibling module's guard on
 `agent_runner.run_agent` is installed for every test, and the stages run
@@ -89,6 +87,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+import conftest
 
 import harness_config
 import inspection
@@ -113,7 +112,6 @@ from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
     flowed,
     paragraph_containing,
     sentences,
-    shipped_prompt_texts,
     verifier_prompts,
 )
 from test_a_small_finding_is_repaired_or_dropped_never_filed import (
@@ -1487,7 +1485,7 @@ def test_each_prompt_splits_the_ground_a_routed_finding_may_be_declined_on(
     and so does a fix the plan's own words bar — which want opposite
     remedies, the second the plan changed — while a choice an existing source
     settles is not a ground and is repaired under a recorded decision."""
-    default = paragraph_containing(prompt.read_text(encoding="utf-8"),
+    default = paragraph_containing(conftest.prompt_as_given(prompt),
                                    DEFAULT_OPENING)
     grounds = sentence_carrying(default, GROUNDS_PHRASE)
     for ground in GROUNDS:
@@ -1508,7 +1506,7 @@ def test_each_prompt_keeps_a_fix_to_the_words_alone_free_of_any_decision(
     """The triage paragraph sends a settled choice to a decision, and says
     once that a decision rides only on a repairable finding, so a fix to the
     words alone needing such a choice is declined and filed."""
-    default = paragraph_containing(prompt.read_text(encoding="utf-8"),
+    default = paragraph_containing(conftest.prompt_as_given(prompt),
                                    DEFAULT_OPENING)
     words_alone = sentence_carrying(default, WORDS_ALONE)
     assert "rides only on a repairable finding" in words_alone
@@ -1520,7 +1518,7 @@ def test_each_prompt_says_how_a_decided_repair_is_recorded(prompt: Path):
     """The repairable paragraph names the field and what it records, that a
     decision never removes what was approved, and that a choice no source
     settles is declined rather than decided, a sourceless decision refused."""
-    repairable = paragraph_containing(prompt.read_text(encoding="utf-8"),
+    repairable = paragraph_containing(conftest.prompt_as_given(prompt),
                                       REPAIRABLE_PHRASE)
     recording = sentence_carrying(repairable, f"`{DECISION}`")
     for part in ("the question", "the answer", "the source that settles it",
@@ -1541,7 +1539,7 @@ def test_each_prompt_tells_the_returning_verification_how_to_judge_a_decision(
     that the coordinator records the rejection and does not undo the change of
     a decision citing a source, which routes undo it, and that only that
     record's decisions are its to reject."""
-    slot = repair_slot_paragraph(prompt.read_text(encoding="utf-8"))
+    slot = repair_slot_paragraph(conftest.prompt_as_given(prompt))
     judging = sentence_carrying(slot, "whether the source says what the decision says")
     assert "whether a source settles the question at all" in judging
     assert "takes anything away from what was approved" in judging
@@ -1563,71 +1561,9 @@ def test_each_prompt_says_how_a_decision_on_the_verifiers_own_finding_is_named(
     """A finding the verifier raised itself carries no routed slug, so the
     repairable paragraph says, once, to give a decided one a slug of its own,
     and the returning verification is told it may reject by that slug."""
-    text = prompt.read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(prompt)
     repairable = paragraph_containing(text, REPAIRABLE_PHRASE)
     own = sentence_carrying(repairable, "a slug of your own")
     assert "distinct from every slug routed to this story" in own
     naming = sentence_carrying(repair_slot_paragraph(text), REJECTED)
     assert "the slug of your own" in naming
-
-
-#: The passages this story writes in, each by the reading that finds it, and
-#: the words that find this story's sentences within them.
-PASSAGES = {
-    "default": lambda text: paragraph_containing(text, DEFAULT_OPENING),
-    "repairable": lambda text: paragraph_containing(text, REPAIRABLE_PHRASE),
-    "repair-pass slot": repair_slot_paragraph,
-}
-NEEDLES = (
-    "no existing source settles",
-    "opposite remedies",
-    "an existing source settles is not a reason",
-    WORDS_ALONE,
-    f"`{DECISION}`",
-    "never remove any of it",
-    "a slug of your own",
-    "whether the source says what the decision says",
-    REJECTED,
-    "Undo it with the routes you already have",
-    "Only the decisions this record carries",
-)
-
-
-def decision_sentences(text: str) -> tuple:
-    """Every sentence of the walked passages carrying one of the needles,
-    passage by passage — the reading the parity assertion compares."""
-    return tuple(
-        (key, tuple(one for one in sentences(read(text))
-                    if any(needle in one for needle in NEEDLES)))
-        for key, read in PASSAGES.items())
-
-
-def test_this_storys_sentences_read_the_same_in_both_prompts():
-    """The refactor workflow's verifier prompt carries the same sentences in
-    the same words. Each passage is asserted to carry some, so equality is
-    between found sentences rather than between two empty readings."""
-    texts = shipped_prompt_texts()
-    assert len(texts) > 1, texts
-    found = {name: decision_sentences(text) for name, text in texts.items()}
-    for name, passages in found.items():
-        for key, carried in passages:
-            assert carried, (name, key)
-        carried_needles = {needle for _, carried in passages
-                           for one in carried for needle in NEEDLES
-                           if needle in one}
-        assert carried_needles == set(NEEDLES), (name, set(NEEDLES) - carried_needles)
-    assert len(set(found.values())) == 1, found
-
-
-def test_the_comparison_tells_a_prompt_whose_sentence_drifted_apart():
-    """Control for the equality above: a copy of one shipped prompt with one
-    of this story's sentences reworded on a line it occupies whole, put back
-    through the same reading beside the other prompt, reads differently."""
-    texts = shipped_prompt_texts()
-    name = sorted(texts)[0]
-    drifted = texts[name].replace("refine what was approved",
-                                  "refine what was agreed", 1)
-    assert drifted != texts[name]
-    found = {decision_sentences(text)
-             for text in {**texts, name: drifted}.values()}
-    assert len(found) == 2
