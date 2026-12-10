@@ -263,6 +263,7 @@ REFERENCES = {
     r"category (above|below) that owns a defect in the tests": ("{{retry_routes}}",),
     r"documenter's changed-files record (above|below)": ("{{documenter_changed_files}}",),
     r"pass record (above|below)": ("{{correction_pass_result}}", "{{repair_pass_result}}"),
+    r"repair record (above|below)": ("{{repair_pass_result}}",),
     r"standards' to say(?: as well)?, injected (above|below)": ("{{repository_standards}}",),
     r"attempt produced, injected (above|below)": ("{{inspection_findings}}",),
     r"claim support result (above|below)": ("{{claim_support_result}}",),

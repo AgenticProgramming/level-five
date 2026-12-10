@@ -2801,17 +2801,21 @@ def test_the_accounting_offers_no_way_to_stop_a_run():
     # rejected one; `postponed`, the postponed repairs the returning
     # verification declined or left unanswered; and `own_findings`, the
     # findings the checking stage raised itself, as it wrote them. Each is an
-    # input to the rule and none is a way to stop anything.
+    # input to the rule and none is a way to stop anything. `followed`
+    # (story-310) names the findings an earlier stretch's inspection routed,
+    # which are decided in that stretch's record: an input too.
     assert list(parameters) == [
         "run_dir", "target_root", "config", "harness_root", "story_id",
         "artifact", "attempt", "verdict", "refused_slugs", "abandoned",
-        "rejected", "refused_files", "decided", "postponed", "own_findings"]
+        "rejected", "refused_files", "decided", "postponed", "own_findings",
+        "followed"]
     # No stage list, because it inspects nothing, and no runner, because it
     # invokes nothing — the two the post-story sibling has that this does not.
     assert set(sibling) - set(parameters) == {"stages", "runner"}
     assert set(parameters) - set(sibling) == {
         "artifact", "attempt", "verdict", "refused_slugs", "abandoned",
-        "rejected", "refused_files", "decided", "postponed", "own_findings"}
+        "rejected", "refused_files", "decided", "postponed", "own_findings",
+        "followed"}
 
 
 @pytest.mark.parametrize("text", ["", "not json", "[1, 2]"],

@@ -2094,6 +2094,12 @@ UNBROUGHT_ANSWERS = {
         DROPPED_ON_THE_DECLINE),
     "declined at once": (
         [declining(reason=DECLINE_REASON)], FILED_ON_THE_DECLINE),
+    "declined at once, in an entry giving it in full": (
+        [verdict(decline=[{
+            "slug": SLUG, "reason": DECLINE_REASON,
+            story_inspection.RAISED_FIELD: "MARKER-IN-FULL the same defect",
+            story_inspection.RAISED_PATHS: [FOUND["paths"][0]]}])],
+        FILED_ON_THE_DECLINE),
 }
 
 
@@ -2108,7 +2114,9 @@ def test_a_finding_no_pass_brought_into_the_resumed_entry_is_followed_by_its_slu
     it is named once as repaired, by its slug, and that record owes nothing.
     Declined by name after that, it is filed once with that reason, or, judged
     not worth filing, filed nowhere and named among the discarded. Declined by
-    name at once, it is filed with that reason rather than as never started.
+    name at once, it is filed with that reason rather than as never started,
+    and so it is where the declining entry gives the finding in full: the
+    entry declines it in that record and raises no second finding in this one.
 
     Left alone — the control — that record goes on owing the fix, and the
     finding is filed once as never started."""
@@ -2476,6 +2484,28 @@ def test_a_finding_of_its_own_is_left_where_only_its_wording_part_went_back(
     else:
         ground = spent_ground(earlier_entry(carried), "own_left")
         assert account == {**abandoned_on(OWN_SLUG, ground), **BESIDE_IT}
+
+
+def test_a_finding_one_pass_carried_as_both_kinds_is_filed_with_both_its_files(
+        tmp_path, filings):
+    """One verdict asks for a repair of the checking stage's own finding in one
+    file and a wording fix of it in another, and one pass carries both. The
+    verification it returns to declines the finding by name, and the brief
+    filed for it names both files. A verdict asking for the repair alone is
+    the control: its brief names that file and not the other."""
+    wording = {**OWN, "path": inspected.CHANGED_TEST}
+    for name, corrected in (("both", [wording]), ("one", [])):
+        target, harness = fresh(tmp_path, name)
+        run = drive(target, harness, tmp_path, per_attempt=[[]], name=name,
+                    verdicts=[verdict(repair=[OWN], correct=corrected),
+                              declining(reason=DECLINE_REASON, slug=OWN_SLUG)])
+        assert run.code == 0, run.messages
+        assert run.state["repair_pass_count"] == 1
+        assert run.state["correction_pass_count"] == len(corrected)
+        (brief,) = [one["payload"] for one in run.queue
+                    if one["payload"]["slug"] == OWN_SLUG]
+        assert set(brief["paths"]) == {
+            one["path"] for one in (OWN, *corrected)}
 
 
 #: The defect an inspection routed on an attempt the run then retried, raised
@@ -3045,12 +3075,12 @@ def ending_of(run, key: str) -> dict:
     }
 
 
-DROPPING_OWN = declining(reason=LATER_REASON, dropped=LATER_DROP, slug=OWN_SLUG)
-DECLINING_OWN = declining(reason=LATER_REASON, slug=OWN_SLUG)
+DROPPING_OWN_LATER = declining(reason=LATER_REASON, dropped=LATER_DROP, slug=OWN_SLUG)
+DECLINING_OWN_LATER = declining(reason=LATER_REASON, slug=OWN_SLUG)
 #: The drop again, in an entry giving the finding in words of its own, as one
 #: raising a finding only to leave it does.
 NAMING_OWN_AGAIN = verdict(decline=[{
-    **DROPPING_OWN["declined_findings"][0],
+    **DROPPING_OWN_LATER["declined_findings"][0],
     story_inspection.RAISED_FIELD: "MARKER-NAMED-AGAIN the helper misses a case",
     story_inspection.RAISED_PATHS: [OWN["path"]]}])
 ONE_FILE_REFUSED = verdict(repair=[fixed.OWN_REACHABLE, fixed.OWN_FROZEN])
@@ -3083,28 +3113,28 @@ ACROSS_A_STOP = {
                   verdict(repair=[OWN], reject={OWN_SLUG: fixed.REJECTION_REASON})),
          finishing(PASS)], *FILED),
     "corrected, then declined": (
-        [stopping(verdict(correct=[OWN])), finishing(DECLINING_OWN)], *FILED),
+        [stopping(verdict(correct=[OWN])), finishing(DECLINING_OWN_LATER)], *FILED),
     "corrected, then dropped": (
-        [stopping(verdict(correct=[OWN])), finishing(DROPPING_OWN)], *DROPPED),
+        [stopping(verdict(correct=[OWN])), finishing(DROPPING_OWN_LATER)], *DROPPED),
     "corrected, then raised again only to be left": (
         [stopping(verdict(correct=[OWN])), finishing(NAMING_OWN_AGAIN)],
         *DROPPED),
     "refused, then dropped": (
-        [stopping(ALL_REFUSED), finishing(DROPPING_OWN)], *DROPPED),
+        [stopping(ALL_REFUSED), finishing(DROPPING_OWN_LATER)], *DROPPED),
     "refused, then dropped two stretches later": (
         [stopping(ALL_REFUSED), stopping(ELSEWHERE),
-         finishing(DROPPING_OWN)], *DROPPED),
+         finishing(DROPPING_OWN_LATER)], *DROPPED),
     "never started, then dropped": (
         [stopping(verdict(repair=[OWN])),
-         finishing(DROPPING_OWN, start_stage=VALIDATING)], *DROPPED),
+         finishing(DROPPING_OWN_LATER, start_stage=VALIDATING)], *DROPPED),
     "corrected, then declined after an unrelated repair": (
         [stopping(verdict(correct=[OWN])),
-         finishing(ELSEWHERE, DECLINING_OWN)], *FILED),
+         finishing(ELSEWHERE, DECLINING_OWN_LATER)], *FILED),
     "corrected, then dropped after an unrelated repair": (
         [stopping(verdict(correct=[OWN])),
-         finishing(ELSEWHERE, DROPPING_OWN)], *DROPPED),
+         finishing(ELSEWHERE, DROPPING_OWN_LATER)], *DROPPED),
     "refused, then dropped after an unrelated repair": (
-        [stopping(ALL_REFUSED), finishing(ELSEWHERE, DROPPING_OWN)], *DROPPED),
+        [stopping(ALL_REFUSED), finishing(ELSEWHERE, DROPPING_OWN_LATER)], *DROPPED),
     "refused, then raised for another file after an unrelated repair": (
         [stopping(ALL_REFUSED),
          finishing(ELSEWHERE, verdict(repair=[fixed.OWN_THIRD]), PASS)], *FILED),
@@ -3171,7 +3201,7 @@ def test_only_the_first_attempt_after_a_resume_looks_at_the_stretch_before(
     judgement."""
     stretches = [stopping(ALL_REFUSED), finishing(
         MADE_AFTER_ALL, inspected.failing_into(inspected.RETRY_CATEGORY),
-        DECLINING_OWN)]
+        DECLINING_OWN_LATER)]
     for name, these in (("whole", without_a_stop(stretches)),
                         ("stopped", stretches)):
         run = run_in(tmp_path, name, these)
