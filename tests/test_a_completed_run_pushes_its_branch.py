@@ -102,6 +102,7 @@ import contextlib
 import inspect
 import io
 import json
+import re
 import shutil
 import subprocess
 import time
@@ -1976,6 +1977,56 @@ def test_the_sentence_naming_how_the_board_hears_names_l5_reconcile_where_an_ada
     held = story_coordinator.board_hears_through_reconcile(config)
     assert f"{command}{launching.where_printed_commands_run()}" in held
     assert "story/a-branch" not in held
+
+
+def names_the_moment(sentence: str, moment: str) -> bool:
+    """Whether `sentence` names `moment` as a word of its own."""
+    return re.search(rf"(?<!\w){re.escape(moment)}(?!\w)", sentence) is not None
+
+
+def speaks_of_the_copy(sentence: str) -> bool:
+    """Whether `sentence` says the plan is copied onto the item."""
+    return re.search(r"\bcop(?:y|ies)\b", sentence) is not None
+
+
+@pytest.mark.parametrize("copy", [True, False], ids=["a-copy-waits-too", "the-move-alone"])
+@pytest.mark.parametrize("moment", [item_update.PLANNED, item_update.READY_TO_MERGE])
+def test_the_sentence_names_the_moment_it_speaks_of_and_the_copy_where_one_waits(moment, copy):
+    """Since story-308 the one sentence also serves an approval whose push
+    did not land, where the moment is planned and the story's copy of the plan
+    waits beside the move. It names the moment it is given and no other, and
+    speaks of the copy exactly where one waits; naming the command and the
+    branch is as it was."""
+    config = conftest.tracker_block()
+
+    said = story_coordinator.board_hears_through_reconcile(
+        config, "story/a-branch", status=moment, copy=copy)
+
+    command = story_coordinator.reconcile_command()
+    assert command in said
+    assert "story/a-branch" in said
+    # Read without the command, whose path is wherever this harness is.
+    words = said.replace(command, "")
+    assert [one for one in item_update.STATUSES if names_the_moment(words, one)] == [moment]
+    assert speaks_of_the_copy(words) is copy, said
+
+
+def test_under_a_configured_command_the_sentence_names_the_moment_and_no_command_to_run():
+    """`l5-reconcile` reads a tracker through a built-in adapter alone, so a
+    target reaching its tracker through a command is told which moment the
+    board will not hear of on its own, and is given no command that would
+    refuse it. The sentence for a target naming an adapter, which gives one,
+    is the control."""
+    by_command = {item_update.COMMAND_KEY: "xyzzy-tells-the-item"}
+
+    said, control = (story_coordinator.board_hears_through_reconcile(
+        config, "story/a-branch", status=item_update.PLANNED, copy=True)
+        for config in (by_command, conftest.tracker_block()))
+
+    assert [one for one in item_update.STATUSES if names_the_moment(said, one)] \
+        == [item_update.PLANNED]
+    assert story_coordinator.reconcile_command() not in said
+    assert story_coordinator.reconcile_command() in control
 
 
 def test_a_rerun_after_a_push_that_landed_says_the_remote_holds_the_tip(

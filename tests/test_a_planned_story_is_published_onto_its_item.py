@@ -43,7 +43,9 @@ Every absence asserted here carries a demonstration that it can fail:
     publish's own failure line, so the move was asked of a command that did
     refuse the document;
   * "a rejected plan and a refused push publish nothing" sit beside the
-    approved, pushed session that publishes;
+    approved, pushed session that publishes; and, since story-308, "a push
+    that landed says nothing of an item left as it was" sits beside the
+    refused push whose session says it;
   * "what was published is not the text the session wrote" sits beside the
     equality that shows what *was* published — the artifact as committed;
   * "the markers the sync and query jobs wrote survive a publish" is
@@ -841,11 +843,16 @@ MAY_REACH_THE_SEAM = {
         "and publishes nothing",
     # story-307: l5-reconcile reads the moments and their order, holds each
     # status read to the item-update bound, and moves an item through the
-    # coordinator's one status move rather than asking the seam itself.
+    # coordinator's one status move rather than asking the seam itself. Since
+    # story-308 it also puts back a copy an item lacks, through the approval
+    # module's one composition of the document question, which
+    # tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py holds
+    # it to.
     str(Path("orchestration") / "reconcile.py"):
         "reads the moments and their order, judges the bound each status read "
-        "is held to through item_update.bound_from, and moves an item only "
-        "through the coordinator's status move",
+        "is held to through item_update.bound_from, moves an item only "
+        "through the coordinator's status move, and puts back a missing copy "
+        "only through the approval module's document question",
 }
 
 
@@ -1680,6 +1687,58 @@ def test_a_push_that_failed_publishes_nothing(tmp_path, planning_harness):
     refs = remote_refs(session.planning.remote)
     assert refs.get(f"refs/heads/{branch}") == refs["refs/heads/main"], refs
     assert "refusing" in output, output
+
+
+def test_a_push_that_failed_says_each_item_was_left_and_how_the_branchs_story_catches_up(
+        tmp_path, planning_harness):
+    """Since story-308 the developer is told what the failed push left
+    untold. A session that wrote two plans puts them on one branch, so each
+    story has a line saying nothing was copied onto its item and it was not
+    moved to planned, and the line of the story the branch is named for alone
+    ends with how the board catches up, in the sentence the coordinator
+    composes for a plan under this target's configuration.
+
+    The control is the same session over a target built alike whose push
+    lands: both plans are published, and nothing of this is said. What the
+    sentence says where an adapter is named, and at the approval a run makes,
+    `tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py` holds.
+    """
+    two_plans = ((relative_artifact(), planned(ADDING["name"])),
+                 (artifact_relative(SECOND_ID),
+                  story_text(ADDING["name"], story_id=SECOND_ID, mandate=False)))
+    session = a_publishing_target(tmp_path, "held-back")
+    config = harness_config.load_config(session.planning.root)
+    branch = story_coordinator.story_branch(config, PLANNED_ID)
+    hears = story_coordinator.board_hears_through_reconcile(
+        config, branch, status=item_update.PLANNED, copy=True)
+    refuse_updates_of(session.planning.remote, branch)
+
+    status, output = plan_session(session, planning_harness, "--brief", KEY,
+                                  artifacts=two_plans)
+
+    assert status != 0, output
+    assert publishes_asked(session.questions) == []
+
+    def left_untold(printed: str, story_id: str) -> list[str]:
+        """The lines naming the story that say its item was not moved to
+        planned."""
+        return [line for line in printed.splitlines() if f"({story_id})" in line
+                and re.search(rf"\bnot\b.*\b{re.escape(item_update.PLANNED)}\b", line)]
+
+    (named_for,) = left_untold(output, PLANNED_ID)
+    (beside,) = left_untold(output, SECOND_ID)
+    for line in (named_for, beside):
+        assert KEY in line and re.search(r"\bcopied\b", line), line
+    assert named_for.endswith(hears), named_for
+    assert hears not in beside, beside
+
+    landed = a_publishing_target(tmp_path, "not-held-back")
+    status, output = plan_session(landed, planning_harness, "--brief", KEY,
+                                  artifacts=two_plans)
+    assert status == 0, output
+    assert len(publishes_asked(landed.questions)) == len(two_plans)
+    assert hears not in output, output
+    assert left_untold(output, PLANNED_ID) == left_untold(output, SECOND_ID) == [], output
 
 
 # --------------------------------------------------------------------------

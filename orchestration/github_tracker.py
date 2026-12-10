@@ -5,7 +5,8 @@ publishes a planned story onto an item or moves its Status, one in each
 question, records a passing suite run as a commit status and looks one up,
 says what its tracker still needs set up (`_setup`), closes the brief a merged
 story was planned from (`_close`) and reads, without writing, which of a
-story's moments an item's Status stands for (`_status`). A plan whose copy
+story's moments an item's Status stands for and which stories' copies the
+item carries (`_status`). A plan whose copy
 would put an issue's body over `BODY_LIMIT` is published as the shortened copy
 the question carries, linked to the committed artifact on the repository its
 push address names (`_artifact_link`), by the rule `tracker_jobs.fitted_body`
@@ -1397,33 +1398,37 @@ def _board_item(job: _Job, issue: str, key: str) -> str:
 
 
 def _status(job: _Job, question: bytes) -> str:
-    """Which moments the item's Status stands for, read without writing.
+    """Which moments the item's Status stands for and which stories' copies its
+    body carries, read without writing.
 
-    The issue's state is read, and, where a board is configured, the board,
-    the issue's item on it — found among the issue's own board items, never by
-    adding it — and that item's field values, every page of them; the Status
-    is the value of the configured status field, matched by the one rule a
-    field name is matched by. An issue on no item of the board answers no
-    column. Every read is asked again as every read is, and one that cannot
-    be made fails the job: a column that cannot be read is not an empty one.
+    The issue's state and body are read in one request, and, where a board is
+    configured, the board, the issue's item on it — found among the issue's
+    own board items, never by adding it — and that item's field values, every
+    page of them; the Status is the value of the configured status field,
+    matched by the one rule a field name is matched by. An issue on no item
+    of the board answers no column. The copies are answered with a board and
+    without one. Every read is asked again as every read is, and one that
+    cannot be made fails the job: a column that cannot be read is not an
+    empty one.
     """
     key = tracker_jobs.read_status_question(job, question)
-    read = job.read(["issue", "view", key, "--json", "id,state"])
+    read = job.read(["issue", "view", key, "--json", "id,state,body"])
     document = _json(read.stdout) if read.returncode == 0 else None
     if (not isinstance(document, dict) or not document.get("id")
             or not isinstance(document.get("state"), str) or not document["state"]):
         job.fail(f"the item {key} could not be read, so its column is not known{_said(read)}")
     closed = document["state"].upper() != "OPEN"
+    body = str(document.get("body") or "")
     if not job.project:
-        return tracker_jobs.status_answer(job, "", closed=closed, board=False)
+        return tracker_jobs.status_answer(job, "", closed=closed, board=False, body=body)
     job.read_the_project(cost=f"the column of {key} is not known")
     item = _board_item(job, str(document["id"]), key)
     if not item:
-        return tracker_jobs.status_answer(job, "", closed=closed, board=True)
+        return tracker_jobs.status_answer(job, "", closed=closed, board=True, body=body)
     job.item_id = item
     job.read_the_item()
     column = job.board_value(job.settings["status_field"])
-    return tracker_jobs.status_answer(job, column, closed=closed, board=True)
+    return tracker_jobs.status_answer(job, column, closed=closed, board=True, body=body)
 
 
 # ==========================================================================

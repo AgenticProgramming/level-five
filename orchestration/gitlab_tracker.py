@@ -6,8 +6,9 @@ each question, records a passing suite run as a commit status and looks one
 up, says what its tracker still needs set up — from its settings, and live,
 every configured column whose status label no board of the project has a list
 for — closes the brief a merged story was planned from, and reads, without
-writing, which of a story's moments an issue's status label stands for
-(`_status`), against gitlab.com or a self-managed GitLab. A plan whose copy
+writing, which of a story's moments an issue's status label stands for and
+which stories' copies the issue carries (`_status`), against gitlab.com or a
+self-managed GitLab. A plan whose copy
 would put an issue's description over `BODY_LIMIT` is published as the
 shortened copy the question carries, linked to the committed artifact in the
 project its push address names (`_artifact_link`). It does what the GitHub
@@ -1272,11 +1273,13 @@ def _close(job: _Job, question: bytes) -> str:
 # ==========================================================================
 
 def _status(job: _Job, question: bytes) -> str:
-    """Which moments the issue's status label stands for, read without writing.
+    """Which moments the issue's status label stands for and which stories'
+    copies its description carries, read without writing.
 
     The issue is read once, asked again as every read is, wherever its key
-    names it (`where`). Its state says whether it is closed. Where
-    `status_scope` is empty no board is configured and none is answered;
+    names it (`where`). Its state says whether it is closed, and its
+    description names the copies, answered with a board and without one.
+    Where `status_scope` is empty no board is configured and none is answered;
     otherwise its column is the value of its one label in that scope, none
     where it carries none, and every value joined where it carries several,
     which stands for no single moment. An issue that cannot be read fails the
@@ -1293,12 +1296,14 @@ def _status(job: _Job, question: bytes) -> str:
     if not isinstance(state, str) or not state:
         job.fail(f"the item {key} answered no state, so {unknown}")
     closed = state != "opened"
+    body = str(issue.get("description") or "")
     scope = job.settings["status_scope"]
     if not scope:
-        return tracker_jobs.status_answer(job, "", closed=closed, board=False)
+        return tracker_jobs.status_answer(job, "", closed=closed, board=False, body=body)
     held = [one[len(scoped(scope, "")):] for one in _labels(issue)
             if scope_of(one) == scope]
-    return tracker_jobs.status_answer(job, ", ".join(held), closed=closed, board=True)
+    return tracker_jobs.status_answer(job, ", ".join(held), closed=closed, board=True,
+                                      body=body)
 
 
 # ==========================================================================

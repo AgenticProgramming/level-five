@@ -1,34 +1,44 @@
 #!/usr/bin/env python3
 """Compare each story's tracker item with where the story's own record says it
-is, and with --apply move each item that is behind it.
+is, and with --apply move each item that is behind it and put back each copy
+of a story's plan its item lacks.
 
 Usage: l5-reconcile [--apply]
 
 Every story in flight — the stories l5-status lists — is compared with its
 item on the board. A story's record puts its item at planning while it is
-being planned or waits for approval, at planned once approved and not yet
-run, at in progress once its run has begun, stopped or paused, and at ready
-to merge once its run finished and the remote holds the finished branch, or
-no remote is configured. A finished story whose branch the remote does not
-hold is expected in progress, and its line says ready to merge waits on the
-branch reaching the remote; once you push the branch, l5-reconcile --apply is
-how its item reaches ready to merge. Each item that disagrees is reported,
-expected against actual. A story recording no brief, or at a stage no moment
-stands for, is named as not compared.
+being planned or waits for approval; at planned once it is approved, not yet
+run, and the remote holds its plan; at in progress once its run has begun,
+stopped or paused; and at ready to merge once its run finished and the remote
+holds the finished branch. Where no remote is configured, approved is planned
+and finished is ready to merge. A story whose branch has not reached the remote
+is expected a step behind — an approved one at planning, a finished one in
+progress — and its line says what planned or ready to merge waits on; once you
+push the branch, l5-reconcile --apply is how its item gets there. Each item
+that disagrees is reported, expected against actual. A story recording no
+brief, or at a stage no moment stands for, is named as not compared.
 
-With --apply each disagreeing item is moved forward to where the record puts
-it, through the same status move a run makes. An item ahead of its record, a
-closed item, and one whose brief another story in flight also records are
-reported and left where they are. A second run moves nothing.
+Once the remote holds a story's plan, or where there is no remote, the item
+should also carry the copy of the plan its approval puts there, whether the
+story is approved, has run or is finished. An item lacking it is reported
+whatever column it is in, and whether or not a board is configured.
+
+With --apply each missing copy is put on its item, the same copy an approval
+publishes, and then each disagreeing item is moved forward to where the record
+puts it, through the same status move a run makes, whatever became of the
+copy. A closed item is reported and left as it is. An item ahead of its record,
+and one whose brief another story in flight also records, are given their own
+story's copy and are reported and not moved. A second run writes nothing.
 
 It reads each item through the tracker adapter the configuration's tracker
 block names, held to item_update_timeout_seconds or its default, and refuses
 before anything where the configuration names no adapter or reaches its
 tracker in a way the harness cannot use. It writes nothing to git and never
 fetches; its only contact with a git remote is a bounded read of where the
-remote's copy of a finished branch stands. It exits zero where every read and
-every move succeeded, and non-zero, after comparing every other story, where
-one did not.
+remote's copy of a story's branch stands, made for an approved or a finished
+story and for any story whose item lacks its copy. It exits zero where every
+read, every copy and every move succeeded, and non-zero, after comparing every
+other story, where one did not.
 
 The target repository is found by walking up from the current directory to
 the nearest .harness/config.yaml.
@@ -49,7 +59,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog=reconcile.PROCESS,
                                      description=__doc__.split("\n\n")[0])
     parser.add_argument("--apply", action="store_true",
-                        help="move each item that is behind its story's record")
+                        help="move each item that is behind its story's record, and put "
+                             "back each copy of a plan an item lacks")
     given = parser.parse_args(sys.argv[1:] if argv is None else argv)
     target_root = harness_config.find_target_root(Path.cwd())
     config = harness_config.load_config(target_root)

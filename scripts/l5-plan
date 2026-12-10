@@ -229,7 +229,14 @@ cannot be published never takes the move down with it, and each outcome is a
 line of its own. A failed publish or move says what the command answered — its
 exit code and its words — and changes this script's exit status on no path:
 the commit and the push have already landed, and neither is reconsidered on a
-tracker's answer.
+tracker's answer. Where the push did not land or could not be confirmed
+nothing is published, and this script says, for each story whose item would
+have been told, that nothing was copied onto it and it was not moved to
+planned, and, for the story the branch is named for, how it catches up: through
+l5-reconcile --apply once the branch is on the remote, or straight away where
+there is no remote. Where the tracker is reached through a configured command,
+which l5-reconcile cannot read an item through, it says instead that nothing in
+the harness tells the board.
 
 A session given request text has no brief behind it, so the story files one for
 itself. The planner writes an own_brief block into the plan classifying it; once
@@ -2483,7 +2490,14 @@ def report(
     # approve and run it also says the run was not started, and names the
     # command that starts it once the commit is pushed — by --story and the
     # story's id, as the command that offers a plan later is named.
+    # Nothing is published either, because a projection may not name a plan that
+    # exists only in this clone, so each item an approval would have told is
+    # said to have been left as it was, with how the board catches up.
     if not plan_approval.push(PROCESS, target_root, remote):
+        plan_approval.say_held_back(
+            PROCESS, artifacts, config or {}, target_root,
+            names=plan_approval.names_of(plans), remote=remote,
+        )
         if choice == plan_approval.APPROVE_AND_RUN:
             print(
                 f"l5-plan: started no run; once the commit is pushed, run "
