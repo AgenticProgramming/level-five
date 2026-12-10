@@ -1870,7 +1870,7 @@ def test_every_shipped_stage_prompt_carries_the_slot():
     prompts = shipped_prompts()
     assert prompts
     for prompt in prompts:
-        text = (REPO_ROOT / "prompts" / prompt).read_text(encoding="utf-8")
+        text = conftest.prompt_as_given(prompt)
         assert text.count(slot) == 1, prompt
         assert f"{{{{{CORRECTION_FIELD}}}}}" in text, prompt
 
@@ -1914,7 +1914,7 @@ def test_the_assembler_renders_the_record_into_the_slot_and_none_without_it(
     assert without[REPAIR_FIELD] is None
 
     for prompt in shipped_prompts():
-        template = context_assembler.load_template(REPO_ROOT, prompt)
+        template = conftest.prompt_as_given(prompt)
         rendered = context_assembler.render(template, with_record)
         assert BEHAVIOUR_FINDING["finding"] in rendered, prompt
         assert "MARKER-STATEMENT" in rendered, prompt
@@ -1972,7 +1972,7 @@ def bounding_section(prompt: str) -> str:
     at the paragraph rather than at the mention, because the sentence that
     says what such a finding is precedes the sentence that names where it
     goes."""
-    text = (REPO_ROOT / "prompts" / prompt).read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(prompt)
     assert REPAIRABLE in text, prompt
     mention = text.index(REPAIRABLE)
     start = text.rindex("\n\n", 0, mention)
@@ -2005,6 +2005,6 @@ def test_the_bound_is_stated_beside_the_correctable_findings_one():
     correctable-findings section, and the correctable one still says words
     and never behaviour."""
     for prompt in shipped_verifier_prompts():
-        text = flowed((REPO_ROOT / "prompts" / prompt).read_text(encoding="utf-8"))
+        text = flowed(conftest.prompt_as_given(prompt))
         assert text.index(CORRECTABLE) < text.index(REPAIRABLE), prompt
         assert "never behaviour" in text, prompt

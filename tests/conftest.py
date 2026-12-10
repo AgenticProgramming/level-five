@@ -23,6 +23,7 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 # disappearance it exists to prevent.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import context_assembler  # noqa: E402
 import harness_config  # noqa: E402
 import markdown_fences  # noqa: E402
 import plan_approval  # noqa: E402
@@ -3360,6 +3361,41 @@ Granted commands:
 """
 
 
+def shared_texts_named(template: str) -> list[str]:
+    """The files of the shared texts a stage's template names, read off the
+    harness's own table of them."""
+    named = set(context_assembler.PLACEHOLDER.findall(template))
+    return [file for placeholder, file in context_assembler.SHARED_TEXTS.items()
+            if placeholder in named]
+
+
+def prompt_as_given(prompt: str | Path, root: Path = HARNESS_ROOT) -> str:
+    """A stage's prompt as the stage is given it: its template with every
+    shared text the template names put in place.
+
+    The one reader of what a prompt states. A sentence may be in the template
+    or in a shared text the template names, and may move between the two, so a
+    test asking what a stage is told reads it here and never off one file. The
+    placeholders a run fills with its own state are left as written, so a test
+    can still find the slot something is rendered under.
+
+    `prompt` is a template's file name, read beneath `root`, or the path of
+    one, read where it is with the shared texts beside it.
+    """
+    path = Path(prompt)
+    if not path.is_absolute():
+        path = Path(root) / "prompts" / path
+
+    def put_in_place(match: re.Match[str]) -> str:
+        name = context_assembler.SHARED_TEXTS.get(match.group(1))
+        if name is None:
+            return match.group(0)
+        return (path.parent / name).read_text(encoding="utf-8")
+
+    return context_assembler.PLACEHOLDER.sub(
+        put_in_place, path.read_text(encoding="utf-8"))
+
+
 def built_stage_prompt(stage_name: str) -> str:
     """The template `materialize_workflow` writes for a stage it was given.
 
@@ -3420,6 +3456,13 @@ def materialize_workflow(workflow: dict, root: Path, *,
     for stage in workflow["stages"]:
         text = supplied.get(stage["name"], built_stage_prompt(stage["name"]))
         (prompt_dir / stage["prompt"]).write_text(text, encoding="utf-8")
+        # A run refuses a stage whose template names a shared text that is not
+        # there, so the root carries each one a template names: the shipped
+        # one, unless the caller wrote its own.
+        for name in shared_texts_named(text):
+            if not (prompt_dir / name).exists():
+                shutil.copyfile(shipped_root / "prompts" / name,
+                                prompt_dir / name)
 
     if rules is None:
         if not (root / "rules").exists():

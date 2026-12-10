@@ -1453,7 +1453,7 @@ def test_the_naming_scan_reports_a_planted_violation(tmp_path):
 # and a module converted off the set fails because the list still names it. A
 # subset assertion either way would let one of those pass silently.
 #
-# It reads two routes to the same artifact.
+# It reads these routes to the same artifact.
 #
 # The first matches on the **shape of the path**, never on a helper name — the
 # same reasoning the second and third rules use. A path built by joining onto
@@ -1471,18 +1471,32 @@ def test_the_naming_scan_reports_a_planted_violation(tmp_path):
 # idiom the suite actually writes was the invisible one. Widening it added
 # eleven modules to the report in a single commit.
 #
+# The third and the fourth, added by story-309, are about a *prompt*, and
+# exist because what a stage is told came to be read through one shared reader:
+# a sentence may be in a stage's template or in a shared text the template
+# names, so a module asking what a stage is told no longer joins a path at all.
+# The third matches the **readers of a prompt**, `conftest.prompt_as_given` and
+# `context_assembler.load_template`, handed this repository's root, by name or
+# through the shared `harness_root` fixture, or left to the first one's
+# default, which is this repository. The fourth follows a name **from the
+# module that borrows it to the test module that defines it**: a module taking
+# from another test module a function, a fixture or a constant that hands on a
+# shipped prompt reads that prompt as surely as the module it borrowed from.
+#
 # What it does not cover, stated here because this is where a reader meets it:
 #
-#   * **an equivalent read of some other artifact reached through a
-#     helper in another module.** `harness_config.load_rules(REPO_ROOT)` and
-#     `context_assembler.load_template(REPO_ROOT, "story-implementer.md")` resolve
-#     live artifacts and are not reported: the path is joined inside the helper,
-#     in a module this scan is not looking at while it reads this one, and only
-#     the two *workflow* resolvers are named above. The scan reads what a
-#     module's own source states and follows nothing across a module boundary —
-#     including a helper one module borrows from another, which is why
-#     converting a module whose helpers another borrows puts the borrower in
-#     scope without the scan ever saying so.
+#   * **an equivalent read of some artifact other than a workflow or a prompt
+#     reached through a helper in another module.**
+#     `harness_config.load_rules(REPO_ROOT)` resolves a live artifact and is not
+#     reported: the path is joined inside the helper, in a module this scan is
+#     not looking at while it reads this one, and only the workflow resolvers
+#     and the prompt readers are named above. Nor is a workflow, a schema or the
+#     configuration that one test module borrows from another: the fourth route
+#     follows a prompt alone.
+#   * **a function that only writes a copy of a shipped prompt into a root it
+#     builds.** It hands nobody the prompt. The module that builds such a root
+#     is reported for the read it makes, and one that borrows the builder runs
+#     against the root it was given.
 #   * **the difference between a subject and an input.** This is the rule's
 #     central limit and it is not a small one. The scan cannot tell an assertion
 #     *about* the shipped workflow — which must read it — from an assertion that
@@ -1493,8 +1507,12 @@ def test_the_naming_scan_reports_a_planted_violation(tmp_path):
 #   * **a read resolved against a name this scan does not recognise.** A path
 #     built from a fixture parameter, an `os.environ` lookup, or a string
 #     concatenation rather than a `/` join is not seen; nor is a resolver handed
-#     a root it computed, such as `Path(module.__file__).parents[1]`. The scan
-#     does not evaluate expressions or track values.
+#     a root it computed, such as `Path(module.__file__).parents[1]`. The one
+#     parameter it does recognise, and for a prompt alone, is `harness_root`
+#     where the module binds no such name itself, because that is the shared
+#     fixture answering with this repository. The scan evaluates no expression,
+#     and the only values it follows are the ones the fourth route has to: which
+#     of a definition's own names hold what it read.
 #
 # And the same standing limit as everything mechanical here: it is not
 # tamper-proof. An edit deleting this check alongside a genuinely forced repair
@@ -1623,15 +1641,75 @@ def _resolves_a_workflow_through_a_helper(node: ast.AST) -> bool:
     return _is_a_repository_root_name(root)
 
 
+#: The family a prompt is reached through.
+PROMPTS = "prompts"
+
+#: The helpers that read a prompt out of a harness root, each with the
+#: parameter it takes the root by and where that stands among its arguments.
+#: `conftest.prompt_as_given` is the one the suite reads a stage's prompt
+#: through, and its root defaults to this repository;
+#: `context_assembler.load_template` is the one the harness renders with, and
+#: has no default.
+PROMPT_READERS = {"prompt_as_given": ("root", 1),
+                  "load_template": ("harness_root", 0)}
+READS_HERE_BY_DEFAULT = ("prompt_as_given",)
+
+#: The shared fixture that answers with this repository's root, by the name a
+#: test asks for it under.
+SHARED_ROOT_FIXTURE = "harness_root"
+
+
+def _binds_at_the_top(tree: ast.Module, name: str) -> bool:
+    """Whether a module defines or imports `name` itself."""
+    return any(
+        (isinstance(node, ast.FunctionDef) and node.name == name)
+        or (isinstance(node, (ast.ImportFrom, ast.Import))
+            and any((alias.asname or alias.name) == name for alias in node.names))
+        for node in tree.body)
+
+
+def _is_the_shared_root(node: ast.AST, tree: ast.Module) -> bool:
+    """Whether this name is the shared fixture's, which it is wherever the
+    module has no fixture of its own by that name."""
+    return (isinstance(node, ast.Name) and node.id == SHARED_ROOT_FIXTURE
+            and not _binds_at_the_top(tree, SHARED_ROOT_FIXTURE))
+
+
+def _reads_a_prompt_through_a_helper(node: ast.AST, tree: ast.Module) -> bool:
+    """Whether this call reads a prompt out of *this* repository, on the terms
+    `_resolves_a_workflow_through_a_helper` reads a workflow's: the root is a
+    name standing for this repository, the shared fixture's among them, or is
+    left to a default that is this repository."""
+    if not isinstance(node, ast.Call) or _callee_name(node) not in PROMPT_READERS:
+        return False
+    parameter, place = PROMPT_READERS[_callee_name(node)]
+    root = next((keyword.value for keyword in node.keywords
+                 if keyword.arg == parameter), None)
+    if root is None and len(node.args) > place:
+        root = node.args[place]
+    if root is None:
+        return _callee_name(node) in READS_HERE_BY_DEFAULT
+    return _is_a_repository_root_name(root) or _is_the_shared_root(root, tree)
+
+
+def _joins_the_path_of_a_prompt(node: ast.AST, tree: ast.Module) -> bool:
+    """Whether this expression joins a path to this repository's prompts."""
+    return (_is_path_join(node) and PROMPTS in _path_fragments(node)
+            and any(_is_a_repository_root_name(inner)
+                    or _is_the_shared_root(inner, tree)
+                    for inner in ast.walk(node)))
+
+
 def live_artifact_reads(source: str, module: str) -> list[Flag]:
-    """Every path in one module that resolves a live harness artifact.
+    """Every place one module's own source resolves a live harness artifact.
 
     A join rooted at one of the module-level names that stand for this
     repository — `_names_the_repository_root`, the same recognition the first
     and third rules use rather than a second copy of it — whose literal
-    segments reach one of the five families. A path a test built for itself,
-    under `tmp_path` or a local it assembled, names none of those roots and is
-    not this rule's business.
+    segments reach one of the five families, a workflow resolver or a prompt
+    reader handed this repository, or a join to a prompt from the shared root
+    fixture. A path a test built for itself, under `tmp_path` or a local it
+    assembled, names none of those roots and is not this rule's business.
 
     Only the outermost join of a chain is reported, so
     `REPO_ROOT / "prompts" / "story-tester.md"` is one read rather than two.
@@ -1663,9 +1741,20 @@ def live_artifact_reads(source: str, module: str) -> list[Flag]:
                         f"fixture for the second case"),
             ))
             continue
+        if _reads_a_prompt_through_a_helper(node, tree):
+            flags.append(Flag(
+                module=module, line=node.lineno,
+                reason=(f"reads the live harness artifact under {PROMPTS!r} "
+                        f"through {_callee_name(node)}; that is right when what "
+                        f"a stage is told is what the assertion is about, and "
+                        f"wrong when the assertion merely needed a prompt — "
+                        f"build a fixture for the second case"),
+            ))
+            continue
         if not _is_path_join(node) or id(node) in nested:
             continue
-        if not _names_the_repository_root(node):
+        if not (_names_the_repository_root(node)
+                or _joins_the_path_of_a_prompt(node, tree)):
             continue
         reached = [segment for segment in _path_fragments(node)
                    if segment in LIVE_ARTIFACT_SEGMENTS]
@@ -1682,17 +1771,200 @@ def live_artifact_reads(source: str, module: str) -> list[Flag]:
     return flags
 
 
-def live_artifact_reading_modules() -> list[str]:
-    """Every module under tests/ the scan reports, by name.
+# The fourth route: a prompt one test module takes from another
+#
+# Each module's top-level definitions are read for what they *hand on*: what a
+# function returns, yields, asserts about or passes to something, and what a
+# constant holds. A definition hands on a shipped prompt where one of those is
+# a read the routes above report, or a name that itself hands one on, in the
+# same module or another. A module that takes such a name from another test
+# module is then reported at the place it takes it.
 
-    Discovered by globbing, never by naming, so a module that starts reading a
-    live artifact joins this set the moment it lands — which is what makes the
-    equality below bite.
-    """
-    return sorted(
-        path.name for path in all_modules()
-        if live_artifact_reads(path.read_text(encoding="utf-8"), path.name)
-    )
+
+#: The calls that write a file. What is inside one is written, not handed on.
+COPYING_CALLS = ("write_text", "write_bytes", "copyfile", "copy", "copy2",
+                 "copytree")
+
+#: What stands, among the things a definition hands on, for a shipped prompt
+#: it read itself.
+READ_HERE = ("", "")
+
+
+def _bound_by(node: ast.AST) -> tuple[list[ast.expr], ast.expr] | None:
+    """The targets and the value of a node that binds names to a value."""
+    if isinstance(node, ast.Assign):
+        return node.targets, node.value
+    if isinstance(node, ast.AnnAssign) and node.value is not None:
+        return [node.target], node.value
+    if isinstance(node, (ast.For, ast.comprehension)):
+        return [node.target], node.iter
+    if isinstance(node, ast.withitem) and node.optional_vars is not None:
+        return [node.optional_vars], node.context_expr
+    return None
+
+
+def _names_in(targets: list[ast.expr]) -> set[str]:
+    return {inner.id for target in targets for inner in ast.walk(target)
+            if isinstance(inner, ast.Name)}
+
+
+class _Module:
+    """One test module as the fourth route reads it: its top-level
+    definitions, and the names it takes from other modules of the suite."""
+
+    def __init__(self, name: str, source: str, suite: set[str]):
+        self.name = name
+        self.tree = ast.parse(source)
+        #: Each name it imports from another module of the suite, as that
+        #: module and the name there.
+        self.taken: dict[str, tuple[str, str]] = {}
+        #: Each module of the suite it imports whole, by the name it uses.
+        self.aliases: dict[str, str] = {}
+        #: Every place it takes something from another module, as the line and
+        #: what is taken.
+        self.places: list[tuple[int, tuple[str, str]]] = []
+        attributes = []
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.ImportFrom) and node.module in suite:
+                for alias in node.names:
+                    taken = (node.module, alias.name)
+                    self.taken[alias.asname or alias.name] = taken
+                    self.places.append((node.lineno, taken))
+            elif isinstance(node, ast.Import):
+                self.aliases.update({alias.asname or alias.name: alias.name
+                                     for alias in node.names if alias.name in suite})
+            elif isinstance(node, ast.Attribute):
+                attributes.append(node)
+        self.places += [(node.lineno, self.named(node)) for node in attributes
+                        if self.named(node)]
+        self.definitions: dict[str, list[ast.AST]] = {}
+        for node in self.tree.body:
+            names = ({node.name} if isinstance(node, (ast.FunctionDef, ast.ClassDef))
+                     else _names_in(_bound_by(node)[0]) if _bound_by(node) else set())
+            for name in names:
+                self.definitions.setdefault(name, []).append(node)
+
+    def named(self, node: ast.AST) -> tuple[str, str] | None:
+        """The definition of the suite this node names, as its module and its
+        name there, or None where it names none."""
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id in self.taken:
+                return self.taken[node.id]
+            if node.id in self.definitions:
+                return self.name, node.id
+        if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                and node.value.id in self.aliases):
+            return self.aliases[node.value.id], node.attr
+        return None
+
+    def handed_on_by(self, name: str) -> set[tuple[str, str]]:
+        """What the name hands on to whoever takes it from this module: what
+        each definition of it here does, or, for a name this module only
+        passes along, the one it took."""
+        if name in self.taken and name not in self.definitions:
+            return {self.taken[name]}
+        return set().union(*map(self.hands_on, self.definitions.get(name, ())))
+
+    def hands_on(self, definition: ast.AST) -> set[tuple[str, str]]:
+        """What one definition hands on: `READ_HERE` for a shipped prompt it
+        reads, and each definition of the suite it names — less what it only
+        writes into a file, and less what it only binds to a name of its own,
+        which is followed to where that name is used."""
+        given: dict[int, set] = {}
+        for node in ast.walk(definition):
+            if (_reads_a_prompt_through_a_helper(node, self.tree)
+                    or _joins_the_path_of_a_prompt(node, self.tree)):
+                given[id(node)] = {READ_HERE}
+            elif self.named(node):
+                given[id(node)] = {self.named(node)}
+        written = {id(inner) for call in ast.walk(definition)
+                   if isinstance(call, ast.Call)
+                   and _callee_name(call) in COPYING_CALLS
+                   for inner in ast.walk(call)}
+        held: dict[str, set] = {}
+
+        def within(nodes) -> set:
+            found: set = set()
+            for node in nodes:
+                if id(node) in written:
+                    continue
+                found |= given.get(id(node), set())
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                    found |= held.get(node.id, set())
+            return found
+
+        bound = _bound_by(definition)
+        if bound:
+            return within(ast.walk(bound[1]))
+        bindings = [one for one in map(_bound_by, ast.walk(definition)) if one]
+        grew = True
+        while grew:
+            grew = False
+            for targets, value in bindings:
+                found = within(ast.walk(value))
+                for name in _names_in(targets):
+                    if not found <= held.get(name, set()):
+                        held[name] = held.get(name, set()) | found
+                        grew = True
+        only_bound = {id(inner) for _, value in bindings for inner in ast.walk(value)}
+        return within(node for node in ast.walk(definition)
+                      if id(node) not in only_bound)
+
+
+def borrowed_prompt_reads(sources: dict[str, str]) -> dict[str, list[Flag]]:
+    """For each module of a suite, by file name, every place it takes from
+    another module of it a name that hands on a shipped prompt."""
+    suite = {Path(file).stem for file in sources}
+    modules = {Path(file).stem: _Module(Path(file).stem, source, suite)
+               for file, source in sources.items()}
+    # Every name one module takes from another, and every name those hand on in
+    # turn: the rest of the suite is nobody's to borrow.
+    handed: dict[tuple[str, str], set] = {}
+    asked = [taken for module in modules.values() for _, taken in module.places]
+    while asked:
+        home, name = taken = asked.pop()
+        if taken == READ_HERE or taken in handed:
+            continue
+        handed[taken] = modules[home].handed_on_by(name)
+        asked += handed[taken]
+    reading = {READ_HERE}
+    grew = True
+    while grew:
+        found = {taken for taken, given in handed.items() if given & reading}
+        grew = not found <= reading
+        reading |= found
+
+    flags: dict[str, list[Flag]] = {file: [] for file in sources}
+    for file in sources:
+        for line, (home, name) in sorted(modules[Path(file).stem].places):
+            if (home, name) in reading:
+                flags[file].append(Flag(
+                    module=file, line=line,
+                    reason=(f"takes {name} from {home}, which hands on the live "
+                            f"harness artifact under {PROMPTS!r}; that is right "
+                            f"when what a stage is told is what the assertion is "
+                            f"about, and wrong when the assertion merely needed "
+                            f"a prompt"),
+                ))
+    return flags
+
+
+def suite_sources() -> dict[str, str]:
+    """Every module under tests/, by file name. Discovered by globbing, never
+    by naming, so a module that starts reading a live artifact is scanned the
+    moment it lands — which is what makes the equality below bite."""
+    return {path.name: path.read_text(encoding="utf-8") for path in all_modules()}
+
+
+def live_artifact_reading_modules(sources: dict[str, str] | None = None) -> list[str]:
+    """Every module of a suite the scan reports, by file name: one whose own
+    source resolves a live artifact, and one that takes a shipped prompt from
+    another module. The suite is this repository's unless a control hands in
+    one of its own."""
+    sources = suite_sources() if sources is None else sources
+    borrowed = borrowed_prompt_reads(sources)
+    return sorted(file for file, source in sources.items()
+                  if live_artifact_reads(source, file) or borrowed[file])
 
 
 #: Every module permitted to resolve a live harness artifact, and why. The
@@ -1757,6 +2029,16 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "lands on — the module builds it under tmp_path, and every absence it "
         "asserts of a shipped document is controlled by the same check against "
         "the same declaration with the violation planted in it",
+    "test_a_briefs_evidence_follows_its_opening.py":
+        "the documents telling a brief's writers where its evidence goes are "
+        "its subject: the Inspector's and the assistant's prompts, the filing "
+        "skill and the brief schema's account of a title, each taken as it "
+        "ships from test_a_brief_is_titled_for_its_end_state.py, which "
+        "declares the same read. The claim is that this repository tells its own two producers "
+        "of briefs to open in plain English and put the evidence after it, "
+        "which a prompt the module wrote could only say back. Each absence is "
+        "controlled against the superseded wording planted into a copy of the "
+        "shipped document",
     "test_a_completed_run_says_what_became_of_its_findings.py":
         "every run it drives goes through a workflow it derives from a built "
         "one and a target it constructs, because the stage list, the artifact "
@@ -1798,6 +2080,13 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "fixture template would show only what the module had just written "
         "into it, and could say nothing about what this repository's stages "
         "are shown",
+    "test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision.py":
+        "every run it drives goes through a workflow it derives from the "
+        "sibling modules' built ones. The prompts it reads are the subject of "
+        "the criteria that read them: that each shipped workflow's verifier "
+        "is told which choice a source settles, how a decided repair is "
+        "recorded, and how the verification it returns to judges one. A "
+        "fixture prompt would say nothing about what either verifier is told",
     "test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py":
         "every run it drives goes through a workflow it derives from the "
         "sibling modules' built ones and a target it constructs, because the "
@@ -1842,6 +2131,30 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "asserts of the shape — that the field cannot be left out — is "
         "controlled by the same validator against the same shipped schema with "
         "the field taken off a conforming brief, which reports it",
+    "test_a_finding_raised_only_to_be_left_is_listed_or_filed.py":
+        "every run it drives goes through the sibling modules' built workflow "
+        "and targets. What it reads live is what each shipped verifier's "
+        "prompt says about the finding naming the tests a run may not remove: "
+        "the severity it asks for, because the claim is that a brief filed at "
+        "the severity this repository asks for passes the floor this harness "
+        "applies by default, and where it says this run's earlier verdicts "
+        "are, because the claim is that a run keeps them there after a retry "
+        "and after a resume. A severity or a place the module wrote could not "
+        "be wrong about any of it",
+    "test_a_gap_in_the_storys_own_code_is_finished_under_a_recorded_decision.py":
+        "every run it drives goes through a workflow it derives from the "
+        "sibling modules' built ones. The prompts it reads are the subject of "
+        "the criteria that read them: that each shipped workflow's verifier is "
+        "told when a decision may rest on the story's own code, when the "
+        "coordinator refuses one, and that rejecting one rolls it back. A "
+        "fixture prompt would say nothing about what either verifier is told",
+    "test_a_necessary_edit_outside_the_confinement_is_routed.py":
+        "every run it drives goes through workflows it builds. The verifier's "
+        "prompt it reads is the subject of the criteria that read it: that "
+        "the passages introducing the tester's record and the revert check's "
+        "say what each record holds and leave the judgement to the stage, "
+        "naming every field a run's own record carries. The old passage, "
+        "carried as a literal, is what the same reading reports",
     "test_a_planned_section_is_kept_as_intent.py":
         "what this repository ships is the whole of its subject: that "
         "prompts/section-status-layer.md states each part of the section-status "
@@ -1889,6 +2202,14 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "shipped assertions use, so every absence it asserts of the shipped "
         "tree is controlled by the same check against a constructed tree with "
         "the violation planted in it",
+    "test_a_repair_reaches_outside_the_storys_scope_within_bounds.py":
+        "every run it drives goes through a workflow and under execution rules "
+        "it builds, because the bounds are inputs to what is granted. The "
+        "prompts it reads are the subject of the criteria that read them: that "
+        "each shipped workflow's verifier is told the field that asks for an "
+        "extension, the bounds the coordinator holds one to, and when a "
+        "reasoned entry may be read as about something else. A fixture prompt "
+        "would say nothing about what either verifier is told",
     "test_a_resumed_stage_is_told_why_it_is_running_again.py":
         "every run it drives goes through workflows the sibling modules build, "
         "against harness roots and targets under tmp_path, because the stages, "
@@ -1901,31 +2222,31 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "the claim is that every stage prompt this repository ships carries "
         "the resume record's placeholder exactly once. A fixture prompt would "
         "only say back what the module had written into it",
+    "test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py":
+        "every run it drives goes through the sibling modules' built workflow. "
+        "The prompts it reads are the subject of the criteria that read them: "
+        "that each shipped workflow's verifier is told what a decline, a "
+        "restatement and each way of dropping a finding now do, and that no "
+        "shipped text says one of them is the only drop. A fixture prompt "
+        "would say nothing about what either verifier is told, and the "
+        "absence is controlled against each superseded wording planted into a "
+        "copy of a shipped prompt",
     "test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py":
         "what it resolves live is what its criteria are about and nothing "
-        "else: prompts/story-verifier.md and prompts/refactor-verifier.md — "
-        "found through the shipped workflows' inspection declarations rather "
-        "than named — because the claim is that this repository's own two "
-        "verdict-writing prompts state the inverted default, carry the cost "
-        "sentence once, state the right to decline once, give the repairable "
-        "paragraph the story-artifact bound, and agree in the passages the "
-        "story changed apart from a declared list of statements, each of which "
-        "is separately held to: the one story-214 gives the prompt of the "
-        "workflow that declares a stage whose work is validation, closing the "
-        "ground that a fix needing new validation must be filed, and the one "
-        "story-215 gives the same prompt, asking for the assertion a repaired "
-        "fix needs by the file it belongs in. The walk sets each aside a "
-        "sentence at a time and counts each per phrase, so a prompt carrying "
-        "one and not the other is reported rather than passing on a total, and "
-        "the module whose claim is that its statement is in the prompt it "
-        "belongs to asserts it present there and absent from the other. Every "
-        "remaining sentence of every walked passage stays in the comparison. "
-        "Which prompt may carry them comes off the shipped definitions "
+        "else: the prompt of each shipped workflow's judging stage, as that "
+        "stage is given it — found through the shipped workflows' inspection "
+        "declarations rather than named — because the claim is that this "
+        "repository's own verdict-writing prompts state the inverted default, "
+        "carry the cost sentence once, state the right to decline once and "
+        "give the repairable paragraph the story-artifact bound. It also "
+        "declares the readings of a passage one workflow's prompt keeps for "
+        "itself, which the modules about such a passage take from it. "
+        "Which prompt that is comes off the shipped definitions "
         "under workflows/, resolved through conftest.shipped_workflow against "
         "this repository's own configuration, because a declaration read as "
         "text carries the tests-directory token rather than the directory and "
         "because which workflow declares a validating stage is exactly what "
-        "the permitted statement says about its own. It also resolves "
+        "such a passage says about its own. It also resolves "
         "schemas/verification-result.schema.json, because the claim is that "
         "the verdict shape this harness ships gained an optional "
         "declined_findings array and refuses nothing it accepted before. A "
@@ -1935,11 +2256,16 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "after a verdict — the module drives the coordinator against the "
         "workflow and target its sibling test_inspection_findings_reach_the_story "
         "builds and derives every name from that. Every absence it asserts of "
-        "the shipped prompts is controlled against a copy with the removed "
-        "closing or the repeated right put back into it, and the widened "
-        "parity walk against a copy of each shipped prompt in turn with a "
-        "sentence the two share reworded in the very paragraph a permitted "
-        "statement sits in, which it still reports",
+        "the shipped prompts is controlled against a copy with the repeated "
+        "right put back into it or a statement cut out of it",
+    "test_a_small_finding_is_repaired_or_dropped_never_filed.py":
+        "every run it drives goes through the sibling modules' built workflow. "
+        "The prompts it reads are the subject of the criteria that read them: "
+        "that each shipped workflow's verifier is told size is a reason to "
+        "fix, which grounds for declining remain, and which field drops a "
+        "finding. A fixture prompt would say nothing about what either "
+        "verifier is told, and the ground it asserts gone is controlled "
+        "against a copy of a shipped prompt with the old clause put back",
     "test_a_stage_can_check_its_own_outputs.py":
         "every verdict it drives is taken against a workflow it builds with "
         "conftest.build_workflow, in a run directory it writes for itself, "
@@ -2019,6 +2345,24 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "what the module had just written into it. Every absence it asserts of "
         "those texts is controlled against a copy with the violation planted "
         "and put back through the same reading",
+    "test_a_verdict_asks_for_the_assertion_its_repair_needs.py":
+        "the run it drives goes through a workflow it builds. The prompts and "
+        "definitions it reads are its subject: that the verifier of the "
+        "shipped workflow declaring a stage whose work is validation is told "
+        "to ask for the assertion a fix needs, that the other shipped verifier "
+        "is not, and that the shipped routing takes such a pair through that "
+        "stage. It takes each prompt from "
+        "test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py, "
+        "which declares the same read, and each absence is controlled over a "
+        "copy of a whole shipped prompt with the passage cut or planted",
+    "test_a_verdict_repairs_a_finding_needing_new_validation.py":
+        "it drives no run: the claims are about the text two shipped prompts "
+        "carry — that the verifier of the workflow declaring a stage whose "
+        "work is validation is told a fix needing a new assertion is no reason "
+        "to decline, that the other is told neither thing, and that both keep "
+        "every other ground — so those prompts are the subject and are read "
+        "as their stages are given them. Each absence is controlled over a "
+        "copy of a whole shipped prompt with the passage cut or planted",
     "test_a_worktree_is_named_for_its_story.py":
         "the one thing it resolves live is the subject of one criterion and "
         "could be nothing else: schemas/harness-config.schema.json's "
@@ -2046,6 +2390,20 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "the check the real scripts apply. A fixture workflow would be one "
         "neither script loads. The targets, their remotes, their planning "
         "worktrees and every plan are built under tmp_path",
+    "test_artifact_schemas.py":
+        "which schema each shipped stage is handed for what it writes is the "
+        "subject of the cases that read a prompt: that the prompt of every "
+        "stage declaring a schema carries that schema's slot and not a copy of "
+        "it, and renders the schema file word for word. The stages and their "
+        "schemas come off the shipped definition for the same reason, and a "
+        "prompt the module wrote would carry whatever slot it had written",
+    "test_baseline_honesty.py":
+        "this module reads one prompt, rendered: the tester's, because the "
+        "claim of the section reading it is that the stage writing tests is "
+        "told to ask of this repository's commit graph whether it is the "
+        "subject or an input, and to build a history where it is an input. "
+        "Each phrase looked for is shown gone once that guidance is cut out of "
+        "the same render",
     "test_bookkeeping_self_route_budget.py":
         "every run it drives goes through a workflow it builds with "
         "conftest.build_workflow, because the two budgets a stage declares and "
@@ -2089,6 +2447,13 @@ DECLARED_LIVE_ARTIFACT_READERS = {
     "test_configured_test_location.py":
         "its subject is the configured test location and the token the shipped "
         "workflow carries for it, which only the shipped declaration states",
+    "test_context_assembler.py":
+        "what the assembler makes of the templates this repository ships is "
+        "the subject of the cases that read one: that each renders with no "
+        "placeholder left, carries the blocked paths the loaded rules declare "
+        "and the schema files word for word, and holds no schema written "
+        "inline. Where an edit to a shared text is the input, the shipped "
+        "files are mirrored under tmp_path and the edit is made there",
     "test_contract_assertions_bite.py":
         "its subject is whether this repository's own contract assertions fail "
         "when violated, which is a claim about the artifacts it ships",
@@ -2103,19 +2468,20 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "it' is a claim about what this repository deploys, and because which "
         "shipped schemas describe a coordinator suite record is answered by "
         "the artifacts this repository's own declarations name; and "
-        "prompts/story-verifier.md and prompts/story-tester.md, which are where a stage "
-        "reads who runs the suite and what it is given afterwards, so the "
-        "words those templates carry are the criterion rather than an input "
-        "to one",
+        "the prompts of the story workflow's verifier and tester, which are "
+        "where a stage reads who runs the suite and what it is given "
+        "afterwards, so the words those prompts carry are the criterion "
+        "rather than an input to one",
     "test_correction_pass.py":
         "its runs are driven against a workflow it builds, where the "
         "declaration, the categories and the artifact name are inputs. What "
         "remains has what is shipped as its subject: the schemas this "
         "repository ships for the correction-pass record and the verification "
         "result, the retry ceiling "
-        "in rules/execution-rules.json, and prompts/story-verifier.md, which is "
-        "where a verifier reads what may go in the field and so is the only "
-        "place the words-and-never-behaviour constraint can be asserted",
+        "in rules/execution-rules.json, and the verifier's prompt as that "
+        "stage is given it, which is where a verifier reads what may go in "
+        "the field and so is the only place the words-and-never-behaviour "
+        "constraint can be asserted",
     "test_cross_run_history.py":
         "its runs are driven against a workflow it builds and under execution "
         "rules of its own, because what a record says about an execution is a "
@@ -2128,15 +2494,23 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "rules/execution-rules.json, which is a deployment fact no stage can "
         "make — rules/ is blocked for every stage of every story — and which "
         "story-081 therefore asserts rather than makes",
+    "test_defective_retry_guidance.py":
+        "its routing runs go through workflows it builds. The prompts it "
+        "reads are the subject of the criteria that read them: that the "
+        "verifier of each shipped workflow is told where a blocking issue "
+        "falls and what each answer to the self-route does, and states no "
+        "shape of its own for a field the injected schema declares. A fixture "
+        "prompt would say nothing about what either verifier is told, and the "
+        "absence is controlled against a shape planted into each prompt",
     "test_documented_claim_support.py":
         "its runs are driven by a workflow it builds, which is where the "
         "declaration story-051 adds is an input. What remains has what is "
         "shipped as its subject: the schema this repository ships for the "
         "claim-support record and the inventory it is listed in; and "
-        "prompts/story-verifier.md and prompts/documenter.md, whose new criteria "
+        "the verifier's prompt and prompts/documenter.md, whose new criteria "
         "are asserted on the rendered prompt because what reaches the agent "
         "is the claim — a rendering that needs the shipped workflow to "
-        "resolve the routing table the verifier's own template prints, and "
+        "resolve the routing table the verifier's own prompt prints, and "
         "which reads this deployment's documentation retry category for the "
         "same reason story-045's module reads its routing table",
     "test_documenter_before_verification.py":
@@ -2148,8 +2522,9 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "story-045's acceptance criterion and which a built table would only "
         "assert back to the builder's arguments. test_the_template_restates_no_category_"
         "destination_or_when, test_the_template_declares_both_placeholders "
-        "and test_the_role_layer_says_the_documenters_output_is_part_of_the_"
-        "subject read prompts/story-verifier.md, the template this repository ships",
+        "and test_the_responsibilities_say_the_documenters_output_is_part_of_"
+        "the_subject read the verifier's prompt this repository ships, as that "
+        "stage is given it",
     "test_documenter_is_governed.py":
         "the shipped workflows are the whole of its subject: story-154's claim "
         "is that *this deployment's* documenter is confined to the configured "
@@ -2164,6 +2539,16 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "written. It resolves the two schemas the finding's required path is "
         "declared in and the shipped verifier and documenter templates for "
         "the same reason: what this repository ships is the claim",
+    "test_each_stage_checks_the_words_it_writes.py":
+        "what each stage this repository ships is told is the whole of its "
+        "subject: that every stage writing into the tree is given the rule on "
+        "checking its own words and one file states it, what the documenter is "
+        "told beside it, and what each verifier is told of its first look and "
+        "of one a pass returned to. The stages, the paths blocked for them and "
+        "the verdict schema injected into the same prompt are read off what "
+        "ships for the same reason. A fixture prompt would say only what the "
+        "module had written into it; each absence is controlled over a copy "
+        "with the violation planted",
     "test_escalation_summary.py":
         "its workflow reads were converted by story-048; what remains is the "
         "retry ceiling this repository declares in rules/execution-rules.json, "
@@ -2213,11 +2598,12 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "shipped stages moves the expectation with it",
     "test_harness_layer_extraction.py":
         "its subject is which prompts this repository ships carry a shared "
-        "partial and which do not, so the templates, the three partials, the "
-        "prompts a real run of the shipped workflow renders and the reading "
-        "stages of every shipped workflow, found through "
+        "partial and which do not, so the templates, the partials, the "
+        "prompts a real run of the shipped workflow renders and the stages of "
+        "every shipped workflow, found through "
         "conftest.shipped_workflow because which stages this repository ships "
-        "is what the section-status partial's reach is asserted over, are the "
+        "is what the reach of the section-status partial and of the text both "
+        "verifiers are given is asserted over, are the "
         "artifacts under test rather than inputs to it; the planner half "
         "drives the real scripts/l5-plan, which resolves this repository as "
         "its own harness root and so can only be compared against what is "
@@ -2239,6 +2625,14 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "scripts/l5-inspect and orchestration/inspection.py, whose source is "
         "read to show that the entry point holds no decision and that the "
         "module reaches the queue one way",
+    "test_inspection_findings_reach_the_story.py":
+        "every run it drives goes through a workflow it builds against a "
+        "target it constructs. The prompts it reads are the subject of one "
+        "criterion: that each shipped stage declaring an inspection is told, "
+        "where the findings are rendered, to name a finding by its slug and "
+        "what becomes of one it does not name. They are found through the "
+        "shipped definitions' declarations, and a fixture prompt would say "
+        "nothing about what either judging stage is told",
     "test_l5_tracker_answers_as_the_adapters_lookup_and_pass.py":
         "the configurations l5-tracker is run under are written into "
         "directories it owns; what it resolves live is the file that is its "
@@ -2262,8 +2656,8 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "builds, against a target under tmp_path, because the entry stage, the "
         "categories and the record names are inputs to the pass mechanism. "
         "What it resolves live is its subject and nothing else could be: the "
-        "correctable and repairable sections of prompts/story-verifier.md and "
-        "prompts/refactor-verifier.md, because the claim is that this "
+        "correctable and repairable sections of the prompt each shipped "
+        "workflow's verifier is given, because the claim is that this "
         "repository tells both its verifiers the deferral rule, the "
         "blocked-path bound and the one-file-never-a-directory rule, and the "
         "repair-pass slot paragraph in each shipped writing-stage prompt, "
@@ -2386,6 +2780,14 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "its workflow reads were converted by story-048; what remains is the "
         "schema this repository ships for the self-route record and the "
         "retry ceiling declared in rules/execution-rules.json",
+    "test_shared_baseline_resolution.py":
+        "the resolution itself is asked of repositories it builds. The two "
+        "prompts it reads, rendered, are the subject of the cases that read "
+        "them: that this repository's tester is told an absence needs a "
+        "demonstration that it can fail and to use the shared resolution, and "
+        "its verifier that an absence without one is a finding. The control "
+        "renders a template without the guidance, which the same reading "
+        "reports",
     "test_shipped_workflow_is_valid.py":
         "the shipped workflow is the whole of its subject: whether this "
         "deployment's definition is well-formed and says what this project "
@@ -2424,6 +2826,21 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "prompts/story-tester.md, because the criterion is that this "
         "repository's own tester prompt shortened and names the guard, which "
         "only the shipped template can answer",
+    "test_suite_run_scope.py":
+        "every run it drives goes through a workflow it takes from "
+        "test_coordinator_runs_the_suite.py, which builds it. One of those "
+        "runs gives its judging stage the shipped verifier's prompt, taken "
+        "from the same module, because the claim is that the prompt this "
+        "repository ships renders the scope the coordinator recorded, and the "
+        "built workflow's own template would render whatever slot it had been "
+        "written with",
+    "test_the_approval_is_observed.py":
+        "every session and run it drives is against a target it builds. The "
+        "planner's prompt it reads, taken from test_planner_injection.py, is "
+        "the subject of the cases that read it: that the planner this "
+        "repository ships is told the mandate is not its to write, who writes "
+        "it, and what becomes of an artifact that arrives carrying one, and is "
+        "told so outside the story schema injected into it",
     "test_the_assist_agent_files_a_brief.py":
         "everything the filing decides is driven against a harness root it "
         "mirrors and a target repository it builds, because the workflow set, "
@@ -2457,6 +2874,13 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "over a mutant of the shipped launcher that renders with the prose "
         "partial alone, over the partial that does carry the harness-layer "
         "marks, and over the superseded wording carried here as literals",
+    "test_the_judging_stage_is_told_what_the_run_could_not_use.py":
+        "every record and run it drives is built under tmp_path. The prompts "
+        "it reads are the subject of one criterion: that each shipped "
+        "verifier is told of every field the coordinator adds to the findings "
+        "it hands over, which are read off records the coordinator wrote. A "
+        "fixture prompt would name whatever fields the module had written "
+        "into it",
     "test_the_kinds_a_brief_is_filed_under_are_stated_once.py":
         "the shipped files are the subject of some of its claims and an input "
         "to others, and the module keeps those uses apart. That no shipped "
@@ -2481,6 +2905,15 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "what the module wrote into it; each check is shown reporting a "
         "violation over a copy of the schema declaring one more key and over "
         "the template with lines taken out",
+    "test_the_verifier_prompts_state_shared_text_once.py":
+        "the verifier templates this repository ships, the text they share and "
+        "the definitions naming them are the whole of its subject: that "
+        "nothing is stated by two of them, that each passage a template keeps "
+        "gives a reason its own workflow bears out, and that each reference "
+        "to something above or below points the right way. Constructed "
+        "templates could only say back what the module had written into them; "
+        "each check is shown reporting a violation planted into a copy of the "
+        "shipped ones",
     "test_the_whole_suite_runs_on_windows_in_ci.py":
         "its subject is the CI workflows this repository ships: that "
         ".github/workflows/windows.yml runs on a schedule, when started by "
@@ -2518,6 +2951,14 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "execute this repository's story workflow, so the stages they are "
         "held to are the ones that shipped definition declares, read off it "
         "rather than typed",
+    "test_unfinishable_retry_verdict.py":
+        "its routing runs go through a workflow it builds. The prompts it "
+        "reads are the subject of the criteria that read them: that each "
+        "shipped verifier asks, wherever it asks for the judgement that a "
+        "retry cannot finish the work, for the stage a resume should enter, "
+        "and states no shape for either field the injected schema declares. "
+        "Each absence is controlled over a shape planted beside the field or "
+        "a copy of the prompt with the paragraph taken out",
     "test_validation_module_naming.py":
         "its subject is this repository's own module names, and the prose "
         "about them this repository ships: the prompt of the stage its "
@@ -2528,6 +2969,14 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "test_a_planned_section_is_kept_as_intent.py rather than typed, "
         "because which sections the deployed rule calls planned is what the "
         "search leaves out",
+    "test_what_became_of_a_finding_is_true_on_every_path.py":
+        "every run it drives goes through the sibling modules' built workflow. "
+        "The prompts it reads, taken from the modules that declare the same "
+        "reads, are the subject of the criteria that read them: that each "
+        "shipped verifier is told the latest decline decides, that a fix the "
+        "run never starts is left, and which rule its own slugs follow, and "
+        "that no verifier text restates the Inspector's rule. A fixture "
+        "prompt would say nothing about what either verifier is told",
     "test_what_the_inspector_files_is_not_noise.py":
         "every inspection it drives runs against a harness root it mirrors and "
         "a target repository it builds, where the configured floor, the "
@@ -2741,6 +3190,127 @@ def test_the_live_artifact_scan_leaves_a_module_that_builds_its_workflow_alone()
         "harness_config.load_workflow(harness_root, W['name'], {})",
         "harness_config.load_workflow(REPO_ROOT, W['name'], {})")
     assert len(live_artifact_reads(reached_for, "probe.py")) == 1
+
+
+@pytest.mark.parametrize("planted", [
+    pytest.param("T = conftest.prompt_as_given('a-stage.md')\n",
+                 id="the-shared-reader-with-the-root-defaulted"),
+    pytest.param("T = conftest.prompt_as_given('a-stage.md', REPO_ROOT)\n",
+                 id="the-shared-reader-with-a-root-argument"),
+    pytest.param("from conftest import prompt_as_given\n"
+                 "T = prompt_as_given('a-stage.md', root=conftest.HARNESS_ROOT)\n",
+                 id="the-shared-reader-imported-bare-with-a-named-root"),
+    pytest.param("def probe(harness_root):\n"
+                 "    return conftest.prompt_as_given('a-stage.md', harness_root)\n",
+                 id="the-shared-reader-handed-the-shared-root-fixture"),
+    pytest.param("T = context_assembler.load_template(REPO_ROOT, 'a-stage.md')\n",
+                 id="the-loader-the-harness-renders-with"),
+    pytest.param("def probe(harness_root):\n"
+                 "    return (harness_root / 'prompts' / 'a-stage.md').read_text()\n",
+                 id="a-path-joined-from-the-shared-root-fixture"),
+])
+def test_the_live_artifact_scan_reports_a_planted_read_of_a_prompt(planted):
+    """The third route, in each spelling the suite writes it: none of these
+    joins a path from a name the first route recognises, so a scan that had
+    lost this route would leave every one of them unreported."""
+    (flag,) = live_artifact_reads(planted, "probe.py")
+    assert repr(PROMPTS) in flag.reason
+    assert live_artifact_reading_modules({"test_probe.py": planted}) == ["test_probe.py"]
+
+
+def test_the_live_artifact_scan_leaves_a_module_reading_a_prompt_it_wrote_alone():
+    """The other half of that control: a root handed in by the module itself,
+    and a `harness_root` fixture of the module's own, are the module's and not
+    this repository's. The same source without that fixture is reported, for
+    each place it takes the name."""
+    asking = (
+        "def probe(harness_root, built):\n"
+        "    conftest.prompt_as_given('a-stage.md', built)\n"
+        "    context_assembler.load_template(harness_root, 'a-stage.md')\n"
+        "    return (harness_root / 'prompts' / 'a-stage.md').read_text()\n"
+    )
+    its_own = ("@pytest.fixture\n"
+               "def harness_root(tmp_path):\n"
+               "    return conftest.materialize_workflow(W, tmp_path)\n")
+    assert live_artifact_reads(its_own + asking, "probe.py") == []
+    assert len(live_artifact_reads(asking, "probe.py")) == 2
+
+
+#: A suite with a module that hands on a shipped prompt in each form one takes
+#: — what a function answers, what a constant holds — and one between it and
+#: whoever borrows: it hands on what it took, and passes a name along unused.
+#: Beside them, what that module hands on that is no prompt.
+A_SUITE = {
+    "test_reader.py": (
+        "def told(name):\n"
+        "    text = conftest.prompt_as_given(name)\n"
+        "    words = text.split()\n"
+        "    return words\n"
+        "TOLD = told('a-stage.md')\n"
+        "def counted(words):\n"
+        "    return len(words)\n"
+        "def a_root(tmp_path):\n"
+        "    for name in ('a-stage.md',):\n"
+        "        text = conftest.prompt_as_given(name)\n"
+        "        (tmp_path / name).write_text(text)\n"
+        "    return tmp_path\n"),
+    "test_between.py": (
+        "from test_reader import told\n"
+        "import test_reader as reader\n"
+        "def passed_on():\n"
+        "    return [word for word in told('a-stage.md')]\n"
+        "def counted_there(words):\n"
+        "    return reader.counted(words)\n"),
+}
+
+
+def what_a_borrower_is_reported_for(planted: str) -> list[Flag]:
+    """The places a module added to that suite takes a shipped prompt from
+    another module, its own source reading none itself."""
+    assert live_artifact_reads(planted, "test_borrower.py") == []
+    sources = {**A_SUITE, "test_borrower.py": planted}
+    reported = borrowed_prompt_reads(sources)["test_borrower.py"]
+    assert ("test_borrower.py" in live_artifact_reading_modules(sources)) == \
+        bool(reported)
+    return reported
+
+
+@pytest.mark.parametrize("planted,taken", [
+    pytest.param("from test_reader import told\n", "told", id="a-function"),
+    pytest.param("from test_reader import told as said\n", "told",
+                 id="a-function-under-another-name"),
+    pytest.param("from test_reader import TOLD\n", "TOLD", id="a-constant"),
+    pytest.param("import test_reader as reader\n"
+                 "def probe():\n"
+                 "    return reader.told('a-stage.md')\n", "told",
+                 id="a-function-of-a-module-imported-whole"),
+    pytest.param("from test_between import passed_on\n", "passed_on",
+                 id="a-function-handing-on-what-it-took"),
+    pytest.param("from test_between import told\n", "told",
+                 id="a-name-a-module-between-only-passes-along"),
+])
+def test_the_live_artifact_scan_reports_a_prompt_taken_from_another_module(
+        planted, taken):
+    """The fourth route, for each way a module takes a prompt from another:
+    its own source reads none, so only following the name to where it is
+    defined can report it."""
+    (flag,) = what_a_borrower_is_reported_for(planted)
+    assert f"takes {taken} from" in flag.reason
+
+
+@pytest.mark.parametrize("planted", [
+    pytest.param("from test_reader import counted\n",
+                 id="a-function-that-reads-none"),
+    pytest.param("from test_between import counted_there\n",
+                 id="a-function-handing-on-one-that-reads-none"),
+    pytest.param("from test_reader import a_root\n",
+                 id="a-builder-that-writes-a-copy-into-a-root"),
+])
+def test_the_live_artifact_scan_leaves_what_hands_on_no_prompt_alone(planted):
+    """Taken from the same modules the cases above are reported for, so "not
+    reported" is about what the name hands on and not about a route that
+    stopped following names."""
+    assert what_a_borrower_is_reported_for(planted) == []
 
 
 # --------------------------------------------------------------------------

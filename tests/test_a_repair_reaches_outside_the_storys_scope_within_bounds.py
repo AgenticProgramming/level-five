@@ -63,10 +63,7 @@ Every absence asserted here carries a demonstration that it can fail:
     field, which the bound decides on and which writes the announcement;
   * "a judgement where no reasoned entry bars is read by nothing" sits beside
     the identical judgement reported against the path the entry does bar,
-    which puts the entry and the reading into the line;
-  * "the shipped prompts state the judgement in one sentence" sits beside a
-    copy of one of them with that sentence reworded, which the same walk
-    reports as two renderings rather than one.
+    which puts the entry and the reading into the line.
 """
 
 from __future__ import annotations
@@ -2134,7 +2131,7 @@ def test_the_history_enum_names_both_kinds_and_the_coordinator_emits_both():
 @pytest.mark.parametrize("prompt", verifier_prompts(), ids=lambda p: p.name)
 def test_the_default_paragraph_extends_an_out_of_scope_fix_rather_than_declining(
         prompt: Path):
-    text = prompt.read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(prompt)
     default = paragraph_containing(text, DEFAULT_OPENING)
     assert "out of scope is not a reason" in default
     assert "extended" in default
@@ -2154,7 +2151,7 @@ def test_the_default_paragraph_extends_an_out_of_scope_fix_rather_than_declining
 @pytest.mark.parametrize("prompt", verifier_prompts(), ids=lambda p: p.name)
 def test_the_repairable_paragraph_names_the_field_and_states_the_three_bounds(
         prompt: Path):
-    text = prompt.read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(prompt)
     repairable = paragraph_containing(text, REPAIRABLE_PHRASE)
     assert f"`{EXTENSION}`" in repairable
     assert "rule the story changed" in repairable
@@ -2181,7 +2178,7 @@ def test_the_repairable_paragraph_names_the_field_and_states_the_three_bounds(
 @pytest.mark.parametrize("prompt", verifier_prompts(), ids=lambda p: p.name)
 def test_the_correction_bounds_paragraph_sends_a_span_to_repairable_findings(
         prompt: Path):
-    text = prompt.read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(prompt)
     bounds = paragraph_containing(text, CORRECTION_BOUNDS_PHRASE)
     assert "one per file" in bounds
     assert "repairable findings" in bounds
@@ -2190,43 +2187,9 @@ def test_the_correction_bounds_paragraph_sends_a_span_to_repairable_findings(
     assert "in one file" not in bounds
 
 
-def test_the_rewritten_passages_read_identically_between_the_shipped_prompts():
-    """The parity the sibling module holds, restated over the sentences this
-    story added: the sentence naming the field and the sentence naming the
-    bounds are found in each prompt and are the same sentence."""
-    prompts = verifier_prompts()
-    assert len(prompts) > 1
-    for needle in (f"`{EXTENSION}`", "three bounds", "out of scope is not a reason",
-                   "one per file"):
-        found = set()
-        for prompt in prompts:
-            text = prompt.read_text(encoding="utf-8")
-            carrying = [one for paragraph in (
-                paragraph_containing(text, DEFAULT_OPENING),
-                paragraph_containing(text, CORRECTION_BOUNDS_PHRASE),
-                paragraph_containing(text, REPAIRABLE_PHRASE),
-            ) for one in sentences(paragraph) if needle in one]
-            assert carrying, (prompt.name, needle)
-            found.add(tuple(carrying))
-        assert len(found) == 1, (needle, found)
-
-
 #: The lifting rule and the qualified ground, by the words each is found at.
 LIFTING_RULE = "plainly speaks to something else"
 PROTECTS_QUALIFIED = "protects the file where its reason speaks to the fix"
-
-#: The three passages the parity assertions walk, as the sibling module names
-#: them — the judgement is stated in the repairable one and the qualification
-#: in the default one.
-PASSAGE_OPENINGS = (DEFAULT_OPENING, CORRECTION_BOUNDS_PHRASE, REPAIRABLE_PHRASE)
-
-
-def sentences_carrying(text: str, needle: str) -> list[str]:
-    """Every sentence of the three passages this story writes in that carries
-    `needle`, flowed, so a clause straddling a newline is still found."""
-    return [one for opening in PASSAGE_OPENINGS
-            for one in sentences(paragraph_containing(text, opening))
-            if needle in one]
 
 
 @pytest.mark.parametrize("prompt", verifier_prompts(), ids=lambda p: p.name)
@@ -2238,7 +2201,7 @@ def test_each_prompt_states_the_judgement_and_when_a_reason_may_be_lifted(
     path carrying no judgement is refused, that the two refusals are worded
     differently, and the rule that a reason is lifted only where it plainly
     speaks to something else."""
-    text = prompt.read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(prompt)
     repairable = paragraph_containing(text, REPAIRABLE_PHRASE)
     assert f"`{JUDGEMENT}`" in repairable
     assert f"`{ADDRESSES}`" in repairable
@@ -2270,7 +2233,7 @@ def test_each_prompts_grounds_for_declining_qualifies_the_protected_file(
     The design-decision ground is read in the words story-219 left it in: a
     choice the plan did not make is a ground only where no existing source
     settles it, and a fix the plan's own words bar is a ground beside it."""
-    default = paragraph_containing(prompt.read_text(encoding="utf-8"),
+    default = paragraph_containing(conftest.prompt_as_given(prompt),
                                    DEFAULT_OPENING)
     assert PROTECTS_QUALIFIED in default
     assert "protects the file, or" not in default
@@ -2279,43 +2242,6 @@ def test_each_prompts_grounds_for_declining_qualifies_the_protected_file(
     assert ("a design decision the plan did not make and no existing source "
             "settles") in default
     assert "contradicts or is barred by something the plan does say" in default
-
-
-def test_the_judgement_reads_identically_between_the_shipped_prompts():
-    """The parity the sibling module holds, restated over the sentences this
-    story added: each is found in every shipped verifier prompt, and every
-    prompt states it in the same sentence."""
-    prompts = verifier_prompts()
-    assert len(prompts) > 1
-    for needle in (f"`{JUDGEMENT}`", f"`{ADDRESSES}`", f"`{SPEAKS_ELSEWHERE}`",
-                   LIFTING_RULE, PROTECTS_QUALIFIED, "worded differently"):
-        found = set()
-        for prompt in prompts:
-            carrying = sentences_carrying(prompt.read_text(encoding="utf-8"),
-                                          needle)
-            assert carrying, (prompt.name, needle)
-            found.add(tuple(carrying))
-        assert len(found) == 1, (needle, found)
-
-
-def test_the_parity_walk_tells_a_prompt_that_drifted_apart(tmp_path):
-    """Control for the parity above: the same comparison over a copy of one
-    shipped prompt whose judgement sentence has been reworded reports more
-    than one rendering, so the equality is about the two files rather than
-    about a walk that finds nothing to compare."""
-    opening = "A reason is lifted only where it"
-    first, second, *_ = verifier_prompts()
-    original = second.read_text(encoding="utf-8")
-    # One word rather than the whole clause: the shipped text wraps mid-rule,
-    # so only a flowed reading finds the clause and only a word finds the file.
-    assert "plainly" in original
-    drifted = tmp_path / second.name
-    drifted.write_text(original.replace("plainly", "obviously"),
-                       encoding="utf-8")
-    assert sentences_carrying(drifted.read_text(encoding="utf-8"), opening)
-    found = {tuple(sentences_carrying(path.read_text(encoding="utf-8"), opening))
-             for path in (first, drifted)}
-    assert len(found) == 2, found
 
 
 # ==========================================================================

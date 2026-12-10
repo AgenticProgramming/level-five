@@ -69,8 +69,9 @@ write them in, and a stage that ends without them has produced nothing:
 documentation-report.md: which documents you updated and why, or a
 statement that no documentation change was needed and why. It also names
 each planned section you marked built or split into a built part and a
-planned remainder, or says there was none, and names any line you met that
-seems meant as a mark but is not one.
+planned remainder, or says there was none, names any line you met that
+seems meant as a mark but is not one, and, on a correction or repair pass,
+names any other place you found making the statement the pass corrected.
 
 documenter-changed-files.json, your own record of every repository file
 this stage touched — the documents you edited, and nothing another stage
@@ -98,6 +99,18 @@ documents before generating story plans, so record what they will need.
 [Stage Layer]
 Review the completed story and update the architecture documents listed
 below where the story changed structure, behavior, or constraints.
+
+The check of your own words that the harness layer above asks for is, for a
+document, a search as well. Take the names each sentence you wrote or changed
+uses — a function, a key, a file, a stage — and search every document listed
+below for them. Where another passage says otherwise, correct whichever of the
+two the code contradicts, whether or not it is the one you wrote.
+
+On a correction or repair pass, check the words the pass has you write in the
+same way, and change only what the pass names. Where you find another place
+making the same statement, name it in documentation-report.md, with its file
+and the passage, rather than changing it, so the verification the pass returns
+to can raise it.
 
 [Runtime State Layer]
 The coordinator injects the current workflow state below. Treat the

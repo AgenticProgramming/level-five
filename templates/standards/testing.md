@@ -31,15 +31,28 @@ Replace these starter standards with your repository's real expectations.
   skipping or loosening a test of behaviour the change keeps, to get a run
   through, is weakening, whoever does it and however small the test. Removing
   a test that meets one of the criteria below for a test that is not needed
-  is not weakening, where a story the developer planned and approved to
-  remove it calls for that removal; removal under those criteria never
-  happens on a run's own initiative, so a test the suite held before the run
-  that is removed without its story calling for it, or that meets no
-  criterion, is weakening. A test the run itself wrote is not one of those:
-  where the criteria below say it is not needed it should not have been
-  written, so the run takes it out, which needs no call from its story, is
-  not weakening, and is not recorded as a removal. Rewriting a copy that a
-  change broke so that it accepts any value is not weakening either.
+  is not weakening in either of two cases: where a story the developer
+  planned and approved to remove it calls for that removal; and where the
+  story's own change is what made the test not needed, the stages of the
+  workflow the run is under may carry a removal, and a verification of the
+  run that passed asks for it, because a run whose verification has passed
+  has nothing left to get through. Removal under those criteria never happens
+  on a stage's own initiative, so a test the suite held before the run that
+  is removed with neither of those asking for it, or that meets no criterion,
+  is weakening. A test the run itself wrote is not one of those: where the
+  criteria below say it is not needed it should not have been written, so the
+  run takes it out, which needs no call from its story, is not weakening, and
+  is not recorded as a removal. An existing test that an edit of the run's
+  own made not needed has that edit undone rather than being removed. Neither
+  is done where a verification first notices the test after a correction or
+  repair pass returned to it, because a story that has come back from a fix
+  is not sent back again for one first noticed then: that test, whether the
+  run wrote it or the run's edit made it not needed, stays where it is and
+  goes in the one brief described next. Any other existing test that meets a
+  criterion, one that already met it before the run among them, stays where
+  it is, and the run files one brief naming all it found, so that a story can
+  be planned to remove them. Rewriting a copy that a change broke so that it
+  accepts any value is not weakening either.
   What tells it apart from loosening an assertion is what the test still
   checks afterwards: the rewritten test still asserts the behaviour the value
   governs and still fails where that behaviour breaks, while a loosened
@@ -73,11 +86,12 @@ Replace these starter standards with your repository's real expectations.
   something to check, in its own body or in the helper or fixture it rests
   on, rather than leaving that to a test of its own. A test that is not
   needed is not written, and one the suite held before the run is removed
-  only by a story planned and approved to remove it, which records each test
-  it removes with the criterion it meets, in these words, and why. So a
-  story that removes wording gets no standing test that the wording is gone,
-  unless the wording is a rule an agent tends to drift back toward: the stage
-  that judges the work establishes the removal from the diff.
+  only where the account of weakening above says it may be, by a run that
+  records each test it removes with the criterion it meets, in these words,
+  and why. So a story that removes wording gets no standing test that the
+  wording is gone, unless the wording is a rule an agent tends to drift back
+  toward: the stage that judges the work establishes the removal from the
+  diff.
 - Whatever the criteria above would say of them, these stay however they
   look. A test that is the only thing that would fail if a behaviour broke
   stays, however old it is. What documentation prose says is not a behaviour

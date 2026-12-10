@@ -100,7 +100,7 @@ DECLARATION = CONFINED_STAGE["revert_check"]
 ARTIFACT = DECLARATION["result"]
 DISCARDED = DECLARATION["discarded"]
 
-VERIFIER_PROMPT = conftest.HARNESS_ROOT / "prompts" / "story-verifier.md"
+VERIFIER_PROMPT = conftest.prompt_as_given("story-verifier.md")
 
 
 # --------------------------------------------------------------------------
@@ -493,7 +493,7 @@ def _says_permitted_edits_stand(passage: str) -> bool:
 
 def test_the_tester_slot_describes_every_file_touched_and_points_outside_at_the_check():
     guidance = _normalized(_tester_slot_guidance(
-        VERIFIER_PROMPT.read_text(encoding="utf-8")))
+        VERIFIER_PROMPT))
 
     assert "every repository file the tester" in guidance
     assert "outside the tester's confinement" in guidance
@@ -505,7 +505,7 @@ def test_the_tester_slot_describes_every_file_touched_and_points_outside_at_the_
 
 def test_the_revert_check_passage_presents_permitted_as_a_fact_to_judge():
     passage = _normalized(_revert_check_passage(
-        VERIFIER_PROMPT.read_text(encoding="utf-8")))
+        VERIFIER_PROMPT))
 
     # Permitted true is the tree needing the edits, not a closed question.
     assert "`permitted` of true means the tree needed the edits" in passage
@@ -534,7 +534,7 @@ def test_the_routed_record_the_verifier_is_told_about_is_the_one_the_coordinator
     assert confined.run(target, harness_root,
                         confined.forced_edit_outside)[0] == 0
     record = confined.record_of(target)
-    passage = _revert_check_passage(VERIFIER_PROMPT.read_text(encoding="utf-8"))
+    passage = _revert_check_passage(VERIFIER_PROMPT)
     for key in ("permitted", "reverted", "routed"):
         assert key in record
         assert f"`{key}`" in passage

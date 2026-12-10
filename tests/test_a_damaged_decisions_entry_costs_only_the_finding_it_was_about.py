@@ -1241,6 +1241,29 @@ def dropped_by_the_earlier_entry(tmp_path: Path, name: str) -> Path:
     return run_dir
 
 
+#: A finding a verdict named only to leave, with a classification a brief is
+#: filed from, under a slug nothing else in these records holds.
+NAMED_ONLY_SLUG = "zzz-entry-named-only-to-be-left"
+NAMED_ONLY = {
+    SLUG_PART: NAMED_ONLY_SLUG, "reason": DECLINE_REASON,
+    story_inspection.RAISED_FIELD:
+        "MARKER-ENTRY-NAMED-ONLY nothing checks the helper's empty case",
+    story_inspection.RAISED_PATHS: [inspected.CHANGED_TEST],
+    story_inspection.CLASSIFICATION: {
+        part: value for part, value in fixed.OWN_CLASSIFICATION.items()
+        if part != SLUG_PART},
+}
+
+
+def named_only_on_the_first_attempt(tmp_path: Path, name: str) -> Path:
+    """A retried entry whose first attempt's verdict named a finding only to
+    leave it, its second attempt's records as `recorded` writes them."""
+    run_dir = fixed.accounting_dir(tmp_path, name, DECLINED)
+    fixed.account(run_dir, verdict(decline=[NAMED_ONLY]))
+    recorded(run_dir, attempt=FIRST + 1)
+    return run_dir
+
+
 def at_the_root(name: str) -> Callable[[Path], Path]:
     return lambda run_dir: run_dir / name
 
@@ -1295,6 +1318,14 @@ SITUATIONS = {
         at_the_root(story_inspection.accounting_artifact_file(ARTIFACT, FIRST)),
         part_holding(DECLINED_LIST, DECLINED["slug"], OPTIONAL_PART),
         DECLINED["slug"], COST_NOT_FILED_FROM, DECLINE_REASON, FIRST),
+    # Since story-309 a finding a verdict named only to be left is filed
+    # whichever attempt named it, so of the same attempt its entry costs the
+    # finding what an entry of the last attempt's does.
+    "a finding named only to be left on an attempt before the last": Situation(
+        named_only_on_the_first_attempt,
+        at_the_root(story_inspection.accounting_artifact_file(ARTIFACT, FIRST)),
+        part_holding(OWN_LEFT_LIST, NAMED_ONLY_SLUG, OPTIONAL_PART),
+        NAMED_ONLY_SLUG, COST_FILED_UNDECIDED, DAMAGED_GROUND, FIRST),
     "a finding a later entry repaired": Situation(
         repaired_by_the_later_entry, in_the_earlier_entry(DECISIONS_RECORD),
         part_holding(DECLINED_LIST, DECLINED["slug"], OPTIONAL_PART),

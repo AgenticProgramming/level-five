@@ -21,12 +21,15 @@ derive rather than reddening them.
 The artifacts these stories change — the schemas and the two verifier
 prompts — are the **subject** of the last two sections, not an input to them,
 so those are reached through the shipped readers (`schema_validator.
-load_schema`, `context_assembler.schema_context`, `context_assembler.
-load_template`, `harness_config.workflow_names`) and the rendered prompt is
+load_schema`, `context_assembler.schema_context`,
+`harness_config.workflow_names`) and the suite's one reader of a prompt as its
+stage is given it (`conftest.prompt_as_given`), and the rendered prompt is
 read back out of a real run's directory. Reading a shipped artifact is right
 exactly there and nowhere else here, and it is reached through the helpers
-that resolve it rather than through a path this module joins, so this module
-stays off the live-artifact scan's list.
+that resolve it rather than through a path this module joins. The
+live-artifact scan in `tests/test_baseline_honesty.py` reports a prompt read
+through such a helper, so this module is on the scan's declared list, with its
+reason.
 
 The distinctions these stories live on are between failed verdicts that
 differ in one field. One reports an entry of its guidance unmet: ordinary
@@ -2509,23 +2512,23 @@ def test_the_placeholder_check_sees_the_ones_the_template_carries(
     """The control for the absence above, against the same regex and the
     template the prompt was rendered from, which does carry them."""
     _, verifier = rendered_verifier_prompt
-    template = context_assembler.load_template(harness_root, verifier["prompt"])
+    template = conftest.prompt_as_given(verifier["prompt"], harness_root)
 
     assert PLACEHOLDER.search(template) is not None
     assert "{{retry_guidance_schema}}" in template
 
 
 def guided_verifier_templates(harness_root: Path) -> dict[str, str]:
-    """The template of every shipped stage the guidance comparison routes —
-    each stage declaring a retry routing table, in every workflow the
-    harness root holds — by prompt name. Found through the definitions
-    rather than named."""
+    """The prompt of every shipped stage the guidance comparison routes, as
+    the stage is given it — each stage declaring a retry routing table, in
+    every workflow the harness root holds — by prompt name. Found through the
+    definitions rather than named."""
     found = {}
     for name in harness_config.workflow_names(harness_root):
         for stage in conftest.shipped_workflow(harness_root, name)["stages"]:
             if "on_failure" in stage:
-                found[stage["prompt"]] = context_assembler.load_template(
-                    harness_root, stage["prompt"])
+                found[stage["prompt"]] = conftest.prompt_as_given(
+                    stage["prompt"], harness_root)
     return found
 
 
@@ -2547,18 +2550,16 @@ def shape_statements(text: str) -> list[str]:
             for statement in SHAPE_STATEMENTS if statement in paragraph.lower()]
 
 
-def test_both_verifier_prompts_carry_the_passage_identically(harness_root):
+def test_every_verifier_prompt_says_where_a_blocking_issue_falls(harness_root):
     """The refactor workflow's verifier is routed by the same branch, so it
-    is told the same thing in the same words: the passage reads identically
-    in every shipped verifier template, and each carries what it must say."""
+    is told the same thing: the passage is in the prompt of every shipped
+    stage the guidance comparison routes, and says what it must there."""
     templates = guided_verifier_templates(harness_root)
-    passages = {name: the_passage(text) for name, text in templates.items()}
-
-    assert len(passages) > 1, passages
-    for name, passage in passages.items():
+    assert len(templates) > 1, sorted(templates)
+    for name, template in templates.items():
+        passage = the_passage(template)
         for phrase in WHERE_A_BLOCKING_ISSUE_FALLS:
             assert phrase in passage, (name, phrase)
-    assert len(set(passages.values())) == 1, passages
 
 
 def test_neither_verifier_prompt_states_the_fields_shape(harness_root):

@@ -36,10 +36,10 @@
       },
       "may_not_run_suite": true,
       "max_self_routes": 1,
-      "max_execution_cost_usd": 10,
+      "max_execution_cost_usd": 20,
       "max_execution_cost_usd_reason": "This workflow has no cost corpus of its own yet, so it inherits story-workflow's documenter ceiling until it has one; that definition's reason string carries the derivation the figure came from. Nothing reads this key; it records the judgement where a reader of the definition meets the number.",
-      "effort": "high",
-      "effort_reason": "high. The narrowest scope of any stage in this workflow -- confined to the configured architecture documents, writing prose and never behaviour, with no test asserting anything about what it produces -- and the smallest execution ceiling this definition declares. Its mistakes are cheap and are corrected by a correction pass rather than by a retry, so it is the one stage here that is not bought up. The share story-workflow's reason cites for its own documenter was measured on runs of that definition, which declares a tester stage this one does not, so it is not this definition's share, and this workflow has no cost corpus of its own yet to put in its place. Nothing reads this key; it records the judgement where a reader of the definition meets the value.",
+      "effort": "xhigh",
+      "effort_reason": "xhigh, the level this workflow's implementer runs at. This stage writes prose and never behaviour, and no test asserts anything about what that prose says, so a wrong sentence it leaves is found only by the verifier, behind a run of the whole suite, and costs that run and another verification. The stage is asked to check each sentence it writes against the code and against what the rest of the documents it maintains say of the same thing, and that check is judgement rather than typing. It was raised from high by story-309. The wording fixes story-workflow's reason counts were found on runs of that definition and not of this one, which has no corpus of its own yet; the stage and its prompt are the same in both. It keeps the smallest execution ceiling this definition declares, and stops one level short of the top because the stage that judges what it writes is there. Nothing reads this key; it records the judgement where a reader of the definition meets the value.",
       "claim_support": {
         "result": "claim-support-result.json"
       },
