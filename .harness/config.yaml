@@ -169,10 +169,14 @@ tracker:
 # story, and one path alone had 75 filed against it when this was measured on
 # 2026-09-17 — and an item the harness drops past the cap is an item the
 # inspector never dedupes against, with the drop named in the record and never
-# shown to the inspector. The bound on how long the query may run is not
-# raised beside it: it answers a full scope in under ten seconds at the
-# adapter's page limit, so the default holds.
+# shown to the inspector.
 filed_query_max_items: 200
+# How long one question to the tracker may take, in seconds. Dedupe's question
+# does not need it raised: it answers a full scope in under ten seconds. But
+# looking up one brief reads up to the whole GitHub board, and on 2026-12-10
+# that passed the default bound. #691 makes the lookup cheap; delete the key
+# once it has merged.
+filed_query_timeout_seconds: 90
 # How long filing one outbox entry may take before it is stopped, in seconds:
 # the bound the adapter's sync job is held to. An entry stopped at it is left
 # pending rather than failed — running past a bound establishes nothing about
