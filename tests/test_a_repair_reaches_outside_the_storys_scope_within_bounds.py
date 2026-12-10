@@ -2283,8 +2283,8 @@ def test_the_plan_time_reason_check_decides_as_it_did():
 
 
 def test_no_budget_key_is_read_for_extensions():
-    """No new key: the repair-pass block reads the budget it read before, and
-    the extension section names none. Read off the fixture's declaration and
+    """No new key: a repair that reaches outside the story's scope spends the
+    repair pass's own budget, and the extension section names none. Read off the fixture's declaration and
     the coordinator's own source."""
     declaration = stage_named(VERIFYING)["repair_pass"]
     assert set(declaration) == {"result", "budget"}

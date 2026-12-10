@@ -287,13 +287,14 @@ finding of your own as much as to a routed one.
 
 Record in correctable_findings a finding you judge correct, that one stage can
 fix mechanically, and whose repair is to the words alone — a comment, a
-docstring, a schema description, a document. The coordinator re-enters the
-workflow at the stage that owns it so the observation is acted on rather than
-shipping uncorrected. Name the retry category that owns that prose, spelled
+docstring, a schema description, a document. The coordinator sends the run
+back and the declared correction stage makes it, so the observation is acted
+on rather than shipping uncorrected. Name the retry category that owns that
+prose, spelled
 exactly as the categories above are: a category this workflow does not define
 escalates the run rather than being routed somewhere. Give each finding a
 `path`, the repository-relative file the words to correct are in. Naming it is
-what lets the stage the pass enters at change that one file for that pass: the
+what lets the correction stage change that one file for that pass: the
 coordinator grants that stage the files the findings name, and an edit to any
 other file is put to the revert check after the turn. A finding that names no
 path is refused by the schema, because the pass would have no scope to change
@@ -309,13 +310,13 @@ A correction pass corrects words and never behaviour. Do not record a finding
 there whose repair would change what any test asserts about the system, or
 what the code does — that is a repairable finding where one stage can make it
 in the file it names, and a blocking issue where it matters more than that.
-The file does not decide it: a correction pass enters at the declared
-correction stage alone, and that stage is granted every file the findings
-name, so a fix to the words alone that spans files is recorded here, one
+The file does not decide it: corrections are made at the declared correction
+stage alone, whatever else the verdict asks for, and that stage is granted
+every file the correctable findings name, so a fix to the words alone that spans files is recorded here, one
 finding per file, each naming the same slug in `location`. A fix that is not
 to the words alone and spans files is recorded as repairable findings, one per
 file, rather than here. Do not record one against the approved story artifact
-either: nothing rewrites that mid-run, and the stage the pass enters at is
+either: nothing rewrites that mid-run, and the stage that would make the fix is
 instructed to leave it alone, so such a finding has nowhere to be acted on.
 The passing verdict stands: recording a finding does not fail the run.
 
@@ -324,7 +325,7 @@ the words alone — one line of code, a slot one prompt has and its sibling
 lacks, a declaration a stage was never told about. Each finding names one
 file in `path` and, in its category, the one stage that owns that file, and
 its fix is not to prose alone — that is what separates it from a correctable
-finding, which is bounded to words and enters at the declared correction
+finding, which is bounded to words and made at the declared correction
 stage whatever category it carries. A fix spanning files is one finding per
 file, each naming the same slug in `location` and carrying its own category:
 the coordinator routes them as one pass entering at the earliest of those
@@ -332,7 +333,7 @@ stages in workflow order and running forward through the rest. Name the
 category that owns the fix, spelled exactly as the categories above are:
 unlike a correctable finding's category, this one chooses where the pass
 goes, because the coordinator resolves it through the routing table above to
-the stage that owns the file and re-enters there, running forward to
+the stage that owns the file, which makes the fix as the pass runs forward to
 verification again. A category this workflow does not define escalates the
 run. Naming the `path` grants the owning stage that one file for that pass,
 and an edit to any other governed file stays governed. The path is one file,
@@ -411,25 +412,44 @@ behaviour, and a brief's category, severity, confidence and effort — because
 if the run leaves it unfixed it is filed as a brief from those words, one
 left without them is dropped rather than filed, and the slug is how the
 verification the pass returns to can name its decision.
-A verdict carrying both kinds — correctable findings and
-repairable findings together — is routed as a correction pass, the cheaper
-one, and the repairable findings are deferred: they are named in the record
-the returning verification reads, under deferred_repairable_findings, and
-that verification must answer each of them — ask for it again in an entry
-naming it, or decline it by name in declined_findings with your reason. A
-returning verification that leaves one unanswered is sent back once to
-answer it, and a repair still unanswered after that is treated as declined
-without a reason and filed rather than fixed. The returning verification is
-given a clean-clone check of its own before its turn, and a repair pass routed
-from it is built on the tree that check verified. A repair pass is routed only
-from a verification whose clean-clone check passed on the tree as it stands,
-where the workflow declares one, because a repair may change behaviour and is
-built on a verified tree, and the verification it returns to is given a check
-of its own on the repaired tree. A repair pass is not a licence to revisit the work: it carries the
-findings and the corrections and nothing else. Do not record one against the
-approved story artifact either: nothing rewrites that mid-run, and the stage
-the pass enters at is instructed to leave it alone, so such a finding has
-nowhere to be acted on.
+Everything a passing verdict asks for goes back in one pass, correctable
+findings and repairable findings together. The pass enters at the earliest
+stage in workflow order that owns any of them — the stage the routing table
+gives each repairable finding, and the declared correction stage for the
+correctable ones — and the fixes are made in workflow order as the run comes
+forward to verification again. So the correction stage corrects the words in
+the files as the repairs before it left them: write a correction for the words
+as the repairs you ask for beside it will leave them, not only as they stand
+now.
+Beside a correctable finding, a repairable one waits for the next verification
+only where it cannot be made in that pass. Every one of them waits where the
+clean-clone check this verification was given did not pass on the tree as it
+stands, or where rejecting a decision here has the coordinator roll its change
+back and so move that tree. A repair pass is routed only from a verification
+whose clean-clone check passed on the tree as it stands, where the workflow
+declares one, because a repair may change behaviour and is built on a verified
+tree. And the findings of a fix whose decision rests on the story's own code
+wait where a correctable finding of the same verdict names a file of that fix:
+the coordinator compares such a fix with its checkpoint, and puts it back, a
+whole file at a time, so a wording fix in that file could not be told from it
+and would be undone with it. The findings that wait are named in the record
+the returning verification reads, under deferred_repairable_findings, and that
+verification must answer each of them — ask for it again in an entry naming
+it, or decline it by name in declined_findings with your reason. A returning
+verification that leaves one unanswered is sent back once to answer it, and a
+repair still unanswered after that is treated as declined without a reason and
+filed rather than fixed.
+A verification a pass returns to checks each fix the pass's records name, in
+the correction record and the repair record alike, against the tree as it now
+stands. Ask again, in an entry naming it, for one that was not made, or
+decline it by name in declined_findings with your reason; leave unnamed one
+you see was made. That verification is given a clean-clone check of its own
+before its turn, on the tree the pass left.
+A repair pass is not a licence to revisit the work: it carries the findings
+and the corrections and nothing else. Do not record one against the approved
+story artifact either: nothing rewrites that mid-run, and the stage that would
+make the fix is instructed to leave it alone, so such a finding has nowhere to
+be acted on.
 
 The category a `classification` gives a finding of your own is one of these
 kinds, each given with what it means and whether it is a defect, and spelled
@@ -694,8 +714,9 @@ is running again:
 Correction pass — present only when a passing verdict of this run carried
 correctable findings and the workflow re-entered to act on them. The
 coordinator wrote it, not an agent, and it names the findings and the stage
-they were routed to. This is not a retry: no retry budget was spent and the
-verdict that routed it still stands as passed:
+that makes them. Where the repair record below is present too, one pass
+carried both, and you check the fixes of each. This is not a retry: no retry
+budget was spent and the verdict that routed it still stands as passed:
 {{correction_pass_result}}
 
 Repair pass — present only when a passing verdict of this run, whose

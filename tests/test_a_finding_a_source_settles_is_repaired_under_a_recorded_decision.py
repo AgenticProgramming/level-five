@@ -40,8 +40,9 @@ The subjects, in the order the criteria state them:
     stood among the findings repaired and a rejected one among those sent to
     the backlog, in the lines it already wrote for them;
   * **nothing routes on confidence or blast radius**, a decision spends the
-    allowance any repairable finding spends, and a correction pass's deferral
-    records nothing;
+    allowance any repairable finding spends, and a decided repair postponed
+    while its verdict's corrections go back records nothing until a pass
+    carrying it routes;
   * **what this harness ships** — both verifier prompts, each as its stage is
     given it, the schemas' descriptions, the event kinds and the history
     declaration — read as the subject they are.
@@ -98,6 +99,11 @@ import test_inspection_findings_reach_the_story as inspected
 from test_inspection_findings_reach_the_story import (  # noqa: F401 - fixtures used by name
     filings,
     no_model,
+)
+from test_a_completed_run_says_what_became_of_its_findings import (
+    VERIFICATION_PASSED,
+    failing_the_check_on,
+    with_a_clean_clone_check,
 )
 from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
     DEFAULT_OPENING,
@@ -216,10 +222,14 @@ ROUTES = next(stage for stage in deciding_workflow()["stages"]
               if stage.get("inspection"))["on_failure"]["retry_routing"]
 
 
-def materialize(root: Path, *, budget: int = 2) -> Path:
+def materialize(root: Path, *, budget: int = 2, checked: bool = False) -> Path:
     """The workflow written where a run finds it, through the sibling's own
-    materializer, with templates that render the repair pass record."""
+    materializer, with templates that render the repair pass record.
+    `checked` declares the clean-clone check on the judging stage, for a case
+    that needs a verification to be given a red fresh-clone run."""
     workflow = deciding_workflow(budget)
+    if checked:
+        workflow = with_a_clean_clone_check(workflow)
     built = inspected.materialize(workflow, root, rules=RULES)
     for stage in workflow["stages"]:
         (built / "prompts" / stage["prompt"]).write_text(
@@ -238,12 +248,14 @@ def target(tmp_path: Path) -> Path:
                                   workflow=WORKFLOW_NAME)
 
 
-def fresh(tmp_path: Path, name: str, *, budget: int = 2) -> tuple[Path, Path]:
+def fresh(tmp_path: Path, name: str, *, budget: int = 2,
+          checked: bool = False) -> tuple[Path, Path]:
     """A target and a harness of their own, so one test can hold two runs side
     by side: a target that has run a story refuses to run it again."""
     return (inspected.build_target(tmp_path / f"{name}-target",
                                    workflow=WORKFLOW_NAME),
-            materialize(tmp_path / f"{name}-harness", budget=budget))
+            materialize(tmp_path / f"{name}-harness", budget=budget,
+                        checked=checked))
 
 
 # ==========================================================================
@@ -1262,7 +1274,7 @@ def test_verdicts_differing_only_in_confidence_and_blast_radius_run_alike(
 
 
 # ==========================================================================
-# The allowance a decision spends, and a correction pass's deferral
+# The allowance a decision spends, and a decided repair that waits
 # ==========================================================================
 
 
@@ -1312,8 +1324,9 @@ def test_the_same_decision_within_the_allowance_is_recorded_where_its_pass_route
     assert decision_records(run) == [projected(recorded)]
 
 
-#: A verdict carrying a correctable finding beside the decided repair, which
-#: is routed as a correction pass with the repair deferred.
+#: A verdict carrying a correctable finding beside the decided repair. Passed
+#: over a red fresh-clone run, as the two runs below give it, its correction
+#: goes back and the decided repair waits for the verification that returns to.
 CORRECTING_AND_DECIDING = {
     **PASS,
     "correctable_findings": [dict(inspected.CORRECTABLE_FINDING)],
@@ -1321,11 +1334,16 @@ CORRECTING_AND_DECIDING = {
 }
 
 
-def test_a_deferred_decision_is_recorded_once_its_repair_pass_routes(tmp_path):
-    """The correction pass defers the decided repair; the verification it
-    returns to raises it again, and only then is a repair pass routed and the
-    decision recorded — once."""
-    deferred_target, deferred_harness = fresh(tmp_path, "raised-again")
+def test_a_deferred_decision_is_recorded_once_its_repair_pass_routes(
+        tmp_path, monkeypatch):
+    """The correction goes back over a red run and the decided repair waits;
+    the verification that pass returns to raises it again, and only then is a
+    repair pass routed and the decision recorded — once. The returning
+    verification's verdict sits between the two passes, which is what says
+    the decision was not recorded while its repair waited."""
+    failing_the_check_on(monkeypatch, 1)
+    deferred_target, deferred_harness = fresh(tmp_path, "raised-again",
+                                              checked=True)
     run = drive(deferred_target, deferred_harness, tmp_path,
                 [CORRECTING_AND_DECIDING, repairing(OWN_DECIDED), PASS],
                 findings=(), name="raised-again")
@@ -1333,11 +1351,14 @@ def test_a_deferred_decision_is_recorded_once_its_repair_pass_routes(tmp_path):
     (corrected,) = inspected.events_of_kind(run, CORRECTION_ROUTED)
     (repaired,) = inspected.events_of_kind(run, ROUTED)
     (recorded,) = inspected.events_of_kind(run, DECISION_RECORDED)
-    assert corrected["sequence"] < repaired["sequence"] < recorded["sequence"]
+    _, returned, _ = inspected.events_of_kind(run, VERIFICATION_PASSED)
+    assert corrected["sequence"] < returned["sequence"] \
+        < repaired["sequence"] < recorded["sequence"]
     assert len(decision_records(run)) == 1
 
 
-def test_a_deferred_decision_never_raised_again_records_nothing(tmp_path):
+def test_a_deferred_decision_never_raised_again_records_nothing(
+        tmp_path, monkeypatch):
     """The same correction pass, with the verification it returns to raising
     nothing: no repair pass routes and nothing is recorded. The run above is
     the control.
@@ -1347,7 +1368,8 @@ def test_a_deferred_decision_never_raised_again_records_nothing(tmp_path):
     back with, so the repair is treated as declined without a reason — said
     in the run's events and left in the accounting under the verifier's own
     key — and the run completes on that verdict rather than escalating."""
-    deferred_target, deferred_harness = fresh(tmp_path, "deferred")
+    failing_the_check_on(monkeypatch, 1)
+    deferred_target, deferred_harness = fresh(tmp_path, "deferred", checked=True)
     run = drive(deferred_target, deferred_harness, tmp_path,
                 [CORRECTING_AND_DECIDING, PASS], findings=(), name="deferred")
     assert run.code == 0

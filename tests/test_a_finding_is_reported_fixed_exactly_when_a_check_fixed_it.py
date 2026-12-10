@@ -30,7 +30,9 @@ control run that differs from it in the one thing the case is about:
     later repair carrying no decision does not bring it back and one under a
     corrected decision does;
   * **a postponed repair** — the check a words-only correction returns to must
-    answer each repair that correction postponed. Asked for again, it is
+    answer each repair that waited while the correction went back, as one
+    does where the suite run the asking check was given was red. Asked for
+    again, it is
     repaired, a repair of the verifier's own included where only its
     classification carries its slug; declined by name, it is left on the
     decline's terms; left unanswered, that check runs again in place once,
@@ -170,11 +172,16 @@ FAILURE_BUDGET = 1
 
 
 def checking_workflow(*, repairs: int = PASSES, corrections: int = PASSES,
-                      send_backs: int = SEND_BACKS) -> dict:
+                      send_backs: int = SEND_BACKS,
+                      checked: bool = False) -> dict:
     """story-219's decided-repair workflow — the sibling inspection module's
     definition with a repair pass declared beside its correction pass — with
-    both allowances and the judging stage's re-run budgets set here."""
+    both allowances and the judging stage's re-run budgets set here. `checked`
+    declares the clean-clone check on the judging stage too, for the runs
+    whose first verification is given a red one."""
     workflow = decided.deciding_workflow(repairs)
+    if checked:
+        workflow = reported.with_a_clean_clone_check(workflow)
     for stage in workflow["stages"]:
         if stage.get("inspection"):
             stage["correction_pass"] = {**stage["correction_pass"],
@@ -624,22 +631,45 @@ def test_a_corrected_repair_the_run_has_no_pass_for_is_abandoned(
 # A repair a correction pass postponed
 # ==========================================================================
 
-#: The verdict that postpones: a correction of one routed finding beside a
-#: repair of the other, so the correction pass routes and the repair is
-#: deferred to the verification it returns to.
+#: The verdict that postpones where it passes over a red fresh-clone run: a
+#: correction of one routed finding beside a repair of the other, so the
+#: correction goes back and the repair waits for the verification it returns
+#: to. Passed over a green run, both go back in one pass.
 BOTH_KINDS = verdict(correct=[correction_of(OTHER_FOUND)],
                      repair=[repair_of(FOUND)])
 BOTH_ROUTED = [FOUND, OTHER_FOUND]
 
 
-def test_a_postponed_repair_asked_for_again_is_repaired(tmp_path, filings):
+def postponing_run(tmp_path: Path, monkeypatch, name: str,
+                   verdicts: list[dict], *, slug: str, **budgets):
+    """One completed run whose first verification is given a red fresh-clone
+    run, so its verdict's corrections go back and its repairs wait. `slug` is
+    the finding whose repair waits: the correction record carries it and no
+    repair pass went back with it, which is the premise every case here
+    rests on."""
+    checks = reported.failing_the_check_on(monkeypatch, 1)
+    run = run_of(tmp_path, name, verdicts, checked=True, **budgets)
+    # The suite the real check ran was green every time, so what postponed
+    # the repair is the substituted exit code.
+    assert checks and all(one.exit_code == 0 for one in checks)
+    record = json.loads((
+        run.run_dir / story_coordinator.correction_pass_result_file(
+            inspected.CORRECTION_ARTIFACT, 1)).read_text(encoding="utf-8"))
+    (waited,) = record[story_coordinator.DEFERRED_REPAIRABLE_FINDINGS]
+    assert story_inspection.entry_names_key(waited, slug)
+    assert record["repair_pass_count"] == 0
+    return run
+
+
+def test_a_postponed_repair_asked_for_again_is_repaired(
+        tmp_path, filings, monkeypatch):
     """The verification the correction pass returns to names the postponed
     repair again: the repair pass routes, the finding is acted on and
     nothing is sent back. The runs below, whose returning verification does
     not ask for it again, are the control."""
-    run = run_of(tmp_path, "asked-again", [
+    run = postponing_run(tmp_path, monkeypatch, "asked-again", [
         BOTH_KINDS, verdict(repair=[repair_of(FOUND)]), PASS],
-        findings=BOTH_ROUTED)
+        slug=SLUG, findings=BOTH_ROUTED)
     assert run.state["correction_pass_count"] == 1
     assert run.state["repair_pass_count"] == 1
     assert run.state["retry_count"] == 0
@@ -650,14 +680,14 @@ def test_a_postponed_repair_asked_for_again_is_repaired(tmp_path, filings):
 
 
 def test_a_postponed_repair_declined_by_name_is_left_on_the_declines_terms(
-        tmp_path, filings):
+        tmp_path, filings, monkeypatch):
     """The returning verification declines the postponed repair by name with
     its reason: the finding is left with that reason, filed once and named
     among the findings sent to the backlog, and nothing is sent back."""
-    run = run_of(tmp_path, "declined-by-name", [
+    run = postponing_run(tmp_path, monkeypatch, "declined-by-name", [
         BOTH_KINDS,
         verdict(decline=[{"slug": SLUG, "reason": DECLINE_REASON}])],
-        findings=BOTH_ROUTED)
+        slug=SLUG, findings=BOTH_ROUTED)
     assert self_routes(run) == []
     assert accounting(run)["acted_on_slugs"] == [OTHER_SLUG]
     entry = left_entry(run, SLUG)
@@ -672,15 +702,15 @@ def test_a_postponed_repair_declined_by_name_is_left_on_the_declines_terms(
 
 
 def test_a_postponed_repair_declined_as_not_worth_filing_is_dropped(
-        tmp_path, filings):
+        tmp_path, filings, monkeypatch):
     """A decline carrying not_worth_filing is a drop on any verdict, the one
     a correction pass returns to included: nothing is filed for it and the
     report names it among the discarded."""
-    run = run_of(tmp_path, "declined-as-a-drop", [
+    run = postponing_run(tmp_path, monkeypatch, "declined-as-a-drop", [
         BOTH_KINDS,
         verdict(decline=[{"slug": SLUG, "reason": DECLINE_REASON,
                           "not_worth_filing": DROP_WORDS}])],
-        findings=BOTH_ROUTED)
+        slug=SLUG, findings=BOTH_ROUTED)
     entry = left_entry(run, SLUG)
     assert entry["dropped"] is True
     assert entry["not_worth_filing"] == DROP_WORDS
@@ -689,15 +719,15 @@ def test_a_postponed_repair_declined_as_not_worth_filing_is_dropped(
 
 
 def test_an_unanswered_postponed_repair_sends_the_verification_back_once(
-        tmp_path, filings):
+        tmp_path, filings, monkeypatch):
     """The returning verification answers nothing. It runs again in place,
     once, spending the record-keeping budget and no retry, under the new
     cause and with a statement naming the unanswered repair, which the re-run
     verification is shown. That one asks for the repair, the repair pass
     routes and the finding is acted on."""
-    run = run_of(tmp_path, "sent-back", [
+    run = postponing_run(tmp_path, monkeypatch, "sent-back", [
         BOTH_KINDS, PASS, verdict(repair=[repair_of(FOUND)]), PASS],
-        findings=BOTH_ROUTED)
+        slug=SLUG, findings=BOTH_ROUTED)
     assert run.state["retry_count"] == 0
     (record,) = self_routes(run)
     assert record["failure"] == UNANSWERED
@@ -722,14 +752,15 @@ def test_an_unanswered_postponed_repair_sends_the_verification_back_once(
 
 
 def test_a_repair_still_unanswered_after_the_send_back_is_declined_without_a_reason(
-        tmp_path, filings):
+        tmp_path, filings, monkeypatch):
     """The re-run verification answers nothing either. It is not sent back a
     second time and the run does not escalate: the repair is declined
     without a reason, said in the run's events, and the finding is left,
     filed once and named among the findings sent to the backlog. The run
     above, whose re-run verification asks for it, is the control."""
-    run = run_of(tmp_path, "still-unanswered", [BOTH_KINDS, PASS, PASS],
-                 findings=BOTH_ROUTED)
+    run = postponing_run(tmp_path, monkeypatch, "still-unanswered",
+                         [BOTH_KINDS, PASS, PASS],
+                         slug=SLUG, findings=BOTH_ROUTED)
     assert run.state["retry_count"] == 0
     assert [one["failure"] for one in self_routes(run)] == [UNANSWERED]
     assert run.runner.calls.count(JUDGING) == 3
@@ -745,13 +776,14 @@ def test_a_repair_still_unanswered_after_the_send_back_is_declined_without_a_rea
 
 
 def test_with_no_re_run_left_an_unanswered_repair_is_declined_at_once(
-        tmp_path, filings):
+        tmp_path, filings, monkeypatch):
     """The same returning verdict under a judging stage declaring no re-run
     for record-keeping: nothing is sent back, nothing escalates, and the
     repair is declined without a reason on that verdict. The send-back run
     above, differing in the budget, is the control."""
-    run = run_of(tmp_path, "no-re-run-left", [BOTH_KINDS, PASS],
-                 findings=BOTH_ROUTED, send_backs=0)
+    run = postponing_run(tmp_path, monkeypatch, "no-re-run-left",
+                         [BOTH_KINDS, PASS],
+                         slug=SLUG, findings=BOTH_ROUTED, send_backs=0)
     assert self_routes(run) == []
     assert run.runner.calls.count(JUDGING) == 2
     assert any(SLUG in line for line in
@@ -762,8 +794,8 @@ def test_with_no_re_run_left_an_unanswered_repair_is_declined_at_once(
 
 #: A repair of the verifier's own whose classification carries its slug and
 #: whose location does not — the slug given once rather than in both places
-#: the prompts ask for it — and the verdict that postpones it behind a
-#: correction of the routed finding.
+#: the prompts ask for it — and the verdict that, passed over a red run,
+#: postpones it behind a correction of the routed finding.
 UNSPELLED_OWN = {**UNRELATED, CLASSIFICATION: OWN_CLASSIFICATION}
 POSTPONING_OWN = verdict(correct=[correction_of(FOUND)], repair=[UNSPELLED_OWN])
 
@@ -778,7 +810,7 @@ def test_the_unspelled_repair_is_followed_by_the_slug_its_classification_carries
 
 
 def test_a_postponed_repair_of_its_own_asked_for_again_by_its_slug_is_repaired(
-        tmp_path, filings):
+        tmp_path, filings, monkeypatch):
     """A correction pass postpones the verifier's own repair, and the
     verification it returns to asks for it again in the identical entry,
     whose location does not spell the slug its classification carries. That
@@ -787,8 +819,8 @@ def test_a_postponed_repair_of_its_own_asked_for_again_by_its_slug_is_repaired(
     file. The run below, whose returning verification names nothing, is the
     control, where the same readers find the send-back, the left finding and
     its brief."""
-    run = run_of(tmp_path, "own-asked-again", [
-        POSTPONING_OWN, verdict(repair=[UNSPELLED_OWN]), PASS])
+    run = postponing_run(tmp_path, monkeypatch, "own-asked-again", [
+        POSTPONING_OWN, verdict(repair=[UNSPELLED_OWN]), PASS], slug=OWN_SLUG)
     assert run.state["correction_pass_count"] == 1
     assert run.state["repair_pass_count"] == 1
     assert run.state["retry_count"] == 0
@@ -800,13 +832,14 @@ def test_a_postponed_repair_of_its_own_asked_for_again_by_its_slug_is_repaired(
 
 
 def test_the_same_postponed_repair_of_its_own_left_unanswered_is_sent_back(
-        tmp_path, filings):
+        tmp_path, filings, monkeypatch):
     """The control: the returning verification, and the one it is sent back
     to, name nothing. It is sent back once under the new cause with a
     statement naming the repair by the slug its classification carries; the
     repair is then declined without a reason, and the finding is left under
     that slug and filed once from its classification."""
-    run = run_of(tmp_path, "own-unanswered", [POSTPONING_OWN, PASS, PASS])
+    run = postponing_run(tmp_path, monkeypatch, "own-unanswered",
+                         [POSTPONING_OWN, PASS, PASS], slug=OWN_SLUG)
     (record,) = self_routes(run)
     assert record["failure"] == UNANSWERED
     assert OWN_SLUG in record["statement"]

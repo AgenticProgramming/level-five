@@ -1288,7 +1288,7 @@ def test_each_rendered_verifier_prompt_asks_for_path_and_names_every_file(
 ):
     rendered = flowed(rendered_template(target, verifier_of(name), name))
     assert "Give each finding a `path`" in rendered
-    assert "the stage the pass enters at change that one file" in rendered
+    assert "lets the correction stage change that one file" in rendered
     assert "finding that names no path is refused by the schema" in rendered
     label = documenter_record_label(rendered)
     assert not calls_them_documentation(label)

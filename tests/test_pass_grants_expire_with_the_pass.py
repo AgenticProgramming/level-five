@@ -7,18 +7,22 @@ for a one-line fix in a file one stage owns. Story-193 tightens what was
 loose around the repair pass, and each tightening is driven here as a run
 through the sibling module's fixture rather than argued from source:
 
-  * a verdict carrying both kinds of finding routes the correction pass and
-    records the repairable findings it defers — in the routed event and in
-    the correction record the returning verifier is handed — rather than
-    forgetting them;
+  * where the fresh-clone run a verification was given was red, a passing
+    verdict carrying both kinds of finding sends back its corrections alone
+    and records the repairable findings it postpones — in the routed event
+    and in the correction record the returning verifier is handed — rather
+    than forgetting them. Since story-310 such a verdict otherwise goes back
+    once for all of it, which
+    `tests/test_a_verdict_asking_for_both_kinds_of_fix_goes_back_once.py`
+    drives;
   * a category the routing table does not define, in either kind, and a
     path ending in a slash, in either kind, escalate after the one suite run
     the coordinator made before that verification, with none after it, and
     before any pass record is written;
-  * every pass record carries both pass counts at the moment it was
-    written, and a record is live only while its attempt and both counts
-    still match the state's — so a grant made by one pass ends when a pass
-    of the other kind routes, and the record is injected into a prompt only
+  * every pass record carries both pass counts as they stand once its pass
+    was counted, and a record is live only while its attempt and both counts
+    still match the state's — so a grant made by one pass ends when a later
+    pass of either kind routes, and the record is injected into a prompt only
     while it is live; and, since story-255, only in the entry that wrote it,
     or on the first attempt of an entry a resume carried it into, a record
     saying nothing of its entry being read as the first entry's;
@@ -87,6 +91,9 @@ import schema_validator
 import story_coordinator
 from agent_runner import AgentResult
 import test_inspection_findings_reach_the_story as inspected
+from test_a_completed_run_says_what_became_of_its_findings import (
+    failing_the_check_on,
+)
 from test_inspection_findings_reach_the_story import (  # noqa: F401 - fixtures used by name
     filings,
     no_model,
@@ -122,6 +129,7 @@ from test_repair_pass import (  # noqa: F401 - the fixtures the runs configure
     CLEAN_CLONE_PASSED,
     NO_CHECK,
     CORRECTABLE,
+    CLEAN_CLONE_FAILED,
     CORRECTABLE_FINDING,
     CORRECTION_ARTIFACT,
     CORRECTION_ENTRY,
@@ -337,7 +345,8 @@ def probe_harness_named(tmp_path: Path, target_root: Path, name: str,
 
 
 # --------------------------------------------------------------------------
-# A verdict carrying both kinds routes the correction pass and defers the rest
+# Over a red run, a verdict carrying both kinds sends back its corrections and
+# postpones its repairs
 # --------------------------------------------------------------------------
 
 
@@ -350,8 +359,28 @@ def both_kinds_run(target_root, harness_root):
                              repairable=(BEHAVIOUR_FINDING,)), PASS])
 
 
-def test_both_kinds_route_the_correction_pass_and_no_repair_pass(both_kinds_run):
-    code, runner, run_dir = both_kinds_run
+@pytest.fixture
+def postponing_run(target_root, harness_root, monkeypatch):
+    """The same two verdicts, the first given a red fresh-clone run it passes
+    over. A repair is only ever built on a tree that run passed on, so the
+    correction goes back alone and the repair waits for the verification it
+    returns to, whose own run passes. `both_kinds_run`, which differs only in
+    the first run passing, is the control: nothing waits there."""
+    checks = failing_the_check_on(monkeypatch, 1)
+    run = drive(target_root, harness_root,
+                [both_kinds(CORRECTABLE_FINDING,
+                            repairable=(BEHAVIOUR_FINDING,)), PASS])
+    # The premise: the suite the real check ran was green both times, so what
+    # postponed the repair is the substituted exit code.
+    assert [one.exit_code for one in checks] == [0, 0]
+    assert clean_clone_events(run[2]) == [CLEAN_CLONE_FAILED, CLEAN_CLONE_PASSED]
+    return run
+
+
+def test_over_a_red_run_both_kinds_route_the_correction_pass_and_no_repair_pass(
+    postponing_run,
+):
+    code, runner, run_dir = postponing_run
     assert code == 0
     assert read_state(run_dir)["status"] == "completed"
     state = read_state(run_dir)
@@ -365,12 +394,14 @@ def test_both_kinds_route_the_correction_pass_and_no_repair_pass(both_kinds_run)
 
 
 def test_the_routed_event_names_each_deferred_finding_by_its_location(
-    both_kinds_run,
+    postponing_run,
 ):
-    _, _, run_dir = both_kinds_run
+    """And, since story-310, says why it waits."""
+    _, _, run_dir = postponing_run
     (routed,) = events_of_kind(run_dir, CORRECTION_ROUTED)
     assert "deferring" in routed["message"]
-    assert BEHAVIOUR_FINDING["location"] in routed["message"]
+    assert (f"{BEHAVIOUR_FINDING['location']}, because "
+            f"{story_coordinator.WAITS_FOR_A_PASSING_RUN}") in routed["message"]
     assert schema_validator.validate(history_of(run_dir), HISTORY_SCHEMA) == []
 
 
@@ -389,19 +420,19 @@ def test_a_verdict_carrying_one_kind_defers_nothing_in_its_event(
 
 
 def test_the_correction_record_carries_the_deferred_findings_verbatim(
-    both_kinds_run,
+    postponing_run,
 ):
-    _, _, run_dir = both_kinds_run
+    _, _, run_dir = postponing_run
     record = correction_record_of(run_dir)
     assert record[DEFERRED] == [BEHAVIOUR_FINDING]
     assert record["findings"] == [CORRECTABLE_FINDING]
     assert schema_validator.validate(record, CORRECTION_SCHEMA) == []
 
 
-def test_the_returning_verifier_is_handed_the_deferred_findings(both_kinds_run):
+def test_the_returning_verifier_is_handed_the_deferred_findings(postponing_run):
     """The record the coordinator wrote, deferred findings and all, is the
     text the verifier's second prompt carries; its first carried nothing."""
-    _, runner, run_dir = both_kinds_run
+    _, runner, run_dir = postponing_run
     first, second = runner.prompts[VERIFYING]
     assert BEHAVIOUR_FINDING["finding"] not in first
     assert correction_record_path(run_dir).read_text(encoding="utf-8") in second
@@ -448,9 +479,8 @@ def test_a_defined_correctable_beside_an_undefined_repairable_escalates(
     target_root, harness_root,
 ):
     """The verdict that used to take the correction pass and silently forget
-    its repairable half: now it stops naming the unknown category, before the
-    correction pass routes and after the one run its verification was
-    given."""
+    its repairable half: now it stops naming the unknown category, before any
+    pass routes and after the one run its verification was given."""
     run = drive(target_root, harness_root,
                 [both_kinds(CORRECTABLE_FINDING, repairable=(UNKNOWN_FINDING,))])
     assert_escalated_after_the_one_run(run, UNDECLARED_CATEGORY)
@@ -462,13 +492,14 @@ def test_the_same_verdict_with_the_category_defined_routes_and_runs_the_check(
     both_kinds_run,
 ):
     """Control for the absences above: with the repairable finding's category
-    defined the correction pass routes, its record is written, and the
-    verification it returns to is given a clean-clone check after the pass —
-    which the reading that found nothing after a malformed verdict's turn
-    finds here."""
+    defined both findings go back in one pass, whose two records are written,
+    and the verification it returns to is given a clean-clone check after the
+    pass — which the reading that found nothing after a malformed verdict's
+    turn finds here."""
     _, _, run_dir = both_kinds_run
     events = events_of(run_dir)
     assert CORRECTION_ROUTED in events
+    assert ROUTED in events
     assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED, CLEAN_CLONE_PASSED]
     assert CLEAN_CLONE_PASSED in suite_events_after_the_first_verifier_turn(
         run_dir)
@@ -476,6 +507,7 @@ def test_the_same_verdict_with_the_category_defined_routes_and_runs_the_check(
                                 events.index(CLEAN_CLONE_PASSED) + 1)
     assert events.index(CORRECTION_ROUTED) < second_check
     assert correction_record_path(run_dir).is_file()
+    assert record_path(run_dir).is_file()
 
 
 def cwd_logging_command(log: Path) -> str:
@@ -557,9 +589,9 @@ def test_a_correctable_path_ending_in_a_slash_escalates_naming_the_path(
 def test_a_directory_shaped_path_among_both_kinds_escalates_too(
     target_root, harness_root,
 ):
-    """The verdict that would otherwise route the correction pass: the slash
-    on its repairable half stops it before the pass, after the one run its
-    verification was given."""
+    """The verdict that would otherwise send both its findings back: the
+    slash on its repairable half stops it before any pass, after the one run
+    its verification was given."""
     run = drive(target_root, harness_root,
                 [both_kinds(CORRECTABLE_FINDING,
                             repairable=(DIRECTORY_SHAPED_REPAIRABLE,))])
@@ -777,7 +809,7 @@ def write_repair_record(run_dir: Path, **changes) -> dict:
     first pass, routed on the first attempt of the first entry by its first
     verification, entering the writing stage. `changes` replaces keys, and a
     key changed to None is left out — a record written before a field
-    existed."""
+    existed. It is written under the number its pass carries."""
     stage = changes.get("stage", WRITING)
     record = {"pass": 1, "attempt": 1, "stage": stage,
               "findings": [{**BEHAVIOUR_FINDING, "stage": stage}],
@@ -786,13 +818,14 @@ def write_repair_record(run_dir: Path, **changes) -> dict:
               "statement": story_coordinator.repair_pass_statement(stage)}
     record.update(changes)
     record = {key: value for key, value in record.items() if value is not None}
-    write_json(record_path(run_dir), record)
+    write_json(record_path(run_dir, record["pass"]), record)
     return record
 
 
 def write_correction_record(run_dir: Path, **changes) -> dict:
     """The same for a correction pass: the first, routed by the first
-    verification of the first entry, entering where the declaration says."""
+    verification of the first entry, entering where the declaration says, and
+    written under the number its pass carries."""
     record = {"pass": 1, "attempt": 1, "stage": CORRECTION_ENTRY,
               "findings": [CORRECTABLE_FINDING],
               CORRECTION_COUNT: 1, REPAIR_COUNT: 0,
@@ -801,7 +834,7 @@ def write_correction_record(run_dir: Path, **changes) -> dict:
                   CORRECTION_ENTRY)}
     record.update(changes)
     record = {key: value for key, value in record.items() if value is not None}
-    write_json(correction_record_path(run_dir), record)
+    write_json(correction_record_path(run_dir, record["pass"]), record)
     return record
 
 
@@ -900,9 +933,12 @@ def test_a_resume_entering_before_the_records_stage_ends_it(tmp_path):
     """A record whose pass enters the documenting stage, the run stopped
     there: entered at the stage before it, the resume ends the record;
     entered where it stopped, or at a stage after it, the same record is
-    carried — the controls, differing in the entry stage alone."""
+    carried — the controls, differing in the entry stage alone. The record
+    does not say where its pass entered, as none written before story-310
+    does, so it is read as entering at the stage it names."""
     live = story_coordinator.pass_record_is_live
     record = write_repair_record(tmp_path, stage=DOCUMENTING)
+    assert story_coordinator.PASS_RECORD_ENTERS_AT not in record
     earlier = STAGE_NAMES[STAGE_NAMES.index(DOCUMENTING) - 1]
     later = STAGE_NAMES[STAGE_NAMES.index(DOCUMENTING) + 1]
     for start_stage, carried in ((earlier, False), (None, True), (later, True)):
@@ -1511,13 +1547,12 @@ def shipped_text(prompt: str) -> str:
 @pytest.mark.parametrize("prompt", shipped_verifier_prompts())
 def test_the_repairable_section_states_the_three_bounds(prompt):
     section = paragraph_containing(shipped_text(prompt), REPAIRABLE_PHRASE)
-    # A verdict carrying both kinds routes the correction pass and defers
-    # the repairable findings, named in the returning verification's record.
-    assert "both kinds" in section
-    assert "routed as a correction pass" in section
-    assert "deferred" in section
-    assert DEFERRED in section
-    assert "returning verification" in section
+    # A repairable finding that cannot be made in the pass its verdict sends
+    # back waits, named in the returning verification's record, and that
+    # verification must answer it.
+    assert "waits for the next verification" in section
+    assert f"the returning verification reads, under {DEFERRED}" in section
+    assert "must answer each of them" in section
     # No path the execution rules block for every stage.
     assert "may not name any path the execution rules block for every stage" \
         in section

@@ -1226,18 +1226,20 @@ def left_by_both_entries(tmp_path: Path, name: str) -> Path:
     return run_dir
 
 
-def dropped_by_the_earlier_entry(tmp_path: Path, name: str) -> Path:
+def dropped_by_the_earlier_entry(tmp_path: Path, name: str,
+                                 slug: str = DECLINED["slug"]) -> Path:
     """A resumed run whose current entry's records are `recorded`'s, and
     whose earlier entry routed the declined finding and dropped it as not
-    worth filing."""
+    worth filing, under its own slug or the one given."""
     run_dir = tmp_path / name
     recorded(run_dir)
     earlier = story_coordinator.entry_dir(run_dir, 1)
     earlier.mkdir(parents=True)
     story_inspection.write_findings(earlier, ARTIFACT, FIRST, STORY_ID,
-                                    ran=True, findings=[DECLINED])
+                                    ran=True,
+                                    findings=[{**DECLINED, "slug": slug}])
     fixed.account(earlier, verdict(decline=[declining(
-        DECLINED["slug"], reason=DROP_REASON, small=DROP_WORDS)]))
+        slug, reason=DROP_REASON, small=DROP_WORDS)]))
     return run_dir
 
 
@@ -1338,6 +1340,12 @@ SITUATIONS = {
         dropped_by_the_earlier_entry, at_the_root(DECISIONS_RECORD),
         part_holding(DECLINED_LIST, DECLINED["slug"], OPTIONAL_PART),
         DECLINED["slug"], COST_NOTHING, NOT_FILED),
+    "a finding of its own another record of the run counts as dropped": Situation(
+        lambda tmp_path, name: dropped_by_the_earlier_entry(
+            tmp_path, name, OWN_LEFT_KEY),
+        at_the_root(DECISIONS_RECORD),
+        part_holding(OWN_LEFT_LIST, OWN_LEFT_KEY, OPTIONAL_PART), OWN_LEFT_KEY,
+        COST_NOTHING, NOT_FILED),
 }
 
 
@@ -1358,6 +1366,11 @@ def test_the_filing_names_once_each_damaged_decisions_entry_with_what_it_cost(
     finding of the checking stage's own lost with its entry; or no finding at
     all. The finding is filed, closing with what the situation says, or not
     filed, as the cost says.
+
+    A drop costs the entry nothing whichever reader raised the copy the entry
+    is about: one an inspection routed, or one the checking stage raised
+    itself, where an earlier entry's inspection routed the defect under the
+    same slug and that entry's verdict dropped it.
 
     The control is the whole directory, which the filing says nothing naming
     the decisions record of.

@@ -1,7 +1,7 @@
 """A finding about the story's own change is fixed by the stage that owns it.
 
 A verifier that wants a finding fixed had two routes, and most findings fit
-neither. A correctable finding re-enters at the stage the `correction_pass`
+neither. A correctable finding is made at the stage the `correction_pass`
 declaration names and is bounded to the words alone; a blocking issue fails the
 verdict and spends a retry. The repair pass is the third route: a passing
 verdict may carry `repairable_findings`, each naming a path, a location, the
@@ -13,9 +13,12 @@ again. It has the correction pass's cost and the retry routing's reach: no
 `retry_count`, no `attempts/attempt-N/` archive, no `retry-history.json` entry,
 and the passing verdict that routed it still stands. Each stage entered is
 granted the paths of the findings whose category resolved to it, for that
-pass alone: the record carries both pass counts at the moment it was written,
-and the grant ends when a retry moves the attempt or a pass of the other kind
-routes, which `tests/test_pass_grants_expire_with_the_pass.py` drives.
+pass alone: the record carries both pass counts as they stand once its pass was
+counted, and the grant ends when a retry moves the attempt or a later pass of
+either kind routes, which `tests/test_pass_grants_expire_with_the_pass.py`
+drives. A verdict carrying correctable findings too goes back once for all of
+it, which `tests/test_a_verdict_asking_for_both_kinds_of_fix_goes_back_once.py`
+drives.
 
 Because a repair may change behaviour, it is built on a verified tree: the
 coordinator runs the whole suite once in a fresh clone before every new
