@@ -20,8 +20,12 @@ once, and both adapters use it:
   none does, in its marker, and the key, paths, slug and the kind it was
   filed under in markers. No encoded copy is written; an issue filed before
   this carries one (`l5-payload: `), which is read for a part it holds
-  nowhere else. A marker is read only where it is a line of its own outside
-  every fenced code block (`markdown_fences`), since GitHub and GitLab show
+  nowhere else. An issue an earlier attempt at filing an entry may have made
+  is given the marker of each part no column is to hold and its text holds
+  nowhere (`with_missing_markers`), so a part is not lost where the setting
+  naming its column was emptied while the filing waited. A marker is read
+  only where it is a line of its own outside every fenced code block
+  (`markdown_fences`), since GitHub and GitLab show
   one quoted in a fenced block, a code span or an indented code block as
   code, and none of those is a marker line of its own outside a fence; and
   before the markers are written, a fence the brief's body or a story's copy
@@ -49,7 +53,17 @@ once, and both adapters use it:
 - **the key a fetch answers**: a key written as a number, or as `#` and a
   number, is that number; an issue's address is its number where the issue
   is in the project or repository a bare number resolves to, and its address
-  otherwise, so the key always names the issue when handed back;
+  otherwise, so the key always names the issue when handed back. A question
+  asking for the key alone (`KEY_ALONE`) is answered that key and its label
+  (`resolved`), and nothing that only composing the brief reads or refuses
+  stands in its way;
+- **which labels name a brief's kind** (`kind_labels`): those whose words
+  after the configured prefix are a kind the target's list declares, or a
+  name one of them replaced, the list being the one the job is handed
+  (`tracker.Declared`);
+- **what a fetch says of a part it found nowhere** (`FOUND_NOWHERE`): the
+  part and where it was looked for, each adapter naming the column that
+  should hold it or the setting that is empty (`Job.looked_for`);
 - **the routing** of a newly filed item's column, the mapping of a story's
   moment to its column, and back, the moments a column stands for
   (`moments_of`);
@@ -59,8 +73,9 @@ once, and both adapters use it:
   and read by `read_status_answer`, each adapter supplying the read of its own
   service and handing over the body it read, whose region markers are read as
   a publish reads them (`copies_in`);
-- **the pass text** a passing suite run is recorded under, and the reading of
-  it back;
+- **the pass text** a passing suite run is recorded under, the reading of it
+  back, and the one comparison of the names a pass is trusted by, letter
+  case ignored (`same_name`);
 - **the reading of a remote URL** into the host and the repository path it
   names, the way git reads it, an address with which git would reach no
   server — a path on this machine, a drive path, a `file://` address, or one
@@ -179,7 +194,11 @@ FILING_SETTINGS: tuple[adapters.Setting, ...] = (
                      "The prefix a brief's kind label is applied under. The label is "
                      "applied only where no column holds the kind — on GitHub no "
                      "project or no category_field, on GitLab no category_scope — and "
-                     "is then the kind's one visible place, which a fetch reads back."),
+                     "is then the kind's one visible place, which a fetch reads back. "
+                     "Of the labels beginning with the prefix, only one whose remaining "
+                     "words are a kind the repository's list of brief kinds declares, or "
+                     "a name one of them replaced, is read as a brief's kind; any other "
+                     "is the repository's own and is passed over."),
 )
 
 #: The routing setting whose emptiness turns routing off, and the routing
@@ -512,14 +531,22 @@ class Job:
     answers transiently after that names it on stdout, so the queue records
     where the entry's item already is.
 
-    `classification_columns` and `own_label` are the adapter's to answer:
-    which parts of a brief's classification its settings hold in a column of
-    the tracker's own, and which labels it applies for itself rather than for
-    a brief's kind. A job that answers neither holds every part in a marker
-    and owns only the filing label.
+    `classification_columns`, `looked_for` and `own_label` are the adapter's
+    to answer: which parts of a brief's classification its settings hold in a
+    column of the tracker's own, where beside the issue's text a fetch looked
+    for a part, and which labels it applies for itself rather than for a
+    brief's kind. A job that answers none of them holds every part in a
+    marker and owns only the filing label.
+
+    `declared` is what is declared of the values a brief's parts may hold, as
+    the tracker seam hands it over; a job handed none reads the harness's own.
     """
 
-    def __init__(self, settings: dict, timeout: float, cwd, env, *, clock=time):
+    def __init__(self, settings: dict, timeout: float, cwd, env, *, clock=time,
+                 declared: tracker.Declared | None = None):
+        self.declared = declared if declared is not None else tracker.Declared()
+        self._kinds_read = False
+        self._kinds = None
         self.settings = settings
         self.cwd = cwd
         self.env = env
@@ -534,6 +561,20 @@ class Job:
         """The parts of `CLASSIFICATION` a column of the tracker holds, in
         declared order; every other part is held in its marker."""
         return ()
+
+    def looked_for(self, part: str) -> str:
+        """Where, beside the issue's text, a fetch that found `part` nowhere
+        looked for it, in words following "looked for in": the column its
+        setting names and what stands there, or no column and the setting
+        that is empty. "" where the adapter holds no part in a column."""
+        return ""
+
+    def kinds(self):
+        """The target's list of kinds (`story_brief.KindList`), read at most
+        once in the job, or None where it cannot be read."""
+        if not self._kinds_read:
+            self._kinds_read, self._kinds = True, self.declared.kinds()
+        return self._kinds
 
     def own_label(self, label: str) -> bool:
         """Whether `label` is one the adapter applies for itself, which is
@@ -680,7 +721,11 @@ class Entry:
     `marker` is the key marker it carries; `column` is the column routing
     chose; `classification` holds each of `CLASSIFICATION` as text, empty
     where the payload names none, for the adapter to write to each part's
-    column; `document` is the entry as handed over.
+    column; `document` is the entry as handed over. `markers` are the markers
+    the body carries, each as the part it holds, its prefix and its value.
+    `offered_before` says an earlier attempt at the entry reached the tracker
+    (`_offered_before`), so the issue found under its key may be one that
+    attempt made.
     """
 
     key: str
@@ -692,6 +737,29 @@ class Entry:
     column: str
     aliases: tuple[str, ...]
     document: dict
+    markers: tuple[tuple[str, str, str], ...] = ()
+    offered_before: bool = False
+
+
+#: How the reason of an entry the queue held back ends, as the queue's
+#: `blocker_references` words it: something the entry waits on had not landed,
+#: so an attempt was counted and the tracker was asked nothing.
+_HELD_BACK = "so it was not offered to the tracker"
+
+
+def _offered_before(entry: dict) -> bool:
+    """Whether an earlier attempt at `entry` was offered to the tracker.
+
+    The entry's own count of attempts says so, after a crash as well, since
+    the queue counts an attempt whose end it never heard. An attempt the
+    queue counted while it held the entry back was not offered, and the
+    reason that left on the entry tells the two apart: an entry is offered
+    only once everything it waits on has landed, which it then stays, so an
+    entry still carrying that reason has never been offered."""
+    attempts = entry.get("attempts")
+    if not isinstance(attempts, int) or isinstance(attempts, bool) or attempts <= 0:
+        return False
+    return not text(entry.get("last_error")).endswith(_HELD_BACK)
 
 
 def _closed(text_: str) -> str:
@@ -771,7 +839,52 @@ def read_entry(job: Job, question: bytes) -> Entry:
     aliases = [text(one) for one in aliases] if isinstance(aliases, list) else []
     return Entry(key=key, title=title, body=body, marker=marker, paths=tuple(paths),
                  classification=classification, column=column,
-                 aliases=tuple(one for one in aliases if one), document=entry)
+                 aliases=tuple(one for one in aliases if one), document=entry,
+                 markers=tuple(marked), offered_before=_offered_before(entry))
+
+
+def with_missing_markers(job: Job, entry: Entry, body: str) -> str | None:
+    """`body`, the text of the issue found under the entry's key, with the
+    marker of each part the entry carries that is held nowhere added to it;
+    None where there is nothing to add.
+
+    A filing waiting on a column the board lacks leaves an issue that does not
+    yet hold that part. Where the setting naming the column is emptied
+    meanwhile, no column is to hold the part and no marker was written for it,
+    so its marker is added here, as `read_entry` composes it. A part is held
+    already, and adds nothing, where a column is to hold it, where the text
+    carries a marker of it whatever its value, or where an older issue's
+    encoded copy holds it; so once added, a marker is not added again.
+
+    Only an issue an earlier attempt may have made is finished so
+    (`Entry.offered_before`): one an entry finds on its first offer was filed
+    already, and its text is left as it is. So is the text of an issue whose
+    encoded copy cannot be decoded, since what it holds is not known and a
+    fetch refuses that issue whatever is added.
+
+    The markers go directly below the entry's key marker, which is a line of
+    its own outside every fenced code block, and end as that line does.
+    """
+    if not entry.offered_before:
+        return None
+    try:
+        copy = recorded_payload(body, PAYLOAD_MARKER_PREFIX) or {}
+        in_copy = {part for part, _, _ in entry.markers
+                   if _held(copy.get("paths" if part == "path" else part))}
+    except Exception:  # noqa: BLE001 - an undecodable copy holds what nobody knows
+        return None
+    columns = job.classification_columns()
+    missing = [marker_line(prefix + value) for part, prefix, value in entry.markers
+               if part not in columns and part not in in_copy
+               and not marker_values(body, prefix)]
+    if not missing:
+        return None
+    rows = body.split("\n")
+    at = next(index for index, (row, inside)
+              in enumerate(zip(rows, markdown_fences.fenced_lines(body)))
+              if not inside and marker_value(row, KEY_MARKER_PREFIX) == entry.key)
+    ending = "\r" if rows[at].endswith("\r") else ""
+    return "\n".join(rows[:at + 1] + [one + ending for one in missing] + rows[at + 1:])
 
 
 def wanted_blockers(entry: Entry) -> list[str] | None:
@@ -787,13 +900,21 @@ def wanted_blockers(entry: Entry) -> list[str] | None:
 
 # --- query ---------------------------------------------------------------
 
+#: The fetch question's field that, carried true, asks an adapter for the
+#: item's key and label alone and for nothing of its brief. Only an adapter is
+#: handed it: a configured command is asked the question it always was.
+KEY_ALONE = "key_alone"
+
+
 @dataclass(frozen=True)
 class Query:
-    """A query question: a key to fetch, or the paths dedupe asks about."""
+    """A query question: a key to fetch, or the paths dedupe asks about.
+    `key_alone` says only what the key resolves to is wanted."""
 
     key: str
     asked: tuple[str, ...]
     paths: tuple[str, ...]
+    key_alone: bool = False
 
 
 def read_query(question: bytes) -> Query:
@@ -803,7 +924,7 @@ def read_query(question: bytes) -> Query:
         raise Failure(1, "the question on stdin is not a JSON document")
     key = text(document.get("key"))
     if key:
-        return Query(key, (), ())
+        return Query(key, (), (), key_alone=document.get(KEY_ALONE) is True)
     asked = document.get("paths", [])
     if not isinstance(asked, list):
         raise Failure(1, "the question on stdin is not a JSON document carrying paths")
@@ -828,8 +949,9 @@ def number_form(key: str) -> str | None:
 
 
 def uncompared(job: Job, key: str, home: str, why: str):
-    """Fail a fetch whose issue could not be compared with `home`, the project
-    or repository a bare number resolves to; `why` ends the failure."""
+    """Fail a fetch, or the resolving of a key alone, whose issue could not be
+    compared with `home`, the project or repository a bare number resolves to;
+    `why` ends the failure."""
     job.fail(f"whether the item {key} is in {home} could not be established, so no key "
              f"is answered for it{why}")
 
@@ -844,15 +966,37 @@ def label_names(held) -> list[str]:
 
 
 def kind_labels(job: Job, labels) -> list[str]:
-    """Those of `labels` that count as a brief's kind label: each carrying
-    `category_label_prefix` that is not the adapter's own (`Job.own_label`).
+    """Those of `labels` that count as a brief's kind label: each beginning
+    with `category_label_prefix`, its remaining words a kind the target's list
+    declares or a name one of them replaced (`Job.kinds`), that is not the
+    adapter's own (`Job.own_label`). Where that list cannot be read, which
+    words name a kind is not known, and every label under the prefix but the
+    adapter's own counts.
 
     The one rule for which labels name a kind. A fetch reads the kind from
-    what it answers (`_kind_label`), and a filing tried again asks it whether
-    the issue already shows a kind, which it then leaves as it is, so a kind
-    label somebody corrected while the filing waited stays the only one."""
+    what it answers (`_kind_label`), and a filing tried again asks through it
+    whether the issue already shows a kind (`shows_a_kind`), which it then
+    leaves as it is, so a kind label somebody corrected while the filing
+    waited stays the only one. Any other label under the prefix is the
+    repository's own and changes neither."""
     prefix = job.settings["category_label_prefix"]
-    return [one for one in labels if one.startswith(prefix) and not job.own_label(one)]
+    under = [one for one in labels if one.startswith(prefix) and not job.own_label(one)]
+    kinds = job.kinds() if under else None
+    if kinds is None:
+        return under
+    return [one for one in under if one[len(prefix):] in kinds.accounted]
+
+
+def kinds_own_label(job: Job, category: str) -> str:
+    """The label a filing applies for a brief of the kind `category`."""
+    return f"{job.settings['category_label_prefix']}{category}"
+
+
+def shows_a_kind(job: Job, category: str, labels) -> bool:
+    """Whether an issue carrying `labels` is left without a label for its
+    entry's kind, `category`: it carries that label already, or one that
+    names a kind (`kind_labels`)."""
+    return kinds_own_label(job, category) in labels or bool(kind_labels(job, labels))
 
 
 def _kind_label(job: Job, key: str, labels) -> str:
@@ -876,6 +1020,32 @@ def _as_severity(value):
     if isinstance(value, str) and _WHOLE_NUMBER.fullmatch(value):
         return int(value)
     return value
+
+
+#: The fetch answer's field naming each part of the brief found nowhere, and
+#: what each of its items carries: the part, and where it was looked for.
+FOUND_NOWHERE = "found_nowhere"
+NOWHERE_PART = "part"
+NOWHERE_LOOKED_FOR = "looked_for"
+
+
+def _found_nowhere(job: Job, brief: dict) -> list[dict]:
+    """Each part `brief` carries none of, of those an issue holds apart from
+    its title and its body's text, with where a fetch looked for it: the
+    slug, which only the issue's text holds, and each part of the
+    classification."""
+    nowhere = []
+    for part in ("slug", *CLASSIFICATION):
+        if part in brief:
+            continue
+        places = ["the issue's text"]
+        if part == "category":
+            places.append("its labels")
+        if part in CLASSIFICATION:
+            places.append(job.looked_for(part))
+        nowhere.append({NOWHERE_PART: part,
+                        NOWHERE_LOOKED_FOR: " and ".join(one for one in places if one)})
+    return nowhere
 
 
 def _brief_of(job: Job, key: str, body: str, copy: dict | None, *, title: str,
@@ -909,6 +1079,43 @@ def _brief_of(job: Job, key: str, body: str, copy: dict | None, *, title: str,
     return brief
 
 
+def _named(job: Job, key: str, number: str, *, address: str, is_home, home: str) -> dict:
+    """The key and the label of the item `key` names, as a fetch and a
+    question asking for the key alone are both answered them.
+
+    The key is the one that names the item when it is handed back to the same
+    adapter's item job, decided once here for every adapter:
+
+    - a key in `number_form` is answered `number`, and nothing more is asked;
+    - any other key, an issue's address, is answered `number` where `is_home`
+      establishes that the issue is in `home`, the project or repository a
+      bare number resolves to, and otherwise `address`, the issue's address as
+      the service answered it, never the key as typed;
+    - where `is_home` cannot establish which, it fails the job through
+      `uncompared`, and where the issue is elsewhere and the service answered
+      no address for it, the job fails here; either way no key is answered.
+
+    `is_home` is called only for a key not in number form, so the key of a
+    question asked by a number is decided with no request beyond reading the
+    issue. The label is always `#` and the number.
+    """
+    if number_form(key) is not None or is_home():
+        answered = number
+    elif address:
+        answered = address
+    else:
+        job.fail(f"the item {key} is not in {home}, and no address was answered for it, "
+                 "so no key names it")
+    return {"key": answered, "label": f"#{number}"}
+
+
+def resolved(job: Job, key: str, number: str, *, address: str, is_home, home: str) -> str:
+    """The answer to a fetch question asking for the key alone (`KEY_ALONE`):
+    the key and label a fetch of the same issue answers (`_named`). It says
+    nothing of a brief, neither what the issue's is nor whether it holds one."""
+    return compact(_named(job, key, number, address=address, is_home=is_home, home=home))
+
+
 def fetched(job: Job, key: str, number: str, body: str, *, address: str,
             is_home, home: str, title: str = "", labels=(), columns=None) -> str:
     """The fetch question's answer: the key the item is recorded under, its
@@ -940,22 +1147,13 @@ def fetched(job: Job, key: str, number: str, body: str, *, address: str,
     so a fetch reads the board only then; it fails the fetch where what it
     reads cannot be read. Nothing is written.
 
-    The key is the one that names the item when it is handed back to the same
-    adapter's item job, decided once here for every adapter:
+    Where a brief is answered, the slug and each part of the classification
+    it was found to carry nowhere are named beside it, under `FOUND_NOWHERE`,
+    with where each was looked for (`_found_nowhere`). Whether a brief may do
+    without one is its reader's to decide: an area, which a brief need not
+    name, is among them wherever none is found.
 
-    - a key in `number_form` is answered `number`, and nothing more is asked;
-    - any other key, an issue's address, is answered `number` where `is_home`
-      establishes that the issue is in `home`, the project or repository a
-      bare number resolves to, and otherwise `address`, the issue's address as
-      the service answered it, never the key as typed;
-    - where `is_home` cannot establish which, it fails the fetch through
-      `uncompared`, and where the issue is elsewhere and the service answered
-      no address for it, the fetch fails here; either way no key is answered.
-
-    `is_home` is called only for a key not in number form, so the key of a
-    fetch by a number is decided with no request beyond reading the issue;
-    the board is read only where `columns` is called, as above. The label is
-    always `#` and the number.
+    The key and the label are `_named`'s.
     """
     try:
         copy = recorded_payload(body, PAYLOAD_MARKER_PREFIX)
@@ -963,17 +1161,14 @@ def fetched(job: Job, key: str, number: str, body: str, *, address: str,
             raise ValueError("the payload is not a JSON object")
     except Exception:  # noqa: BLE001 - an undecodable payload is this answer's failure
         job.fail(f"the payload recorded against {key} could not be decoded")
-    if number_form(key) is not None or is_home():
-        answered = number
-    elif address:
-        answered = address
-    else:
-        job.fail(f"the item {key} is not in {home}, and no address was answered for it, "
-                 "so no key names it")
-    answer = {"key": answered, "label": f"#{number}"}
+    answer = _named(job, key, number, address=address, is_home=is_home, home=home)
     if copy is not None or marker_values(body, KEY_MARKER_PREFIX):
-        answer["brief"] = _brief_of(job, key, body, copy, title=title, labels=labels,
-                                    columns=columns or dict)
+        brief = _brief_of(job, key, body, copy, title=title, labels=labels,
+                          columns=columns or dict)
+        answer["brief"] = brief
+        nowhere = _found_nowhere(job, brief)
+        if nowhere:
+            answer[FOUND_NOWHERE] = nowhere
     return compact(answer)
 
 
@@ -1675,6 +1870,14 @@ def server_of_url(job: Job, url: str, port_443: dict[str, str]) -> Server:
         return _unanswered(host, port_443, unanswered,
                            f": ssh printed no {SSH_SERVER_OPTION}")
     return Server(_main_server(server, port_443))
+
+
+def same_name(one: str, other: str) -> bool:
+    """Whether `one` and `other` name the same account, or the same
+    repository: alike in everything but letter case, which GitHub ignores in
+    both names and GitLab in an account's. An empty name is nobody's. The one
+    comparison of the names a recorded pass is trusted by, for both adapters."""
+    return bool(one) and one.lower() == other.lower()
 
 
 def pass_text(tree: str, runner: str) -> str:

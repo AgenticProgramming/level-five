@@ -178,11 +178,14 @@ OPTION_HOST = "-oProxyCommand=xyzzy-never-run"
 PATH_A, PATH_B, PATH_C, PATH_Z = ("xyzzy-src/a.py", "xyzzy-src/b.py",
                                   "xyzzy-src/c.py", "xyzzy-src/z.py")
 
+CLASSIFIED = {part: f"xyzzy-{part}-value" for part in tracker_jobs.CLASSIFICATION}
+#: A brief carrying every part a fetch looks for, so a fetch of it names no
+#: part as found nowhere and its whole answer can be compared whole.
 A_BRIEF = {"title": "xyzzy: the parser drops a token", "body": "It drops the last one.",
-           "paths": [PATH_A], "category": A_KIND}
+           "slug": "xyzzy-the-parser-drops-a-token",
+           "paths": [PATH_A], **CLASSIFIED, "category": A_KIND}
 FULL_BRIEF = {"title": "xyzzy: a brief carrying every classification",
-              "body": "Each part of it is classified.",
-              **{part: f"xyzzy-{part}-value" for part in tracker_jobs.CLASSIFICATION}}
+              "body": "Each part of it is classified.", **CLASSIFIED}
 
 #: A block naming the project the fake's remote names, so a job reads no
 #: project first and its first glab call is the one its work begins with.

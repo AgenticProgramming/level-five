@@ -52,9 +52,10 @@ holds:
     nothing there and reads the brief's markers.
 
   * **the issue's item, found on a GitHub board** among the items the board
-    holds, read page by page and matched by the issue it stands for: an item
-    past the first page, behind a draft and another issue's item, is the one
-    read, and the other issue is answered from its own; an issue the board
+    holds, read page by page where the board's filter does not answer it, and
+    matched by the issue it stands for: an item past the first page, behind a
+    draft and, for one of two issues, behind the other's item, is the one
+    read, and each issue is answered from its own; an issue the board
     holds no item for reads no other issue's item and is answered from its
     markers; and an archived item is read as an unarchived one is.
 
@@ -100,6 +101,8 @@ import brief_fetch
 import command_transport
 import conftest
 import gitlab_tracker
+import harness_config
+import schema_validator
 import tracker
 import tracker_jobs
 from test_brief_fetch import (  # noqa: F401 - the fixture harness root and its idioms
@@ -112,7 +115,6 @@ from test_brief_fetch import (  # noqa: F401 - the fixture harness root and its 
 )
 from test_filed_query import (
     BRIEF_SHAPE,
-    FIELD_LIST_CALL,
     ITEM_ADD_CALL,
     ITEM_EDIT_CALL,
     PROJECT_VIEW_CALL,
@@ -236,8 +238,8 @@ GITHUB_WRITES = {conftest.ISSUE_CREATE_CALL, conftest.LABEL_ADD_CALL,
                  conftest.LABEL_CREATE_CALL, ITEM_ADD_CALL, ITEM_EDIT_CALL,
                  conftest.DEPENDENCY_ADD_CALL, conftest.ISSUE_CLOSE_CALL,
                  conftest.STATUS_CREATE_CALL}
-GITHUB_BOARD_READS = {PROJECT_VIEW_CALL, FIELD_LIST_CALL, conftest.GRAPHQL_CALL,
-                      conftest.BOARD_ITEMS_CALL, conftest.ISSUE_ITEMS_CALL}
+GITHUB_BOARD_READS = {PROJECT_VIEW_CALL, conftest.BOARD_FIELDS_CALL, conftest.GRAPHQL_CALL,
+                      conftest.BOARD_FILTER_CALL, conftest.BOARD_ITEMS_CALL}
 
 #: The scope each part is held under on GitLab where every part has one.
 SEPARATOR = gitlab_tracker.SCOPE_SEPARATOR
@@ -249,6 +251,16 @@ def scoped(part: str, value) -> str:
     return f"{SCOPES[part]}{SEPARATOR}{value}"
 
 
+#: Where a repository here keeps a list of kinds of its own, and a kind only
+#: such a list declares, recorded as replacing an older name.
+OWN_KINDS_REL = ".harness/xyzzy-our-kinds.json"
+OWN_KIND, REPLACED_KIND = "xyzzy-a-kind-of-our-own", "xyzzy-the-name-it-replaced"
+DECLARING_OWN_KIND = {schema_validator.ENTRY_NAME: OWN_KIND,
+                      schema_validator.ENTRY_DEFINITION: "a kind only this repository files.",
+                      schema_validator.ENTRY_DEFECT: True,
+                      schema_validator.ENTRY_REPLACES: [REPLACED_KIND]}
+
+
 class Held:
     """One adapter against its fake, its settings holding every part of the
     classification in a column (`columns`) or none."""
@@ -256,6 +268,8 @@ class Held:
     def __init__(self, tmp_path, columns: bool):
         self.tmp_path = tmp_path
         self.harness = None
+        #: What the configuration holds beside the tracker block.
+        self.more: dict = {}
         self.environment, self.ledger = self.fake(tmp_path)
         self.block = dict(self.COLUMNS) if columns else {}
         self.settings = self.read_settings(**self.block)
@@ -279,6 +293,41 @@ class Held:
         other.settings = self.read_settings(**other.block)
         return other
 
+    def beside(self, more: dict) -> "Held":
+        """The same tracker, read under a configuration holding `more` beside
+        its tracker block."""
+        other = self.under(self.block)
+        other.more = dict(more)
+        return other
+
+    def naming_its_own_kinds(self, kinds: list[dict] | None) -> "Held":
+        """The same tracker, read under a configuration naming the
+        repository's own list of kinds, which declares `kinds`, or names a
+        file that is not there where `kinds` is None."""
+        path = self.tmp_path / OWN_KINDS_REL
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+        if kinds is not None:
+            path.write_text(json.dumps({schema_validator.VOCABULARY_ENTRIES: kinds}),
+                            encoding="utf-8")
+        return self.beside({harness_config.BRIEF_CATEGORIES_FILE_KEY: OWN_KINDS_REL})
+
+    def config(self) -> dict:
+        """The whole configuration the tracker is read under."""
+        return {**self.tracker_block(**self.block), **self.more}
+
+    def ask(self, job: str, question) -> conftest.TrackerRun:
+        """One job carried out through the harness's own seam under the whole
+        configuration, so the adapter is handed what that declares of the
+        values a brief's parts may hold, answered as `job` answers one."""
+        carrier, problem = tracker.carrier(self.config(), job)
+        assert carrier is not None, problem
+        outcome = carrier.run(json.dumps(question).encode("utf-8"), 60.0,
+                              cwd=str(self.tmp_path), env=self.environment)
+        return conftest.TrackerRun(
+            outcome.returncode, outcome.stdout.decode("utf-8", "replace"),
+            outcome.stderr.decode("utf-8", "replace"), outcome.timed_out)
+
     def sync(self, payload: dict, key: str = KEY, **more) -> conftest.TrackerRun:
         return self.job(tracker.SYNC, an_entry(payload, key, **more))
 
@@ -293,6 +342,19 @@ class Held:
         which holds it to the story-brief schema."""
         with self.environment_set():
             return brief_fetch.fetch(key, self.config(), self.tmp_path, self.harness)
+
+    def resolve(self, key: str) -> brief_fetch.Resolved:
+        """What `key` resolves to, through the harness's own resolution."""
+        with self.environment_set():
+            return brief_fetch.resolve(key, self.config(), self.tmp_path, self.harness)
+
+    def environment_set(self):
+        """This process's environment carrying the fake's names and whatever
+        the test has told the fake in `environment`, for the harness's own
+        fetch and resolution, which hand an adapter this process's."""
+        return conftest.tracker_environment(
+            self.environment,
+            [*self.NAMES, *(one for one in self.CONTROLS if one in self.environment)])
 
     def dedupe(self) -> list[dict]:
         answer = self.job(tracker.QUERY, {"paths": list(PATHS)})
@@ -312,6 +374,8 @@ class Held:
 class OnGitHub(Held):
     COLUMNS = GITHUB_COLUMNS
     BODY = "body"
+    NAMES = conftest.FAKE_TRACKER_ENVIRONMENT
+    CONTROLS = (conftest.TRACKER_PAGE_SIZE_VARIABLE, conftest.TRACKER_FAIL_VARIABLE)
 
     @staticmethod
     def column_setting(part: str) -> str:
@@ -330,11 +394,13 @@ class OnGitHub(Held):
         return conftest.run_tracker_job(job, question, self.settings, self.environment,
                                         cwd=self.tmp_path)
 
-    def config(self) -> dict:
-        return conftest.tracker_block(**self.block)
+    @staticmethod
+    def tracker_block(**block) -> dict:
+        return conftest.tracker_block(**block)
 
-    def environment_set(self):
-        return conftest.tracker_environment(self.environment)
+    def calls(self) -> list[str]:
+        """Every call the fake was made, by name and in order."""
+        return conftest.tracker_attempts(self.ledger)
 
     def issues(self) -> list[dict]:
         return conftest.tracker_ledger(self.ledger)["issues"]
@@ -366,12 +432,12 @@ class OnGitHub(Held):
             self._item(state, index)[conftest.BOARD_ITEM_ARCHIVED_KEY] = True
         conftest.rewrite_tracker_ledger(self.ledger, change)
 
-    def hide_from_its_issue(self, index: int = 0) -> None:
-        """The issue's item left out of the board items the issue itself
-        names, as GitHub leaves one on a board owned elsewhere than the
-        issue's repository, while the board's own items still name it."""
+    def hide_from_the_filter(self, index: int = 0) -> None:
+        """The issue's item left out of what the board's filter answers, as
+        one added moments ago is, while the read of every item still names
+        it."""
         def change(state):
-            self._item(state, index)[conftest.TRACKER_UNSEEN_FROM_ITS_ISSUE] = True
+            self._item(state, index)[conftest.TRACKER_UNSEEN_BY_THE_FILTER] = True
         conftest.rewrite_tracker_ledger(self.ledger, change)
 
     def archived(self, index: int = 0) -> bool:
@@ -424,6 +490,8 @@ class OnGitHub(Held):
 class OnGitLab(Held):
     COLUMNS = GITLAB_COLUMNS
     BODY = "description"
+    NAMES = conftest.FAKE_GLAB_ENVIRONMENT
+    CONTROLS = (conftest.GLAB_FAIL_VARIABLE,)
 
     @staticmethod
     def column_setting(part: str) -> str:
@@ -442,11 +510,13 @@ class OnGitLab(Held):
         return conftest.run_gitlab_job(job, question, self.settings, self.environment,
                                        cwd=self.tmp_path)
 
-    def config(self) -> dict:
-        return conftest.gitlab_block(**self.block)
+    @staticmethod
+    def tracker_block(**block) -> dict:
+        return conftest.gitlab_block(**block)
 
-    def environment_set(self):
-        return conftest.glab_environment(self.environment)
+    def calls(self) -> list[str]:
+        """Every request the fake was made, by name and in order."""
+        return [one["call"] for one in conftest.glab_requests(self.ledger)]
 
     def issues(self) -> list[dict]:
         return conftest.glab_issues(self.ledger)
@@ -950,12 +1020,13 @@ A_NODE_A_PAGE = {conftest.TRACKER_PAGE_SIZE_VARIABLE: "1"}
 ANOTHER_KEY = "xyzzy-another-brief-on-the-same-board"
 
 
-def a_draft_first_on_the_board(held: OnGitHub) -> None:
-    """An item put first on the board that stands for no issue, as a draft
-    does."""
+def a_draft_at_each_end_of_the_board(held: OnGitHub) -> None:
+    """An item put first on the board and one put last, each standing for no
+    issue, as a draft does."""
     def give(state):
-        state["projects"][f"{OWNER}/{NUMBER}"]["items"].insert(
-            0, {"id": "PVTI_xyzzy-a-draft", "url": ""})
+        items = state["projects"][f"{OWNER}/{NUMBER}"]["items"]
+        items.insert(0, {"id": "PVTI_xyzzy-a-draft-first", "url": ""})
+        items.append({"id": "PVTI_xyzzy-a-draft-last", "url": ""})
     conftest.rewrite_tracker_ledger(held.ledger, give)
 
 
@@ -979,33 +1050,35 @@ def test_an_issues_item_is_found_by_the_issue_it_stands_for_on_whichever_page_ho
     """GitHub's fetch finds the issue's item among the items the board holds,
     read page by page, and reads that item's values and no other's.
 
-    The board holds a draft first, then another issue's item holding the
-    values its brief was filed with, then this issue's item holding a value
-    corrected in every column. A page holds one node, so this issue's item is
-    on the third page. A lookup reading only the first page would find no
-    item, and with every part held in a column nothing else holds those
-    parts. A lookup taking the first item it met that stands for an issue
-    would answer the other issue's values. The other issue, fetched beside it,
-    is answered the values it was filed with, which a lookup taking the last
-    item would get wrong. Neither issue names its own item, as GitHub answers
-    for a board owned elsewhere than the repository, so a lookup asking the
-    issue alone would find neither."""
+    The board holds a draft at each end and, between them, another issue's
+    item holding the values its brief was filed with and this issue's item
+    holding a value corrected in every column. A page holds one node and the
+    drafts are at both ends, so neither issue's item is on the first page
+    whichever end the board is read from. A lookup reading only that page
+    would find no item, and with every part held in a column nothing else
+    holds those parts. A lookup taking the first item it met that stands for
+    an issue would answer both issues from one item, so one of the two would
+    be answered the other's values, whichever end it began at. The board's
+    filter answers neither item, as GitHub's answers none for one added
+    moments ago, so a lookup asking the filter alone would find neither."""
     held.environment.update(A_NODE_A_PAGE)
-    a_draft_first_on_the_board(held)
     theirs = held.file(a_brief(), ANOTHER_KEY)
     ours = held.file(a_brief())
+    a_draft_at_each_end_of_the_board(held)
     for part in CLASSIFICATION:
         held.set_column(part, corrected_value(part), index=1)
-    held.hide_from_its_issue(0)
-    held.hide_from_its_issue(1)
-    # The premise: this issue's item stands behind the draft and the other
-    # issue's item, which holds the values the brief was filed with.
+    held.hide_from_the_filter(0)
+    held.hide_from_the_filter(1)
+    # The premise: the two items stand between the drafts, this issue's behind
+    # the other's, which holds the values the brief was filed with.
     positions = item_positions(held)
-    assert positions[1] > positions[0] > 0, positions
+    assert positions == {0: 1, 1: 2}, positions
     assert {part: held.column(part, index=0) for part in CLASSIFICATION} == \
         {part: str(filed_value(part)) for part in CLASSIFICATION}
 
     fetched = held.fetch(ours)
+    # The board's items arrived over more than one page.
+    assert len(conftest.tracker_attempts(held.ledger, conftest.BOARD_ITEMS_CALL)) > 1
     other = held.fetch(theirs)
 
     assert fetched.fetched, fetched.reason

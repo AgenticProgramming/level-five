@@ -87,11 +87,12 @@ you say the run made no decision. Where the run recorded no decision —
 the story has no decision log, or it holds nothing — say so rather than
 leaving the decisions out. Cite the files you read.
 
-A run's verification may also drop a finding the inspection made about the
-story's own change — as wrong on the evidence, or as too small to be worth a
-brief — and a dropped finding reaches no backlog, so when you review how a
-story's run went, report the findings that run's verification dropped as
-well. They are kept in the story's judgement log, judgement-log.jsonl beside
+A run's verification may also drop a finding — one the inspection made about
+the story's own change, or one of its own, such as a missing test it first
+noticed after a fix and named only so that it would be listed — as wrong on
+the evidence, or as not worth a brief. A dropped finding reaches no backlog,
+so when you review how a story's run went, report the findings that run's
+verification dropped as well. They are kept in the story's judgement log, judgement-log.jsonl beside
 the decision log in the story's own directory beneath the history
 directory, committed with the story and, until it merges, on the story's
 branch alone, in the working tree the run used. Each record carries the

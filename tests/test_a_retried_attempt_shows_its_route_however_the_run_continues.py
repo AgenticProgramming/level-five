@@ -43,11 +43,11 @@ produced the opposite:
 
   * "a correction pass renders no category or destination" sits beside the
     retried attempt's own stages in the same run, which render both, and
-    beside the same run under a coordinator whose correction pass keeps the
-    route, where the same reading finds it rendered to the pass's stages;
+    beside the same run under a coordinator whose passes keep the route,
+    where the same reading finds it rendered to the pass's stages;
   * "a repair pass renders no category or destination" sits beside the
     retried attempt's own stages in the same run, and beside the same run
-    under a coordinator whose repair pass keeps the route;
+    under a coordinator whose passes keep the route;
   * "a re-entry renders no retry state and opens on no route" sits beside the
     stopped run's own verifier turn, whose state carries the route and whose
     prompt renders it, and beside the same resume under a coordinator whose
@@ -353,23 +353,16 @@ def test_a_re_run_after_a_check_that_could_not_run_renders_the_route_the_wait_re
 # --------------------------------------------------------------------------
 
 
-#: The clearing the correction pass makes of the route as it routes, taken
-#: out: with it gone, the pass's stages are told the retry routed them. The
-#: comment above it is what makes this anchor the correction pass's clearing
-#: and not the repair pass's, which is spelled the same.
-CORRECTION_KEEPS_THE_ROUTE = (
-    "                        # is given a fresh-clone run of its own.\n"
-    "                        state.routed_category, state.routed_stage = \"\", \"\"\n",
-    "                        # is given a fresh-clone run of its own.\n")
-
-#: The clearing the repair pass makes of the route as it routes, taken out:
-#: with it gone, the pass's stages are told the retry routed them. The comment
-#: line above it is the repair pass's own, which is what makes this anchor the
-#: repair pass's clearing and not the correction pass's.
-REPAIR_KEEPS_THE_ROUTE = (
-    "                        # stage is told comes off the record just written.\n"
-    "                        state.routed_category, state.routed_stage = \"\", \"\"\n",
-    "                        # stage is told comes off the record just written.\n")
+#: The clearing a pass makes of the route as it routes, taken out: with it
+#: gone, the pass's stages are told the retry routed them. Since story-310 a
+#: run is sent back for a passing verdict's findings from one place, whichever
+#: kinds the pass carries, so one clearing is a correction pass's and a repair
+#: pass's alike. Anchored with the line before it, which clears the guidance
+#: in force, so no other clearing of the route is meant.
+PASS_KEEPS_THE_ROUTE = (
+    "    state.guidance_in_force = []\n"
+    "    state.routed_category, state.routed_stage = \"\", \"\"\n",
+    "    state.guidance_in_force = []\n")
 
 #: The reset a re-entry makes of the route with the retry count, taken out:
 #: with it gone, the entry the resume opens starts on the stopped attempt's
@@ -422,9 +415,9 @@ def test_a_correction_pass_routed_since_renders_no_category_and_no_destination(
     the retry iteration — the retry still counts — and neither the category
     nor the destination, and the run ends on a state carrying no route.
 
-    The control is the same run under a coordinator whose correction pass
-    does not clear the route: the same reading finds the route rendered to
-    the pass's stages."""
+    The control is the same run under a coordinator whose passes do not clear
+    the route: the same reading finds the route rendered to the pass's
+    stages."""
     loaded = rerun.materialize(WITH_A_CORRECTION_PASS,
                                harness.parent / "harness-with-a-correction-pass")
     subject, retried, passed = corrected_since(make, loaded, "correction-since")
@@ -438,7 +431,7 @@ def test_a_correction_pass_routed_since_renders_no_category_and_no_destination(
     assert subject.state()[ROUTED_CATEGORY] == ""
     assert subject.state()[ROUTED_STAGE] == ""
 
-    kept = mutant(CORRECTION_KEEPS_THE_ROUTE, tmp_path, "kept-by-the-pass")
+    kept = mutant(PASS_KEEPS_THE_ROUTE, tmp_path, "kept-by-the-pass")
     _, _, passed = corrected_since(make, loaded, "correction-kept", kept)
     for prompt in passed:
         assert route(prompt) == {"retry_category": CATEGORY,
@@ -455,10 +448,11 @@ def test_a_repair_pass_routed_since_renders_no_category_and_no_destination(
     third turn of the writing stage is the repair pass, and not a retry or a
     correction, is read off the pass record the run wrote.
 
-    The control is the same run under a coordinator whose repair pass does
-    not clear the route: the same reading finds the route rendered to the
-    pass's stages. Its anchor occurs once in the coordinator, so the clearing
-    it takes out is the repair pass's alone and the correction pass's stays."""
+    The control is the same run under a coordinator whose passes do not clear
+    the route: the same reading finds the route rendered to the pass's
+    stages. Its anchor occurs once in the coordinator, so the clearing it
+    takes out is the one every pass makes and there is no second one left
+    making it."""
     loaded = rerun.materialize(WITH_A_REPAIR_PASS,
                                harness.parent / "harness-with-a-repair-pass")
     subject, retried, passed = repaired_since(make, loaded, "repair-since")
@@ -479,9 +473,8 @@ def test_a_repair_pass_routed_since_renders_no_category_and_no_destination(
     assert subject.state()[ROUTED_STAGE] == ""
 
     source = rerun.COORDINATOR_PATH.read_text(encoding="utf-8")
-    assert source.count(REPAIR_KEEPS_THE_ROUTE[0]) == 1
-    assert source.count(CORRECTION_KEEPS_THE_ROUTE[0]) == 1
-    kept = mutant(REPAIR_KEEPS_THE_ROUTE, tmp_path, "kept-by-the-repair")
+    assert source.count(PASS_KEEPS_THE_ROUTE[0]) == 1
+    kept = mutant(PASS_KEEPS_THE_ROUTE, tmp_path, "kept-by-the-repair")
     _, _, passed = repaired_since(make, loaded, "repair-kept", kept)
     for prompt in passed:
         assert route(prompt) == {"retry_category": CATEGORY,

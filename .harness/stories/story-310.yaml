@@ -1,0 +1,200 @@
+story:
+  id: story-310
+  title: A passing verdict's wording fixes and code fixes go back to the story in one pass, checked by one suite run and one verification
+  description: |
+    When a story's work passes verification, the verdict can still ask for small fixes: corrections to wording, and fixes to code or tests. Today a verdict asking for both sends the run back for the wording alone and holds the code fixes for the next round. Every round ends with the whole test suite run in a fresh copy of the repository, usually over an hour on this machine, and another verification, so held code fixes always cost a round of their own. One recent story passed verification three times in a row, each time going back for a wording fix or two and holding its code fixes again, and its last suite run began six hours after its stages had finished.
+
+    After this story, everything a passing verdict asks for goes back in one round. The run re-enters at the earliest stage that has a fix to make, and each stage makes its own as the run comes forward again: code, then tests, then wording, which is corrected in the files as the code fixes left them. One suite run and one verification then check all of it. In two cases a code fix still waits a round, as every code fix beside a wording fix does today. One is when the suite has not passed on the code as it stands, because a code fix is only ever built on code the suite has passed on. The other is a fix the harness checks line by line against a snapshot taken just before it, when a wording fix changes the same file: the check could not tell the two edits apart, and undoing the fix would take the wording with it.
+
+    It leaves alone how many rounds of each kind a run may take (a round carrying both counts once against each), the one file each fix may change, what a fix may reach, where a verdict asking for only one kind goes, and the rule that the next verification answers for every fix. Planning also found two places where the run's own account of its fixes is wrong once a run is stopped and resumed partway through a round. Both matter more once one round carries both kinds, so this story puts them right: a fix counts as made only once the stage that makes it has started, and a wording fix the next verification turns down is filed for later instead of being reported as made.
+
+    This story is planned from the brief filed under 679. The two corrections to the run's account were found in planning, folded in by default and approved with the plan.
+
+    It reverses a deliberate choice. Story-193 sent the wording fixes first because a wording pass is the cheaper one. Inside a stage it is, but what a pass costs is the fresh-clone suite run and the verification that follow it, whichever kind it carries. In story-305, making the held code fixes took the three stages about four minutes, and the suite run and verification after them fifty-three (.harness/history/story-305/duration-log.jsonl).
+
+    One pass. On a passing verdict, the verifier branch of run_story in orchestration/story_coordinator.py decides one pass from everything the verdict asks for: its correctable findings, where the correction pass has allowance left, and the repairable findings the bounds accepted, where the repair pass has allowance left and the tree as it stands has a passing fresh-clone run or the workflow declares none. The pass enters at the earliest stage in workflow order among the stage the correction_pass declaration names and the stages the repairable findings' categories resolve to. Today the correction block and the repair block each hold their own copy of sending a run back. They become one place that writes the records, saves the state, appends the events, notes the fixes to start and enters the stage, whichever kinds the pass carries.
+
+    The allowances. A pass carrying both raises correction_pass_count and repair_pass_count by one each. A kind whose allowance is spent is abandoned on that verdict, through everything that records an abandonment today, and the other kind goes back without it. One case changes by that: a repair asked for beside a correction when the repair allowance is spent is postponed today, so the next verification has to answer for a repair no pass can make.
+
+    What still waits. Repairable findings are postponed, under deferred_repairable_findings on the correction record and by the rule the returning verification answers them by today, its one send-back included, in two cases. All of them are, where the fresh-clone run the verification was given was red, or where rolling back a rejected decision has moved the tree that run tested. The findings of a fix whose decision rests on the story's own code are, where a correctable finding the pass carries names a file of that fix: check_story_code_repairs compares the whole file with the checkpoint and roll_back_rejected_story_code puts the whole file back. In a throwaway copy where that fix was not held back, a rejected decision took the wording fix with it. The correction-pass-routed event names each finding that waits and why. Keeping this reading also lets a run stopped today with such a record go on after this story.
+
+    The records. A pass carrying both writes both records, each under its own number and both holding the two counts as they stand once both have moved, so pass_record_is_live, unchanged, reads both in force together and neither in force once a later pass of either kind routes. A correction record's stage goes on naming the stage that makes the corrections, which its grant is read from, and each record also says where the pass entered. schemas/correction-pass.schema.json declares that field, and the stage each repair carries, which it does not declare today. A record without the field is read as entering at its stage.
+
+    What each stage is told. The correction record is rendered into a stage's prompt from the stage that makes the corrections on, so a stage before it is not told to make them; for a pass carrying corrections alone that is every stage it runs, as today. correction_pass_statement and repair_pass_statement gain words only for a pass carrying both: which stage makes the wording fixes, that it makes them in the files as the earlier stages left them, and that it makes its repairs too where it has any. prompts/documenter.md tells its stage to make what one record names and nothing else, once for each kind, so it says what to do when both are present. Both verifier prompts replace the passage saying that a verdict carrying both kinds is routed as a correction pass, and say what the verification a pass returns to does about each fix.
+
+    A resume partway through. decide_pass_carry judges each record by whether the resume enters at or after the stage the pass entered at, rather than the record's own stage. By its own stage, the wording half of a pass stopped between the code fixes and the wording would end at the resume while the code half carried on.
+
+    Fixes started. RunState.fix_to_start holds one note for one stage, so every fix a pass carries is recorded as started when the pass's first stage starts. It becomes a note for each stage that makes a fix, on a pass of either kind as on one carrying both, recorded when that stage passes the run ceiling check and dropped where a resume enters past it. A retry's note is unchanged, and a state file holding today's single note is read as that note. In a throwaway copy of today's code, a repair pass spanning two stages, stopped before the second and resumed past it, reported the second stage's fix as repaired though no stage had made it.
+
+    A wording fix carried across a resume. own_findings_of is handed what a live repair record carries and not what a live correction record carries. In the same copy, a wording fix the verifier raised itself, carried into a resumed entry and declined there by name, was reported as repaired and never filed, where the same finding raised as a repair was filed with the decline's reason. The correction record's findings are handed over on the repair record's terms.
+
+    What the change could break, from the planning trace.
+
+    A second implementation of something that exists. Sending a run back is already written twice, once in each pass block, and a pass carrying both written beside them would have been a third, so one place does it for every pass. In the test machinery, a run whose fresh-clone run comes back red, which the cases about postponed repairs now need, is already made by failing_the_check_on in tests/test_a_completed_run_says_what_became_of_its_findings.py, and verdicts carrying both kinds by builders in the modules that use them; both are reused. Searched: orchestration/, scripts/, hooks/, and the helpers, fixtures and fake runners in tests/conftest.py and in every test module that builds a verdict or reads a pass record.
+
+    Another path doing the same job. refactor-workflow declares the same two passes and runs the same code, so refactor-verifier.md moves with story-verifier.md, and one documenter prompt serves both. A retry already carries everything a failing verdict asks for. Where a roll-back moved the tree and the verdict asks for no wording fix, the run returns to a verification as it does now. Searched: the source directories, both architecture documents and tests/, and beyond them README.md, plugin/, .github/, .harness/standards/ and rules/.
+
+    The second time through. A later verdict asking for one kind ends both records, because each holds both counts. A second pass carrying both takes the next number of each. A retry ends both, a pause continues both, a self-route inside the pass reads the same records, and a resume carries or ends the two as one. A returning verification that says nothing about a fix the pass carried is not sent back for it, because only postponed findings must be answered by name.
+
+    Whether the validation can fail. The case of a verdict carrying both fails against today's code, which takes two passes. The resume between the code fixes and the wording fails where the carry is decided by the correction record's own stage. The shared-file case fails where the fix is not held back, because the roll-back discards the wording. Each of the two account cases fails against today's code, as the throwaway copy showed, beside a control that passes on both.
+
+    Absent or unreadable values. A pass record the state names and cannot read stops the run, or refuses the resume, as it does today, for either half of a pass, so no state naming a pass is saved before that pass's records are written. A workflow declaring one of the passes sends the other kind nowhere, and one declaring no fresh-clone run sends repairs back on the verdict alone, both as today.
+
+    Written statements made untrue. That a verdict carrying both kinds is routed as a correction pass, the cheaper one, with the repairs deferred; that a correction pass enters at the stage that makes the corrections, whatever else the verdict asks for; and that one kind's record ends whenever the other kind routes. They are in story_coordinator.py's comments and docstrings on the two passes, their records, grants, statements, abandonment, postponement, started fixes and roll-back; in story_inspection.py's on started fixes; in context_assembler.py's comments on the two records; in both verifier prompts; in correction-pass.schema.json; in the descriptions of correctable_findings and repairable_findings in verification-result.schema.json; in the two allowances' reasons in both workflow definitions, which say nothing of a pass that spends one of each; in ARCHITECTURE.md, in the sections the documenter's task names; and in the docstrings of the test modules listed below. Searched: the same places as for another path.
+  workflow: story-workflow
+
+tasks:
+  - Implementer. In orchestration/story_coordinator.py, route everything a passing verdict asks for as one pass from one place, with the allowances, the postponed repairs and the records as the description's paragraphs "One pass", "The allowances", "What still waits" and "The records" state.
+  - Implementer. Tell each stage of a pass what is its own to fix, as the paragraph "What each stage is told" states, in the rendering of the correction record, the two statements, prompts/documenter.md and both verifier prompts, whose changed sentences read the same in both.
+  - Implementer. Carry or end a pass's two records as one at a resume, record each fix as started by the stage that makes it, and account for a wording fix a resume carried as a carried repair is accounted for, as the paragraphs "A resume partway through", "Fixes started" and "A wording fix carried across a resume" state.
+  - Implementer. Make true every statement the paragraph "Written statements made untrue" lists outside ARCHITECTURE.md and tests/, in the source, both schemas and the two allowances' reasons in both workflow definitions, where no number, stage or route changes.
+  - Tester. Add tests/test_a_verdict_asking_for_both_kinds_of_fix_goes_back_once.py, driving whole runs under the fake runner for what a pass carrying both kinds does, what still waits and why, what each stage and the returning verification are told, and how the pass goes on across a resume; declare it in tests/test_baseline_honesty.py where it reads a shipped text.
+  - Tester. Hold the two corrections to the run's account in tests/test_what_became_of_a_finding_is_true_on_every_path.py, each beside its control.
+  - Tester. Adapt the modules listed below whose cases reached a postponed repair, or two passes, through a verdict carrying both kinds, so each still holds the behaviour it is about, a postponed repair being reached through one of the cases that still postpone.
+  - Documenter. In .harness/docs/ARCHITECTURE.md, make true the sections "Resuming a run", "A minor, correct finding has somewhere to go", "A finding about the story's own change is fixed by the stage that owns it", "The documenter is confined to the configured documents, and a pass is granted what its findings name", "A pass grant ends with the pass, and a malformed verdict stops before any pass is routed", "A completed run says what became of every finding it made", "A gap in the story's own code is finished under a recorded decision", "A finding is reported as fixed exactly when a check in its attempt fixed it", "A run's account of what became of each finding holds on every path" and "Run directory anatomy", and add a section recording this story, planned from the brief filed under 679, with why the order story-193 chose is reversed and which repairs still wait.
+
+acceptance_criteria:
+  - A passing verdict asking for wording fixes and code fixes, with allowance left for each and, where the workflow declares the fresh-clone run, a passing one of the tree as it stands, sends the run back once. It enters at the earliest stage in workflow order among the stages that own any finding it carries, every stage from there runs in order, and one fresh-clone run and one verification follow.
+  - In that pass each finding is fixed by the stage that owns it, a repairable finding by the stage its category resolves to and a correctable finding by the stage the correction_pass declaration names. Each of those stages may change the files its own findings name, as on a pass carrying one kind, no other stage is granted them, and the grants end with the pass.
+  - That pass counts once against each kind's allowance. Where one kind's allowance is spent, that kind's findings are recorded as abandoned on that verdict, in the run's events, in the accounting and in the committed count, as on a verdict carrying that kind alone, and the other kind's findings go back without them.
+  - A passing verdict carrying one kind of finding enters where it enters today, counts against the allowance it counts against today and grants what it grants today, and its routed event and the coordinator's statement to the stages read as they do today.
+  - Every code fix a verdict asks for beside a wording fix goes back in that pass except where it cannot be built there. All of them wait where the fresh-clone run the verification was given did not pass on the tree as it stands, or a roll-back after the verdict moved that tree. The findings of a fix whose decision rests on the story's own code wait where a wording fix the pass carries names a file of that fix, and the rest go. The run's events name each finding that waits and why.
+  - A finding that waits is postponed to the verification the pass returns to, which must answer it by the rule postponed repairs are answered by today. A returning verification that names none of the fixes a pass carried is not sent back for them.
+  - On a pass carrying both kinds, a stage that runs before the one that makes the wording fixes is not told to make them. The stage that makes them is told that the pass carries both kinds and that it makes them in the files as the stages before it left them, beside any code fix of its own. The verification the pass returns to is handed both records.
+  - No shipped prompt tells a stage whose pass carries both kinds to make only one of them.
+  - Both shipped verifier prompts say, in the same words, that everything a passing verdict asks for goes back in one pass, entered at the earliest stage that owns any of it and fixed in workflow order, so a correction is written for the words as the repairs will leave them; which code fixes wait for the next verification, and why; and that the verification a pass returns to checks each fix the pass's records name against the tree, and asks again for one that was not made or declines it by name.
+  - A pass carrying both kinds carries into a resumed entry, or ends there, as one. Resumed at the stage it entered at or any later one, with no verification having judged it, both halves still apply, so a resume that enters after the code fixes and before the wording fixes makes the wording fixes. Resumed at an earlier stage, or after a verification judged it, neither half applies.
+  - A fix a pass carries is recorded as started once the stage that makes it passes the run ceiling check, and not when an earlier stage of the pass does. A run resumed past that stage files the finding once, as a fix never started, and does not name it as repaired; the same run resumed at that stage names it as repaired and files nothing for it.
+  - A finding the verifier raised itself, carried into a resumed entry by a pass carrying it as a wording fix, is accounted for there as one carried as a code fix is. Declined by name by that entry's verification, it is left with that decline's reason, filed once and not named as repaired; left unnamed, it is named once, as repaired.
+  - A run stopped under the harness as it was before this story goes on under it. A pass record that does not say where its pass entered is read as entering at the stage it names, a correction record carrying postponed repairs is answered as today, and a state holding the single note of fixes to start is read as that note.
+  - The coordinator sends a run back for a passing verdict's findings from one place, whichever kinds the pass carries, and no saved state names a pass whose record is not yet written.
+  - schemas/correction-pass.schema.json declares every field a pass record carries, where the pass entered and the stage each repair resolved to among them, and both records of a pass carrying both kinds validate against it.
+  - Every statement the description's paragraph "Written statements made untrue" lists is true of the harness as it now stands, and no text under the source directories, in README.md or in the architecture documents says that a verdict carrying both kinds is routed as a correction pass alone except where a repair must wait.
+
+technical_plan:
+  implementation_steps:
+    - Both records of one pass carry both counts as they stand after both have moved. A record written between the two moves reads the other kind as a later pass, and neither it nor the predicate that compares the counts would keep it in force.
+    - checkpoint_story_code can refuse every decided repair it is handed and leave nothing to repair, so which kinds the pass carries, where it enters and which counts move are settled after it.
+    - Nothing that saves the state may run between the counts moving and both records being written.
+    - correction_pass_grants keys its grant on the record's stage, so that field keeps naming the stage that makes the corrections and where the pass entered is recorded beside it. A repair record's findings already carry their own stages.
+    - story_code_fixes gives each fix resting on the story's own code with its findings and can be asked before the pass is routed, which is what the shared-file question needs.
+    - The reason a repair waits is said in the correction-pass-routed event, whose wording for a pass postponing nothing does not move.
+    - A run reaches a postponed repair now only through a red fresh-clone run, a roll-back, or a wording fix sharing a file with a fix on the story's own code. failing_the_check_on, with a workflow declaring the check such as its module's CHECKED_WORKFLOW, gives the first, and REJECTING_AND_CORRECTING in tests/test_a_gap_in_the_storys_own_code_is_finished_under_a_recorded_decision.py with a repairable finding added gives the second.
+    - A module that changes the coordinator by matching its text loses its anchor when the lines move. The tests matching text inside the two pass blocks are the constants named for those two modules below; the tester, which runs no test, checks each against the file as the implementer left it.
+    - Two scans read the coordinator's source with its docstrings taken out line by line, so a docstring of more than one line closes on a line of its own, as the module's others do.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: One place that sends a run back for a passing verdict's findings, the pass records, which stage is shown the corrections, the statements, the carry at a resume, the notes of fixes to start, the carried corrections, and its comments and docstrings on all of them.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: Its docstrings on when a pass's fixes are recorded as started and on what a carried pass hands the accounting.
+    - file: orchestration/context_assembler.py
+      stage: implementer
+      reason: Its comments on which stages are handed the two pass records.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: What becomes of a verdict carrying both kinds, where corrections are made, and what the returning verification does about each fix.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: The same passages in the same words.
+    - file: prompts/documenter.md
+      stage: implementer
+      reason: What the stage does when a correction record and a repair record are both present.
+    - file: schemas/correction-pass.schema.json
+      stage: implementer
+      reason: Where a pass entered, the stage each repair carries, and the descriptions of a pass, its stage, its counts, its postponed repairs and its statement.
+    - file: schemas/verification-result.schema.json
+      stage: implementer
+      reason: The descriptions of both kinds of finding, where a correction is made and how long a grant lasts.
+    - file: workflows/story-workflow.json
+      stage: implementer
+      reason: The two allowances' reasons say that a pass carrying both kinds spends one of each.
+    - file: workflows/refactor-workflow.json
+      stage: implementer
+      reason: The same two reasons.
+    - file: tests/test_a_verdict_asking_for_both_kinds_of_fix_goes_back_once.py
+      stage: tester
+      reason: Whole runs holding what a pass carrying both kinds does, what waits and why, what each stage is told, and how the pass goes on across a resume.
+    - file: tests/test_what_became_of_a_finding_is_true_on_every_path.py
+      stage: tester
+      reason: The two corrections to the run's account, each beside its control. test_a_noted_fix_survives_a_resume_that_stops_again_before_its_stage reads the single note off the state.
+    - file: tests/test_pass_grants_expire_with_the_pass.py
+      stage: tester
+      reason: Its run of a verdict carrying both kinds now takes one pass, so the cases about postponed repairs need a run that postpones them; its reading of the verifier prompts' repairable section, and its docstring.
+    - file: tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
+      stage: tester
+      reason: Every case under "A repair a correction pass postponed" needs a run that postpones. test_a_postponed_repair_declined_as_not_worth_filing_is_dropped stays green without postponing anything, so it no longer holds what it is about until it is moved too.
+    - file: tests/test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision.py
+      stage: tester
+      reason: Its two cases of a deferred decision need a run that postpones the decided repair.
+    - file: tests/test_a_completed_run_says_what_became_of_its_findings.py
+      stage: tester
+      reason: Its runs that spend both allowances take them in one pass, and a repair asked for beside a correction with the repair allowance spent is now abandoned rather than postponed; its comments on the two pass blocks.
+    - file: tests/test_a_record_the_completion_filing_cannot_read_is_said_with_what_it_cost.py
+      stage: tester
+      reason: Its run that spends both allowances stays green and describes a sequence of passes the run no longer takes.
+    - file: tests/test_bookkeeping_self_route_budget.py
+      stage: tester
+      reason: The sequence that reaches the send-back for an unanswered postponed repair needs a run that postpones one.
+    - file: tests/test_a_gap_in_the_storys_own_code_is_finished_under_a_recorded_decision.py
+      stage: tester
+      reason: REPAIR_KEEPS_THE_GUIDANCE changes the coordinator by matching the text of the repair block.
+    - file: tests/test_a_retried_attempt_shows_its_route_however_the_run_continues.py
+      stage: tester
+      reason: CORRECTION_KEEPS_THE_ROUTE and REPAIR_KEEPS_THE_ROUTE each change the coordinator by matching one pass block's own text, which becomes one place.
+    - file: tests/test_repair_pass.py
+      stage: tester
+      reason: Its docstring says a grant ends when a pass of the other kind routes, which is true only of a later pass.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: The new module is declared where it reads a shipped text, and the entry for test_pass_grants_expire_with_the_pass.py says what that module now holds of the verifier prompts.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sections the documenter's task names, and a section recording this story.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - orchestration/story_inspection.py
+    - orchestration/context_assembler.py
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - prompts/documenter.md
+    - schemas/correction-pass.schema.json
+    - schemas/verification-result.schema.json
+    - workflows/story-workflow.json
+    - workflows/refactor-workflow.json
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - README.md (its account that a passing verdict's small findings are fixed without spending a retry, and that every pass returns to a verification given a suite run of its own, stays true as written)
+    - prompts/story-implementer.md, prompts/story-tester.md and prompts/refactor-implementer.md (each tells its stage to make its own repairs in the files they name and nothing else, which stays true on a pass carrying both kinds and must not loosen)
+    - schemas/self-route-result.schema.json (what the send-back for an unanswered postponed repair means stays exactly as it is)
+    - schemas/execution-history.schema.json and schemas/cross-run-history.schema.json (the kinds of event and record a run writes stay as they are; a pass carrying both kinds writes the two it already has)
+
+verification_requirements:
+  - Confirm each acceptance criterion against the code and the tests that hold it, reading the order of stages, fresh-clone runs, grants and events off driven runs rather than off the source.
+  - Confirm that the case of a verdict carrying both kinds, the resume between the code fixes and the wording fixes, the shared-file case and each of the two corrections to the run's account would fail against the code as it stood before this story or with the rule it holds taken out, and that each sits beside a control.
+  - Confirm that every module whose cases were adapted still holds the behaviour it held, the rule that a postponed repair is answered, sent back for once and otherwise declined without a reason among them, each still reached by a run that postpones a repair.
+  - Confirm from the diff that in both workflow definitions only the reasons beside the two allowances changed.
+  - Search the source directories, README.md and the architecture documents for a statement left saying what this story made untrue, and raise every one found in one verdict.
+  - Confirm that the suite passes.
+
+constraints:
+  - The two allowances, the stage that makes the corrections and the routing tables keep the values both workflow definitions declare.
+  - A finding grants one stage one file for one pass, and the bounds on what a fix may reach are decided as they are today, before any pass is routed.
+  - Where the workflow declares the fresh-clone run, a code fix is built only on a tree that run passed on.
+  - No event kind, append_event keyword, RunState field or self-route cause is added.
+  - Every routing decision stays reconstructable from state.json and events.log, and no model is called in the coordinator.
+  - No second helper for making a fresh-clone run come back red is written; a test takes failing_the_check_on from its module, or the red suite its own target already makes.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-09 13:59:46
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 679
+brief_label: #679

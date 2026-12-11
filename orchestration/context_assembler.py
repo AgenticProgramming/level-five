@@ -19,6 +19,10 @@ import schema_validator
 
 PLACEHOLDER = re.compile(r"\{\{([a-z_]+)\}\}")
 
+#: The shared harness partial, injected under {{harness_layer}}: what every
+#: stage that writes into the tree is told, its own placeholders resolved.
+HARNESS_LAYER = "harness-layer.md"
+
 #: The shared prose partial, injected under {{prose_layer}}. Its one home, so
 #: build_context and l5-plan name it once between them rather than twice.
 PROSE_LAYER = "prose-layer.md"
@@ -30,6 +34,23 @@ PROSE_LAYER = "prose-layer.md"
 #: inspection._render and the planner render in scripts/l5-plan — names the
 #: file through this constant rather than spelling it.
 SECTION_STATUS_LAYER = "section-status-layer.md"
+
+#: The shared verifier text, injected under {{verifier_layer}}: every sentence
+#: the judging stage is told whichever workflow it judges under, its own
+#: placeholders resolved. What each workflow's verifier template keeps for
+#: itself is what is true under that workflow alone.
+VERIFIER_LAYER = "verifier-layer.md"
+
+#: Every shared text a stage's template may name, each placeholder against the
+#: file it is injected from, in the order `build_context` resolves them. A run
+#: reads from it which shared texts its stages' templates name, so a shared
+#: text added here is held from a run's start without another list to extend.
+SHARED_TEXTS = {
+    "harness_layer": HARNESS_LAYER,
+    "prose_layer": PROSE_LAYER,
+    "section_status_layer": SECTION_STATUS_LAYER,
+    "verifier_layer": VERIFIER_LAYER,
+}
 
 
 def render(template: str, context: dict[str, str | None]) -> str:
@@ -44,8 +65,59 @@ def load_template(harness_root: Path, prompt_file: str) -> str:
     return (harness_root / "prompts" / prompt_file).read_text(encoding="utf-8")
 
 
+def read_stage_prompts(
+    harness_root: Path, stages: list[dict]
+) -> tuple[dict[str, str], list[str]]:
+    """Every stage's template and every shared text one of them names, read
+    once, and what could not be read.
+
+    Returns the texts keyed by file name, which is what `build_context` and
+    the run's own render take in place of the files, and one problem per stage
+    and file that could not be read, naming both and saying why. A run reads
+    them here before it creates anything and renders every stage from what it
+    read, so a prompt file changed while the run goes changes nothing its
+    later stages are given; a resume is a new reading. A shared text several
+    templates name is read once and, where it cannot be read, is named for
+    each stage whose template names it.
+    """
+    texts: dict[str, str] = {}
+    unread: dict[str, str] = {}
+
+    def read(name: str) -> str | None:
+        if name not in texts and name not in unread:
+            try:
+                texts[name] = load_template(harness_root, name)
+            except (OSError, UnicodeDecodeError) as error:
+                unread[name] = (
+                    (error.strerror or str(error))
+                    if isinstance(error, OSError) else str(error)
+                )
+        return texts.get(name)
+
+    problems: list[str] = []
+    for stage in stages:
+        named = stage.get("prompt")
+        if not (isinstance(named, str) and named):
+            problems.append(f"{stage.get('name')}: it declares no prompt file")
+            continue
+        template = read(named)
+        files = [named]
+        if template is not None:
+            placeholders = set(PLACEHOLDER.findall(template))
+            files += [file for placeholder, file in SHARED_TEXTS.items()
+                      if placeholder in placeholders]
+        for file in files:
+            if read(file) is None:
+                problems.append(
+                    f"{stage.get('name')}: {harness_root / 'prompts' / file} "
+                    f"cannot be read: {unread[file]}"
+                )
+    return texts, problems
+
+
 def resolved_partial(
-    harness_root: Path, name: str, context: dict[str, str | None] | None = None
+    harness_root: Path, name: str, context: dict[str, str | None] | None = None,
+    prompts: dict[str, str] | None = None,
 ) -> str | None:
     """Render a shared prompt partial against an assembled context, or None.
 
@@ -57,16 +129,23 @@ def resolved_partial(
     session, and scripts/l5-plan for the planner template and the workflow
     selector's prompt, which no coordinator renders — resolves it the same way.
 
+    `prompts` is the texts a run read at its start, by file name, and where it
+    is given the partial comes from there and never from the file. Without it
+    the file is read.
+
     An absent partial returns None, which render() maps to the literal None,
     the optional-placeholder convention. A partial carrying no placeholders of
     its own — which is what the planner render requires of one, since it
     assembles a narrower context than a stage render does — is returned
     unchanged whatever context it is given.
     """
-    path = harness_root / "prompts" / name
-    if not path.is_file():
-        return None
-    return render(load_template(harness_root, name), context or {})
+    if prompts is not None:
+        text = prompts.get(name)
+    elif (harness_root / "prompts" / name).is_file():
+        text = load_template(harness_root, name)
+    else:
+        text = None
+    return None if text is None else render(text, context or {})
 
 
 def schema_context(
@@ -396,6 +475,7 @@ def build_context(
     inspection_findings: str | None = None,
     resume_record: str | None = None,
     stage: str | None = None,
+    prompts: dict[str, str] | None = None,
 ) -> dict[str, str | None]:
     doc_paths = config.get("architecture_docs", [])
 
@@ -503,16 +583,20 @@ def build_context(
         # correctable finding is told so by the coordinator's own record of
         # that pass, passed in for the reason the self-route evidence beside it
         # is: the artifact's name is keyed by the pass number, which is the
-        # coordinator's to compose. Defaulted to None so a call that omits it
-        # renders exactly what it rendered before.
+        # coordinator's to compose. The coordinator hands it to the stage that
+        # makes the corrections and the stages after it, so on a pass carrying
+        # repairs as well a stage that runs before that one is handed None.
+        # Defaulted to None so a call that omits it renders exactly what it
+        # rendered before.
         "correction_pass_result": correction_pass_result,
         # A stage the workflow re-entered because a passing verdict, whose
         # verification was given a passing fresh-clone run, carried repairable
-        # findings is told so by
-        # the coordinator's own record of that pass — the findings each with
-        # the stage its category resolved to. Passed in for the reason the
-        # correction-pass record beside it is, and defaulted to None so a call
-        # that omits it renders exactly what it rendered before.
+        # findings is told so by the coordinator's own record of that pass —
+        # the findings each with the stage its category resolved to. Every
+        # stage of the pass is handed it, beside the correction record where
+        # one pass carries both kinds. Passed in for the reason the
+        # correction-pass record is, and defaulted to None so a call that
+        # omits it renders exactly what it rendered before.
         "repair_pass_result": repair_pass_result,
         "retry_state": retry_state,
         # The command this stage may run to ask about its own required
@@ -550,32 +634,24 @@ def build_context(
     # handed the same body.
     context.update(standards_context(target_root, config))
 
-    # Two-pass render: resolve the shared harness-layer partial (including its
-    # own {{blocked_paths}} placeholder) against the assembled context before
-    # injecting it, because render() is single-pass and does not re-scan
-    # substituted text. Absent partial leaves harness_layer unset -> None.
-    harness_layer_path = harness_root / "prompts" / "harness-layer.md"
-    if harness_layer_path.is_file():
-        partial = load_template(harness_root, "harness-layer.md")
-        context["harness_layer"] = render(partial, context)
-
-    # The second shared partial, resolved through the helper both this and the
-    # planner render use, so the planner template receives the same text a
-    # stage does. It addresses a different audience from the harness-layer
-    # partial above — that one addresses stages that mutate a tree, this one
-    # anything that writes prose a human later reads, which includes the
-    # planner — which is why it is a second partial rather than a paragraph in
-    # the first, and why the first's reach is left exactly as it was.
-    prose = resolved_partial(harness_root, PROSE_LAYER, context)
-    if prose is not None:
-        context["prose_layer"] = prose
-
-    # The section-status partial, resolved the same way: it tells every stage
-    # that reads, maintains or judges the configured architecture documents
-    # what a section marked planned is. An absent partial leaves it unset, so
-    # it renders as None as every partial does.
-    section_status = resolved_partial(harness_root, SECTION_STATUS_LAYER, context)
-    if section_status is not None:
-        context["section_status_layer"] = section_status
+    # Two-pass render: each shared text, with the placeholders of its own, is
+    # resolved against the assembled context before it is injected, because
+    # render() is single-pass and does not re-scan substituted text. All of
+    # them go through the one helper the planner's, the selector's, the assist
+    # session's and the Inspector's renders use, so a text two of them name is
+    # the same text. `prompts` is what a run read at its start; a caller
+    # giving none has them read from their files. An absent one leaves its
+    # placeholder unset, so it renders as None.
+    #
+    # They are separate texts because they address different readers: the
+    # harness layer the stages that write into the tree, the prose layer
+    # anything that writes prose a person later reads, the planner included,
+    # the section-status layer whoever reads, maintains or judges a configured
+    # architecture document, and the verifier layer the stage that judges a
+    # run, under whichever workflow.
+    for placeholder, name in SHARED_TEXTS.items():
+        resolved = resolved_partial(harness_root, name, context, prompts)
+        if resolved is not None:
+            context[placeholder] = resolved
 
     return context

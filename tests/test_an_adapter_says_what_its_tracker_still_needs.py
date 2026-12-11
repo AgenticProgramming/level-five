@@ -53,6 +53,7 @@ import launching
 import target_init
 import tracker
 import tracker_jobs
+from test_filed_query import declared_values
 
 HARNESS = conftest.HARNESS_ROOT
 GITHUB = github_tracker.ADAPTER
@@ -281,18 +282,21 @@ def test_from_its_settings_github_says_the_columns_must_match_the_boards_status_
 # ==========================================================================
 
 
-def a_board(options, *, fields=(), automations: dict | None = None,
+def a_board(options, *, fields: dict | None = None, automations: dict | None = None,
             status: str | None = STATUS) -> dict:
     """The board numbered `BOARD` its default owner owns: a Status field
-    offering `options` (none where `status` is None), each of `fields`, and
-    its automations, each on or off."""
+    offering `options` (none where `status` is None), each of `fields`, by its
+    name, offering the options it maps that name to, and its automations, each
+    on or off."""
     held = [{"id": "PVTF_title", "name": "Title", "type": "TITLE"}]
     if status is not None:
         held.append({"id": "PVTSSF_status", "name": status, "type": "SINGLE_SELECT",
                      "options": [{"id": f"PVTSSO_{index}", "name": name}
                                  for index, name in enumerate(options)]})
     held += [{"id": f"PVTSSF_{index}", "name": name, "type": "SINGLE_SELECT",
-              "options": []} for index, name in enumerate(fields)]
+              "options": [{"id": f"PVTSSO_{index}_{at}", "name": offered}
+                          for at, offered in enumerate(offers)]}
+             for index, (name, offers) in enumerate((fields or {}).items())]
     return {f"{OWNER}/{BOARD}": {
         "id": "PVT_zzz", "title": "the board this module wrote", "fields": held,
         "items": [], "workflows": conftest.board_automations(automations or {})}}
@@ -350,10 +354,13 @@ def test_live_github_names_every_configured_column_the_status_field_has_no_optio
 
 def test_live_github_names_a_classification_field_the_board_lacks(tmp_path):
     """A configured field the board has no field for is named; one it has,
-    matched with spaces and letter case ignored as a filing matches it, is not."""
+    matched with spaces and letter case ignored as a filing matches it, is
+    not, offering an option for every severity a brief may carry, as it must
+    to be lacking nothing."""
     lacked, held = "zzz Category", "zzz Severity"
     found = live_github(
-        tmp_path, a_board(CONFIGURED, fields=[held.upper().replace(" ", "")]),
+        tmp_path, a_board(CONFIGURED, fields={
+            held.upper().replace(" ", ""): declared_values("severity")}),
         block={"project": BOARD, "category_field": lacked, "severity_field": held})
     assert [one for one in found.needed if lacked in one.what], found.needed
     assert not [one for one in found.needed if held in one.what], found.needed
@@ -429,11 +436,21 @@ def test_a_read_the_fake_refuses_is_reported_as_not_checked_and_never_as_met(cas
         assert column_items(refused.needed, CONFIGURED[0]) == []
 
 
-def test_a_board_without_the_status_field_reports_its_columns_as_not_checked(tmp_path):
-    found = live_github(tmp_path, a_board([], status=None))
-    assert [one for one in found.unchecked if STATUS in in_full(one)], found.unchecked
+def test_a_board_without_the_status_field_names_the_field_as_needed_and_no_column(tmp_path):
+    """The board was read and holds no Status field, so the field is named as
+    needed, once, rather than its columns being reported as not checked. No
+    column is named beside it, since no option can be added to a field the
+    board does not hold. The control is the same board holding the field with
+    no option, which names every column and not the field as missing."""
+    found = live_github(tmp_path / "without", a_board([], status=None))
+    (item,) = [one for one in found.needed if names(one.what, STATUS)]
+    assert not any(column in in_full(item) for column in CONFIGURED), item
+    assert not [one for one in found.unchecked if STATUS in in_full(one)], found.unchecked
+
+    empty = live_github(tmp_path / "empty", a_board([]))
     for column in CONFIGURED:
-        assert column_items(found.needed, column) == []
+        assert column_items(empty.needed, column), (column, empty.needed)
+    assert item.what not in [one.what for one in empty.needed], empty.needed
 
 
 def test_a_gh_that_cannot_be_started_leaves_every_live_condition_not_checked(tmp_path):
@@ -576,7 +593,7 @@ def test_a_live_github_check_writes_nothing_to_the_tracker(tmp_path):
     and was asked no call that changes anything. A filing through the same
     fake makes such a call, which is the control."""
     environment, ledger = conftest.fake_tracker(tmp_path / "fake", projects=a_board(
-        CONFIGURED[1:], fields=["zzz Category"],
+        CONFIGURED[1:], fields={"zzz Category": []},
         automations={github_tracker.ITEM_CLOSED: False,
                      github_tracker.LINKED_PULL_REQUEST_WORKFLOWS[0]: True}))
     repository = a_repository(tmp_path / "repository", [INSTALLED])
@@ -798,7 +815,7 @@ def test_a_setup_job_that_gives_no_list_is_one_line_and_l5_init_still_exits_zero
 
     def runner_answering(answer):
         def runner(job, question, settings, *, timeout, cwd=None, env=None,
-                   stdout_limit=None, stderr_limit=None):
+                   stdout_limit=None, stderr_limit=None, declared=None):
             asked.append((job, timeout))
             return answer()
         return runner

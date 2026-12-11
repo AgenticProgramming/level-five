@@ -27,9 +27,10 @@ What this module holds:
     plan under a definition declaring no bookkeeping budget, which escalates one
     failure earlier and with the wording it escalated with before this story.
     The same pair is driven for every bookkeeping cause, story-221's included:
-    a verdict that left a repair a correction pass postponed unanswered, which
-    only the verifying stage can meet, so the verifying stage here declares
-    both passes and both budgets on the terms the declaring stage does.
+    a verdict that left unanswered a repair postponed while its corrections
+    went back, which only the verifying stage can meet, so the verifying stage
+    here declares both passes and both budgets on the terms the declaring
+    stage does.
   * a stage that never writes its required artifact, which still stops, with an
     escalation reason naming the bookkeeping budget it exhausted rather than
     the failure budget it never touched.
@@ -56,8 +57,9 @@ The target and the suite the coordinator runs in a fresh clone before the
 verifier's turn are `tests/test_coordinator_runs_the_suite.py`'s: a script in
 the target whose exit status follows a sentinel file a stage repairs. Reused
 rather than copied, so the target a run here is driven against is the one that
-module builds. Every turn that completes here repairs it, so no run below meets
-a red suite and none of them exercises the route a red suite takes.
+module builds. Every turn that completes here repairs it, except in the
+sequence that postpones a repair: its first turns leave the suite red, which is
+what postpones the repair, and the turn that makes the correction repairs it.
 
 The verifying stage declares both budgets too, and a verifier re-running its
 own turn in place, on a self-route of either budget, is given the fresh-clone
@@ -162,9 +164,10 @@ def declaring_stage(*, bookkeeping: object = BOOKKEEPING_BUDGET) -> dict:
 
 
 #: The two passes the verifying stage declares, so a verdict carrying both kinds
-#: of finding can route a correction pass that postpones the repairable ones —
-#: which is how the verifier comes to owe the answer story-221's bookkeeping
-#: cause is about. One pass of each, because no sequence here takes a second.
+#: of finding over a red suite can send its corrections back and postpone the
+#: repairable ones — which is how the verifier comes to owe the answer
+#: story-221's bookkeeping cause is about. One pass of each, because no
+#: sequence here takes a second.
 #: The artifact names are this module's own.
 CORRECTION_PASS = {"result": "correction-probe.json", "budget": 1,
                    "stage": conftest.StageRef(0)}
@@ -241,6 +244,10 @@ DEAD = "dead"
 #: does not name what was changed — the turn that did the work and did not
 #: record it, which is the third bookkeeping cause.
 OMIT = "omit"
+#: Write everything declared and leave the tree as it was found, so the suite
+#: the coordinator runs next answers as it would have before the turn: red,
+#: until some turn repairs it.
+UNTOUCHED = "untouched"
 
 
 def skip(artifact: str) -> tuple:
@@ -447,8 +454,9 @@ def omitted_then_dead() -> dict:
 
 #: Two findings for the verifying stage's verdict to carry, categorised for the
 #: one category its routing table declares, so a verdict carrying both kinds
-#: routes the correction pass and postpones the repair rather than escalating
-#: on a category the definition does not define.
+#: sends findings back rather than escalating on a category the definition does
+#: not define. Passed over a red suite, its correction goes back and its repair
+#: waits.
 WORK = next(iter(SPLIT["stages"][1]["on_failure"]["retry_routing"]))
 CORRECTABLE = {"path": "src/app.py", "location": "src/app.py - the docstring",
                "finding": "the docstring is stale", "correction": "reword it",
@@ -461,12 +469,16 @@ BOTH_KINDS = {**PASS, "correctable_findings": [CORRECTABLE],
 
 
 def unanswered_then_dead() -> dict:
-    """story-221's cause, which only the verifying stage meets. Its first
-    verdict carries both kinds of finding, so the correction pass routes and
-    postpones the repair; the verdict that pass returns to answers nothing, so
-    the verifying stage is sent back once to answer it; and every invocation
-    after that dies without completing."""
-    return {"plan": {VERIFYING: [OK, OK] + [DEAD] * (FAILURE_BUDGET + 1)},
+    """story-221's cause, which only the verifying stage meets. The declaring
+    stage's first turn leaves the suite red, so the first verdict, which
+    carries both kinds of finding, is given a red run: its correction goes
+    back and its repair is postponed. The correction's turn leaves the suite
+    green; the verdict it returns to answers nothing, so the verifying stage
+    is sent back once to answer it; and every invocation after that dies
+    without completing. The verifying stage's first turn leaves the tree
+    alone too, so what repairs the suite is the turn the pass enters."""
+    return {"plan": {DECLARING: [UNTOUCHED, OK],
+                     VERIFYING: [UNTOUCHED, OK] + [DEAD] * (FAILURE_BUDGET + 1)},
             "verdicts": [BOTH_KINDS, PASS]}
 
 

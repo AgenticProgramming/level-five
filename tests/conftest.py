@@ -23,6 +23,7 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 # disappearance it exists to prevent.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import context_assembler  # noqa: E402
 import harness_config  # noqa: E402
 import markdown_fences  # noqa: E402
 import plan_approval  # noqa: E402
@@ -3360,6 +3361,41 @@ Granted commands:
 """
 
 
+def shared_texts_named(template: str) -> list[str]:
+    """The files of the shared texts a stage's template names, read off the
+    harness's own table of them."""
+    named = set(context_assembler.PLACEHOLDER.findall(template))
+    return [file for placeholder, file in context_assembler.SHARED_TEXTS.items()
+            if placeholder in named]
+
+
+def prompt_as_given(prompt: str | Path, root: Path = HARNESS_ROOT) -> str:
+    """A stage's prompt as the stage is given it: its template with every
+    shared text the template names put in place.
+
+    The one reader of what a prompt states. A sentence may be in the template
+    or in a shared text the template names, and may move between the two, so a
+    test asking what a stage is told reads it here and never off one file. The
+    placeholders a run fills with its own state are left as written, so a test
+    can still find the slot something is rendered under.
+
+    `prompt` is a template's file name, read beneath `root`, or the path of
+    one, read where it is with the shared texts beside it.
+    """
+    path = Path(prompt)
+    if not path.is_absolute():
+        path = Path(root) / "prompts" / path
+
+    def put_in_place(match: re.Match[str]) -> str:
+        name = context_assembler.SHARED_TEXTS.get(match.group(1))
+        if name is None:
+            return match.group(0)
+        return (path.parent / name).read_text(encoding="utf-8")
+
+    return context_assembler.PLACEHOLDER.sub(
+        put_in_place, path.read_text(encoding="utf-8"))
+
+
 def built_stage_prompt(stage_name: str) -> str:
     """The template `materialize_workflow` writes for a stage it was given.
 
@@ -3420,6 +3456,13 @@ def materialize_workflow(workflow: dict, root: Path, *,
     for stage in workflow["stages"]:
         text = supplied.get(stage["name"], built_stage_prompt(stage["name"]))
         (prompt_dir / stage["prompt"]).write_text(text, encoding="utf-8")
+        # A run refuses a stage whose template names a shared text that is not
+        # there, so the root carries each one a template names: the shipped
+        # one, unless the caller wrote its own.
+        for name in shared_texts_named(text):
+            if not (prompt_dir / name).exists():
+                shutil.copyfile(shipped_root / "prompts" / name,
+                                prompt_dir / name)
 
     if rules is None:
         if not (root / "rules").exists():
@@ -4057,10 +4100,11 @@ TRACKER_OMIT_VARIABLE = "L5_STUB_ITEM_READ_REPORTS_NOTHING"
 TRACKER_POSTS_AS_VARIABLE = "L5_STUB_POSTS_AS"
 TRACKER_STUB_ACCOUNT = "the-stubs-own-account"
 
-#: How many nodes one page of a GraphQL connection carries — an item's field
-#: values, an issue's blockers and the items a board holds alike. Unset, a
-#: page holds them all; set small, an answer arrives over several pages,
-#: which is what makes "read whole, by paging" something the fake can show.
+#: The most nodes one page of a GraphQL connection carries — an item's field
+#: values, an issue's blockers and a board's fields and items alike. Unset, a
+#: page holds as many as the query asks for; set small, an answer arrives over
+#: several pages, which is what makes "read whole, by paging" something the
+#: fake can show.
 TRACKER_PAGE_SIZE_VARIABLE = "L5_STUB_PAGE_SIZE"
 
 #: How a test makes the fake take its time: a comma-separated list of a call
@@ -4071,7 +4115,7 @@ TRACKER_SLEEP_VARIABLE = "L5_STUB_SLEEPS_AT"
 
 #: The names the ledger records each call under, and a test names to fail one.
 #: A project subcommand answers to its own name (`item-add`, `item-edit`,
-#: `view`, `field-list`); every other call carries one of these.
+#: `view`); every other call carries one of these.
 LABEL_CREATE_CALL = "label-create"
 #: The read of the labels the repository holds.
 LABEL_LIST_CALL = "label-list"
@@ -4108,17 +4152,19 @@ ORGANIZATION_VARIABLES_CALL = "organization-variables"
 #: with no repository named, or a repository's current address, named by an
 #: address of it. One call, told apart by what is asked.
 REPOSITORY_VIEW_CALL = REPOSITORY_ADDRESS_READ_CALL = "repo-view"
-#: The read of the board items an issue is on, by the issue's node id, and the
-#: read of the items a board holds, by the board's node id, each naming the
-#: issue it holds: the two reads a status read finds an issue's item by.
-ISSUE_ITEMS_CALL = "issue-items"
+#: The read of the fields a board holds, by the board's node id, each with its
+#: type and, for a single-select one, its options.
+BOARD_FIELDS_CALL = "board-fields"
+#: The read of the items the board's own filter answers for an issue's number,
+#: and the read of every item the board holds, both by the board's node id and
+#: each item naming the issue it holds: the reads an issue's item is found by.
+BOARD_FILTER_CALL = "board-filter"
 BOARD_ITEMS_CALL = "board-items"
 
 #: Set true on a board item the fake holds, it keeps the item out of what the
-#: read of the issue's own board items answers, while the board's own items
-#: still name it: a board owned elsewhere than the issue's repository, which
-#: the reading account cannot see from the issue.
-TRACKER_UNSEEN_FROM_ITS_ISSUE = "unseen_from_its_issue"
+#: board's filter answers, while the read of every item still names it: an
+#: item added moments ago, which the filter does not answer yet.
+TRACKER_UNSEEN_BY_THE_FILTER = "unseen_by_the_filter"
 
 #: The address of the repository the fake stands for, which each issue's
 #: address begins with.
@@ -4185,27 +4231,37 @@ implementation:
                       --search keeps those whose name or description carries
                       the text, case ignored, and --limit is honoured, at
                       gh's default of 30 where none is given.
-  project view / field-list / item-add / item-edit
-                      the project's id, its fields, an item added (or the one
-                      already there) and one single-select value set by ids.
+  project view / item-add / item-edit
+                      the project's id, an item added (or the one already
+                      there) and one single-select value set by ids.
   issue close         closes one issue of the repository the fake stands
                       for, by number or URL, whatever its state.
-  api graphql         an item's field values by its node id, archived or not,
-                      an issue's blockers by its node id, the items a board
-                      holds (`items`, each an item's id and, as `content`,
-                      the node id of the issue it stands for) by the board's
-                      node id, each paged with an `after` cursor,
-                      addBlockedBy, and a board's automations (its
-                      `workflows`, each a name and whether it is enabled)
-                      by the board's node id; the board items an issue is
-                      on (`projectItems`), by the issue's node id, each its
-                      id and its board's, leaving out an item marked unseen
-                      from its issue, paged with an `after` cursor; any other
-                      query is refused. GitHub answered an issue's own
-                      `projectItems` with none for issues on a board owned by
-                      the signed-in account in a repository an organization
-                      owns, which that mark stands for. The items a board
-                      holds are those in the states the query's
+  api graphql         an item's field values by its node id, archived or not
+                      (a value held in a field whose type is SINGLE_SELECT
+                      with the field's name, and one in a field of any other
+                      type as an empty node, as GitHub answers a value the
+                      query asks nothing of),
+                      an issue's blockers by its node id, the fields a board
+                      holds (`fields`, each its id, its name, its type as
+                      `dataType` and, where that is SINGLE_SELECT, its
+                      options) and the items it holds (`items`, each an
+                      item's id and, as `content`, the node id of the issue
+                      it stands for) by the board's node id, addBlockedBy,
+                      and a board's automations (its `workflows`, each a name
+                      and whether it is enabled) by the board's node id; any
+                      other query is refused. Each list but the automations
+                      is paged as GitHub pages one: the `first` so many from
+                      the list's start or after the `after` cursor, or the
+                      `last` so many from its end or before the `before`
+                      cursor, in the list's own order either way, saying of
+                      the page only what the query's pageInfo asks. Where the
+                      query hands `items` a `query`, only what the board's
+                      filter answers for it is answered: for # and an issue's
+                      number, the item standing for that issue and every item
+                      holding that number as a field's value, as GitHub
+                      answered on 2026-12-10, less any item marked unseen by
+                      the filter; the fake takes no other filter. The items a
+                      board holds are those in the states the query's
                       `archivedStates` names, ARCHIVED and NOT_ARCHIVED, and
                       NOT_ARCHIVED alone where it names none, as GitHub's
                       schema defaults it: an archived item is answered only
@@ -4253,7 +4309,9 @@ name) and `invocations` (its name and its whole argv), so a call asked twice
 is told from one asked once, and what travelled on a command line is
 readable. Every issue search it answers is recorded under `search_answers`,
 with the numbers of the issues it answered in the order it answered them, so
-which issues a search offered is readable too.
+which issues a search offered is readable too. Every read of a board's items
+through its filter is recorded the same way, under `filter_answers`, with the
+ids of every item the filter answers, whichever page was asked for.
 """
 import json
 import os
@@ -4390,11 +4448,44 @@ def graphql_call(argv):
         return "@GRAPHQL@"
     if "project" in asked and "workflows" in asked.get("query", ""):
         return "@WORKFLOWS_READ@"
-    if "project" in asked and re.search(r"(?:^|[^A-Za-z])items[(]", asked.get("query", "")):
-        return "@BOARD_ITEMS@"
-    if "node" in asked and "projectItems" in asked.get("query", ""):
-        return "@ISSUE_ITEMS@"
+    if "project" in asked and arguments_of("fields", asked.get("query", "")) is not None:
+        return "@BOARD_FIELDS@"
+    if "project" in asked and arguments_of("items", asked.get("query", "")) is not None:
+        return "@BOARD_ITEMS@" if filter_asked(asked) is None else "@BOARD_FILTER@"
     return "a graphql query the stub does not answer"
+
+
+def arguments_of(connection, query):
+    """The arguments the query hands the list named `connection`, as it writes
+    them, or None where it asks for no such list."""
+    found = re.search(r"(?:^|[^A-Za-z])%s[(]([^)]*)[)]" % connection, query)
+    return found.group(1) if found else None
+
+
+def filter_asked(asked):
+    """What a read of a board's items asks the board's filter for: the value
+    of the variable the query hands the list as its `query` argument, or None
+    where it hands it none."""
+    given = arguments_of("items", asked.get("query", "")) or ""
+    named = re.search(r"(?:^|[^A-Za-z])query\\s*:\\s*[$](\\w+)", given)
+    return asked.get(named.group(1), "") if named else None
+
+
+def filtered(items, project, text):
+    """Those of `items` the board's filter answers for `text`, # and an
+    issue's number: the one standing for that issue, and each holding that
+    number as a field's value."""
+    found = re.match(r"^#([0-9]+)$", text)
+    if found is None:
+        refuse("the stub filters a board's items by # and an issue's number, not by %r" % text)
+    keys = [board_key(field["name"]) for field in project["fields"]]
+
+    def answers(item):
+        issue = issue_by(item["url"])
+        return ((issue is not None and str(issue["number"]) == found.group(1))
+                or any(item.get(key) == found.group(1) for key in keys))
+
+    return [item for item in items if answers(item) and not item.get("@UNSEEN@")]
 
 
 def archived_states(query):
@@ -4548,14 +4639,30 @@ def label_record(name):
             "description": details.get("description", "")}
 
 
-def page(nodes, asked):
-    size = int(os.environ.get("@PAGE_SIZE@") or 0) or max(len(nodes), 1)
-    start = int(asked.get("after") or 0)
-    shown = nodes[start:start + size]
-    following = start + size < len(nodes)
-    return {"pageInfo": {"hasNextPage": following,
-                         "endCursor": str(start + size) if following else None},
-            "nodes": shown}
+def page(nodes, asked, connection):
+    """One page of `nodes`, the list named `connection`, as the query asks for
+    it: from its start or its end, as many as it asks for and at most
+    @PAGE_SIZE@, and of the page itself only what its pageInfo asks."""
+    query = asked.get("query", "")
+    wanted = re.search(r"(first|last)\\s*:\\s*([0-9]+)", arguments_of(connection, query))
+    if wanted is None:
+        refuse("You must provide a `first` or `last` value to properly paginate the "
+               "`%s` connection." % connection)
+    size = min(int(wanted.group(2)),
+               int(os.environ.get("@PAGE_SIZE@") or 0) or int(wanted.group(2)))
+    if wanted.group(1) == "last":
+        end = int(asked.get("before") or len(nodes))
+        start = max(end - size, 0)
+    else:
+        start = int(asked.get("after") or 0)
+        end = min(start + size, len(nodes))
+    about = {"hasNextPage": end < len(nodes),
+             "endCursor": str(end) if end < len(nodes) else None,
+             "hasPreviousPage": start > 0,
+             "startCursor": str(start) if start > 0 else None}
+    told = re.search(r"pageInfo\\s*[{]([^}]*)[}]", query)
+    return {"pageInfo": {one: about[one] for one in (told.group(1) if told else "").split()},
+            "nodes": nodes[start:end]}
 
 
 name = call_name(argv)
@@ -4746,14 +4853,19 @@ elif argv[:2] == ["api", "graphql"]:
             project = holding[0]
             item = [one for one in project["items"] if one["id"] == wanted][0]
             # An empty node stands for a value of a type the query's fragment
-            # does not match, as the real answer carries one.
+            # does not match, as the real answer carries one: one for every
+            # item, and one for each value held in a field of another type
+            # than the single-select one the query asks for.
             nodes = [{}]
             for field in project["fields"]:
                 held = item.get(board_key(field["name"]))
-                if held:
+                if held and field["type"] == "SINGLE_SELECT":
                     nodes.append({"name": held, "field": {"name": field["name"]}})
-            print(json.dumps({"data": {"node": {"fieldValues": page(nodes, asked)}}}))
-    elif name == "@BOARD_ITEMS@":
+                elif held:
+                    nodes.append({})
+            print(json.dumps({"data": {"node": {
+                "fieldValues": page(nodes, asked, "fieldValues")}}}))
+    elif name in ("@BOARD_FIELDS@", "@BOARD_FILTER@", "@BOARD_ITEMS@"):
         state["calls"].append({"command": name, "argv": argv})
         save()
         if told_to_fail(name):
@@ -4763,15 +4875,30 @@ elif argv[:2] == ["api", "graphql"]:
         if not held:
             refuse("GraphQL: Could not resolve to a node with the global id "
                    "of '%s'" % asked.get("project"))
-        states = archived_states(asked.get("query", ""))
         nodes = []
-        for item in held[0]["items"]:
-            if item_state(item) not in states:
-                continue
+        if name == "@BOARD_FIELDS@":
+            for field in held[0]["fields"]:
+                about = {"id": field["id"], "name": field["name"]}
+                if "dataType" in asked["query"]:
+                    about["dataType"] = field["type"]
+                if "options" in asked["query"] and field["type"] == "SINGLE_SELECT":
+                    about["options"] = [{"id": one["id"], "name": one["name"]}
+                                        for one in field.get("options", [])]
+                nodes.append(about)
+            print(json.dumps({"data": {"node": {"fields": page(nodes, asked, "fields")}}}))
+            sys.exit(0)
+        states = archived_states(asked["query"])
+        items = [item for item in held[0]["items"] if item_state(item) in states]
+        if name == "@BOARD_FILTER@":
+            items = filtered(items, held[0], filter_asked(asked))
+            state["filter_answers"].append({"filter": filter_asked(asked),
+                                            "answered": [item["id"] for item in items]})
+            save()
+        for item in items:
             standing_for = issue_by(item["url"])
             nodes.append({"id": item["id"],
                           "content": {"id": node_of(standing_for)} if standing_for else {}})
-        print(json.dumps({"data": {"node": {"items": page(nodes, asked)}}}))
+        print(json.dumps({"data": {"node": {"items": page(nodes, asked, "items")}}}))
     elif name in ("@DEPENDENCY_READ@", "@DEPENDENCY_ADD@"):
         state["dependency_calls"].append({"command": name, "argv": argv})
         save()
@@ -4784,7 +4911,8 @@ elif argv[:2] == ["api", "graphql"]:
         held = state["dependencies"].setdefault(issue["url"], [])
         if name == "@DEPENDENCY_READ@":
             nodes = [{"id": node_of(issue_by(url))} for url in held]
-            print(json.dumps({"data": {"node": {"blockedBy": page(nodes, asked)}}}))
+            print(json.dumps({"data": {"node": {
+                "blockedBy": page(nodes, asked, "blockedBy")}}}))
         else:
             blocking = issue_by(asked.get("blocking", ""))
             if blocking is None:
@@ -4807,19 +4935,6 @@ elif argv[:2] == ["api", "graphql"]:
             print(json.dumps({"data": {"node": {"workflows": {"nodes": nodes}}}}))
     elif lacking_variables(asked):
         refuse("gh: " + "\\n".join(lacking_variables(asked)))
-    elif name == "@ISSUE_ITEMS@":
-        state["calls"].append({"command": name, "argv": argv})
-        save()
-        if told_to_fail(name):
-            refuse("the stub was told to fail at %s" % name)
-        issue = issue_by(asked.get("node", ""))
-        if issue is None:
-            print(json.dumps({"data": {"node": None}}))
-        else:
-            nodes = [{"id": one["id"], "project": {"id": project["id"]}}
-                     for project in projects.values() for one in project["items"]
-                     if one.get("url") == issue["url"] and not one.get("@UNSEEN@")]
-            print(json.dumps({"data": {"node": {"projectItems": page(nodes, asked)}}}))
     else:
         refuse("the stub was asked for a graphql query it does not answer: %s"
                % " ".join(argv))
@@ -4898,8 +5013,6 @@ elif argv[:1] == ["project"]:
             refuse("no project %s is owned by %s" % (argv[2], owner))
         if subcommand == "view":
             print(json.dumps({"id": project["id"], "title": project["title"]}))
-        elif subcommand == "field-list":
-            print(json.dumps({"fields": project["fields"]}))
         elif subcommand == "item-add":
             url = flag(argv, "--url")
             found = [one for one in project["items"] if one["url"] == url]
@@ -4952,9 +5065,10 @@ _FAKE_GH_NAMES = {
     "@ORGANIZATION_VARIABLES@": ORGANIZATION_VARIABLES_CALL,
     "@REPO_VIEW@": REPOSITORY_ADDRESS_READ_CALL,
     "@INVALID_ISSUE_FORMAT@": TRACKER_INVALID_ISSUE_FORMAT,
-    "@ISSUE_ITEMS@": ISSUE_ITEMS_CALL,
+    "@BOARD_FIELDS@": BOARD_FIELDS_CALL,
+    "@BOARD_FILTER@": BOARD_FILTER_CALL,
     "@BOARD_ITEMS@": BOARD_ITEMS_CALL,
-    "@UNSEEN@": TRACKER_UNSEEN_FROM_ITS_ISSUE,
+    "@UNSEEN@": TRACKER_UNSEEN_BY_THE_FILTER,
 }
 
 
@@ -4981,9 +5095,10 @@ def empty_tracker_state(projects: dict | None = None) -> dict:
         # The labels the repository holds, by name in the order they were
         # made, and each one's colour and description by name.
         "labels": [], "label_details": {},
-        # Every board call (project subcommands and the item read), every
-        # issue or label call, every status call and every dependency call,
-        # each kept whatever it answered.
+        # Every board call (project subcommands and the reads of an item's
+        # values and of the board's fields and items), every issue or label
+        # call, every status call and every dependency call, each kept
+        # whatever it answered.
         "calls": [], "issue_calls": [], "status_calls": [],
         "dependency_calls": [],
         # Statuses by repository then commit; blockers by issue URL.
@@ -4994,6 +5109,9 @@ def empty_tracker_state(projects: dict | None = None) -> dict:
         # search, and the numbers of the issues it answered, in the order it
         # answered them.
         "search_answers": [],
+        # One entry per read of a board's items through its filter, in order:
+        # what the filter was asked for, and the ids of the items it answers.
+        "filter_answers": [],
         # One entry per invocation of any kind, in order: its name, and its
         # name with its whole argv.
         "attempts": [], "invocations": [],
@@ -5155,20 +5273,19 @@ def filed_body(paths: Sequence[str], *, text: str = "xyzzy: what the brief says"
 
 
 def put_on_the_board(ledger: Path, board: str, url: str, values: dict | None = None, *,
-                     seen_from_its_issue: bool = True) -> str:
+                     seen_by_the_filter: bool = True) -> str:
     """Give the fake `gh`'s board `board` (keyed `<owner>/<number>`) an item
     holding the issue at `url`, carrying `values` — its single-select values,
     each keyed as `test_filed_query.gh_column_key` keys a field's column — and
-    answer the item's id. An item not `seen_from_its_issue` is left out of the
-    read of the issue's own board items and named only by the board's own
-    items."""
+    answer the item's id. An item not `seen_by_the_filter` is left out of what
+    the board's filter answers and named only by the read of every item."""
     made: list[str] = []
 
     def give(held: dict) -> None:
         items = held["projects"][board]["items"]
         item = {"id": f"PVTI_seeded_{len(items) + 1}", "url": url, **(values or {})}
-        if not seen_from_its_issue:
-            item[TRACKER_UNSEEN_FROM_ITS_ISSUE] = True
+        if not seen_by_the_filter:
+            item[TRACKER_UNSEEN_BY_THE_FILTER] = True
         items.append(item)
         made.append(item["id"])
 

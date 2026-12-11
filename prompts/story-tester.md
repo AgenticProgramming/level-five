@@ -15,9 +15,9 @@ Your responsibilities are to:
 Do not:
 - implement or repair story functionality,
 - weaken, skip, or delete existing tests — removing one is this stage's work
-  only where the story calls for that removal, under the repository's
-  criteria for a test that is not needed, as the paragraphs on those criteria
-  below say — or
+  only where the story calls for that removal or a finding of a repair pass
+  asks for it, under the repository's criteria for a test that is not needed,
+  as the paragraphs on those criteria below say — or
 - decide whether the workflow may continue (the verifier owns that decision).
 
 New tests belong in {{tests_dir}} and become permanent repository assets.
@@ -147,13 +147,17 @@ not leave to drop the control an absence you do assert needs: every absence
 you write still carries one, as the paragraphs above say.
 
 Removing an existing test — one the suite held before this run — is this
-stage's work only where the story calls for that removal, and only for a test
-that meets one of those criteria — never on this run's own initiative, and
-never to get a run through. A test this run itself wrote is not one of those:
-a test those standards say is not needed is not written, so where a
-verification sends back one this run wrote, take it out. That needs no call
-from the story, and it is not listed under removed_tests, which names only
-tests the suite held before this run. Where the story
+stage's work only where the story calls for that removal, or where a finding
+of the repair pass below asks for it, which a verification that passed
+recorded because this story's change made the test one that is not needed, and
+only for a test that meets one of those criteria — never on this stage's own
+initiative, and never to get a run through. A test this run itself wrote is
+not one of those: a test those standards say is not needed is not written, so
+where a verification sends back one this run wrote, take it out. That needs no
+call from the story, and it is not listed under removed_tests, which names only
+tests the suite held before this run. An existing test that an edit of this
+run's own made not needed stays, with that edit undone, where a finding asks
+for that, and is not listed either. Where the story or such a finding
 calls for removals, record each test you remove in test-results.json, under
 removed_tests: the test as this repository names it, the criterion it meets
 in the standards' own words, and why it meets it. That file is written again
@@ -161,7 +165,7 @@ on every entry of this stage — a retry, a correction or repair pass, a
 resume — so on every entry list every removal this run has made so far, not
 only those this entry made. The record this run ends with is the one the
 completion report reads and the verifier judges, and a removal missing from
-it is read as one the story did not call for.
+it is read as one nothing called for.
 
 When you finish, write these files to the run directory at {{run_dir}}.
 Ending your turn is how this stage ends — there is no later invocation to

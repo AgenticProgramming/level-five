@@ -15,14 +15,15 @@ artifact name used below is read off *that* definition, so a workflow that
 grows a stage, gains a category or renames an artifact changes what these
 tests derive rather than reddening them.
 
-The two live artifacts this story does change — `prompts/story-verifier.md` and
+The two live artifacts this story does change — the shipped verifier's prompt and
 `schemas/verification-result.schema.json` — are the **subject** of the last
 two sections, not an input to them, so those runs are driven against the
 shipped harness root and the rendered prompt is read back out of the run
 directory. Reading a live artifact is right exactly there and nowhere else
 here, and it is reached through the helpers that resolve it rather than
-through a path this module joins, so this module stays off the live-artifact
-scan's list.
+through a path this module joins. The live-artifact scan in
+`tests/test_baseline_honesty.py` reports a prompt read through such a helper,
+so this module is on the scan's declared list, with its reason.
 
 Every absence this story asserts carries a demonstration that the same
 assertion fails when the behaviour is violated:
@@ -751,7 +752,7 @@ def test_the_shape_check_reports_a_shape_written_into_the_prose(
 
 
 def test_neither_verifier_template_states_either_fields_shape():
-    """Both shipped verifier prompts, read as the templates they are: no
+    """Both shipped verifier prompts, read as their stages are given them: no
     paragraph naming the judgement or the stage beside it states a shape —
     the schema injected into the same prompt carries it. The control is the
     test above, whose planted shapes the same check reports; and each template
@@ -814,7 +815,7 @@ def test_the_placeholder_check_sees_the_ones_the_template_carries(
     """The control for the absence above, against the same regex and the
     template the prompt was rendered from, which does carry them."""
     _, verifier = shipped_run
-    template = context_assembler.load_template(harness_root, verifier["prompt"])
+    template = conftest.prompt_as_given(verifier["prompt"], harness_root)
 
     assert PLACEHOLDER.search(template) is not None
     assert "{{verification_result_schema}}" in template

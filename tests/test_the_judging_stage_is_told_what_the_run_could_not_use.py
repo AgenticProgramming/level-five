@@ -69,6 +69,7 @@ import re
 from pathlib import Path
 
 import pytest
+import conftest
 
 import story_inspection
 
@@ -337,7 +338,7 @@ def test_the_fields_the_coordinator_writes_its_statements_in_are_declared_and_ev
     prompts = parity.verifier_prompts()
     assert prompts
     for prompt in prompts:
-        text = parity.flowed(prompt.read_text(encoding="utf-8"))
+        text = parity.flowed(conftest.prompt_as_given(prompt))
         for field in sorted(written_by_the_coordinator):
             assert field in text, (prompt.name, field)
 

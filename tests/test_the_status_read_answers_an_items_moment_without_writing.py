@@ -16,8 +16,9 @@ What is validated here is that job on both built-in adapters:
 
   * **GitHub**, against the suite's fake `gh` holding a board this module
     writes: the issue's state, the issue's item on the board — found among
-    the issue's own board items, or among the board's own where the issue's
-    list names none on it — and that item's Status value;
+    what the board's filter answers for the issue's number, or among every
+    item the board holds where the filter does not answer it — and that
+    item's Status value;
   * **GitLab**, against the suite's fake `glab`: the issue's state and its
     labels in the status scope;
   * **the copies, on both**: the stories whose copies the item job put on an
@@ -38,8 +39,8 @@ Every absence asserted here sits beside a presence the same reading reports:
     move on the same fake, which the same filter reports writing;
   * "a board-less GitHub read reaches no board" beside the same read with a
     board configured, which does reach it;
-  * "an item the issue's list does not name is still answered" beside the
-    same read with the board's own items refused, which fails rather than
+  * "an item the board's filter does not answer is still answered" beside the
+    same read with the read of every item refused, which fails rather than
     answering no column;
   * "a failed read answers no column" beside the same item read unrefused,
     whose answer is read;
@@ -114,10 +115,11 @@ ITEM_EDIT_CALL = "item-edit"
 GH_WRITES = {conftest.LABEL_ADD_CALL, conftest.ISSUE_CREATE_CALL, conftest.ISSUE_CLOSE_CALL,
              conftest.LABEL_CREATE_CALL, conftest.DEPENDENCY_ADD_CALL,
              conftest.STATUS_CREATE_CALL, ITEM_ADD_CALL, ITEM_EDIT_CALL}
-#: gh's own names for the reads of the board and its fields; the fake records
-#: a project subcommand under the subcommand's name.
-BOARD_READS = {"view", "field-list", conftest.ISSUE_ITEMS_CALL, conftest.BOARD_ITEMS_CALL,
-               conftest.GRAPHQL_CALL}
+#: Every call the fake `gh` records that reads the board, its fields or its
+#: items: the project subcommand under gh's own name, the rest under the
+#: fake's.
+BOARD_READS = {"view", conftest.BOARD_FIELDS_CALL, conftest.BOARD_FILTER_CALL,
+               conftest.BOARD_ITEMS_CALL, conftest.GRAPHQL_CALL}
 
 
 def a_board() -> dict:
@@ -246,28 +248,30 @@ def test_on_github_with_no_board_configured_the_answer_says_so_and_no_board_is_r
     assert gh_board_reads(ledger) != []
 
 
-def test_on_github_an_item_the_issues_own_list_does_not_name_is_found_on_the_board(
+def test_on_github_an_item_the_boards_filter_does_not_answer_is_found_on_the_board(
         tmp_path):
-    """A board owned elsewhere than the issue's repository is not among the
-    boards the issue's own list names, while the board's own items name the
-    issue: the item is still answered with its column, over every page of the
-    board's items. The control is the same read with the board's items
-    refused, which fails rather than answering no column."""
+    """An item added moments ago is not yet among what the board's filter
+    answers, while the read of every item names it: the item is still answered
+    with its column, over as many pages of the board's items as it takes. The
+    control is the same read with that read refused, which fails rather than
+    answering no column."""
     environment, ledger = conftest.fake_tracker(tmp_path, projects=a_board())
+    url = conftest.seed_tracker_issue(ledger)
+    column = GITHUB_COLUMN[item_update.READY_TO_MERGE]
+    on_the_board(ledger, url, column, seen_by_the_filter=False)
     for _ in range(2):
         on_the_board(ledger, conftest.seed_tracker_issue(ledger),
                      GITHUB_COLUMN[item_update.PLANNING])
-    url = conftest.seed_tracker_issue(ledger)
-    column = GITHUB_COLUMN[item_update.READY_TO_MERGE]
-    on_the_board(ledger, url, column, seen_from_its_issue=False)
     paged = {conftest.TRACKER_PAGE_SIZE_VARIABLE: "1"}
 
     answer = answered(read_on_github(environment, url, extra=paged))
 
     assert answer.moments == (item_update.READY_TO_MERGE,)
     assert answer.column == column
-    # The premise: the issue's own list named nothing, and the board's items
-    # were read over more than one page before the issue's was found.
+    # The premise: the filter was asked and answered nothing, and the board's
+    # items were read over more than one page before the issue's was found.
+    (filtered,) = conftest.tracker_ledger(ledger)["filter_answers"]
+    assert filtered["answered"] == []
     assert len(conftest.tracker_attempts(ledger, conftest.BOARD_ITEMS_CALL)) > 1
 
     refused = read_on_github(environment, url, extra={
@@ -277,12 +281,14 @@ def test_on_github_an_item_the_issues_own_list_does_not_name_is_found_on_the_boa
     assert printed_no_answer(refused)
 
 
-#: Each read the GitHub status job makes that can be refused, as the fake
-#: names the call — the board's own read under gh's own subcommand name.
+#: Each read the GitHub status job makes of an item its board's filter
+#: answers, as the fake names the call — the board's own read under gh's own
+#: subcommand name. The read of every item, made only where the filter does
+#: not answer the item, is refused in the test above.
 GITHUB_REFUSED_CALLS = {
     "the-issue": conftest.ISSUE_VIEW_CALL,
     "the-board": "view",
-    "the-issues-board-items": conftest.ISSUE_ITEMS_CALL,
+    "what-the-boards-filter-answers": conftest.BOARD_FILTER_CALL,
     "the-items-field-values": conftest.GRAPHQL_CALL,
 }
 
@@ -308,14 +314,15 @@ def test_on_github_a_read_that_cannot_be_made_fails_and_answers_no_column(call, 
 
 def test_on_github_no_read_writes_anything_where_a_status_move_does(tmp_path):
     """Every way the read was driven above — on the board, closed, on no
-    item, unseen from its issue, with no board, refused — reaches no write.
+    item, unseen by the board's filter, with no board, refused — reaches no
+    write.
     The control is the item job moving the same issue, whose writes the same
     filter reports."""
     environment, ledger = conftest.fake_tracker(tmp_path, projects=a_board())
     url = conftest.seed_tracker_issue(ledger)
     on_the_board(ledger, url, GITHUB_COLUMN[item_update.PLANNING])
     closed = conftest.seed_tracker_issue(ledger, state="CLOSED")
-    on_the_board(ledger, closed, UNMAPPED, seen_from_its_issue=False)
+    on_the_board(ledger, closed, UNMAPPED, seen_by_the_filter=False)
     nowhere = conftest.seed_tracker_issue(ledger)
 
     for key in (url, closed, nowhere):

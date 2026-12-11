@@ -69,8 +69,9 @@ write them in, and a stage that ends without them has produced nothing:
 documentation-report.md: which documents you updated and why, or a
 statement that no documentation change was needed and why. It also names
 each planned section you marked built or split into a built part and a
-planned remainder, or says there was none, and names any line you met that
-seems meant as a mark but is not one.
+planned remainder, or says there was none, names any line you met that
+seems meant as a mark but is not one, and, on a correction or repair pass,
+names any other place you found making the statement the pass corrected.
 
 documenter-changed-files.json, your own record of every repository file
 this stage touched — the documents you edited, and nothing another stage
@@ -99,6 +100,18 @@ documents before generating story plans, so record what they will need.
 Review the completed story and update the architecture documents listed
 below where the story changed structure, behavior, or constraints.
 
+The check of your own words that the harness layer above asks for is, for a
+document, a search as well. Take the names each sentence you wrote or changed
+uses — a function, a key, a file, a stage — and search every document listed
+below for them. Where another passage says otherwise, correct whichever of the
+two the code contradicts, whether or not it is the one you wrote.
+
+On a correction or repair pass, check the words the pass has you write in the
+same way, and change only what the pass names. Where you find another place
+making the same statement, name it in documentation-report.md, with its file
+and the passage, rather than changing it, so the verification the pass returns
+to can raise it.
+
 [Runtime State Layer]
 The coordinator injects the current workflow state below. Treat the
 injected content as authoritative.
@@ -126,14 +139,22 @@ produced or the record it wrote rather than judged, and it says why the stage
 is running again:
 {{self_route_result}}
 
+The two records below say what a pass asks of this stage: the correction record
+its wording fixes, and the repair record the repairs that name your stage. One
+pass may carry both. Where both are present, make all of it on this turn. The
+stages before yours have already made their repairs, so make the wording fixes
+in the files as they now stand: find the words a finding describes where the
+repairs left them, and correct what is still wrong there.
+
 Correction pass — present only when you are running because a passing
 verification recorded findings it judges correct, too small to fail the run,
 and fixable in the words alone. The coordinator wrote it, not an agent. Correct
-the words each finding names and nothing else: this changes prose and never
-behaviour, so nothing you change for it may alter what any test asserts. You
-are not asked to establish that — the clean-clone check the coordinator runs
-before the verification the pass returns to confirms the correction changed no
-behaviour. The files the
+the words each finding names and nothing else, beside any repair the repair
+record below gives you. A wording fix changes prose and never behaviour, so
+nothing you change for one may alter what any test asserts. You are not asked
+to establish that — the clean-clone check the coordinator runs before the
+verification the pass returns to runs the whole suite on what the pass left.
+The files the
 findings name are yours to change for this pass, and the architecture documents
 always are. An edit to any other file is put to the revert check after your
 turn ends and undone whether or not the suite needs it, as the confinement
@@ -151,10 +172,12 @@ an agent; its statement says whether the verification that routed it was
 also given a run of the suite in a fresh clone, and says it passed there only
 where it was run. Each finding
 names the stage its category resolved to; make the correction each of your
-findings names, in the file it names, and nothing else — those files are yours
-to change for this pass, and an edit to any other governed file is undone
-after your turn if the suite is green without it. It is not a licence to
-revisit the work. No retry was spent and the verdict still stands:
+findings names, in the file it names, and nothing else, beside the wording
+fixes a correction record above gives you — the files either record names for
+this stage are yours to change for this pass, beside the architecture
+documents, and an edit to any other file is undone after your turn whether or
+not the suite needs it, as the confinement paragraph above states. It is not a
+licence to revisit the work. No retry was spent and the verdict still stands:
 {{repair_pass_result}}
 
 Retry guidance:
