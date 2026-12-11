@@ -21,7 +21,10 @@ that inspects a part of the tree on request.
 
 A finding already filed is dropped, and there are two sources that can know
 so. The filed query asks a tracker what is filed against the scope's paths,
-and needs a command configured. The local outbox queue is read as an index of
+and needs a tracker configured. It is asked whatever the size of the scope or
+the backlog, in parts where one answer would be too large or too slow, and
+each path it could not check is named here with why, or the report says that
+none was checked. The local outbox queue is read as an index of
 what this harness has already filed, and needs no configuration at all: a
 landed entry suppresses, a pending one is reported as already queued rather
 than already filed, and a failed one suppresses nothing, because it is
@@ -111,9 +114,11 @@ def report(found, dry_run: bool) -> int:
     treated as a failure of the command.
 
     A dedupe that could not answer is reported as the failure it is rather than
-    as one line among the per-scope lines, and it still returns zero: the
-    findings were filed, and a failed query costs dedupe and costs nothing
-    else. What it costs is visibility, which is what saying it loudly buys back.
+    as one line among the per-scope lines, and so is one that checked only some
+    of a scope's paths, with each path it did not check and why. It still
+    returns zero: the findings were filed, and a failed query costs dedupe and
+    costs nothing else. What it costs is visibility, which is what saying it
+    loudly buys back.
     """
     print(
         f"inspected {len(found.scopes)} scope(s) in "
@@ -126,12 +131,15 @@ def report(found, dry_run: bool) -> int:
     # was inspected without dedupe and may have refiled what is already there.
     for one in found.dedupe:
         if one.ran:
-            print(f"  dedupe ran for {one.scope}: "
+            part = "" if one.whole else (
+                f", in part ({one.unchecked} path(s) not checked)")
+            print(f"  dedupe ran for {one.scope}{part}: "
                   f"{one.known} item(s) already filed")
             for excluded in one.excluded:
                 print(f"      note: {excluded}")
         else:
-            print(f"  dedupe did NOT run for {one.scope}: {one.reason}")
+            print(f"  dedupe did NOT run for {one.scope}: "
+                  f"{one.unchecked_said or one.reason}")
 
     # And said again as the failure it is, outside the per-scope lines. One line
     # among a dozen reads as a detail of a scope; what it actually reports is
@@ -147,6 +155,15 @@ def report(found, dry_run: bool) -> int:
               "it could not answer for:")
         for one in unanswered:
             print(f"  {one.scope}: {one.reason}")
+    # A scope checked in part is said here too, and names each path that was
+    # not checked: a brief this inspection filed about one of those may already
+    # be filed, which is the doubt a failed dedupe leaves about every path.
+    in_part = [one for one in found.dedupe if one.ran and not one.whole]
+    if in_part:
+        print("dedupe ran in part, so what this inspection filed about a path "
+              "it did not check may already be filed. What it did not check:")
+        for one in in_part:
+            print(f"  {one.scope}: {one.unchecked_said}")
 
     # Each kind the tracker reported that the list of kinds does not account
     # for, with the items filed under it and how to record it — worded once in

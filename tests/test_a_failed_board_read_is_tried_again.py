@@ -656,8 +656,8 @@ def a_dedupe_question_with_the_batch_refused_once(tmp_path, monkeypatch,
 
 def test_a_dedupe_search_refused_once_answers_without_falling_back(
         tmp_path, monkeypatch):
-    """A failed dedupe search is read by the harness as knowing nothing, so it
-    files anyway and the board collects duplicate briefs.
+    """A failed dedupe search leaves the paths it was for unchecked, so what
+    the harness files about them may duplicate a brief the board already holds.
 
     The question is put through the harness's own path, and the batch is
     refused once. It is asked again, answers, and the per-path fallback behind

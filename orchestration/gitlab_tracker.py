@@ -155,7 +155,10 @@ when; where GitLab does not, their passes are trusted only by name.
 
 A refused read is asked again and a refused write is not, and the status job
 only reads. Each job answers as a command would: an exit status and what it
-printed, and a job that runs past its bound answers as a command killed at it.
+printed, and a job that runs past its bound answers as a command killed at it,
+except a question asking what is filed that had already read some briefs,
+which answers those filed against the asked paths and names every asked path
+(`tracker_jobs.dedupe_answer`).
 """
 from __future__ import annotations
 
@@ -604,11 +607,14 @@ class _Job(tracker_jobs.Job):
                   f"{server} serves its web pages, so it names nothing there and nothing "
                   "was written")
 
-    def pages(self, endpoint: str, query: dict, *,
-              host: str | None = None) -> tuple[list | None, str]:
+    def pages(self, endpoint: str, query: dict, *, host: str | None = None,
+              found: list | None = None) -> tuple[list | None, str]:
         """Every item a listing holds, read page by page until one comes back
-        short; or None and why, where a page could not be read."""
-        found: list = []
+        short; or None and why, where a page could not be read. `found`, where
+        a caller gives one, is the list each page's items are added to as it
+        is read, so what was read before a page that could not be, or before
+        the job's time ran out, is the caller's still."""
+        found = [] if found is None else found
         page = 1
         while True:
             asked = urlencode({**query, "per_page": PAGE_SIZE, "page": page})
@@ -987,9 +993,10 @@ def _carries(issue: dict, label: str) -> bool:
     return any(one.casefold() == wanted for one in _labels(issue))
 
 
-def _briefs(job: _Job) -> list[dict]:
+def _briefs(job: _Job) -> tuple[list[dict], Exception | None]:
     """Every open issue carrying the filing label, and every closed one
-    carrying it and the rejection label where one is set.
+    carrying it and the rejection label where one is set; and what stopped
+    the reading where something did, None where every page was read.
 
     The dedupe question is answered by reading these rather than by searching,
     because GitLab's issue search reads every term as AND and has no OR:
@@ -1006,32 +1013,42 @@ def _briefs(job: _Job) -> list[dict]:
     costs a page of 100 per hundred briefs, 1.3 to 2.0 seconds a page, and this
     repository's own tracker held 100 open issues and 158 closed as not
     planned, 3 pages. So the cost grows with the open and rejected briefs
-    rather than with the scope. A page that cannot be read fails the answer
-    rather than shortening it.
+    rather than with the scope.
+
+    A page that cannot be read, and the job's time running out, stop the
+    reading, and the briefs read before it are answered beside what stopped
+    it. Which paths the briefs not read carry is not known, so a reading that
+    stopped vouches for no path.
     """
     settings = job.settings
     label, rejected = settings["label"], settings["rejected_label"]
-    endpoint = f"projects/{job.project()}/issues"
-    opened = {"state": "opened"}
-    if label:
-        opened["labels"] = label
-    found, why = job.pages(endpoint, opened)
-    if found is None:
-        job.fail("the open briefs could not all be read, so what is filed is not known"
-                 f"{why}")
-    briefs = [one for one in found if isinstance(one, dict)
+    opened: list = []
+    closed: list = []
+    stopped = None
+    try:
+        endpoint = f"projects/{job.project()}/issues"
+        asked = {"state": "opened"}
+        if label:
+            asked["labels"] = label
+        whole, why = job.pages(endpoint, asked, found=opened)
+        if whole is None:
+            job.fail("the open briefs could not all be read, so what is filed is not known"
+                     f"{why}")
+        if rejected:
+            asked = {"state": "closed",
+                     "labels": ",".join(one for one in (label, rejected) if one)}
+            whole, why = job.pages(endpoint, asked, found=closed)
+            if whole is None:
+                job.fail("the briefs closed as rejected could not all be read, so what is "
+                         f"filed is not known{why}")
+    except (tracker_jobs.Expired, tracker_jobs.Failure) as cut:
+        stopped = cut
+    briefs = [one for one in opened if isinstance(one, dict)
               and one.get("state") == "opened" and (not label or _carries(one, label))]
-    if not rejected:
-        return briefs
-    closed = {"state": "closed",
-              "labels": ",".join(one for one in (label, rejected) if one)}
-    found, why = job.pages(endpoint, closed)
-    if found is None:
-        job.fail("the briefs closed as rejected could not all be read, so what is filed "
-                 f"is not known{why}")
-    return briefs + [one for one in found if isinstance(one, dict)
-                     and one.get("state") == "closed" and _carries(one, rejected)
-                     and (not label or _carries(one, label))]
+    briefs += [one for one in closed if isinstance(one, dict)
+               and one.get("state") == "closed" and _carries(one, rejected)
+               and (not label or _carries(one, label))]
+    return briefs, stopped
 
 
 def _scoped_values(job: _Job, key: str, issue: dict) -> dict:
@@ -1090,6 +1107,13 @@ def _fetch(job: _Job, key: str) -> str:
 
 
 def _query(job: _Job, question: bytes) -> str:
+    """The query question's answer: one brief by its key, or the open and
+    rejected briefs (`_briefs`) filed against the asked paths.
+
+    Where the reading of the briefs stopped after some were read, those filed
+    against the asked paths are answered and every asked path is named as not
+    answered for in full; where none had been read, the job fails
+    (`tracker_jobs.dedupe_answer`)."""
     asked = tracker_jobs.read_query(question)
     if asked.key:
         return _resolve(job, asked.key) if asked.key_alone else _fetch(job, asked.key)
@@ -1098,9 +1122,10 @@ def _query(job: _Job, question: bytes) -> str:
     # A brief is reported only where `filed_item` attributes it an asked
     # path, as the GitHub adapter's query reports, so a path marker quoted
     # in a fenced code block reports nothing. Its description is read as a
-    # fetch reads it, so the summary is the body a fetch answers.
+    # fetch reads it, so the summary opens as the body a fetch answers does.
+    briefs, stopped = _briefs(job)
     wanted: dict[str, dict] = {}
-    for issue in _briefs(job):
+    for issue in briefs:
         key = str(issue.get("web_url") or issue.get("iid"))
         if key in wanted:
             continue
@@ -1109,7 +1134,9 @@ def _query(job: _Job, question: bytes) -> str:
                                        asked.asked)
         if any(item["paths"]):
             wanted[key] = item
-    return tracker_jobs.items_answer([wanted[key] for key in sorted(wanted)])
+    return tracker_jobs.dedupe_answer(job, [wanted[key] for key in sorted(wanted)],
+                                      stopped=stopped, left=dict.fromkeys(asked.paths),
+                                      read=bool(briefs))
 
 
 # ==========================================================================

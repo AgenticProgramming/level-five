@@ -122,7 +122,7 @@ Every absence asserted here carries a demonstration that it can fail:
     read back field by field, so an empty tuple is a fact about what the
     command said rather than about a reader that finds nothing;
   * "the excess was not truncated silently" sits beside the same answer's
-    `excluded`, which must name the bound and the count;
+    `unchecked`, whose reason for each path must name the bound and the count;
   * "the backgrounded child is gone, and wrote nothing" sits beside the same
     child spawned by a command that exits normally, which is seen still in the
     process table once its leader has answered — the predicate the kill case
@@ -850,21 +850,35 @@ def test_a_command_printing_prose_beside_its_document_is_not_parsed_anyway(
 # --------------------------------------------------------------------------
 
 
-def test_more_items_than_the_cap_loses_the_excess_and_says_so(tmp_path):
-    """The cap keeps the command's own order and names what it dropped."""
+def test_more_items_than_the_cap_about_one_path_names_the_path_and_what_was_not_read(
+        tmp_path):
+    """The cap keeps the command's own order, and what it left out is said.
+
+    This command answers the same for any question, so asking about each path
+    alone finds no fewer items: each path is named as not checked in full,
+    with the cap and how many items were not read. What is asked again where
+    fewer paths have fewer items is `tests/
+    test_the_already_filed_check_covers_any_scope_and_backlog.py`'s subject.
+    The control is the same answer under a cap it fits, which is whole.
+    """
     cap = 2
     reported = [{"key": f"K-{n}", "title": f"the {n}th thing filed"}
                 for n in range(cap + 3)]
-    answer = asked(answering(tmp_path / "fake", *reported), tmp_path,
-                   **{MAX_ITEMS_KEY: str(cap)})
+    command = answering(tmp_path / "fake", *reported)
+    answer = asked(command, tmp_path, **{MAX_ITEMS_KEY: str(cap)})
 
     assert answer.answered is True
     assert [item.key for item in answer.items] == \
         [one["key"] for one in reported[:cap]]
-    stated = " ".join(answer.excluded)
-    assert MAX_ITEMS_KEY in stated, stated
-    assert str(cap) in stated, stated
-    assert str(len(reported) - cap) in stated, stated
+    assert [one.path for one in answer.unchecked] == list(ASKED)
+    for one in answer.unchecked:
+        assert MAX_ITEMS_KEY in one.reason, one
+        assert str(cap) in one.reason, one
+        assert str(len(reported) - cap) in one.reason, one
+
+    whole = asked(command, tmp_path, **{MAX_ITEMS_KEY: str(len(reported))})
+    assert [item.key for item in whole.items] == [one["key"] for one in reported]
+    assert whole.unchecked == ()
 
 
 def test_a_text_field_past_the_per_field_bound_is_shortened_and_says_so(
@@ -1884,8 +1898,9 @@ def test_the_query_job_finds_what_the_sync_job_filed(tmp_path):
 
 
 def test_the_query_job_answers_nothing_known_when_its_search_fails(tmp_path):
-    """A search that failed makes the whole answer unreliable, so the query
-    job fails and the harness reads that as nothing known.
+    """A search refused before the job had answered for any path leaves it
+    nothing to answer, so the query job fails and the harness reads that as
+    nothing known.
 
     The fake cannot answer at all — its ledger variable names a directory, so
     every `gh issue list` it is asked fails before it reads anything — and

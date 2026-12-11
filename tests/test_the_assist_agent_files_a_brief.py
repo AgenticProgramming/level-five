@@ -382,8 +382,12 @@ def test_the_filing_path_hashes_nothing_and_reaches_the_queue_one_way():
     what the harness holds, through `held_entries`, to resolve a `blocked_by`
     slug to the one brief it names, and reads the field a held entry records
     what it waits on under, `WAITS_ON`, to refuse a brief that already waits
-    on the one being filed; it derives no digest and enqueues nothing. The
-    controls are below.
+    on the one being filed; it derives no digest and enqueues nothing. Since
+    story-311 the filing names the brief it was given by the tracker's own
+    key wherever this harness holds one, so it reads the reference a landed
+    entry recorded, and what a waiting entry says of the item an earlier
+    attempt made for it, with the words the queue says that in. All of it is
+    reading. The controls are below.
     """
     filing_source = Path(brief_filing.__file__).read_text(encoding="utf-8")
     identity_source = Path(story_brief.__file__).read_text(encoding="utf-8")
@@ -392,6 +396,7 @@ def test_the_filing_path_hashes_nothing_and_reaches_the_queue_one_way():
         "identity_key", "enqueue", "queue_dir", "local_state",
         "LANDED", "PENDING", "UNJUDGED", "entry_shape_problem", "FAILED",
         "ALREADY_FILED_LOCALLY_WORDING",
+        "landed_reference", "held_entries", "waiting", "ITEM_ALREADY_MADE",
     }
     assert producer.outbox_attributes(identity_source) == {
         "held_entries", "WAITS_ON"}

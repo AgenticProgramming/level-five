@@ -227,10 +227,11 @@ def searched_with_matches(directory, block, monkeypatch):
 
 
 def searches_for_a_scope(directory, block, monkeypatch):
-    fake = a_fake(directory)
-    run = fake.ask(tracker.QUERY, {"paths": list(SEARCHED)}, block)
-    assert run.returncode == 0, run.stderr
-    return len(fake.held()["searches"])
+    """How many searches a scope costs where one open issue carries the marker
+    of each of its paths, so a search for several of them is shown to answer
+    for any by what it answered and no search more is asked to find out."""
+    _, searches, _ = searched_with_matches(directory, block, monkeypatch)
+    return searches
 
 
 def state_after_a_close(directory, block, monkeypatch):

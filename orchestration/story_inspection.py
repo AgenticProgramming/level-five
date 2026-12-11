@@ -1462,6 +1462,22 @@ def _drops_by_reason(dropped) -> dict:
     return reasons
 
 
+def _dedupe_clause(report) -> str:
+    """What a summary says of the filed query, or "" where it checked every
+    path of every scope.
+
+    That it did not run, or ran in part, with how many paths went unchecked:
+    the note beside the summary names each of them and why, so this counts
+    them.
+    """
+    if report.dedupe_ran:
+        return ""
+    unchecked = sum(one.unchecked for one in report.dedupe)
+    ran = bool(report.dedupe) and all(one.ran for one in report.dedupe)
+    clause = "; dedupe ran in part" if ran else "; dedupe did not run"
+    return clause + (f": {unchecked} path(s) not checked" if unchecked else "")
+
+
 def _summary(label: str, report, excluded, trimmed, log: str, *,
              to_the_story: int = 0, held: int = 0,
              detail: DetailWrite = DETAIL_WRITTEN) -> str:
@@ -1551,8 +1567,7 @@ def _summary(label: str, report, excluded, trimmed, log: str, *,
         line += f"; held for the run's completion: {held}"
     for reason, count in _drops_by_reason(report.dropped).items():
         line += f"; {reason}: {count}"
-    if not report.dedupe_ran:
-        line += "; dedupe did not run"
+    line += _dedupe_clause(report)
     clause = _log_clause(trimmed, excluded, log, detail)
     if clause:
         line += f"; {clause}"
@@ -1801,10 +1816,10 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
             files: bool) -> str:
     """Say what the inspection found, in the run's own record and the log.
 
-    Shared by both modes, so the notes a reader relies on — a dedupe that could
-    not answer, a local queue that could not be read, a tracker command that
-    moved under the run, and the notes about individual filed briefs — are
-    written on the same terms wherever the inspection ran. `held` is the
+    Shared by both modes, so the notes a reader relies on — a dedupe that did
+    not check every path, a local queue that could not be read, a tracker
+    command that moved under the run, and the notes about individual filed
+    briefs — are written on the same terms wherever the inspection ran. `held` is the
     pre-stage mode's count of what it held for the run's completion; the
     post-story mode holds nothing and passes none. `duration_seconds` is how
     long the invocation took, as `_invoke` measured it, carried onto the
@@ -1836,13 +1851,24 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
     # already there, which is a different thing from an inspection that found
     # nothing worth filing, and the two read alike at the end of a summary.
     # Said first, because the summary below it reports what was filed and this
-    # is what a reader needs in order to know what that count is worth.
+    # is what a reader needs in order to know what that count is worth. A
+    # dedupe that checked some of the paths gets one on the same terms, naming
+    # those it did not check and why, because what was filed about one of them
+    # is in the same doubt.
     for one in report.dedupe:
         if not one.ran:
             _note(
                 run_dir,
-                f"{label}: dedupe did not run for {one.scope}: {one.reason}; "
+                f"{label}: dedupe did not run for {one.scope}: "
+                f"{one.unchecked_said or one.reason}; "
                 f"what was filed may already be filed",
+            )
+        elif not one.whole:
+            _note(
+                run_dir,
+                f"{label}: dedupe ran in part for {one.scope}: "
+                f"{one.unchecked_said}; what was filed about a path not "
+                f"checked may already be filed",
             )
     # Beside it, and on the same terms: a local queue that could not be read
     # leaves the queue's half of dedupe with nothing to read, and, where this
@@ -1896,7 +1922,7 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
         # A statement about the filed query alone, whatever the local index
         # said: that tier holds only what this machine filed, so reading it does
         # not make dedupe complete. Derived from the report, so it is false
-        # where no filed query was asked.
+        # where no filed query was asked and where one left a path unchecked.
         dedupe_ran=report.dedupe_ran,
         # Carried from the invocation's own result through the scope result,
         # never re-derived: nothing here reads an agent log back. None where the
@@ -6888,16 +6914,17 @@ def file_at_completion(run_dir: Path, target_root: Path, config: dict,
     inspections make — `inspection.already_filed`, the one decision — at the
     moment it files: the final attempt's held findings and remainder, what
     earlier entries of a resumed run left and the checking stage's own
-    leftovers alike. A brief whose key the tracker's answer reported, or that
-    the local record holds landed, or that it holds pending — in the queue or
-    held by a sweep — is not filed and is named as a drop under the reason the
-    inspections use for that case, decided before the floor and the cap so it
-    never takes one of the cap's places. A key the local queue holds failed
-    suppresses nothing, as on every route. The tracker is asked once, about the
-    paths of what is to be filed, and only where a query command is
-    configured; where none is, nothing is asked and nothing is said of the
-    tracker, and where a configured command could not answer, events.log says
-    in one line that the tracker's half of the check did not run.
+    leftovers alike. A brief the tracker's answer reports an item filed under,
+    or that the local record holds landed, or that it holds pending — in the
+    queue or held by a sweep — is not filed and is named as a drop under the
+    reason the inspections use for that case, decided before the floor and the
+    cap so it never takes one of the cap's places. A key the local queue holds
+    failed suppresses nothing, as on every route. One query is made, about the
+    paths of what is to be filed, and only where something answers one; where
+    nothing is configured to, nothing is asked and nothing is said of the
+    tracker. Where the query could not answer, events.log says in one line that
+    the tracker's half of the check did not run, and where its answer left
+    paths unchecked, one line names each of them and why.
 
     The local queue is read immediately before the filing, for that check and
     for its failed keys, which are handed over, so a brief filed under a key
@@ -8719,14 +8746,15 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
     # a resumed run left and the checking stage's own leftovers alike. Most of
     # them were checked when the inspection that found them ran, but that
     # check can be hours old — days, for a run stopped and resumed — and the
-    # checking stage's own were never checked at all. So the tracker is asked
-    # once, for the paths of what this filing is about to file, and its answer
-    # is used twice: for the keys it reports a brief may already be filed
-    # under, and for the kind each item was filed under, which gives a brief
-    # the keys of the other identities it may be filed under — asked about
-    # here and carried to the filing command's search. It asks nothing where
-    # it has nothing to file, and nothing where no query command is configured
-    # — and says so where it asked and got no answer.
+    # checking stage's own were never checked at all. So one query is made, for
+    # the paths of what this filing is about to file, and its answer is used
+    # twice: for every key its items are filed under, which the briefs' keys
+    # are compared with, and for the kind each item was filed under, which
+    # gives a brief the keys of the other identities it may be filed under —
+    # asked about here and carried to the filing command's search. It asks
+    # nothing where it has nothing to file, and nothing where nothing answers a
+    # query — and says so where it asked and got no answer, or one that did not
+    # check every path.
     kinds_file = harness_config.brief_categories_file(
         target_root, config, harness_root)
     kinds = story_brief.kind_list(harness_root, kinds_file)
@@ -8738,7 +8766,7 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
             config, target_root, harness_root,
         )
     reported = answer.items if answer is not None and answer.answered else ()
-    known = frozenset(item.key for item in reported)
+    known = inspection.by_every_key(reported)
     # The local queue, read once and immediately before the filing it
     # describes, for both its uses: the queue's half of the already-filed
     # check below, and the keys it held failed, so a brief this filing writes
@@ -8788,10 +8816,18 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
         _note(
             run_dir,
             f"{label}: the tracker could not be asked what is already filed: "
-            f"{answer.reason}; the tracker's half of the already-filed check "
-            f"did not run, so a brief this filing filed may already be filed; "
-            f"its briefs were asked about under their own keys and the names "
-            f"their kinds are recorded as replacing alone",
+            f"{inspection.unchecked_said(answer)}; the tracker's half of the "
+            f"already-filed check did not run, so a brief this filing filed "
+            f"may already be filed; its briefs were asked about under their "
+            f"own keys and the names their kinds are recorded as replacing "
+            f"alone",
+        )
+    elif answer is not None and not answer.whole:
+        _note(
+            run_dir,
+            f"{label}: the tracker's half of the already-filed check ran in "
+            f"part: {inspection.unchecked_said(answer)}; a brief this filing "
+            f"filed about a path not checked may already be filed",
         )
     for said in story_brief.unaccounted_report(
             story_brief.unaccounted_kinds(reported, kinds), kinds):

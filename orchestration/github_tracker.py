@@ -85,14 +85,18 @@ trusted by, an account's and the repository's, are matched with letter case
 ignored (`tracker_jobs.same_name`), as GitHub ignores it.
 
 Each job answers as a command would: an exit status and what it printed. A job
-that runs past its bound answers as a command killed at it.
+that runs past its bound answers as a command killed at it, except a question
+asking what is filed that had already answered for some of its paths, which
+answers what it read and names the rest (`tracker_jobs.dedupe_answer`).
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
+import uuid
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
@@ -191,8 +195,12 @@ SETTINGS: tuple[adapters.Setting, ...] = (
                      "GitHub ignores it."),
     adapters.Setting(SEARCH_LIMIT, adapters.POSITIVE_INTEGER, 500,
                      "How many issues one search for what is filed may return. A "
-                     "single path whose page fills is reported as nothing known rather "
-                     "than as a partial answer. A filing's search for an entry's key "
+                     "single path whose page fills keeps the briefs the page held and is "
+                     "named as not checked in full. Where a scope would take more "
+                     "searches than the requests one reading of every filed brief, up to "
+                     "this many, takes, that reading answers it instead, and its paths are "
+                     "searched for where the reading's page fills. A filing's search for "
+                     "an entry's key "
                      "reads up to the same limit, and one whose page fills leaves the "
                      f"entry pending rather than filing it. Refused above "
                      f"{SEARCH_RESULT_CAP}, the most results one GitHub search answers.",
@@ -200,12 +208,19 @@ SETTINGS: tuple[adapters.Setting, ...] = (
                      maximum_reason=(f"GitHub's issue search returns at most "
                                      f"{SEARCH_RESULT_CAP} results, so a page cut there "
                                      "would read as complete")),
-    # GitHub's issue search reads OR as a union: measured on 2026-12-02 against
-    # this repository, two path markers matching 11 issues each, 2 of them in
-    # common, answered 20 together.
+    # github.com's issue search reads OR as a union: measured on 2026-12-02
+    # against this repository, two path markers matching 11 issues each, 2 of
+    # them in common, answered 20 together. An older GitHub Enterprise server
+    # may not, so a search for several markers is trusted only once the
+    # tracker is shown to read it that way (`_AskedPaths`).
     adapters.Setting("search_batch", adapters.POSITIVE_INTEGER, 20,
                      "How many path markers one search for what is filed carries. A "
-                     "batch whose page fills is asked again one path at a time."),
+                     "batch whose search is refused or whose page fills is asked again "
+                     "one path at a time. On a server not shown to answer such a search "
+                     "with the issues carrying any of the markers, its answer is not "
+                     "trusted, and the paths are asked about one at a time or, where that "
+                     "would take more searches than one reading of every filed brief takes "
+                     "requests, answered by that reading."),
     *tracker_jobs.CLOSE_SETTINGS,
     *tracker_jobs.READ_SETTINGS,
 )
@@ -899,9 +914,37 @@ def _sync(job: _Job, question: bytes) -> str:
 # query
 # ==========================================================================
 
-def _search_issues(job: _Job, search: str) -> GhResult:
-    return job.read(["issue", "list", "--search", search, "--state", "all",
-                     "--limit", str(job.settings[SEARCH_LIMIT]),
+#: What every dedupe search may match: a brief the harness files that names a
+#: path carries this marker, whatever the path, so one search for it alone
+#: reads every such brief.
+ANY_PATH_MARKER = PATH_MARKER_PREFIX.strip()
+
+#: What leaves the issues closed as completed out of a dedupe search. They are
+#: not reported as filed, and while they were asked for they were over a third
+#: of what the searches fetched, measured on 2026-12-10 on this repository's
+#: tracker.
+NOT_COMPLETED = "-reason:completed"
+
+#: How many issues GitHub's search answers to one request, at most: gh makes
+#: one request for each of these a search reads.
+ISSUES_PER_REQUEST = 100
+
+
+def _searching_for(markers) -> str:
+    """The search for the issues carrying any of `markers`, those closed as
+    completed left out.
+
+    Markers joined with OR stand in parentheses of their own. Without them
+    the exclusion binds to one marker alone, as it did on the live tracker,
+    and the completed issues carrying any other marker come back."""
+    quoted = [f'"{one}"' for one in markers]
+    asked = quoted[0] if len(quoted) == 1 else f"({' OR '.join(quoted)})"
+    return f"{asked} {NOT_COMPLETED}"
+
+
+def _search_issues(job: _Job, markers, limit: int) -> GhResult:
+    return job.read(["issue", "list", "--search", _searching_for(markers), "--state", "all",
+                     "--limit", str(limit),
                      "--json", "number,title,body,url,state,stateReason"])
 
 
@@ -912,36 +955,161 @@ def _page(result: GhResult):
     return page if isinstance(page, list) else None
 
 
-def _query_batch(job: _Job, batch: list[str], found: list) -> None:
-    limit = int(job.settings[SEARCH_LIMIT])
-    search = " OR ".join(f'"{PATH_MARKER_PREFIX}{one}"' for one in batch)
-    job.say(f"searching for {len(batch)} path marker(s) in one search")
-    result = _search_issues(job, search)
-    page = _page(result)
-    if page is None:
-        job.say("the batched search failed or could not be counted, so it is re-asked "
-                "one path at a time")
-    elif len(page) >= limit:
-        job.say(f"the batched search filled its page of {limit}, so it may be truncated "
-                "and is re-asked one path at a time")
-    else:
-        found.extend(page)
-        return
-    for one in batch:
-        marker = f"{PATH_MARKER_PREFIX}{one}"
-        job.say(f"searching for {marker}")
-        result = _search_issues(job, f'"{marker}"')
-        if result.returncode != 0:
-            job.fail(f"the search for {one} failed, so what is filed is not known"
-                     f"{_said(result)}")
+def _words(text: str) -> str:
+    """The words of `text`, as a search compares them: case ignored, and
+    whatever stands between two of them read as one space."""
+    return " ".join(re.findall(r"\w+", text.casefold()))
+
+
+def _lacks_a_marker(issue, markers) -> bool:
+    """Whether `issue`, which a search for `markers` answered, carries at
+    least one of them nowhere in its title or body.
+
+    Only a tracker reading OR as any of them answers such an issue. Words are
+    compared, as the search compares them, so an issue carrying a longer
+    path's marker counts as carrying the marker of the shorter path it begins
+    with, and shows nothing. The harness writes a marker in a body and nowhere
+    else."""
+    if not isinstance(issue, dict):
+        return False
+    held = _words(f"{issue.get('title') or ''} {issue.get('body') or ''}")
+    return any(_words(one) not in held for one in markers)
+
+
+class _AskedPaths:
+    """What one dedupe question has established of the paths it asks about.
+
+    `issues` is every issue a search answered; `left` is the asked paths not
+    answered for yet, in order; and `short` is each path whose own search
+    filled its page, with why. What such a page held is kept and the path is
+    named as not answered for in full: a page that may have been cut short is
+    read as whole at no level.
+
+    Several paths are asked about in one search, their markers joined with
+    OR, and that is trusted only once the tracker is shown to answer such a
+    search with the issues carrying any of them. `any_of` is whether it is,
+    None until that is known. A tracker answering only the issues carrying all
+    of them answers little or nothing, which reads as nothing filed.
+    """
+
+    def __init__(self, job: _Job, paths):
+        self.job = job
+        self.limit = int(job.settings[SEARCH_LIMIT])
+        self.batch_size = int(job.settings["search_batch"])
+        self.issues: list = []
+        self.left: dict[str, None] = dict.fromkeys(paths)
+        self.short: dict[str, str] = {}
+        self.any_of: bool | None = None
+        self.read_every_brief = False
+
+    def ask(self) -> None:
+        """Answer for every path, a batch of them to a search.
+
+        A scope that would take more searches than one reading of every filed
+        brief takes requests is answered by that reading, whose cost does not
+        follow the scope, and by searching for its paths where the reading is
+        refused or its page fills. A batch whose search is refused or whose
+        page fills is asked again one path at a time. Where the tracker is not
+        shown to answer for any of several markers, every path left is a
+        search of its own, and the same choice of one reading is made again."""
+        paths = list(self.left)
+        if self.one_reading_answers(math.ceil(len(paths) / self.batch_size)):
+            return
+        for start in range(0, len(paths), self.batch_size):
+            batch = paths[start:start + self.batch_size]
+            if len(batch) > 1 and self.batch_answers(batch):
+                continue
+            if self.any_of is False:
+                rest = paths[start:]
+                if not self.one_reading_answers(len(rest)):
+                    self.ask_one_at_a_time(rest)
+                return
+            self.ask_one_at_a_time(batch)
+
+    def one_reading_answers(self, searches: int) -> bool:
+        """Whether one reading of every filed brief answered for every path
+        left. It is made at most once a question, and only where `searches`,
+        what the paths would cost without it, is more than the requests it
+        takes. It joins nothing with OR, so how the tracker reads OR does not
+        bear on it."""
+        if self.read_every_brief or searches <= math.ceil(self.limit / ISSUES_PER_REQUEST):
+            return False
+        self.read_every_brief = True
+        self.job.say(f"the paths would take {searches} searches, so every filed brief is "
+                     "read in one instead")
+        result = _search_issues(self.job, [ANY_PATH_MARKER], self.limit)
         page = _page(result)
         if page is None:
-            job.fail(f"the page for {one} could not be counted, so what is filed is not known")
-        if len(page) >= limit:
-            job.fail(f"the page for {one} filled its limit of {limit} and may be truncated, "
-                     "and there is no narrower search to fall back to, so what is filed "
-                     f"is not known; {_raise_the_limit(limit)}")
-        found.extend(page)
+            self.job.say("the reading of every filed brief failed or could not be counted, "
+                         f"so the paths are searched for{_said(result)}")
+            return False
+        self.issues.extend(page)
+        if len(page) >= self.limit:
+            self.job.say(f"the reading of every filed brief filled its page of {self.limit}, "
+                         "so it may be truncated and the paths are searched for")
+            return False
+        self.left.clear()
+        return True
+
+    def batch_answers(self, batch: list[str]) -> bool:
+        """Whether one search for every path of `batch` answered for them all."""
+        markers = [f"{PATH_MARKER_PREFIX}{one}" for one in batch]
+        self.job.say(f"searching for {len(batch)} path marker(s) in one search")
+        page = _page(_search_issues(self.job, markers, self.limit))
+        if page is None:
+            self.job.say("the batched search failed or could not be counted, so it is "
+                         "re-asked one path at a time")
+            return False
+        self.issues.extend(page)
+        if self.any_of is None and any(_lacks_a_marker(issue, markers) for issue in page):
+            self.any_of = True
+        if len(page) >= self.limit:
+            self.job.say(f"the batched search filled its page of {self.limit}, so it may be "
+                         "truncated and is re-asked one path at a time")
+            return False
+        if self.any_of is None:
+            self.any_of = self.answers_for_any()
+        if not self.any_of:
+            return False
+        for one in batch:
+            self.left.pop(one, None)
+        return True
+
+    def answers_for_any(self) -> bool:
+        """Whether the tracker is shown to answer a search for several markers
+        with the issues carrying any of them, by the one search nothing else
+        can answer: the marker every brief naming a path carries, or one no
+        issue carries, made up here and used once. It is asked at most once a
+        question, and only where no issue found has shown it already. A search
+        that is refused shows nothing, and neither does one answering no
+        issue."""
+        self.job.say("no issue found shows that a search for several markers answers for any "
+                     "of them, so that is asked")
+        carried_by_none = f"{PATH_MARKER_PREFIX}{uuid.uuid4().hex}"
+        page = _page(_search_issues(self.job, [ANY_PATH_MARKER, carried_by_none], 1))
+        if not page:
+            self.job.say("it is not shown, so no search for several markers is trusted")
+        return bool(page)
+
+    def ask_one_at_a_time(self, paths) -> None:
+        for one in paths:
+            marker = f"{PATH_MARKER_PREFIX}{one}"
+            self.job.say(f"searching for {marker}")
+            result = _search_issues(self.job, [marker], self.limit)
+            if result.returncode != 0:
+                self.job.fail(f"the search for {one} failed, so what is filed is not known"
+                              f"{_said(result)}")
+            page = _page(result)
+            if page is None:
+                self.job.fail(f"the page for {one} could not be counted, so what is filed is "
+                              "not known")
+            self.issues.extend(page)
+            if len(page) >= self.limit:
+                self.short[one] = (
+                    f"its search filled its limit of {self.limit} and may be truncated, and "
+                    f"there is no narrower search to fall back to; "
+                    f"{_raise_the_limit(self.limit)}")
+            self.left.pop(one, None)
 
 
 #: The repository a bare number names, as a fetch's failure says it.
@@ -1113,18 +1281,28 @@ def _item_of(issue: dict, asked) -> dict:
 
 
 def _query(job: _Job, question: bytes) -> str:
+    """The query question's answer: one brief by its key, or the briefs filed
+    against the asked paths.
+
+    A brief is reported where it is open or closed as not planned and its
+    body carries an asked path's marker. Where the job's time runs out, or a
+    search is refused after its attempts, what was read stands and the paths
+    not answered for are named; where none had been answered for, the job
+    fails (`tracker_jobs.dedupe_answer`)."""
     asked = tracker_jobs.read_query(question)
     if asked.key:
         return _resolve(job, asked.key) if asked.key_alone else _fetch(job, asked.key)
-    paths = list(asked.paths)
-    if not paths:
+    if not asked.paths:
         return tracker_jobs.NO_ITEMS
-    size = int(job.settings["search_batch"])
-    found: list = []
-    for start in range(0, len(paths), size):
-        _query_batch(job, paths[start:start + size], found)
+    about = _AskedPaths(job, asked.paths)
+    to_answer_for = len(about.left)
+    stopped = None
+    try:
+        about.ask()
+    except (tracker_jobs.Expired, tracker_jobs.Failure) as cut:
+        stopped = cut
     wanted = {}
-    for issue in found:
+    for issue in about.issues:
         if not isinstance(issue, dict):
             continue
         if issue.get("state") == "OPEN" or issue.get("stateReason") == "NOT_PLANNED":
@@ -1135,7 +1313,9 @@ def _query(job: _Job, question: bytes) -> str:
     # body carries the marker of an asked path, which is an asked path the
     # item is attributed.
     items = [item for item in items if any(item["paths"])]
-    return tracker_jobs.items_answer(items)
+    return tracker_jobs.dedupe_answer(job, items, about.short, stopped=stopped,
+                                      left=about.left,
+                                      read=len(about.left) < to_answer_for)
 
 
 # ==========================================================================

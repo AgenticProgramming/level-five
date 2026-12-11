@@ -209,25 +209,38 @@ test_command: {test_command}
 # nothing, which is a different answer from failing to answer. Either way
 # stdout is a single JSON document and nothing else, so every diagnostic
 # belongs on stderr; exit 0 means it answered and any other code means it
-# could not. ONE DEDUPE QUESTION CARRIES THE WHOLE SCOPE UNDER ONE TIMEOUT,
-# however large the scope: how the answer scales with the scope is the
-# command's business (the GitHub adapter batches path markers per search and
-# re-asks one path at a time a batch whose page fills; the GitLab adapter,
-# whose search has no OR, reads the open and rejected briefs once), never a
-# bound the harness raises, because a scope trimmed to fit would be a partial
-# answer reported as whole. A failed dedupe question costs dedupe and nothing else,
+# could not. ONE DEDUPE QUESTION CARRIES THE WHOLE SCOPE, and each question has
+# one timeout however many paths it carries, so the command must not do work
+# that grows with their number (the GitHub adapter puts many path markers in
+# one search, and reads every filed brief in one search where the scope is
+# larger still; the GitLab adapter, whose search has no OR, reads the open and
+# rejected briefs). THE HARNESS MAY ASK AGAIN ABOUT FEWER PATHS, where an
+# answer is longer or holds more items than it reads in one go, and joins the
+# answers itself. A command that could not answer for some of the paths may
+# name them, each with why, under "unchecked" beside its "items": what it did
+# answer is used and those paths alone are asked about again, for as long as
+# that covers more of them. ONLY THE OPENING OF AN ITEM'S "summary" IS READ, so
+# a command need send no more of it. An item may also carry, under
+# "filed_under", the keys of the outbox entries it was filed from, which is how
+# a brief identical to one already filed is recognised where the command names
+# its items by anything else. A failed dedupe question costs dedupe and nothing
+# else, and every path left unchecked is named in the reports,
 # while a failed fetch refuses that l5-plan invocation before anything is
 # written. IT IS THE PAIR OF sync_command, and the pair is a contract the
 # harness requires and cannot enforce: the two must agree about where a path
 # and a payload are recorded in a tracker item, or dedupe finds nothing.
 # filed_query_command: ./ask-what-is-filed
-# How long one question may take before it is stopped, in seconds. Delete
+# How long one question may take before it is stopped, in seconds. A scope
+# asked about in parts asks several, each held to this, and stops asking once
+# it has taken a fixed multiple of it. Delete
 # the key and the bound is {filed_query_timeout_seconds} seconds.
 # filed_query_timeout_seconds: {filed_query_timeout_seconds}
-# How many items the harness reads out of one answer. Excess items are dropped
-# keeping the answer's own order, and what was dropped is named in the answer
-# rather than truncated silently. Delete the key and the bound is
-# {filed_query_max_items}.
+# How many items the harness reads out of one answer. An answer holding more
+# is asked for again in parts, down to one path, and a path whose own answer
+# holds more is named in the reports as not checked in full. An answer longer
+# than the harness reads in one go is asked for in parts as well, and that is
+# ordinarily what decides, so there is seldom a reason to set this. Delete the
+# key and the bound is {filed_query_max_items}.
 # filed_query_max_items: {filed_query_max_items}
 # item_update_command publishes a planned story onto the tracker item it was
 # planned from, and moves that item as the story is being planned, planned,

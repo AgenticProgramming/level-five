@@ -2888,6 +2888,16 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "over a mutant of the shipped launcher that renders with the prose "
         "partial alone, over the partial that does carry the harness-layer "
         "marks, and over the superseded wording carried here as literals",
+    "test_the_inspector_looks_up_what_is_filed_in_a_file.py":
+        "it takes prompts/inspector.md from test_inspection.py, and renders "
+        "it through the inspection itself, because two of its claims are "
+        "about what this repository ships: that the Inspector is told to look "
+        "each finding up in the file of filed briefs before writing it, and "
+        "that the prompt names that file and holds no brief's own words. A "
+        "fixture prompt would say back only what the module had written into "
+        "it. The absence is controlled by the same search of the same prompt "
+        "rendered with the briefs' words in it. Every other case runs "
+        "against a harness root a sibling module builds",
     "test_the_judging_stage_is_told_what_the_run_could_not_use.py":
         "every record and run it drives is built under tmp_path. The prompts "
         "it reads are the subject of one criterion: that each shipped "

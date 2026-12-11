@@ -1,20 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "filed-items",
-  "description": "What the tracker's query job answers with — the GitHub adapter's, or a configured filed-query command's: the tracker's items that are already filed against the paths it was asked about, as the answering command chose to report them. The question is scoped rather than a listing — the command is asked what is filed against a path set, never what is open — so what crosses this boundary stays proportional to the code being asked about rather than to the tracker's backlog, and the searching is pushed to the only thing that knows how the tracker searches. WHAT THE HARNESS DOES WITH THIS: it records what the command reported and interprets none of it but an item's optional category, which it compares with the list of kinds it files under, to try a kind that list does not account for as a possible old name for the filing. No status is parsed, no policy is inferred, no field is synthesized, and no item is invented for a command that reported none. WHETHER A CLOSED ITEM APPEARS IS THE ANSWERING COMMAND'S DECISION, and deliberately not the harness's: a finding a human rejected must never be filed again, while a finding that was completed and which the code still exhibits is a regression worth hearing about again, and the harness cannot tell those apart without inventing a status vocabulary every target script would have to map onto — which is exactly what census_command refuses to do with counter names. So the command answers what it considers already-filed for the purpose of not filing again, and the GitHub adapter's query job shows one answer to it: open items and items closed as not planned. An answer that does not satisfy this shape is read as nothing known rather than best-effort parsed: a command that half-answers is a command whose answer cannot be trusted to say that nothing is filed. Nothing known and nothing filed are different answers — a command that ran and answered with an empty item list has said that nothing is filed, and a command that was absent or that failed has said nothing at all — and only the first of those permits a caller to conclude anything.",
+  "description": "What the tracker's query job answers with — a built-in adapter's, or a configured filed-query command's: the tracker's items that are already filed against the paths it was asked about, as the answering command chose to report them. The question is scoped rather than a listing — the command is asked what is filed against a path set, never what is open — so what crosses this boundary is about the code being asked about rather than the tracker's backlog, and the searching is pushed to the only thing that knows how the tracker searches. ONE QUESTION CARRIES THE WHOLE SCOPE, and the harness may ask again about fewer of its paths: about each half of them where an answer is longer, or holds more items, than it reads in one go, and about the paths an answer names under \"unchecked\" alone, for as long as each answer covers some of what the one before left. It joins the answers itself, each item once, so a command answers each question on its own and keeps nothing between them. WHAT THE HARNESS DOES WITH THIS: it records what the command reported and interprets none of it but its optional fields category, filed_under and unchecked — an item's category it compares with the list of kinds it files under, to try a kind that list does not account for as a possible old name for the filing; by an item's filed_under it recognises a brief it is about to file; and by the answer's unchecked it knows which paths it was not answered for. No status is parsed, no policy is inferred, no field is synthesized, and no item is invented for a command that reported none. WHETHER A CLOSED ITEM APPEARS IS THE ANSWERING COMMAND'S DECISION, and deliberately not the harness's: a finding a human rejected must never be filed again, while a finding that was completed and which the code still exhibits is a regression worth hearing about again, and the harness cannot tell those apart without inventing a status vocabulary every target script would have to map onto — which is exactly what census_command refuses to do with counter names. So the command answers what it considers already-filed for the purpose of not filing again, and the GitHub adapter's query job shows one answer to it: open items and items closed as not planned. An answer that does not satisfy this shape is read as nothing known rather than best-effort parsed, and a command that could answer for only some of the paths says which it could not, under \"unchecked\", rather than leaving an answer in part to be read as a whole one. Nothing known and nothing filed are different answers — a command that ran and answered with an empty item list and nothing unchecked has said that nothing is filed, and a command that was absent or that failed has said nothing at all — and only the first of those permits a caller to conclude anything.",
   "type": "object",
   "required": ["items"],
   "properties": {
     "items": {
       "type": "array",
-      "description": "The items the command considers already filed against the paths it was asked about. An empty array is an answer rather than an absence: it says the command searched and found nothing. Order is the command's own and is preserved as far as the harness's item bound allows; where that bound drops items, what it dropped is named rather than truncated silently.",
+      "description": "The items the command considers already filed against the paths it was asked about. An empty array is an answer rather than an absence: for every path not named under \"unchecked\", it says the command searched and found nothing. Order is the command's own and is preserved. An answer holding more items than the harness reads out of one, which filed_query_max_items says, is asked for again in parts, and where one path's own answer holds more, the items the bound allows are read and the path is named as not checked in full rather than the rest being dropped silently.",
       "items": {
         "type": "object",
         "required": ["key", "title"],
         "properties": {
           "key": {
             "type": "string",
-            "description": "The tracker's own name for the item — whatever the command wants the harness to record. It is opaque: nothing parses it, nothing decides from its content, and a key that is not a URL is recorded exactly as one that is."
+            "description": "The tracker's own name for the item — whatever the command wants the harness to record. It is opaque: nothing parses it, nothing decides from its content, and a key that is not a URL is recorded exactly as one that is. Two answers reporting one key report one item."
           },
           "title": {
             "type": "string",
@@ -22,7 +22,7 @@
           },
           "summary": {
             "type": "string",
-            "description": "More about the item, as the command reported it. Optional: a tracker that has nothing beyond a title to give should give nothing rather than repeat the title."
+            "description": "The opening of the item's text, as the command reported it. Only the opening is read: the harness cuts a summary to the length orchestration/tracker.py declares as ITEM_SUMMARY_LENGTH, which is the length each built-in adapter cuts one to, and says nothing of it, so a command that sends more spends its answer on text nobody reads. Optional: a tracker that has nothing beyond a title to give should give nothing rather than repeat the title."
           },
           "paths": {
             "type": "array",
@@ -33,7 +33,32 @@
           },
           "category": {
             "type": "string",
-            "description": "The kind of work the item was filed under, as the command read it from the item, for a brief the harness filed. Optional: a command that cannot say which kind an item was filed under leaves it out, and an item recording none is reported without it, which is exactly the answer a command gave before the field existed. The harness reads it for one purpose, and it is the one field of an answer it reads rather than records: a kind the list of kinds neither declares nor records as replaced is tried as a possible old name for the filing, so a brief filed under a kind since renamed or removed is recognised as filed rather than filed again, and that kind is named in the filing's report so someone can record it as a name a current kind replaced. Bounded like every other text field."
+            "description": "The kind of work the item was filed under, as the command read it from the item, for a brief the harness filed. Optional: a command that cannot say which kind an item was filed under leaves it out, and an item recording none is reported without it, which is exactly the answer a command gave before the field existed. The harness reads it for one purpose: a kind the list of kinds neither declares nor records as replaced is tried as a possible old name for the filing, so a brief filed under a kind since renamed or removed is recognised as filed rather than filed again, and that kind is named in the filing's report so someone can record it as a name a current kind replaced. Bounded like every other text field."
+          },
+          "filed_under": {
+            "type": "array",
+            "description": "The keys the item is filed under: for a brief the harness filed, the key of the outbox entry it was filed from, which sync_command is handed, as the command recorded it on the item. Optional: an item without it is recognised by its own key alone, which is enough for a command whose own key is that one. The harness compares a brief it is about to file with these keys as well as with the item's own, so a brief identical to one already filed is recognised whatever the tracker calls it. Bounded like every other text field.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "unchecked": {
+      "type": "array",
+      "description": "The asked paths the command could not answer for in full, each with why. Optional: an answer without it, or with an empty one, answers for every path it was asked about. The items that came are used, the harness asks again about these paths alone for as long as each answer covers some of what the one before left, and every path still left is named in each report of the check, with this reason, or with the harness's own where the path's own answer was past a bound or the query's time was gone before the path was answered for. A path that was not asked about is passed over.",
+      "items": {
+        "type": "object",
+        "required": ["path", "reason"],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The path, exactly as it was asked about."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the command could not answer for it in full, in words a person reading the report can act on."
           }
         }
       }

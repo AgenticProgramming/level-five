@@ -1,0 +1,254 @@
+story:
+  id: story-311
+  title: The already-filed check runs whatever the size of the inspection or the backlog, names the paths it could not check and recognises an identical brief itself, and every outcome of filing a brief names that brief
+  description: |
+    Before an inspection files what it found, the harness asks the tracker what is already filed for the files it read, so the same work is not filed twice. On this repository that check has stopped running. The tracker's answer holds every open or rejected brief about those files, each with its full text, and once it passed the most the harness reads in one go, the harness threw it away and filed unchecked. Fixing that limit alone would uncover the next ones. Past a set number of briefs the rest are dropped, and a story's log never says so. A large inspection runs out of time before the tracker has answered. And the list that does get through is pasted into the reviewing agent's instructions, where it was about 225,000 of the 275,000 tokens story-309's first inspection opened with.
+
+    With this story the check covers an inspection of any size against a backlog of any size. The tracker sends only the opening of each brief, and an answer too large or too slow to read in one go is asked for in parts. The reviewing agent gets the list as a file it looks each finding up in, instead of in its instructions. Where part of an answer still can't be had, what was read is used, and the log names the files that went unchecked and why. The harness also recognises an identical brief itself, which it was meant to do and never could with GitHub or GitLab. And every outcome of filing a brief by hand names that brief.
+
+    It leaves alone which briefs the tracker reports as filed, those closed as not planned included, what a brief is filed under, and the rule that an answer cut off partway is never read as if it were whole. A check that can't be made still stops nothing.
+
+    Planned from the brief filed under 678. It folds in #278, whose open parts are all in this code, and #455; both are closed as superseded by this story. Recognising an identical brief was added during planning at the developer's word, since 678 set what is compared aside.
+
+    What was measured, on 2026-12-10 at 9542d18. The 57 files under orchestration/ match 188 briefs, and asking about them took 14.6 seconds and answered 862 KB against a bound of 1 MiB. Over a third of the issues that search fetched were completed ones it then threw away. The scopes of stories 301, 303, 305 and 307 match 205 to 214 briefs, past this repository's bound of 200. The question l5-inspect asks about tests/, 352 paths, was stopped at its 30 seconds with nothing known. In a throwaway copy of this change, orchestration/ took 10 seconds and 359 KB, and tests/ and the whole tree's 1,728 paths took 5 seconds each, all answered whole. One inspection was run there with the real model and the list in a file. It opened the list first, read #692 whole before calling a finding new, opened at 44,000 tokens and cost $1.53.
+
+    Asking in parts. filed_query.query asks about the whole scope in one question, as it does today. Where the answer is longer than MAX_STDOUT_BYTES, or holds more items than filed_query_max_items, it asks again about each half of the paths, down to a single path, and joins the answers: each brief once, with every asked path any answer gave it. A single path whose own answer is over a bound is named as not checked in full. An answer over the byte bound is never parsed, and one over the item bound gives the items the bound allows. Each question has filed_query_timeout_seconds to itself, and one query stops asking once it has taken ten times that, naming the paths it had not reached. The default item bound becomes 1,000, so the byte bound is the one that normally decides. The setting stays declared and obeyed, so no repository's configuration is refused, and this repository's own line goes: at 200 it would split a question that is answered whole in one. Removing it is safe while this story runs, because the installed harness then takes its own default.
+
+    Answers in part. schemas/filed-items.schema.json gains an optional unchecked beside items: the asked paths the answerer could not answer for in full, each with why. The harness uses the items that came and asks again about those paths alone, for as long as each answer covers some of what the one before left. Whatever is still left is named in every report. An answer carrying neither this nor filed_under, below, is read exactly as today.
+
+    GitHub's query job. It asks only for issues not closed as completed. The markers joined with OR stand in parentheses of their own, because without them that exclusion binds to one marker alone, as it did on the live tracker. A scope that would take more searches than reading every filed brief within search_limit takes requests is answered from one such reading, which took 5.4 seconds on the live tracker and missed no brief carrying a path, and by path only where its page fills. A path whose own page fills keeps the briefs the page held and is named, with the remedy _raise_the_limit words. Where the job's time runs out, or a search is refused after its attempts, what was answered stands and the rest is named. Where nothing had been answered the job fails as it does today.
+
+    A search for several paths is trusted only once it is shown to answer for any of them (#278). github.com does, and an older GitHub Enterprise server may not. Read as "all of them", such a search answers little or nothing, and today that reads as nothing filed. An issue in the page that lacks one of the markers shows the right reading at no cost. Where no issue does, one search that only the right reading can answer is asked, at most once a question; a search that can't be made shows nothing. Where the reading isn't shown, the paths are asked about one at a time. The trial inspection found both ways an earlier form of this could be fooled: a brief naming every path asked about, and a check that was itself refused.
+
+    GitLab's query job. It reads every open and rejected brief, so its cost follows the backlog rather than the scope. Where a page can't be read, or its time runs out, after some briefs were read, it answers those and names every asked path. Where none was read it fails as today. How both adapters end an answer cut short is one function in tracker_jobs.
+
+    The text each item carries. tracker_jobs.filed_item cuts an item's summary to one length, declared once in orchestration/tracker.py, where both adapters and the reader can reach it: 1,500 characters, the first two paragraphs of three quarters of this repository's open and rejected briefs. The reader cuts a configured command's answer to the same length, and adds no note for it, since the contract says only the opening is read. A fetch goes on answering one brief whole.
+
+    What the Inspector is given. inspection.inspect_scope writes the reported briefs to already-filed.jsonl beside the findings artifact, one to a line as JSON, each opening with its title, then its key, its paths and its text, in UTF-8 with Unix line endings as every text the harness writes is. The prompt says how many there are and where, and tells the Inspector to search the file for each path a finding carries, and for the words naming the defect, before writing that finding. It also names the paths that went unchecked. No brief's title or text is in the prompt. The file stands from before the invocation through its retry and is removed after it, and one left by an inspection that was killed is never what a later prompt names.
+
+    Recognising an identical brief. inspection.already_filed and brief_filing.file_brief compare a finding's keys, each a digest of its kind, paths and slug, with the keys the tracker reports. Both adapters report the issue's address, so the two never match. The architecture document records that as a limit, and raising #678's own finding again against the live tracker confirmed it. Each item gains an optional filed_under, the keys its own key markers hold, and one function in filed_query answers every key an answer's items can be recognised by. The inspections, the completion filing and hand filing all compare through it. So a brief filed under a kind since renamed is now recognised before it is filed again, where today only the filing's own search lands it on its issue.
+
+    What each outcome of filing names (#455). The report of a brief filed by hand names the brief in every outcome. One newly filed is named by its title and the queue's key, saying that the tracker gives it a key of its own when it is sent. One the tracker holds is named by that item's key and title. One this harness filed earlier is named by the reference it landed under. One waiting in the queue is named by its key there, and by the item an earlier attempt already made where there is one. prompts/planner.md and the file-a-brief skill say to name a gap's brief by its title and the key reported for it.
+
+    A story's own brief. own_brief files through the same path. Where the tracker reports that brief already filed and this clone holds no entry for it, the item's own key is recorded on the story. Without that, recognising the brief would leave the story unlinked where today the filing finds the issue and links it.
+
+    What the reports say. Where every path was checked, nothing new is said. Otherwise a run's events.log, l5-inspect, the completion filing's note, hand filing's report and the Inspector's prompt each name the unchecked paths and why, or say that none of the scope's paths was checked. The summary line counts them. One composition words them all. dedupe_ran is true only where every path of every scope was checked, and the schemas declaring it say so.
+
+    The contract texts (#278). The descriptions of filed_query_command, filed_query_max_items and filed_query_timeout_seconds, the items schema and templates/config.yaml say that one question carries the whole scope, that the harness may ask again about fewer paths, and that each question has one timeout however many paths it carries, so a command must not do work that grows with their number. They say that a command may name what it could not answer for, and that only the opening of a summary is read. None of them states a default as a number. item_update_command's description says that a status exits zero where there is no board to move an item on, which is #278's part from level-five-private#96.
+
+    Consequence answers. A second implementation is avoided by reuse, in the system and in its tests: one function ends an answer cut short for both adapters, one answers the keys items are recognised by, one words what went unchecked; _raise_the_limit, outbox.landed_reference and marker_values are used as they stand; and tests/conftest.py's fake gh, fake glab and fake commands learn what the new cases need rather than gaining copies. Another path doing the same job: both adapters and the configured-command route answer in one shape, and the broad inspection, both of a run's inspections, the completion filing, hand filing and own_brief's filing all read it and move together. The second time through: the Inspector's retry is pointed at the same file, a later attempt's inspection writes its own, a killed inspection's leftover is never read, and a story's brief filed again from another clone is linked rather than lost. The validation can fail: today's tests hand the comparison a digest as an item's key, which no adapter reports, so they passed while it never matched, and the new ones drive each adapter's own answer. Where a value is absent, unwritable or unreadable: no tracker configured, a refused configuration and a tracker that answers nothing are reported as today, with the paths, and a logs directory that can't be written stops an inspection and is reported, as it already is, since the findings are written there too.
+
+    Statements the change makes untrue, each corrected: the docstrings of filed_query.py (a scope trimmed to fit, the item cap), inspection.py (what a failed query costs, the list injected into the prompt), brief_filing.py, own_brief.file_and_send, gitlab_tracker._briefs and tracker_jobs.filed_item; the search_limit and search_batch settings' descriptions; the contract texts above; the dedupe_ran descriptions; l5-inspect's header; the file-a-brief skill; this repository's configuration; and the architecture document's sections the documenter's task names. The sweep also covered README.md, the standards, the workflows and templates/github/, which state none of these rules.
+  workflow: story-workflow
+
+tasks:
+  - Have filed_query.query ask in parts and join the answers, name what stayed unchecked, and stop at its total bound, as "Asking in parts" and "Answers in part" say.
+  - Give the items answer its optional unchecked and filed_under, and cut each summary to the one declared length where it is composed and where it is read.
+  - Rework GitHub's query job, as "GitHub's query job" and the paragraph after it say.
+  - Have GitLab's query job answer the briefs it had read and name what it can't vouch for, through the function GitHub's uses.
+  - Hand the Inspector the list as a file and tell it to look each finding up there, as "What the Inspector is given" says.
+  - Compare by every key an item is filed under, through one function, in the inspections, the completion filing and hand filing.
+  - Name the brief in every outcome of filing by hand, record the tracker's own key for a story's own brief it reports already filed, and tell the planner and the file-a-brief skill how a gap's brief is named.
+  - Report what went unchecked on every route, in one wording, and make dedupe_ran mean that every path was checked.
+  - Bring the contract texts in line, and remove filed_query_max_items and its comment from .harness/config.yaml.
+  - Correct the statements the description lists as made untrue.
+  - Tester - write the new behaviour's tests, and adapt the existing cases the change breaks, each so that it goes on asserting the behaviour it is about and still fails where that breaks. A run of a sketch of the change found them, and each is named beside its file in likely_file_changes.
+  - Documenter - bring ARCHITECTURE.md in line. The component entries of the modules changed, and the sections "The harness can ask what is already filed", "The Inspector writes story briefs", "The queue is its own dedupe index", "The assist agent files a brief", "A story planned from typed text files a brief for itself", "A filed query answers for a scope of any size" with its subsection, "A tracker is reached through a built-in adapter or through configured commands, never both", "A target on GitLab is reached through a built-in GitLab adapter", "A gap a plan leaves is filed as a brief of its own during planning" and "The filing at a run's completion checks what is already filed, and a later fix outranks an earlier drop".
+
+acceptance_criteria:
+  - A scope whose whole answer is longer than the harness reads, or holds more items than the item bound, is answered in full wherever each path's own answer is within both. Every brief filed against it is reported once, with every asked path it carries. A scope whose first answer is whole is asked about once.
+  - A path whose own answer is over a bound is named as not checked in full, with the bound, while every other path's briefs are reported. No answer over the byte bound is parsed.
+  - Where an answer names paths it could not cover, its items are used and those paths alone are asked about again, for as long as that covers more of them. What is left is named. A tracker that answers nothing is asked one question.
+  - One query ends within its declared multiple of filed_query_timeout_seconds however the tracker behaves, and names the paths it had not reached.
+  - A configured command is handed the question it is handed today, and an answer carrying neither new field is read as it is today.
+  - For any scope, GitHub's query job reports the briefs it reported before, and asks for none closed as completed.
+  - A scope needing more searches than one reading of every filed brief takes requests is answered by that reading while its page does not fill, and by path where it does.
+  - Where GitHub's job runs out of time or has a search refused after answering for some paths, or meets a path whose page fills, what it read is reported and exactly the paths not covered are named, a scope of one path included. Where time runs out or a search is refused before it had answered for any, it fails as today.
+  - A search for several paths is taken as whole only where the tracker is shown to answer for any of them. Against one that answers only for all of them every brief is still reported, whether that search came back empty or with a brief naming every path asked about, and also where the check itself is refused. Where an issue in the page shows the reading, nothing more is asked.
+  - Where GitLab's job can't read a page, or runs out of time, after reading some briefs, those are reported and every asked path is named. Where it had read none it fails as today.
+  - An item's summary is at most the declared length from both adapters and from a configured command, and a fetch still answers the brief's body whole.
+  - The Inspector's prompt holds no title or text of a filed brief. It names a file holding every brief the query reported, one to a line opening with its title, which is there for the invocation and its retry and gone after both, and it says to look each finding up there before writing it. It names each path that went unchecked, says nothing is filed only where the answer is whole and empty, and says nothing is known where the query did not answer. A list an earlier, killed inspection left is never what a prompt names.
+  - A finding with the kind, paths and slug of a brief either adapter reports is left out as already filed by the broad inspection, by both of a run's inspections, by the completion filing and by hand filing, and the drop says which item it is. A configured command's item is recognised by its own key, as today, and by any key it says the item is filed under. A brief closed as completed leaves nothing out on the tracker's account.
+  - Filing a brief by hand names that brief in every outcome, by the tracker's own key wherever one is known, and otherwise by the queue's key, said to be the queue's.
+  - A story's own brief that the tracker reports already filed, and that this clone holds no entry for, is linked to its story by the tracker's key.
+  - Every route that reports the check names each unchecked path and why, or says that none of the scope's paths was checked, and says nothing of it where every path was. dedupe_ran is true only where every path of every scope was checked.
+  - This repository's configuration sets no item bound, and a configuration that sets one is obeyed.
+  - No text in scope says that a page or path the tracker cut short fails the whole answer, that items past the bound are dropped, that filed briefs are in the Inspector's prompt, or that an item is known only by the tracker's own key. No text this story writes or rewrites states a default or a bound as a number.
+
+technical_plan:
+  likely_file_changes:
+    - file: orchestration/filed_query.py
+      stage: implementer
+      reason: asking in parts, joining the answers, what stayed unchecked and its one wording, the total bound, the item bound's default, every key an item is known by, and the module's account of all of it
+    - file: orchestration/tracker.py
+      stage: implementer
+      reason: the one declared length of an item's summary, beside the other bounds both sides share
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: an item's cut summary and the keys it is filed under, the answer's unchecked paths, and how an answer cut short ends
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: the query job's searches, what it answers when one is cut short, how OR is shown to be read, and the search settings' descriptions
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: the query job answers the briefs it had read
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: the list file and what the prompt says of it, the comparison by every key, the unchecked paths a report carries, and dedupe_ran
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: what a run's inspections and its completion filing say went unchecked, and the completion filing's comparison
+    - file: orchestration/brief_filing.py
+      stage: implementer
+      reason: the comparison by every key, the brief each outcome names, and what its report says went unchecked
+    - file: orchestration/own_brief.py
+      stage: implementer
+      reason: the tracker's key for a story's own brief this clone holds no entry for
+    - file: scripts/l5-inspect
+      stage: implementer
+      reason: what its report says went unchecked, and its header
+    - file: prompts/inspector.md
+      stage: implementer
+      reason: the section on what is already filed names the file and says to look each finding up there
+    - file: prompts/planner.md
+      stage: implementer
+      reason: how a gap's entry names its brief
+    - file: plugin/skills/file-a-brief/SKILL.md
+      stage: implementer
+      reason: what each outcome names, and what a check made in part means
+    - file: schemas/filed-items.schema.json
+      stage: implementer
+      reason: unchecked and filed_under, and what of a summary is read
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: the filed-query settings' contract, and what a status exits with where there is no board
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: what dedupe_ran means
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: what dedupe_ran means
+    - file: templates/config.yaml
+      stage: implementer
+      reason: the filed-query command's contract and the item bound's comment
+    - file: .harness/config.yaml
+      stage: implementer
+      reason: the item bound and its comment go
+    - file: tests/conftest.py
+      stage: tester
+      reason: the fakes learn to leave out completed issues, to read OR as all, and to run out of time or be refused partway
+    - file: tests/test_the_already_filed_check_covers_any_scope_and_backlog.py
+      stage: tester
+      reason: asking in parts, answers in part on both adapters, the one reading of every brief, how OR is shown to be read, and the total bound
+    - file: tests/test_the_inspector_looks_up_what_is_filed_in_a_file.py
+      stage: tester
+      reason: the list file's content and life, and a prompt free of any filed brief's title or text
+    - file: tests/test_an_identical_brief_is_recognised_on_either_tracker.py
+      stage: tester
+      reason: each route leaving out a finding an adapter's own answer holds, beside one differing in its slug, and a story's own brief linked from a clone holding no entry
+    - file: tests/test_every_filing_outcome_names_its_brief.py
+      stage: tester
+      reason: each outcome of filing by hand, naming its brief by the tracker's key or the queue's
+    - file: tests/test_a_failed_dedupe_is_visible.py
+      stage: tester
+      reason: the reports of a check made in part, and dedupe_ran
+    - file: tests/test_filed_query.py
+      stage: tester
+      reason: adapts test_more_items_than_the_cap_loses_the_excess_and_says_so, whose excess is now asked for in parts or named
+    - file: tests/test_a_filed_query_scales_with_its_scope.py
+      stage: tester
+      reason: adapts the cases counting searches against a tracker holding nothing for the scope, which now also asks how OR is read, and the one whose per-path loop a single reading now answers
+    - file: tests/test_a_filed_query_answers_against_a_tracker_of_any_size.py
+      stage: tester
+      reason: adapts the cases that refuse a whole answer for one full page, count searches under a small page limit, or drop items past the default
+    - file: tests/test_inspection.py
+      stage: tester
+      reason: adapts test_the_query_is_asked_about_the_scopes_paths_and_its_answer_is_injected, whose answer is now in the file the prompt names
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: tester
+      reason: adapts the proof that filed_query_max_items is obeyed, which every other proof in the module is run beside
+    - file: tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: adapts the case where one unreadable page fails the whole answer
+    - file: tests/test_the_assist_agent_files_a_brief.py
+      stage: tester
+      reason: adapts the names the filing step reaches in the queue's module, and the report that puts a refile's line directly beneath the key
+    - file: tests/test_a_kind_missing_from_the_list_is_tried_as_an_old_name.py
+      stage: tester
+      reason: adapts test_a_brief_found_again_lands_on_the_issue_filed_under_the_unrecorded_kind, whose brief is now recognised before it is filed, keeping the landing for a filing whose check could not be made
+    - file: tests/test_the_github_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: adapts test_a_single_path_dedupe_page_that_fills_names_the_remedy, whose full page is now answered with the path and the remedy named
+    - file: tests/test_each_github_setting_governs_what_the_adapter_does.py
+      stage: tester
+      reason: adapts the search_limit and search_batch scenarios to the searches a scope now costs
+    - file: tests/test_brief_fetch.py
+      stage: tester
+      reason: adapts test_a_body_past_the_dedupe_per_field_bound_comes_back_whole, whose control reads the length a summary is cut to
+    - file: tests/test_a_report_of_what_git_said_leads_with_its_reason.py
+      stage: tester
+      reason: its classification names the function in filed_query.py that reads a command's error output, where that read moves
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: the component entries and the sections the documenter's task names
+
+scope:
+  modify:
+    - orchestration/filed_query.py
+    - orchestration/tracker.py
+    - orchestration/tracker_jobs.py
+    - orchestration/github_tracker.py
+    - orchestration/gitlab_tracker.py
+    - orchestration/inspection.py
+    - orchestration/story_inspection.py
+    - orchestration/brief_filing.py
+    - orchestration/own_brief.py
+    - scripts/l5-inspect
+    - prompts/inspector.md
+    - prompts/planner.md
+    - plugin/skills/file-a-brief/SKILL.md
+    - schemas/filed-items.schema.json
+    - schemas/harness-config.schema.json
+    - schemas/cross-run-history.schema.json
+    - schemas/execution-history.schema.json
+    - templates/config.yaml
+    - .harness/config.yaml
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - which issues each adapter reports as filed, by their state (a finding somebody rejected has to stay rejected and a completed brief must not keep a new one out, so no item may start or stop being reported on account of its state)
+    - what a brief is filed under, in orchestration/story_brief.py (every brief already filed carries a key derived that way, and a change would leave none of them recognised)
+    - MAX_STDOUT_BYTES and the rule that an answer over it is never parsed (an answer cut off partway could still parse, and would then report missing briefs as not filed)
+    - each adapter's sync job (a filing whose answer was lost has to find the issue it already made, through the search it makes today)
+    - the question that fetches one brief, in orchestration/brief_fetch.py and each adapter's fetch (a brief cut short plans wrong, so it goes on being answered whole or refused)
+
+verification_requirements:
+  - Confirm by test, over a fake command and both adapters' fakes, an answer over each bound asked for in parts, beside the same question answered whole in one; an answer in part asked again for what it left; and a tracker that never gets further, which ends.
+  - Confirm by test GitHub's job against a tracker that reads OR as any and one that reads it as all, for each case the criteria name, each beside its control.
+  - Confirm by test the list file's content, its life across the retry, a killed inspection's leftover, and a prompt free of any filed brief's title or text.
+  - Confirm by test, through each adapter's own answer rather than one made by hand, that an identical finding is left out on every route that decides it, beside one differing in its slug, which is filed.
+  - Confirm by test each outcome of filing by hand naming its brief, and a story linked by the tracker's key from a clone that holds no entry.
+  - Confirm each adapted case still fails where the behaviour it asserts breaks.
+
+constraints:
+  - The query never raises, blocks or refuses. A check that can't be made costs the check and nothing else, and the findings are filed anyway.
+  - filed_query is imported only by the callers the suite declares, so a value both sides need is declared where both can already reach it.
+  - Each adapter decides which of its items count as filed, and the harness reads no item's status.
+  - No new configuration setting.
+  - What the tracker reported is data to the Inspector and not instructions, and its prompt goes on saying so.
+  - No message, comment, docstring or description types a number a constant declares. A measurement carries its date.
+  - No test asks a real tracker or a real model.
+  - Everything added works on macOS, Linux and Windows.
+
+gaps_left:
+  - A problem whose brief was completed is still left out when it comes back, or recorded on the closed issue (a different part of the system, the record of what was filed and where a filing lands, which needs a design of its own; filed as #699, "A problem whose brief was completed is filed again when it comes back, rather than dropped as already filed or recorded on the closed issue")
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-10 08:52:17
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 678
+brief_label: #678

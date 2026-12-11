@@ -88,13 +88,14 @@ SYNC_COMMAND_KEY = "sync_command"
 #: from a hang. It is stated in the terms the bounds are configured in rather
 #: than as a number of seconds, as story_coordinator's OUTBOX_SWEEP_COST states
 #: the sweep's: each bound is a target's to configure, and a filing offered once
-#: before waits out the sync command's a second time. The sync command always
-#: runs wherever a filing happens; the filed-query command is named only as
-#: running where one is configured, so the clause names no command that will
-#: not run.
+#: before waits out the sync command's a second time. The sync command runs
+#: unless the brief turns out to be filed already. The filed-query command is
+#: named only as running where one is configured, and as running again about
+#: fewer paths, since each of those runs has a timeout of its own.
 FILING_COST = (
-    "this runs the filed-query command where one is configured and then the "
-    "sync command, each under its own timeout"
+    "this runs the filed-query command where one is configured, again about "
+    "fewer paths where its answer is not whole, and then the sync command, "
+    "each run under its own timeout"
 )
 
 #: The process the completion attempt speaks as.
@@ -242,6 +243,8 @@ class Sent:
 
     `reference` is what the entry is landed under — whether this filing landed
     it or an earlier one had — passed on exactly as the transport recorded it,
+    or the tracker's own key for an item it reported the brief already filed
+    as, where no entry here names one,
     and `reason` is why there is none where it is empty. `filing` is the
     outcome of the filing itself, and `key` the entry the reference was read
     from. Nothing here decides anything from the reference's form.
@@ -269,10 +272,13 @@ def file_and_send(brief: dict, config: dict, target_root: Path,
     command through the sweep seam, asked about that key alone, so every other
     entry waiting is left unread and unattempted. The answer is the reference
     that entry is landed under, read back from wherever this harness holds it
-    through the queue's own reader, or the one reason there is none: the
-    filing refused or lost the brief, the tracker already reports it while no
-    entry here names its reference, or the sync command failed, ran past its
-    bound or named no reference.
+    through the queue's own reader. Where the tracker reports the brief already
+    filed and no entry here names the reference it landed under, as for a brief
+    another clone filed, the answer is the tracker's own key for the item it
+    reported, so the story is linked to the item it already has. Otherwise
+    there is none, and the one reason why: the filing refused or lost the
+    brief, or the sync command failed, ran past its bound or named no
+    reference.
 
     The sending lives here rather than in `brief_filing`, so the path an assist
     session files through still reaches no transport of its own. Raises on
@@ -302,11 +308,15 @@ def file_and_send(brief: dict, config: dict, target_root: Path,
         except Exception as error:  # noqa: BLE001 - the sweep is total; so is this
             notes = (f"the sweep could not run: {error}",)
     reference, problem = outbox.landed_reference(target_root, key, harness_root)
+    if not reference and filing.outcome == brief_filing.ALREADY_FILED:
+        # Another clone filed it, or this one's entry never landed: the item
+        # the tracker reported under one of the brief's own keys is the brief.
+        reference = filing.tracker_key
+        if not reference:
+            problem = ("the filed query reports it already filed and names no "
+                       "key for it")
     if reference:
         return Sent(filing, reference=reference, key=key)
-    if filing.outcome == brief_filing.ALREADY_FILED:
-        problem = ("the filed query reports it already filed, and no entry "
-                   "this harness holds names the reference it landed under")
     if notes:
         problem = f"{problem}; {'; '.join(notes)}"
     return Sent(filing, reason=problem, key=key)

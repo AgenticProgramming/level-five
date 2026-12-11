@@ -106,6 +106,15 @@ UTF8_WIDEST_CHARACTER_BYTES = 4
 #: them is still read whole.
 ERROR_READ_BYTES = ERROR_TAIL_LENGTH * UTF8_WIDEST_CHARACTER_BYTES
 
+#: The most characters of an item's text the dedupe answer carries: its
+#: opening, and the rest of the text is never read there. Both adapters cut
+#: an item's summary to it as they compose the item, and the harness cuts a
+#: configured command's to it as it reads the answer, so it is declared here,
+#: where both sides can reach it. Measured on 2026-12-10, it held the first
+#: two paragraphs of three quarters of this repository's open and rejected
+#: briefs. A fetch of one brief answers its body whole and is not held to it.
+ITEM_SUMMARY_LENGTH = 1500
+
 #: What opens a text `tail` cut, so a reader sees that words came before it.
 CUT_MARK = "…"
 

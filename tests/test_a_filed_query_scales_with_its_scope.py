@@ -17,14 +17,22 @@ The subjects are kept apart deliberately:
     than one batch holds is asserted to cost one search per batch and no more.
     The batch size is the adapter's `search_batch` setting, read from the
     adapter's declaration, and changing it changes the number of searches.
+    Since story-311 the batches alone do not decide the count. A search
+    for several paths is trusted only once the tracker is shown to answer it
+    for any of them, which an issue about one path shows at no cost, so the
+    trackers counted here hold one; and a scope costing more searches than one
+    reading of every filed brief takes requests is answered by that reading,
+    so the page limit each count is taken under is one it does not. Both are
+    `tests/test_the_already_filed_check_covers_any_scope_and_backlog.py`'s
+    subject.
 
-  * **what the batched answer says.** The same tracker state is asked twice —
-    once at the declared batch size and once with the batch size set to one,
-    which is the per-path loop this story replaced — and the two answers are
-    required to be the same items, the same keys, the same titles and the same
-    per-item path attribution. An item whose markers span two batches is filed
-    deliberately, because two searches returning it is exactly how a union
-    that stopped deduplicating would report it twice.
+  * **what the batched answer says.** The same tracker state is asked in
+    batches, with the batch size set to one, which is the per-path loop this
+    story replaced, and by one reading of every filed brief, and the answers
+    are required to be the same items, the same keys, the same titles and the
+    same per-item path attribution. An item whose markers span two batches is
+    filed deliberately, because two searches returning it is exactly how a
+    union that stopped deduplicating would report it twice.
 
   * **the two answers that cannot be trusted.** A batch whose search failed and
     a batch whose page filled to the `search_limit` setting are each
@@ -34,13 +42,14 @@ The subjects are kept apart deliberately:
     the fallback having run rather than a page that happened to be complete.
 
   * **the failure that is still a failure.** A per-path search that fails after
-    the fallback fails the whole answer: the job exits non-zero naming the
-    path, and the harness reads that as nothing known rather than as nothing
-    filed.
+    the fallback, before any path was answered for, fails the whole answer:
+    the job exits non-zero naming the path, and the harness reads that as
+    nothing known rather than as nothing filed.
 
   * **this repository's own settings.** The settings this repository's
     tracker block carries are what its own runs ask under, so what a scope
-    costs under them is the number of batches its own `search_batch` says.
+    costs under them is the number of batches its own `search_batch` says, or
+    one reading where its own `search_limit` makes that the cheaper.
 
   * **where the searching reaches.** Only the query job searches for paths: a
     filing that carries paths searches for its key and for none of its paths,
@@ -68,6 +77,7 @@ import re
 from pathlib import Path
 
 import conftest
+import github_tracker
 from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     BATCHED_SEARCH_CALL,
     DEFAULTS,
@@ -105,6 +115,22 @@ THE_SCOPE_THAT_DID_NOT_ANSWER = 60
 def scope_of(size: int) -> tuple[str, ...]:
     """A question's worth of paths, distinct and in a stable order."""
     return tuple(f"src/module_{index:03d}.py" for index in range(size))
+
+
+def a_limit_searched_under(searches: int) -> int:
+    """A page limit under which a scope costing `searches` searches is searched
+    for: one reading of every filed brief, up to that limit, takes as many
+    requests, and the job reads every brief only where that is fewer."""
+    return searches * github_tracker.ISSUES_PER_REQUEST
+
+
+def a_tracker_shown_to_answer_for_any_of(tmp_path: Path, paths) -> tuple[dict, Path]:
+    """The fake `gh` holding one brief, about the first of `paths` alone. The
+    first search for several of them answers it, and only a tracker answering
+    for any of them does, so no search is spent finding that out."""
+    environment, ledger = stub_tracker(tmp_path)
+    conftest.seed_tracker_issues(ledger, [conftest.filed_body(paths[:1])])
+    return environment, ledger
 
 
 def terms_of(search: str) -> list[str]:
@@ -231,13 +257,16 @@ def test_a_scope_costs_one_search_per_batch_rather_than_one_per_path(tmp_path):
     short batch is one search of its own rather than something the arithmetic
     happens to absorb.
     """
-    environment, _ledger = stub_tracker(tmp_path)
     paths = scope_of(BATCH * 2 + 1)
+    environment, _ledger = a_tracker_shown_to_answer_for_any_of(tmp_path, paths)
+    batches = math.ceil(len(paths) / BATCH)
 
-    answer, searches = answer_for(tmp_path, environment, paths)
+    answer, searches = answer_for(
+        tmp_path, environment, paths,
+        block={SEARCH_LIMIT_SETTING: a_limit_searched_under(batches)})
 
     assert answer.answered is True, answer.reason
-    assert len(searches.made) == math.ceil(len(paths) / BATCH)
+    assert len(searches.made) == batches
     assert len(searches.made) < len(paths)
     # Every path was asked about exactly once, and no search carried more than
     # one batch: the count above is the whole scope in fewer searches rather
@@ -251,15 +280,16 @@ def test_the_batch_size_setting_decides_how_many_searches_a_scope_costs(
     """The same scope asked under two batch sizes costs two different numbers
     of searches, each the number of batches its size makes — which is the
     setting being obeyed rather than a size the job fixed for itself."""
-    environment, _ledger = stub_tracker(tmp_path)
     paths = scope_of(7)
+    environment, _ledger = a_tracker_shown_to_answer_for_any_of(tmp_path, paths)
     a_size_of_three = 3
+    under = {SEARCH_LIMIT_SETTING: a_limit_searched_under(len(paths))}
 
     _answer, in_threes = answer_for(
         tmp_path, environment, paths,
-        block={SEARCH_BATCH_SETTING: a_size_of_three})
+        block={**under, SEARCH_BATCH_SETTING: a_size_of_three})
     _answer, in_ones = answer_for(
-        tmp_path, environment, paths, block={SEARCH_BATCH_SETTING: 1})
+        tmp_path, environment, paths, block={**under, SEARCH_BATCH_SETTING: 1})
 
     assert len(in_threes.made) == math.ceil(len(paths) / a_size_of_three)
     assert max(len(terms_of(one)) for one in in_threes.made) <= a_size_of_three
@@ -279,13 +309,16 @@ def test_the_scope_that_did_not_answer_is_answered_under_the_default_bound(
     beside it is what makes that a property of the job rather than of this
     machine's speed.
     """
-    environment, _ledger = stub_tracker(tmp_path)
     paths = scope_of(THE_SCOPE_THAT_DID_NOT_ANSWER)
+    environment, _ledger = a_tracker_shown_to_answer_for_any_of(tmp_path, paths)
+    batches = math.ceil(len(paths) / BATCH)
 
-    answer, searches = answer_for(tmp_path, environment, paths)
+    answer, searches = answer_for(
+        tmp_path, environment, paths,
+        block={SEARCH_LIMIT_SETTING: a_limit_searched_under(batches)})
 
     assert answer.answered is True, answer.reason
-    assert len(searches.made) == math.ceil(len(paths) / BATCH)
+    assert len(searches.made) == batches
     assert len(searches.made) < len(paths)
     assert paths_in(searches.made) == sorted(paths)
 
@@ -293,17 +326,23 @@ def test_the_scope_that_did_not_answer_is_answered_under_the_default_bound(
 def test_this_repositorys_own_settings_decide_what_a_scope_costs(tmp_path):
     """The settings this repository's tracker block carries are what its own
     runs ask under, so a scope costs the number of batches its own batch
-    setting makes — whether the block sets one or leaves it at the default."""
-    environment, _ledger = stub_tracker(tmp_path)
+    setting makes — whether the block sets one or leaves it at the default —
+    or one reading of every filed brief, where its own page limit makes that
+    take fewer requests."""
     paths = scope_of(THE_SCOPE_THAT_DID_NOT_ANSWER)
-    its_batch = int(THIS_REPOSITORYS_SETTINGS[SEARCH_BATCH_SETTING])
+    environment, _ledger = a_tracker_shown_to_answer_for_any_of(tmp_path, paths)
+    batches = math.ceil(
+        len(paths) / int(THIS_REPOSITORYS_SETTINGS[SEARCH_BATCH_SETTING]))
+    is_read_whole = a_limit_searched_under(batches) \
+        > int(THIS_REPOSITORYS_SETTINGS[SEARCH_LIMIT_SETTING])
 
     answer, searches = answer_for(tmp_path, environment, paths,
                                   block=THIS_REPOSITORYS_BLOCK)
 
-    assert answer.answered is True, answer.reason
-    assert len(searches.made) == math.ceil(len(paths) / its_batch)
-    assert paths_in(searches.made) == sorted(paths)
+    assert answer.whole, answer.reason
+    assert len(answer.items) == 1
+    assert len(searches.made) == (1 if is_read_whole else batches)
+    assert paths_in(searches.made) == ([] if is_read_whole else sorted(paths))
 
 
 # ==========================================================================
@@ -312,39 +351,48 @@ def test_this_repositorys_own_settings_decide_what_a_scope_costs(tmp_path):
 
 
 def test_the_batched_answer_is_the_answer_the_per_path_loop_gave(tmp_path):
-    """The same tracker state, asked twice: at the declared batch size, and
-    with the batch size set to one — which is the loop this story replaced.
+    """The same tracker state, asked in batches, with the batch size set to
+    one — which is the loop this story replaced — and with that loop costing
+    more than one reading of every filed brief, which then answers it.
 
-    The two must agree in every item, every key, every title and every path
+    They must agree in every item, every key, every title and every path
     attribution, and must differ in what they cost. One of the filed briefs
     carries markers in two different batches on purpose: two searches return
     it, so a union that stopped deduplicating by url would report it twice
-    here and nowhere else.
+    here and nowhere else. The batch size is this case's own, small enough
+    that a page limit the adapter takes spares the per-path loop the reading.
     """
     environment, _ledger = stub_tracker(tmp_path)
-    paths = scope_of(BATCH * 2 + 1)
+    batch = 3
+    paths = scope_of(batch * 2 + 1)
     spanning = file_against(tmp_path, environment, "k-across-two-batches",
-                            [paths[0], paths[BATCH]])
+                            [paths[0], paths[batch]])
     inside = file_against(tmp_path, environment, "k-inside-one-batch",
-                          [paths[BATCH + 1]])
+                          [paths[batch + 1]])
+    searched = {SEARCH_LIMIT_SETTING: a_limit_searched_under(len(paths))}
 
-    batched, batched_cost = answer_for(tmp_path, environment, paths)
+    batched, batched_cost = answer_for(
+        tmp_path, environment, paths, block={**searched, SEARCH_BATCH_SETTING: batch})
     per_path, per_path_cost = answer_for(
-        tmp_path, environment, paths, block={SEARCH_BATCH_SETTING: 1})
+        tmp_path, environment, paths, block={**searched, SEARCH_BATCH_SETTING: 1})
+    read, read_cost = answer_for(
+        tmp_path, environment, paths,
+        block={SEARCH_LIMIT_SETTING: a_limit_searched_under(1), SEARCH_BATCH_SETTING: 1})
 
-    assert batched.answered is per_path.answered is True, batched.reason
-    assert reported(batched) == reported(per_path)
+    assert batched.answered is per_path.answered is read.answered is True, batched.reason
+    assert reported(batched) == reported(per_path) == reported(read)
     assert {item.key for item in batched.items} == {spanning, inside}
     assert len(batched.items) == len({item.key for item in batched.items}) == 2
     # The item whose markers span two batches keeps both of its paths and is
     # reported once, which is the union deduplicating rather than concatenating.
     across = [item for item in batched.items if item.key == spanning][0]
-    assert set(across.paths) == {paths[0], paths[BATCH]}
+    assert set(across.paths) == {paths[0], paths[batch]}
 
     # The same answer, at a different price: what changed is the number of
     # searches and nothing the answer says.
     assert len(per_path_cost.made) == len(paths)
-    assert len(batched_cost.made) == math.ceil(len(paths) / BATCH)
+    assert len(batched_cost.made) == math.ceil(len(paths) / batch)
+    assert len(read_cost.made) == 1
 
 
 # ==========================================================================
@@ -467,8 +515,8 @@ def test_only_the_query_job_searches_for_paths(tmp_path):
     searches for every one of them, so a count of none above is a job that
     did not search for paths rather than a ledger that does not record them.
     """
-    environment, ledger = stub_tracker(tmp_path)
     paths = scope_of(3)
+    environment, ledger = a_tracker_shown_to_answer_for_any_of(tmp_path, paths)
 
     counted = Searches(ledger)
     url = file_against(tmp_path, environment, "k-carrying-paths", paths)

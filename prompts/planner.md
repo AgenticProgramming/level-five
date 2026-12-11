@@ -168,9 +168,11 @@ cannot finish is the expensive thing this question exists to avoid.
    brief already filed covers is not filed again: where the skill reports
    the brief as already filed, or the developer names one that covers the
    gap, that brief is the one the gap's entry names. Each gap's entry then
-   says, in its reason, which brief carries the gap — the key the filing
-   reported, or the brief already filed that covers it — or that no brief
-   was filed and why: the developer declined it, or the filing did not
+   says, in its reason, which brief carries the gap — by the brief's title and
+   the key the filing reported for it, which is the tracker's own key where the
+   report gives one, and otherwise the queue's, said to be the queue's, since
+   the tracker gives the brief a key of its own when it is sent — or that no
+   brief was filed and why: the developer declined it, or the filing did not
    succeed, in which case tell the developer what the skill reported. A
    gap folded into the plan while the draft is iterated is fixed by the
    plan and has no brief.
