@@ -136,7 +136,7 @@ def test_tester_prompt_requires_tester_changed_files_record(harness_root):
 
 
 def test_verifier_prompt_injects_both_records_with_distinct_guidance(harness_root):
-    prompt = (harness_root / "prompts" / "story-verifier.md").read_text()
+    prompt = conftest.prompt_as_given("story-verifier.md", harness_root)
     assert "{{changed_files}}" in prompt
     assert "{{tester_changed_files}}" in prompt
     implementer_pos = prompt.index("{{changed_files}}")

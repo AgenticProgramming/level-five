@@ -82,6 +82,7 @@ from typing import NamedTuple
 
 import pytest
 
+import conftest
 import harness_config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -207,7 +208,7 @@ def roles(definitions: dict[str, dict]) -> dict[str, Role]:
 
 
 def read_prompts(prompts_dir: Path, held: dict[str, Role]) -> dict[str, str]:
-    return {prompt: (prompts_dir / prompt).read_text(encoding="utf-8")
+    return {prompt: conftest.prompt_as_given(prompts_dir / prompt)
             for prompt in sorted(held)}
 
 

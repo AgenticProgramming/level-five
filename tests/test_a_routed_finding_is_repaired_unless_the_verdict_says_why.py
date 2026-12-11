@@ -15,35 +15,13 @@ The subjects, in the order the criteria state them:
   * **both verifier prompts** — found through the shipped workflows' inspection
     declarations rather than named — state the inverted default, carry the cost
     sentence once, state the right to decline once rather than three times,
-    give the repairable paragraph the story-artifact bound in the correctable
-    paragraph's own words, and agree in the passages this story changed.
-
-    That last claim was "character for character" until story-214, which gave
-    one of the two prompts a statement that is true of its workflow alone: a
-    fix needing new standing validation is no ground for declining there,
-    because that workflow declares a stage whose work is validation and a
-    repair pass reaches it. story-215 gave the same prompt a second such
-    statement, asking for the assertion a repaired fix needs by naming the file
-    it belongs in. So the parity walk names the statements it permits —
-    `PERMITTED_DIVERGENCE_PHRASES`, declared here and imported one phrase at a
-    time by the module whose claim is that its statement is in the prompt — and
-    sets each aside a sentence at a time, keeping every other sentence of the
-    same paragraph in the comparison. It gains two claims per permitted
-    statement for the one it narrows: the statement is in the prompt of the
-    workflow that declares a validating stage, and it is in no other. So the
-    walk reports a shared sentence reworded in either prompt exactly as before,
-    and reports any of the permitted statements gone missing from the prompt
-    that should carry it or turning up in the one that should not.
-
-    The widening from one blessed sentence to a list of them leaves what the
-    walk holds exactly where it was, because the walk never pinned the
-    paragraphs whole: it sets the blessed sentences aside and holds every
-    remaining sentence of each walked passage to reading the same in both
-    prompts. Those remaining sentences are shared mechanism — one file per
-    finding, never a directory, never a blocked path, the bounds on reaching
-    outside the story's scope, both kinds routing as a correction pass — which
-    one coordinator runs for both workflows. What needed to diverge was two
-    sentences, not the paragraph.
+    and give the repairable paragraph the story-artifact bound in the
+    correctable paragraph's own words. Each is read as its stage is given it:
+    what the two share is one text, and what a prompt keeps for its own
+    workflow is a passage of that prompt's workflow layer. The readings, cuts
+    and plantings of such a passage are declared here, for the modules whose
+    claim is that one is in the prompt of the workflow it is true of and in no
+    other.
 
   * **the verdict schema** accepts a `declined_findings` entry carrying a slug
     and a reason, refuses one missing either, and still accepts every shape it
@@ -149,9 +127,9 @@ def verifier_prompts_declaring_validation() -> list[Path]:
     Derived rather than named, and resolved against this repository's own
     configuration the way a run resolves a definition, because a declaration
     read as text carries the token and not the directory. Which of the two
-    shipped prompts may carry the permitted divergence is exactly what that
-    divergence says about its own workflow, so the permission is read off the
-    same fact the sentence states rather than off a file name.
+    shipped prompts states what is true of such a workflow alone is exactly
+    what that statement says about its own workflow, so it is read off the
+    same fact the statement states rather than off a file name.
     """
     tests_dir = conftest.repository_config()["tests_dir"]
     found = []
@@ -188,9 +166,7 @@ def sentences(paragraph: str) -> list[str]:
             if one.strip()]
 
 
-#: Each passage this story changed, keyed by the phrase that finds it. The
-#: parity assertion walks these, so a passage that drifts between the two
-#: prompts is named by its key.
+#: The default this story states, and what finds each passage it changed.
 DEFAULT_PHRASE = "is corrected or repaired unless there is a reason not to"
 #: The default is stated in its own paragraph and restated where the findings
 #: are rendered, so the paragraph is found by its opening rather than by the
@@ -199,39 +175,21 @@ DEFAULT_OPENING = "A finding routed to this story"
 CORRECTABLE_PHRASE = "Record in correctable_findings"
 CORRECTION_BOUNDS_PHRASE = "A correction pass corrects words and never behaviour"
 REPAIRABLE_PHRASE = "Record in repairable_findings"
-PASSAGE_PHRASES = {
-    "default": DEFAULT_OPENING,
-    "correctable": CORRECTABLE_PHRASE,
-    "correction-bounds": CORRECTION_BOUNDS_PHRASE,
-    "repairable": REPAIRABLE_PHRASE,
-}
 
 #: story-214's statement: a fix needing new standing validation is no ground
 #: for declining a routed finding under the workflow that declares a validating
-#: stage. Kept under its own singular name because
-#: `test_a_verdict_repairs_a_finding_needing_new_validation` imports that name
-#: for its assertions about that sentence.
-PERMITTED_DIVERGENCE_PHRASE = "needs new standing validation"
+#: stage. `test_a_verdict_repairs_a_finding_needing_new_validation` imports
+#: this name for its assertions about the passage stating it.
+NEW_VALIDATION_PHRASE = "needs new standing validation"
 
 #: story-215's statement: where the fix a finding names needs validation that
 #: does not exist yet, a second finding is recorded beside it naming the file
 #: the assertion belongs in. Deliberately neither a substring nor a superstring
-#: of the one above — that one reads "needs *new* standing validation" — so the
-#: count check below holds each sentence to exactly one phrase and setting one
-#: aside never takes the other's sentence with it.
+#: of the one above — that one reads "needs *new* standing validation" — so each
+#: phrase finds its own passage and never the other's.
 #: `test_a_verdict_asks_for_the_assertion_its_repair_needs` imports this name
-#: for its assertions about that sentence.
+#: for its assertions about that passage.
 ASSERTION_REQUEST_PHRASE = "needs standing validation that does not exist yet"
-
-#: Every statement the verifier prompt of the workflow that declares a
-#: validating stage may carry and the other shipped verifier prompt may not,
-#: each found by words that occur in exactly one of the two. The parity walk
-#: below permits the sentence carrying any of these to differ and permits
-#: nothing else, and the module whose claim is that one of these statements is
-#: in the prompt imports its phrase from here — one declaration, so the guard
-#: and the claims cannot disagree about which sentences may differ.
-PERMITTED_DIVERGENCE_PHRASES = (PERMITTED_DIVERGENCE_PHRASE,
-                                ASSERTION_REQUEST_PHRASE)
 
 #: The sentence the correctable-findings bounds already carried and the
 #: repairable paragraph lacked, by its opening words.
@@ -254,7 +212,7 @@ def test_the_prompt_states_the_inverted_default_and_where_the_reason_goes(
     """A routed finding is corrected or repaired unless there is a reason not
     to, and the reason is recorded in declined_findings — both in one
     paragraph, so the default and its record are read together."""
-    text = prompt.read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(prompt)
     paragraph = paragraph_containing(text, DEFAULT_OPENING)
     assert DEFAULT_PHRASE in paragraph
     assert DECLINED in paragraph
@@ -270,7 +228,7 @@ def test_the_prompt_states_the_inverted_default_and_where_the_reason_goes(
 def test_the_prompt_states_the_cost_asymmetry_in_one_sentence(prompt: Path):
     """One sentence carries both halves of what the verifier cannot infer:
     what a declined routed finding costs and what a repair pass does not."""
-    text = flowed(prompt.read_text(encoding="utf-8"))
+    text = flowed(conftest.prompt_as_given(prompt))
     carrying = [one for one in sentences(text) if "planning interview" in one]
     assert len(carrying) == 1, carrying
     (sentence,) = carrying
@@ -293,10 +251,10 @@ def test_the_right_to_decline_is_stated_once(prompt: Path):
     states the default — rather than in three passages as the fallback. The
     red-suite paragraph, which used to repeat the phrase while saying it does
     not apply there, no longer does."""
-    text = flowed(prompt.read_text(encoding="utf-8"))
+    text = flowed(conftest.prompt_as_given(prompt))
     assert text.count(RIGHT_TO_DECLINE) == 1, text.count(RIGHT_TO_DECLINE)
     assert RIGHT_TO_DECLINE in paragraph_containing(
-        prompt.read_text(encoding="utf-8"), DEFAULT_OPENING)
+        conftest.prompt_as_given(prompt), DEFAULT_OPENING)
 
 
 def test_a_second_statement_of_the_right_is_counted():
@@ -304,7 +262,7 @@ def test_a_second_statement_of_the_right_is_counted():
     correctable paragraph to a copy makes the count two, so a count of one
     is a fact about the prompt and not about a phrase the count never
     matched."""
-    text = flowed(verifier_prompts()[0].read_text(encoding="utf-8"))
+    text = flowed(conftest.prompt_as_given(verifier_prompts()[0]))
     assert text.count(RIGHT_TO_DECLINE) == 1
     doubled = text + (" A finding can be correct and still be too small to "
                       "fail a run.")
@@ -317,7 +275,7 @@ def test_the_repairable_paragraph_carries_the_story_artifact_bound(
     """The bound the correctable-findings bounds paragraph already carries,
     in the same words: the sentence opening on the same clause is found in
     both paragraphs and is the same sentence."""
-    text = prompt.read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(prompt)
     correctable = paragraph_containing(text, CORRECTION_BOUNDS_PHRASE)
     repairable = paragraph_containing(text, REPAIRABLE_PHRASE)
 
@@ -340,7 +298,7 @@ def test_the_correctable_and_repairable_paragraphs_keep_their_bounds(
     repairable one still to one stage in one file, not to prose alone, routed
     only from a verification whose clean-clone check — made before that
     verification's turn — passed, and not a licence to revisit the work."""
-    text = prompt.read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(prompt)
     correctable = paragraph_containing(text, CORRECTABLE_PHRASE)
     assert "words alone" in correctable
     assert "spelled exactly as" in correctable
@@ -366,7 +324,7 @@ def test_the_inspection_slot_points_at_the_passages_and_the_field(
     that the reason goes in declined_findings, names a repairable finding
     among the entries that may carry a slug, and says what the accounting
     records for a finding left without an entry."""
-    slot = slot_paragraph(prompt.read_text(encoding="utf-8"))
+    slot = slot_paragraph(conftest.prompt_as_given(prompt))
     assert "routed to this story" in slot
     assert DEFAULT_PHRASE.split(" unless")[0] in slot
     assert DECLINED in slot
@@ -378,130 +336,69 @@ def test_the_inspection_slot_points_at_the_passages_and_the_field(
     assert RIGHT_TO_DECLINE not in slot
 
 
-def without_the_permitted_divergence(passage: str) -> str:
-    """`passage` with every sentence carrying one of
-    `PERMITTED_DIVERGENCE_PHRASES` taken out of it, and every other sentence
-    left exactly as it is.
-
-    Sentence at a time rather than paragraph at a time: dropping the whole
-    paragraph from the comparison to make room for a statement would leave a
-    guard that catches nothing, and every other sentence of that paragraph is
-    still held to reading the same in both prompts.
-
-    A list of phrases since story-215 rather than the single one story-214
-    declared, and the list is what makes the widening a widening: a second
-    story-only sentence in a walked passage is a divergence the walk must
-    permit by name, not a reason to stop comparing the passage it sits in.
-    """
-    return " ".join(one for one in sentences(passage)
-                    if not any(phrase in one
-                               for phrase in PERMITTED_DIVERGENCE_PHRASES))
-
-
-def parity_problems(texts: dict[str, str], permitted: set[str]) -> list[str]:
-    """Every divergence the parity walk finds across the given prompt texts,
-    keyed by prompt name. Empty means they agree.
-
-    Two kinds. Each permitted statement must be in each prompt named in
-    `permitted` and in no other, so none of them goes missing from the prompt
-    whose workflow the statement is true of and none spreads to the one it is
-    false of — counted per phrase, so a prompt carrying one of them and not the
-    other is reported rather than passing on a total. And each walked passage,
-    once those sentences are set aside, must read the same in every prompt — so
-    a sentence the prompts share, reworded in any of them, is reported exactly
-    as it was before the walk was narrowed.
-
-    A function rather than a test body so the controls can put mutated copies
-    of the shipped prompts through the same walk the shipped assertion makes.
-    """
-    problems = []
-    for name, text in sorted(texts.items()):
-        whole = flowed(text)
-        expected = 1 if name in permitted else 0
-        for phrase in PERMITTED_DIVERGENCE_PHRASES:
-            carried = whole.count(phrase)
-            if carried != expected:
-                problems.append(f"{name}: carries the permitted statement "
-                                f"{phrase!r} {carried} times, expected "
-                                f"{expected}")
-    for key, phrase in PASSAGE_PHRASES.items():
-        found = {}
-        for name, text in texts.items():
-            passage = paragraph_containing(text, phrase)
-            assert phrase in passage and len(passage) > len(phrase), (key, name)
-            found[name] = without_the_permitted_divergence(passage)
-            assert phrase in found[name], (key, name)
-        if len(set(found.values())) != 1:
-            problems.append(f"{key}: {found}")
-    slots = {name: slot_paragraph(text) for name, text in texts.items()}
-    for name, slot in slots.items():
-        assert DECLINED in slot, (name, slot)
-    if len(set(slots.values())) != 1:
-        problems.append(f"slot: {slots}")
-    return problems
-
-
 def shipped_prompt_texts() -> dict[str, str]:
-    """Each shipped verifier prompt's whole text, by file name."""
-    return {prompt.name: prompt.read_text(encoding="utf-8")
+    """Each shipped verifier prompt's whole text as its stage is given it, by
+    the file name of its template."""
+    return {prompt.name: conftest.prompt_as_given(prompt)
             for prompt in verifier_prompts()}
 
 
-def prompts_that_may_carry_the_divergence() -> set[str]:
-    """The names of the prompts the walk permits the statement in."""
-    return {prompt.name for prompt in verifier_prompts_declaring_validation()}
+# ==========================================================================
+# A statement one workflow's verifier prompt makes alone
+# ==========================================================================
+#
+# What a verifier is told because of what its own workflow declares is a
+# passage of its template's workflow layer, and everything the two prompts
+# share is in the text both are given. The modules about such a statement read
+# it, cut it out of a copy of the whole prompt and plant it in the other
+# prompt through these, so there is one reading of where it is.
 
 
-def test_the_passages_are_identical_between_the_shipped_prompts():
-    """The refactor workflow carries the same default: every passage this
-    story changed, and the inspection slot, reads the same in each shipped
-    verifier prompt, apart from the statements `PERMITTED_DIVERGENCE_PHRASES`
-    declares for the prompt of the workflow that declares a validating stage.
-    Each passage is checked non-empty and to carry its own phrase first, so
-    equality is between two found passages and not between two failures to find
-    one."""
-    texts = shipped_prompt_texts()
-    assert len(texts) > 1, texts
-    assert parity_problems(texts, prompts_that_may_carry_the_divergence()) == []
+#: The heading the passages of a prompt's workflow layer stand under.
+WORKFLOW_LAYER = "[Workflow Layer]"
+LAYER_HEADING = re.compile(r"^\[[A-Z][A-Za-z ]* Layer\]$", re.MULTILINE)
 
 
-def test_the_parity_check_tells_two_passages_apart():
-    """Control for the equality above: the same extraction over a copy whose
-    repairable paragraph has one word changed finds two different passages."""
-    text = verifier_prompts()[0].read_text(encoding="utf-8")
-    original = paragraph_containing(text, REPAIRABLE_PHRASE)
-    altered = text.replace("not a licence to revisit",
-                           "not a permit to revisit", 1)
-    assert altered != text
-    assert paragraph_containing(altered, REPAIRABLE_PHRASE) != original
+def the_carrying_prompt() -> str:
+    """The name of the prompt whose workflow declares a validating stage."""
+    (prompt,) = verifier_prompts_declaring_validation()
+    return prompt.name
 
 
-#: A clause both shipped prompts carry in the one paragraph the walk now
-#: permits a divergence in, and one word of it. Rewording it is the drift the
-#: narrowing must not have stopped reporting.
-SHARED_IN_THE_NARROWED_PASSAGE = "wrong on the evidence"
-REWORDED = "wrong on the record"
+def the_other_prompt() -> str:
+    """The name of the shipped verifier prompt that declares none."""
+    (name,) = set(shipped_prompt_texts()) - {the_carrying_prompt()}
+    return name
 
 
-@pytest.mark.parametrize("prompt", verifier_prompts(), ids=lambda p: p.name)
-def test_the_narrowed_walk_still_reports_a_shared_sentence_reworded(
-        prompt: Path):
-    """Control for the narrowing, in the paragraph the narrowing is about: a
-    sentence both prompts share, reworded in a copy of either one of them,
-    is still reported. Run for each prompt in turn, because a walk that
-    happened to compare one prompt against itself would be silent for the
-    other. The whole shipped text is mutated and put back through the same
-    walk the shipped assertion makes, so what reports the drift is the guard
-    rather than a search over a string this test just edited."""
-    texts = shipped_prompt_texts()
-    permitted = prompts_that_may_carry_the_divergence()
-    assert parity_problems(texts, permitted) == []
+def workflow_passages(text: str) -> list[str]:
+    """The passages of a prompt's workflow layer as the file wraps them, in
+    order: everything under its one heading, up to the next layer's."""
+    assert text.count(WORKFLOW_LAYER) == 1, WORKFLOW_LAYER
+    layer = LAYER_HEADING.split(text.split(WORKFLOW_LAYER, 1)[1], maxsplit=1)[0]
+    found = [one for one in layer.strip("\n").split("\n\n") if one.strip()]
+    assert found, "the workflow layer holds no passage"
+    return found
 
-    drifted = texts[prompt.name].replace(SHARED_IN_THE_NARROWED_PASSAGE,
-                                         REWORDED, 1)
-    assert drifted != texts[prompt.name]
-    reported = parity_problems({**texts, prompt.name: drifted}, permitted)
-    assert any(problem.startswith("default:") for problem in reported), reported
+
+def passages_about(text: str, phrase: str) -> list[str]:
+    """The passages of the workflow layer carrying `phrase`, flowed."""
+    return [flowed(one) for one in workflow_passages(text) if phrase in flowed(one)]
+
+
+def with_the_passage_cut(text: str, phrase: str) -> str:
+    """A copy of the whole prompt with the passage carrying `phrase` cut out of
+    it, everything either side of it byte for byte what it was."""
+    (passage,) = [one for one in workflow_passages(text) if phrase in flowed(one)]
+    assert text.count(passage) == 1, passage
+    return text.replace(passage + "\n\n", "", 1)
+
+
+def with_the_passage_planted(text: str, passage: str) -> str:
+    """A copy of the whole prompt with `passage` planted first in its workflow
+    layer, where such a passage stands."""
+    assert text.count(WORKFLOW_LAYER) == 1, WORKFLOW_LAYER
+    return text.replace(WORKFLOW_LAYER, f"{WORKFLOW_LAYER}\n{passage}\n", 1)
 
 
 @pytest.mark.parametrize("prompt", verifier_prompts(), ids=lambda p: p.name)
@@ -510,7 +407,7 @@ def test_the_red_suite_paragraph_still_says_a_red_suite_is_a_verdict(
     """Rewording the cross-reference to the right to decline did not move
     what the red-suite paragraph decides: a non-zero exit code is a failing
     verdict and not a finding, and nothing above applies there."""
-    text = flowed(prompt.read_text(encoding="utf-8"))
+    text = flowed(conftest.prompt_as_given(prompt))
     assert "is a failing verdict and not a finding" in text
     assert "neither applies here" in text
     assert "the verdict is failed" in text
@@ -583,7 +480,7 @@ def test_each_verifier_prompt_says_what_the_coordinator_ran_and_did_not(
     interpreter, and that the verifier still runs the modules the story
     touched, where a non-zero exit is a failed verdict routed by the category
     of the defect that caused it."""
-    assert unstated(the_run_passage(prompt.read_text(encoding="utf-8"))) == []
+    assert unstated(the_run_passage(conftest.prompt_as_given(prompt))) == []
 
 
 def test_that_reading_reports_a_statement_cut_out_of_the_passage():
@@ -594,7 +491,7 @@ def test_that_reading_reports_a_statement_cut_out_of_the_passage():
 
     label = "nothing after the verdict"
     (wording,) = WHAT_THE_RUN_PASSAGE_STATES[label]
-    passage = the_run_passage(verifier_prompts()[0].read_text(encoding="utf-8"))
+    passage = the_run_passage(conftest.prompt_as_given(verifier_prompts()[0]))
     cut = " ".join(one for one in sentences(passage) if wording not in one)
     assert cut != passage
     assert label in unstated(cut)

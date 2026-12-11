@@ -1,25 +1,29 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "correction-pass",
-  "description": "The coordinator's record of one correction pass: a passing verdict carried correctable findings, and the workflow re-entered at the stage its correction_pass declaration names, ran through to verification again, and completed. Coordinator-written rather than stage-written, so it appears in no stage's schemas map and no agent is asked to satisfy it; the artifact exists so a run directory can say why a stage ran again after a verification that passed, rather than the reason living only in the re-run's prompt. It is a retry's shape minus everything a retry spends: no retry_count, no attempts/attempt-N/ archive, no retry-history.json entry, and the verdict that routed it is unchanged — the archived verification iteration still records status passed. One is written per pass under a name keyed by the pass number, so no pass overwrites another. The findings are copied verbatim from the verdict rather than summarised, because the stage receiving the pass acts on the words the verifier wrote. Optional fields are expressed by absence rather than by null, as clean-clone-result and execution-history do.",
+  "description": "The coordinator's record of one kind of fix a pass carries: a passing verdict carried correctable findings, repairable findings or both, and the workflow went back once for all of it and ran through to verification again. A pass carrying corrections writes a correction record, one carrying repairs writes a repair record, and one carrying both writes both, each under its own kind's number; each kind's record is declared by the workflow's correction_pass or repair_pass declaration and both are held to this schema. Coordinator-written rather than stage-written, so it appears in no stage's schemas map and no agent is asked to satisfy it; the artifact exists so a run directory can say why a stage ran again after a verification that passed, rather than the reason living only in the re-run's prompt. It is a retry's shape minus everything a retry spends: no retry_count, no attempts/attempt-N/ archive, no retry-history.json entry, and the verdict that routed it is unchanged — the archived verification iteration still records status passed. One is written per pass for each kind the pass carries, under a name keyed by that kind's pass number, so no pass overwrites another. The findings are copied verbatim from the verdict rather than summarised, because the stage receiving the pass acts on the words the verifier wrote. Optional fields are expressed by absence rather than by null, as clean-clone-result and execution-history do.",
   "type": "object",
   "required": ["pass", "attempt", "stage", "findings"],
   "properties": {
     "pass": {
       "type": "integer",
-      "description": "The 1-based count of correction passes taken in this run, at or below the budget the workflow declares. It is the same number this record's filename carries, so the two can be read together."
+      "description": "The 1-based count of passes of this record's kind taken in this run — correction passes for a correction record, repair passes for a repair record — at or below the budget the workflow declares for that kind. A pass carrying both kinds counts once against each, so its two records may carry different numbers. It is the same number this record's filename carries, so the two can be read together."
     },
     "attempt": {
       "type": "integer",
-      "description": "The 1-based attempt this pass happened within, unchanged by it: a correction pass consumes no attempt number, so this matches the attempt of the rendered prompts the pass produces and of any attempts/attempt-N/ directory of the same number."
+      "description": "The 1-based attempt this pass happened within, unchanged by it: a pass consumes no attempt number, so this matches the attempt of the rendered prompts the pass produces and of any attempts/attempt-N/ directory of the same number."
     },
     "stage": {
       "type": "string",
-      "description": "The stage the workflow re-entered at: the one the workflow's correction_pass declaration names. It is a property of the definition rather than something a finding's category selects, so every pass under a given workflow enters at the same stage whatever categories the findings carry, and a pass costs the stages after that entry point and no more."
+      "description": "The stage that makes the fixes this record carries. On a correction record it is the one stage the workflow's correction_pass declaration names, which makes every correction and is the stage the findings grant their files to: a property of the definition rather than something a finding's category selects, so it is the same stage whatever categories the findings carry. On a repair record it is the earliest stage in workflow order among the ones the findings resolved to, and each finding names its own. It is where a pass carrying this record's kind alone enters; enters_at says where the pass entered, which on a pass carrying both kinds may be an earlier stage."
+    },
+    "enters_at": {
+      "type": "string",
+      "description": "The stage the pass this record is about entered at: the earliest stage in workflow order among the stages that own any finding the pass carries, of either kind. The two records of a pass carrying both kinds name the same one. At a resume it is what decides whether the pass carries into the next entry — the resume has to enter at this stage or a later one — so both records of one pass carry or end together. Optional because a record written before a pass could carry both kinds does not say: such a record is read as entering at its stage, which is where its pass did enter."
     },
     "correction_pass_count": {
       "type": "integer",
-      "description": "The run's count of correction passes at the moment this record was written, the pass it records included. With repair_pass_count beside it, and the attempt above, it is what decides whether the record is still live: the grant a record makes, and the injection of the record into a stage's prompt, apply only while both recorded counts equal the state's and the record is in force for the attempt now running — the attempt it records, in the entry that wrote it, or the first attempt of an entry a resume carried it into — so a pass's permission ends when a pass of the other kind routes rather than lingering into that pass's re-entry of the same stage, and ends at a resume unless the resume carries it. Written on every correction record and every repair record since story-193; a record carrying neither count is not live."
+      "description": "The run's count of correction passes once the pass this record is about was counted: on a pass carrying both kinds, each of its two records holds both counts as they stand after both have moved, so the two are live together. With repair_pass_count beside it, and the attempt above, it is what decides whether the record is still live: the grant a record makes, and the injection of the record into a stage's prompt, apply only while both recorded counts equal the state's and the record is in force for the attempt now running — the attempt it records, in the entry that wrote it, or the first attempt of an entry a resume carried it into — so a pass's permission ends when a later pass of either kind routes rather than lingering into that pass's re-entry of the same stage, and ends at a resume unless the resume carries it. Written on every correction record and every repair record since story-193; a record carrying neither count is not live."
     },
     "entry": {
       "type": "integer",
@@ -31,11 +35,11 @@
     },
     "repair_pass_count": {
       "type": "integer",
-      "description": "The run's count of repair passes at the moment this record was written, the pass it records included where it is a repair record. See correction_pass_count for what the pair decides."
+      "description": "The run's count of repair passes once the pass this record is about was counted, that pass included where it carries repairs. See correction_pass_count for what the pair decides."
     },
     "deferred_repairable_findings": {
       "type": "array",
-      "description": "Optional, on a correction record alone: the repairable findings the same passing verdict carried, copied verbatim, which the correction pass leaves for the verification it returns to rather than forgets. A verdict carrying both kinds routes the correction pass — the cheaper one, bounded to words — and the returning verifier reads this key and must answer every repair it carries: by asking for it again in an entry naming it, or by declining it by name in declined_findings, which leaves it on the terms any decline takes. A returning verification that leaves one unanswered is sent back once, in place, through the coordinator's re-run of a stage, with a statement naming the unanswered repairs and no retry spent; a repair still unanswered after that, or with no re-run left, is treated as declined without a reason, never escalated. The returning verification is given a clean-clone check of its own before its turn, and a repair pass routed from it is built on the tree that check verified. Absent where the routing verdict carried no repairable findings and on every repair record; the item shape is the repairable finding's as verification-result.schema.json declares it, and is not restated here because this record copies rather than judges it.",
+      "description": "Optional, on a correction record alone: the repairable findings of the same passing verdict that could not go back with the corrections, copied verbatim, which the pass leaves for the verification it returns to rather than forgets. A verdict carrying both kinds sends both back in one pass, and a repair waits here only where it cannot be built in it. Every one of them waits where the clean-clone check the routing verification was given did not pass on the tree as it stands, or a roll-back made after the verdict moved that tree, because a repair is only ever built on a tree that check passed on. Every finding of a fix whose decision rests on the story's own code waits where a correction the pass carries names a file of that fix, because the fix is compared with its checkpoint, and put back to it, a whole file at a time, so the correction could not be told from the fix and would be undone with it. The correction-pass-routed event names each with the reason it waits. The returning verifier reads this key and must answer every repair it carries: by asking for it again in an entry naming it, or by declining it by name in declined_findings, which leaves it on the terms any decline takes. A returning verification that leaves one unanswered is sent back once, in place, through the coordinator's re-run of a stage, with a statement naming the unanswered repairs and no retry spent; a repair still unanswered after that, or with no re-run left, is treated as declined without a reason, never escalated. The returning verification is given a clean-clone check of its own before its turn, and a repair pass routed from it is built on the tree that check verified. Absent where no repairable finding of the routing verdict waits and on every repair record; the item shape is the repairable finding's as verification-result.schema.json declares it, and is not restated here because this record copies rather than judges it.",
       "items": {
         "type": "object"
       }
@@ -67,37 +71,57 @@
     },
     "findings": {
       "type": "array",
-      "description": "The correctable findings the verdict carried, copied verbatim. The item shape is declared inline rather than referenced, because this validator subset has no cross-file reference and a finding recorded here must validate identically to one in verification-result.schema.json's correctable_findings — the duplication is stated here so the two are edited together rather than drifting.",
+      "description": "The findings of this record's kind the pass carries: on a correction record the correctable findings the verdict carried, copied verbatim, and on a repair record its repairable findings that went back, copied verbatim with the stage each resolved to added. The item shape is declared inline rather than referenced, because this validator subset has no cross-file reference and a finding recorded here must validate identically to one in verification-result.schema.json's correctable_findings or repairable_findings — the duplication is stated here so the two are edited together rather than drifting.",
       "items": {
         "type": "object",
         "required": ["path", "location", "finding", "correction", "category"],
         "properties": {
           "path": {
             "type": "string",
-            "description": "The repository-relative file the words to correct are in, as the verifier recorded it. Naming it is what lets the stage this pass enters at change that file: the coordinator adds the path of every finding in this record to that stage's exempt list, so the finding grants its stage the one file it names for this pass, while an edit to any file no finding named stays governed by the revert check."
+            "description": "The repository-relative file the fix is in, as the verifier recorded it. Naming it is what lets the stage that makes the fix change that file — the record's own stage for a correction, the finding's stage for a repair: the coordinator adds the path to that stage's exempt list, so the finding grants its stage the one file it names for this pass, while an edit to any file no finding named stays governed by the revert check."
           },
           "location": {
             "type": "string",
-            "description": "Where the wording is, as the verifier recorded it."
+            "description": "Where the words or the defect is, as the verifier recorded it."
           },
           "finding": {
             "type": "string",
-            "description": "What is wrong with the words as they stand, as the verifier recorded it."
+            "description": "What is wrong as it stands, as the verifier recorded it."
           },
           "correction": {
             "type": "string",
-            "description": "What the words should say instead, as the verifier recorded it."
+            "description": "What the words should say instead, or what the fix is, as the verifier recorded it."
           },
           "category": {
             "type": "string",
-            "description": "The retry category that owns the prose, as the verifier recorded it and as the workflow's retry_routing table declares it."
+            "description": "The retry category that owns the fix, as the verifier recorded it and as the workflow's retry_routing table declares it. It chooses the stage of a repair and not of a correction."
+          },
+          "stage": {
+            "type": "string",
+            "description": "On a repair record alone: the stage the finding's category resolved to through the workflow's retry_routing table, which makes this fix and is granted this file. The coordinator adds it; the verdict carries none. A correction names no stage here, because the record's own stage makes every one of them."
+          },
+          "scope_extension": {
+            "type": "string",
+            "description": "On a repair alone, where the verifier recorded it: why the finding reaches a file outside the story's declared scope, as verification-result.schema.json declares the field."
+          },
+          "do_not_modify_judgement": {
+            "type": "object",
+            "description": "On a repair alone, where the verifier recorded it: its reading of the reason a scope.do_not_modify entry carries, as verification-result.schema.json declares the field."
+          },
+          "decision": {
+            "type": "object",
+            "description": "On a repair alone, where the verifier recorded it: the choice the fix rests on, as verification-result.schema.json declares the field. The verification the pass returns to may reject it."
+          },
+          "classification": {
+            "type": "object",
+            "description": "Where the verifier recorded it, on a finding it raised itself: the judgements a brief needs, as verification-result.schema.json declares the field."
           }
         }
       }
     },
     "statement": {
       "type": "string",
-      "description": "What the coordinator tells the stage the pass routes to: that the verification passed, that this is not a retry and no retry budget was spent, and — on a correction record — that a correction pass corrects words and never behaviour. On a repair record it says the clean-clone check passed only where clean_clone_checked is true, and where any finding the record carries rests on a decision it adds that such a finding is made as its correction says and its question is not decided again — the choice was made by the verification and the source it names, and the verification the pass returns to is what may reject it. Only where the record carries story_code, it adds one more sentence: in each file of such a fix the stage keeps its edits on the lines the story added — rewriting or deleting only those and inserting only beside them — and an edit to an older line puts the fix back to the checkpoint and sends the finding to the backlog. A pass carrying no such decision is told exactly what it was told before. This is the coordinator's own statement and says so — a passing verdict writes no retry guidance, so there is no agent-authored guidance behind the pass."
+      "description": "What the coordinator tells the stages of the pass this record is rendered to: that the verification passed, that this is not a retry and no retry budget was spent, and — on a correction record — that a wording fix corrects words and never behaviour. A correction record is rendered from the stage that makes the corrections on, so a stage a pass carrying both kinds runs before that one is not told to make them; a repair record is rendered to every stage of the pass. Where the pass carries both kinds each statement says so, names the stage that makes the wording fixes, and says that it makes them in the files as the stages before it left them and makes its own repairs too where it has any. On a repair record it says the clean-clone check passed only where clean_clone_checked is true, and where any finding the record carries rests on a decision it adds that such a finding is made as its correction says and its question is not decided again — the choice was made by the verification and the source it names, and the verification the pass returns to is what may reject it. Only where the record carries story_code, it adds one more sentence: in each file of such a fix the stage keeps its edits on the lines the story added — rewriting or deleting only those and inserting only beside them — and an edit to an older line puts the fix back to the checkpoint and sends the finding to the backlog. A pass carrying no such decision is told exactly what it was told before. This is the coordinator's own statement and says so — a passing verdict writes no retry guidance, so there is no agent-authored guidance behind the pass."
     }
   }
 }

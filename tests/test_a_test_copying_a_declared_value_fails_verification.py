@@ -28,12 +28,10 @@ The subjects, in the order the criteria state them:
     language, toolchain or directory;
   * **each shipped verifier prompt** carries the statement that a copy the run
     brought in fails the verdict, with each claim the criteria give it, naming
-    the category its own workflow routes a copy to, taking what counts as a
-    copy from the standards rather than restating it, saying it has nothing
-    to act on where the standards define no copy, and — under the workflow
-    whose stage changing the code owns the tests — sitting beside the
-    paragraph that says a test that no longer checks what it checked is a
-    defect in the change that edited it;
+    the category that owns a defect in a test, which a passage of the prompt's
+    workflow layer says for its own workflow, taking what counts as a copy from
+    the standards rather than restating it, and saying it has nothing to act on
+    where the standards define no copy;
   * **each shipped workflow's routing table** names the case in the when of
     the category routing to the stage that owns the tests, and in no other.
 
@@ -44,8 +42,9 @@ put back through the same reading:
     starter's rule and each prompt's statement, each with a stack token and a
     directory of this repository planted into a copy of the whole text, and
     beside the routes with the same planted into the when naming the case;
-  * "the statement does not name the other kind of workflow's category"
-    beside a copy of the prompt with those words planted into the statement;
+  * "the passage saying whose a copy is does not name the other kind of
+    workflow's category" beside a copy of the prompt with those words planted
+    into the passage;
   * "the prompt does not restate what is not a copy" beside a copy of the
     prompt with the standard's own first item planted into the statement;
   * "no other category's when names the case" beside the routes with the case
@@ -85,7 +84,7 @@ import target_init
 from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
     flowed,
     paragraph_containing,
-    paragraphs,
+    passages_about,
     sentences,
 )
 from test_a_small_finding_is_repaired_or_dropped_never_filed import (
@@ -280,7 +279,7 @@ def shipped_judging() -> dict[str, Judged]:
                      if stage["name"] == judge]
         owner, validating = stage_owning_the_tests(stages)
         found[name] = Judged(prompt,
-                             context_assembler.load_template(REPO_ROOT, prompt),
+                             conftest.prompt_as_given(prompt),
                              routes, owner, validating)
     return found
 
@@ -561,7 +560,7 @@ READS_AND_FAILS = (
     "a new one, or an existing one the change edited",
     "fails the verdict",
     "a retry recommended",
-    "naming the category above that",
+    "naming the category that",
 )
 WHOEVER_FOUND_IT = (
     "whether you found the copy yourself or the pre-stage inspection routed it",
@@ -588,6 +587,13 @@ EVERY_VERIFICATION = (
 #: tests.
 OWNS_THE_TESTS = "that owns a defect in the tests themselves"
 OWNS_THE_CODE = "that owns the code"
+
+
+#: How the statement itself names that category, whichever workflow the
+#: prompt is of, and what finds, in a prompt's workflow layer, the passage
+#: saying which category that is there.
+A_DEFECT_IN_A_TEST = "retry_target naming the category that owns a defect in a test"
+OF_A_COPY = "a copied value"
 
 
 def owner_words(judged: Judged) -> tuple[str, str]:
@@ -670,20 +676,22 @@ def test_where_the_standards_define_no_copy_the_statement_has_nothing_to_act_on(
 @pytest.mark.parametrize("name", WORKFLOWS)
 def test_the_statement_names_the_category_its_own_workflow_routes_a_copy_to(
         name):
-    """The fifth criterion's last clause: the retry names the category owning a
-    defect in the tests themselves under a workflow declaring a stage confined
-    to the tests directory, and the category owning the code under one
-    declaring none — and not the other. The absence has its control: the
-    other words planted into a copy of the whole prompt are found by the same
-    reading."""
+    """The fifth criterion's last clause: the statement sends a copy to the
+    category owning a defect in a test, and the workflow layer says which that
+    is, of a copied value among others — the one owning a defect in the tests
+    themselves under a workflow declaring a stage confined to the tests
+    directory, and the one owning the code under one declaring none — and not
+    the other. The absence has its control: the other words planted into a copy
+    of the whole prompt are found by the same reading."""
     judged = shipped_judging()[name]
+    assert A_DEFECT_IN_A_TEST in copy_statement(judged.text)
     own, other = owner_words(judged)
-    statement = copy_statement(judged.text)
-    assert own in statement, statement
-    assert other not in statement, statement
+    (passage,) = passages_about(judged.text, OF_A_COPY)
+    assert own in passage, passage
+    assert other not in passage, passage
 
-    copy = planted(judged.text, LEFT_ALONE[0], other)
-    assert other in copy_statement(copy)
+    copy = planted(judged.text, OF_A_COPY, other)
+    assert other in passages_about(copy, OF_A_COPY)[0]
 
 
 def what_is_not_a_copy(standard: str) -> list[str]:
@@ -717,25 +725,25 @@ def test_the_prompt_takes_what_counts_as_a_copy_from_the_standards(name):
     assert restated(copy, items) == [items[0]]
 
 
-#: The refactor verifier's sentence on a defect in the tests as such, by the
-#: words that close it: a test that no longer checks what it checked is a
-#: defect in the change that edited it.
-TESTS_AS_SUCH = "is a defect in the change that edited it"
+#: What the refactor verifier's passage says of a defect in a test: a test
+#: that no longer checks what it checked, and one holding a copied value, are
+#: each a defect in the change that edited or wrote it.
+NO_LONGER_CHECKS = "no longer checks what it checked before"
+TESTS_AS_SUCH = "each a defect in the change that edited or wrote it"
 
 
-def test_where_the_code_changing_stage_owns_the_tests_the_statement_follows_that_sentence():
+def test_where_the_code_changing_stage_owns_the_tests_a_copy_is_a_defect_in_the_change():
     """Under a workflow declaring no stage confined to the tests directory, the
-    statement is the paragraph immediately after the one saying a test that
-    no longer checks what it checked is a defect in the change that edited
-    it — the sentence the statement's routing rests on."""
+    passage saying whose a copy is says why: such a test is a defect in the
+    change that edited or wrote it, as one that no longer checks what it
+    checked is."""
     found = [judged for judged in shipped_judging().values()
              if not judged.validating]
     assert found, "no shipped workflow leaves its tests to the stage changing the code"
     for judged in found:
-        walked = paragraphs(judged.text)
-        (beside,) = [index for index, one in enumerate(walked)
-                     if TESTS_AS_SUCH in one]
-        assert STATEMENT in walked[beside + 1], walked[beside + 1]
+        (passage,) = passages_about(judged.text, OF_A_COPY)
+        assert NO_LONGER_CHECKS in passage, passage
+        assert TESTS_AS_SUCH in passage, passage
 
 
 # ==========================================================================

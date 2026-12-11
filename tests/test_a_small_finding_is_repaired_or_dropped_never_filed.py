@@ -16,13 +16,9 @@ The subjects, in the order the criteria state them:
   * **both shipped verifier prompts** — found through the shipped workflows'
     inspection declarations rather than named — state that size is a reason
     to fix, name the grounds for declining that are not size, name the new
-    field for a correct finding too small to be worth any route, say in the
-    inspection slot that a finding dropped through it is not filed, and agree
-    with each other in both passages. That agreement sets aside
-    the one sentence story-214 gives one workflow's prompt alone, named by
-    that story's own declaration of which sentence may differ; every sentence
-    carrying anything this story claims about the paragraph is still in the
-    comparison.
+    field for a correct finding too small to be worth any route, and say in the
+    inspection slot that a finding dropped through it is not filed. Each prompt
+    is read as its stage is given it, with the text the two share in place.
 
   * **the verdict schema** declares the new field optional beside a
     `declined_findings` entry whose required set is still slug and reason,
@@ -84,6 +80,7 @@ import json
 from pathlib import Path
 
 import pytest
+import conftest
 
 import inspection
 import schema_validator
@@ -101,7 +98,6 @@ from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
     sentences,
     slot_paragraph,
     verifier_prompts,
-    without_the_permitted_divergence,
 )
 from test_inspection_findings_reach_the_story import (  # noqa: F401 - fixtures used by name
     BOTH_FINDING,
@@ -254,7 +250,7 @@ def test_the_triage_paragraph_makes_size_a_reason_to_fix(prompt: Path):
     """The criterion: a correct finding judged small is corrected or repaired
     where a route can take it. The sentence that mentions size is the
     sentence that names the two routes, so size arrives as a reason to fix."""
-    paragraph = triage_paragraph(prompt.read_text(encoding="utf-8"))
+    paragraph = triage_paragraph(conftest.prompt_as_given(prompt))
     sized = sentence_carrying(paragraph, SIZE_PHRASE)
     assert "reason to fix" in sized, sized
     assert "correctable" in sized, sized
@@ -266,7 +262,7 @@ def test_the_triage_paragraph_names_the_grounds_that_are_not_size(prompt: Path):
     """The right to decline is kept, and what is left of it is named: the
     design decision no existing source settles, the fix the plan's own words
     bar, the protected file, and the finding that is wrong."""
-    paragraph = triage_paragraph(prompt.read_text(encoding="utf-8"))
+    paragraph = triage_paragraph(conftest.prompt_as_given(prompt))
     grounds = sentence_carrying(paragraph, GROUNDS_PHRASE)
     assert "decline" in grounds, grounds
     for ground in GROUNDS:
@@ -279,7 +275,7 @@ def test_the_grounds_for_declining_no_longer_offer_smallness(prompt: Path):
     declined names size as what is *not* among them, and neither phrase by
     which the old paragraph offered smallness is in it. The control below
     shows the same reading reports the clause when it is put back."""
-    paragraph = triage_paragraph(prompt.read_text(encoding="utf-8"))
+    paragraph = triage_paragraph(conftest.prompt_as_given(prompt))
     grounds = sentence_carrying(paragraph, GROUNDS_PHRASE)
     assert "not size" in grounds, grounds
     assert SIZE_PHRASE not in grounds, grounds
@@ -301,7 +297,7 @@ def test_the_old_ground_is_reported_when_it_is_put_back():
     the prompt rather than about an extraction that stopped finding the
     paragraph or a search that matches nothing. Mutating the extracted string
     would prove only that str.replace works."""
-    text = verifier_prompts()[0].read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(verifier_prompts()[0])
     grounds = sentence_carrying(triage_paragraph(text), GROUNDS_PHRASE)
     assert SIZE_PHRASE not in grounds
     # Planted in the unflowed text, on the one line the clause occupies whole,
@@ -323,7 +319,7 @@ def test_the_triage_paragraph_names_the_field_that_drops_a_finding(
     story-228 the paragraph names the field a second time, saying a decline
     on a returning verification may drop a finding through it too, so the
     sentence saying what the field does is found by the entry it is in."""
-    paragraph = triage_paragraph(prompt.read_text(encoding="utf-8"))
+    paragraph = triage_paragraph(conftest.prompt_as_given(prompt))
     dropping = sentence_carrying(paragraph, f"that entry's {NOT_WORTH_FILING}")
     assert "correct" in dropping, dropping
     assert "drops it" in dropping, dropping
@@ -339,54 +335,12 @@ def test_the_inspection_slot_says_a_dropped_finding_is_not_filed(prompt: Path):
     since story-238 one dropped as wrong on the evidence beside it, which
     `tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py`
     holds."""
-    slot = slot_paragraph(prompt.read_text(encoding="utf-8"))
+    slot = slot_paragraph(conftest.prompt_as_given(prompt))
     assert NOT_WORTH_FILING in slot, slot
     assert "not filed" in slot, slot
     # And it still says what happens to every other left finding, so the
     # exception is read against the rule rather than replacing it.
     assert "filed as a brief" in slot, slot
-
-
-def test_the_two_rewritten_passages_are_identical_between_the_prompts():
-    """The criterion that the rule reads the same in both shipped verifier
-    prompts. Each passage is found by its own phrase first and asserted
-    non-empty, so equality is between two found passages rather than between
-    two failures to find one.
-
-    The triage paragraph is compared with the one sentence story-214 gives one
-    workflow's prompt alone set aside, on that story's terms and through its
-    declaration of which sentence that is — the same narrowing the sibling
-    module's own walk over this paragraph makes. This story's rule is not that
-    sentence's subject: what it claims about this paragraph is that size is a
-    reason to fix, which grounds remain, and which field drops a finding, and
-    every sentence saying any of that is still held to reading the same in both
-    prompts. The control below rewords one of them and must be reported.
-    """
-    texts = {prompt.name: prompt.read_text(encoding="utf-8")
-             for prompt in verifier_prompts()}
-    assert len(texts) > 1, texts
-    triage = {name: without_the_permitted_divergence(triage_paragraph(text))
-              for name, text in texts.items()}
-    slots = {name: slot_paragraph(text) for name, text in texts.items()}
-    for found in (triage, slots):
-        for name, passage in found.items():
-            assert NOT_WORTH_FILING in passage, (name, passage)
-        assert len(set(found.values())) == 1, found
-
-
-def test_the_parity_reading_tells_two_triage_paragraphs_apart():
-    """Control for the equality above: the same extraction over a copy whose
-    triage paragraph has one word changed finds two different passages, and
-    the word changed is in a sentence the narrowing above does not set aside —
-    so what the comparison still reports is a sentence the two prompts share
-    and not the one story-214 permits them to differ in."""
-    text = verifier_prompts()[0].read_text(encoding="utf-8")
-    original = without_the_permitted_divergence(triage_paragraph(text))
-    # Mutated in the *unflowed* text, where the paragraph is line-wrapped, so
-    # the word replaced is one that does not straddle a line break.
-    altered = text.replace("therefore", "accordingly", 1)
-    assert altered != text
-    assert without_the_permitted_divergence(triage_paragraph(altered)) != original
 
 
 # ==========================================================================

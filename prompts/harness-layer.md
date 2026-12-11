@@ -29,3 +29,15 @@ call that composes commands — with a pipe, a semicolon, a logical operator, a
 redirect or a heredoc — is denied even when every command inside it is granted.
 Run the parts as separate calls instead. Nothing in the harness depends on your
 following this; it is here to save you the turns a denial costs.
+
+Before your turn ends, check the words you wrote. Take each sentence you wrote
+or changed that says how the code behaves — in a comment, a docstring, a
+description, a document or a report — and check it against the code, opened
+and read for this rather than remembered, and against what the same file says
+of the same thing elsewhere. Bring into line the docstrings, comments and
+descriptions of what you changed. Where the story names a statement its work
+makes untrue, or one to be made true, and the statement is in a file you
+change, make it true, and say in your summary or report what became of each.
+The stage that judges the run checks the same words, but only behind a run of
+the whole suite, so a wrong sentence it finds costs that run and another
+verification, where one you find costs the reading.

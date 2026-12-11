@@ -18,7 +18,11 @@ The subjects, in the order the criteria state them:
     of weakening beside the two rules it reconciles, says what holds the
     line on the inconclusive route under a workflow that takes no census,
     bars from removal only a test the suite held before the run, and has the
-    run take out a test it wrote itself that is not needed;
+    run take out a test it wrote itself that is not needed. Since story-309
+    the account lets a verification of a run that passed ask for the removal
+    of a test the story's own change made so, beside a story's own call, and
+    leaves a test of the run's own making where it is when a verification first
+    notices it after a pass returned to it;
   * **the starter testing standard**, read from a target initialised here by
     the harness's own installer, states the same, the bar on removal and the
     run's own test included, and names no language, toolchain or directory;
@@ -38,14 +42,19 @@ The subjects, in the order the criteria state them:
   * **the implementers' and the refactor verifier's prompts** say a broken
     copy rewritten to accept any value is carried across, not weakened;
   * **each verifier prompt** carries the paragraph on a test that is not
-    needed, directly after the one on copies it refers back to, routed to
-    the category its own workflow gives the stage owning the tests;
+    needed, directly after the one on copies, routed to the category owning a
+    defect in a test, which the prompt's workflow layer gives to the stage
+    owning the tests there, and fails a removal that layer does not accept.
+    Since story-309 what is done about such a test turns on what made it one
+    and on when it is first noticed, and those the run may not remove go in one
+    finding raised only to be filed;
   * **each shipped workflow's statement of the work it applies to**, which
     every proposer chooses a workflow by, turns work removing existing tests
     away where its verifier fails every removal, and claims it where its
     verifier accepts a removal the story called for;
   * **the Inspector's prompt** names a test that is not needed among the
-    defects in the validation it reports, and leaves its removal to a story.
+    defects in the validation it reports, and leaves its removal to a story,
+    or to the run whose change made the test so.
 
 Story-281 added a sixth criterion, that a test is not needed when it checks
 the wording of documentation prose, to both standards, and this module holds
@@ -71,8 +80,9 @@ put back through the same reading:
   * "the added text names no language, toolchain or directory" beside a copy
     of each text with a stack token and a directory of this repository
     planted into it;
-  * "a verifier's paragraph does not name the other kind of workflow's
-    category" beside a copy with those words planted into the paragraph.
+  * "a verifier's workflow layer does not give a test that is not needed to
+    the other kind of workflow's category" beside a copy with those words
+    planted into the passage.
 
 Every stage, prompt, category, field and record name is derived rather than
 named: the stages from each shipped workflow's path restrictions and retry
@@ -113,6 +123,7 @@ from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
     flowed,
     paragraph_containing,
     paragraphs,
+    passages_about,
     sentences,
 )
 from test_a_small_finding_is_repaired_or_dropped_never_filed import (
@@ -120,6 +131,7 @@ from test_a_small_finding_is_repaired_or_dropped_never_filed import (
 )
 from test_a_test_copying_a_declared_value_fails_verification import (  # noqa: F401 - starter_standard is a fixture used by name
     COPY_RULE_OPENING,
+    OF_A_COPY,
     STARTER_RULE,
     STATEMENT,
     WORKFLOWS,
@@ -164,7 +176,11 @@ ACCOUNT_CLAIMS = (
     "not needed is not weakening",
     "where a story the developer planned and approved to remove it calls for "
     "that removal",
-    "removal under those criteria never happens on a run's own initiative",
+    "where the story's own change is what made the test not needed",
+    "the stages of the workflow the run is under may carry a removal",
+    "a verification of the run that passed asks for it",
+    "a run whose verification has passed has nothing left to get through",
+    "Removal under those criteria never happens on a stage's own initiative",
     "that meets no criterion, is weakening",
     "Rewriting a copy that a change broke so that it accepts any value is not "
     "weakening",
@@ -235,11 +251,11 @@ NOT_ITS_WORDING_CLAIMS = (
     "what that source may name",
 )
 #: What the same bullet says of a removal, and of a story removing wording.
-REMOVED_ONLY_BY = "removed only by a story planned and approved to remove it"
+REMOVED_ONLY_BY = "removed only where the account of weakening above says it may be"
 REMOVAL_CLAIMS = (
     "A test that is not needed is not written",
     REMOVED_ONLY_BY,
-    "records each test it removes with the criterion it meets",
+    "by a run that records each test it removes with the criterion it meets",
 )
 NO_STANDING_GUARD = "a story that removes wording gets no standing test that the wording is gone"
 NO_STANDING_GUARD_CLAIMS = (
@@ -390,8 +406,8 @@ def test_the_standard_says_which_checks_of_it_are_not_checks_of_its_wording(
 
 def test_the_standard_says_how_a_test_that_is_not_needed_is_removed(standard):
     """The same bullet says such a test is not written, and one the suite
-    held before the run is removed only by a story planned and approved to
-    remove it,
+    held before the run is removed only where the account of weakening says it
+    may be, by a run
     which records each with the criterion it meets — so a story removing
     wording gets no standing test that it is gone, unless the wording is a
     rule agents drift back toward, because the judging stage establishes the
@@ -426,7 +442,9 @@ def test_the_standard_gives_one_account_of_weakening(standard):
     """The third criterion, and the starter's half of the fifth: removing,
     skipping or loosening a test of kept behaviour to get a run through is
     weakening; removing a test meeting a criterion where a planned, approved
-    story calls for it is not, and never happens on a run's own initiative;
+    story calls for it, or where a verification of the run that passed asks for
+    one the story's change made so, is not, and never happens on a stage's own
+    initiative;
     rewriting a broken copy to accept any value is not, and the account says
     what tells that apart from loosening an assertion — what the test still
     checks afterwards. One bullet carries it, and the rule against weakening
@@ -457,9 +475,9 @@ def test_the_account_sits_beside_the_two_rules_it_reconciles(standard):
 
 
 #: Whose tests the standard bars from removal: the account's sentence on a
-#: removal its story did not call for, by the words that find it, and the
+#: removal nothing called for, by the words that find it, and the
 #: test that sentence and the criteria bullet's bar each speak of.
-UNCALLED = "without its story calling for it"
+UNCALLED = "with neither of those asking for it"
 SUITE_HELD = "the suite held before the run"
 UNCALLED_CLAIMS = (
     f"so a test {SUITE_HELD} that",
@@ -483,9 +501,10 @@ def test_what_the_standard_bars_from_removal_is_a_test_the_suite_held(standard):
     """The prompts deferring to the standard have the stage owning the tests
     take out a test the run itself wrote that is not needed. So both places
     the standard bars a removal speak of a test the suite held before the run:
-    the account's sentence calling a removal its story did not call for, or
-    one meeting no criterion, weakening; and the criteria bullet's saying a
-    test is removed only by a story planned and approved to remove it."""
+    the account's sentence calling a removal neither the story nor a
+    verification that passed asked for, or one meeting no criterion, weakening;
+    and the criteria bullet's saying a test is removed only where the account
+    says it may be."""
     uncalled = sentence_carrying(bullet_carrying(standard.text, ACCOUNT),
                                  UNCALLED)
     assert unsaid(uncalled, UNCALLED_CLAIMS) == [], uncalled
@@ -495,8 +514,8 @@ def test_what_the_standard_bars_from_removal_is_a_test_the_suite_held(standard):
 
 def test_the_standard_has_the_run_take_out_a_test_it_wrote_that_is_not_needed(
         standard):
-    """The sentence directly after the bar on a removal its story did not call
-    for, the one its "not one of those" points back to, says what becomes of
+    """The sentence directly after the bar on a removal nothing called for,
+    the one its "not one of those" points back to, says what becomes of
     a test the run itself wrote that the criteria say is not needed: the run
     takes it out, which needs no call from its story, is not weakening, and is
     not recorded as a removal."""
@@ -505,6 +524,62 @@ def test_the_standard_has_the_run_take_out_a_test_it_wrote_that_is_not_needed(
     assert unsaid(walked[index], THE_RUNS_OWN_CLAIMS) == [], walked[index]
     assert index > 0, walked
     assert UNCALLED in walked[index - 1], walked[index - 1]
+
+
+#: The account's sentences on the existing tests a run leaves in place, each by
+#: the words that find it, and what it must say.
+THE_RUNS_EDIT = "An existing test that an edit of the run's own made not needed"
+THE_RUNS_EDIT_CLAIMS = ("has that edit undone rather than being removed",)
+ANY_OTHER = "Any other existing test that meets a criterion"
+ANY_OTHER_CLAIMS = (
+    "one that already met it before the run among them",
+    "stays where it is",
+    "the run files one brief naming all it found",
+    "so that a story can be planned to remove them",
+)
+
+
+def test_the_standard_says_what_becomes_of_an_existing_test_the_run_may_not_remove(
+        standard):
+    """story-309: one the run's own edit made not needed has the edit undone,
+    and any other — one that already met a criterion before the run among
+    them — stays, and the run files one brief naming all it found."""
+    account = bullet_carrying(standard.text, ACCOUNT)
+    edited = sentence_carrying(account, THE_RUNS_EDIT)
+    assert unsaid(edited, THE_RUNS_EDIT_CLAIMS) == [], edited
+    other = sentence_carrying(account, ANY_OTHER)
+    assert unsaid(other, ANY_OTHER_CLAIMS) == [], other
+
+
+#: When neither of those is done: the account's sentence on a test of the run's
+#: own making that is noticed late, by the words that find it, and what it must
+#: say.
+NOTICED_LATE = ("Neither is done where a verification first notices the test "
+                "after a correction or repair pass returned to it")
+NOTICED_LATE_CLAIMS = (
+    "a story that has come back from a fix is not sent back again for one "
+    "first noticed then",
+    "that test, whether the run wrote it or the run's edit made it not needed",
+    "stays where it is and goes in the one brief described next",
+)
+
+
+def test_the_standard_leaves_one_first_noticed_after_a_pass_where_it_is(standard):
+    """story-309: a test the run wrote, or made not needed by its own edit,
+    that a verification first notices after a pass returned to it is neither
+    taken out nor has the edit undone: it goes in the one brief. Each of the
+    sentence's own references has what it speaks of beside it — "neither", the
+    sentences on those two directly before it, and "described next", the one
+    on that brief directly after. The verifier's list gives the same answer,
+    which the case on that list holds."""
+    walked = sentences(bullet_carrying(standard.text, ACCOUNT))
+    (at,) = [index for index, one in enumerate(walked)
+             if one.startswith(NOTICED_LATE)]
+    assert unsaid(walked[at], NOTICED_LATE_CLAIMS) == [], walked[at]
+    assert 2 <= at < len(walked) - 1, walked
+    assert THE_RUNS_OWN in walked[at - 2], walked[at - 2]
+    assert THE_RUNS_EDIT in walked[at - 1], walked[at - 1]
+    assert ANY_OTHER in walked[at + 1], walked[at + 1]
 
 
 #: The repository standard's bullet on the inconclusive route, by the words
@@ -649,7 +724,7 @@ assert inspection.INSPECTOR_PROMPT in PROMPTS, PROMPTS
 
 @functools.cache
 def template(prompt: str) -> str:
-    return context_assembler.load_template(REPO_ROOT, prompt)
+    return conftest.prompt_as_given(prompt)
 
 
 #: What finds the pointer in a prompt: the one sentence saying what makes a
@@ -815,12 +890,15 @@ TESTER_NO_GUARD_CLAIMS = (
 DELETING_BAR = "delete existing tests"
 DELETING_BAR_CLAIMS = (
     "only where the story calls for that removal",
+    "or a finding of a repair pass asks for it",
     "criteria for a test that is not needed",
 )
 
 RECORDING_CLAIMS = (
     "only where the story calls for that removal",
-    "never on this run's own initiative",
+    "or where a finding of the repair pass below asks for it",
+    "because this story's change made the test one that is not needed",
+    "never on this stage's own initiative",
     "the criterion it meets in the standards' own words",
     "why it meets it",
     "a retry, a correction or repair pass, a resume",
@@ -843,7 +921,8 @@ def test_the_tester_writes_no_standing_guard_for_removed_wording(name):
 def test_the_testers_bar_on_deleting_tests_is_reconciled(name):
     """The seventh criterion, second clause: the stage's bar on deleting
     existing tests says removing one is its work only where the story calls
-    for that removal, under the criteria for a test that is not needed."""
+    for that removal or a repair pass's finding asks for it, under the criteria
+    for a test that is not needed."""
     bar = bullet_carrying(template(shipped()[name].owner["prompt"]),
                           DELETING_BAR)
     assert unsaid(bar, DELETING_BAR_CLAIMS) == [], bar
@@ -851,8 +930,8 @@ def test_the_testers_bar_on_deleting_tests_is_reconciled(name):
 
 @pytest.mark.parametrize("name", VALIDATING)
 def test_the_tester_records_every_removal_on_every_entry(name):
-    """The seventh criterion, last clause: where the story calls for removals,
-    the stage records each in the record held to the schema declaring the
+    """The seventh criterion, last clause: where the story, or a finding of a
+    repair pass, calls for removals, the stage records each in the record held to the schema declaring the
     list, under that list, with the criterion it meets in the standards' own
     words and why — and on every entry, whatever brought it back, lists every
     removal the run has made so far."""
@@ -863,6 +942,23 @@ def test_the_tester_records_every_removal_on_every_entry(name):
     claims = (f"in {record}", f"under {story_coordinator.REMOVED_TESTS}",
               *RECORDING_CLAIMS)
     assert unsaid(said, claims) == [], said
+
+
+#: What the tester is told of an existing test an edit of the run's own made
+#: not needed, by the words that find it, and what it must say.
+UNDONE = "An existing test that an edit of this run's own made not needed"
+UNDONE_CLAIMS = ("stays, with that edit undone", "where a finding asks for that",
+                 "is not listed either")
+
+
+@pytest.mark.parametrize("name", VALIDATING)
+def test_the_tester_undoes_the_runs_edit_rather_than_removing_the_test(name):
+    """story-309: such a test is not a removal, so it is not recorded as one;
+    the edit that made it so is what goes."""
+    said = sentence_carrying(
+        paragraph_containing(template(shipped()[name].owner["prompt"]),
+                             story_coordinator.REMOVED_TESTS), UNDONE)
+    assert unsaid(said, UNDONE_CLAIMS) == [], said
 
 
 # ==========================================================================
@@ -913,7 +1009,8 @@ IMPLEMENTER_CLAIMS = (
     "rewritten so that it accepts any value, is not weakening",
     "retyped to the new value, it is still a copy",
     "Removing a test stays the work of the stage that owns validation",
-    "only where the story calls for that removal",
+    "only where the story calls for that removal or a verification of this run "
+    "that passed asks for it",
 )
 
 
@@ -922,7 +1019,8 @@ def test_the_implementer_is_told_a_rewritten_copy_is_not_weakening(name):
     """The stage changing the code where another owns the tests is told a
     copy its change broke, rewritten to accept any value, is not weakening,
     and retyped is still a copy; and that removing a test stays the work of
-    the stage owning validation, only where the story calls for it."""
+    the stage owning validation, only where the story or a verification that
+    passed calls for it."""
     one = shipped()[name]
     coding = [stage["prompt"] for stage in one.writers
               if stage is not one.owner]
@@ -974,29 +1072,45 @@ VERIFIER_PARAGRAPH = "What makes a test not needed is the repository standards' 
 
 NOTHING_TO_ACT_ON = "where they say nothing about a test that is not needed"
 REPAIRABLE_CLAIMS = (
-    "A test this run wrote or changed that meets one of their criteria is a "
-    "repairable finding",
-    "not a reason to fail the verdict",
+    "none of these is a reason to fail the verdict",
+    "A test this run wrote is taken out: a repairable finding naming the "
+    "category that owns a defect in a test",
 )
+#: What finds, in a prompt's workflow layer, the passage saying which category
+#: owns such a test there, and the one saying which removals are accepted.
+OF_ONE_NOT_NEEDED = "that is not needed"
+OF_A_REMOVAL = "the removal of an existing test"
+
+#: The verifier's paragraph on an existing test the run removed, by the words
+#: that find it.
+REMOVAL_PARAGRAPH = "An existing test this run removed is weakening"
 FROM_THE_DIFF_CLAIMS = (
     "Where the story asked for wording to be removed, establish the removal "
     "from the diff",
     "rather than asking for a standing test that the wording is gone",
 )
 EVERY_VERIFICATION_CLAIMS = (
-    "All of this holds on every verification of this run",
-    "as the paragraph above does",
+    "Both hold on every verification of this run",
+    "as the paragraph on copied values does",
     "one a correction or repair pass returned to",
     "one following a retry",
 )
 REMOVAL_FAILS_CLAIMS = (
     "An existing test this run removed is weakening, and fails the verdict",
     "a retry recommended",
-    "retry_target naming that same category",
+    "retry_target naming the category that owns a defect in a test",
+    "unless the workflow layer above accepts the removal",
 )
-UNCALLED_REMOVAL_CLAIMS = (
-    "where the story did not call for removing it",
-    "where it meets no criterion",
+ACCEPTED_REMOVAL_CLAIMS = (
+    "A removal is accepted where the story called for it",
+    "or where a verification of this run that passed asked for it",
+    "with a criterion it meets",
+    "One that neither asked for",
+    "that meets no criterion",
+    "is not accepted",
+    "The verification that asked may be one a resume has since closed off",
+    "before you say that none asked, look in each place the paragraph below "
+    "gives for this run's verdicts",
 )
 
 
@@ -1004,11 +1118,22 @@ def verifier_paragraph(judged: Judged) -> str:
     return paragraph_containing(judged.text, VERIFIER_PARAGRAPH)
 
 
+def removal_paragraph(judged: Judged) -> str:
+    return paragraph_containing(judged.text, REMOVAL_PARAGRAPH)
+
+
+def removal_passage(judged: Judged) -> str:
+    """The passage of the prompt's workflow layer saying which removals of an
+    existing test are accepted under its workflow."""
+    (passage,) = passages_about(judged.text, OF_A_REMOVAL)
+    return passage
+
+
 @pytest.mark.parametrize("name", WORKFLOWS)
-def test_the_paragraph_follows_the_rule_on_copies_it_refers_back_to(name):
-    """Each verifier's paragraph says it holds "as the paragraph above does"
-    and routes to "the category above": so it is the paragraph immediately
-    after the one stating the rule on copies, which says both."""
+def test_the_paragraph_follows_the_rule_on_copies(name):
+    """Each verifier's paragraph says the question is the standards' "as
+    well": so it is the paragraph immediately after the one stating the rule on
+    copies, which says the same of a copy."""
     walked = paragraphs(shipped()[name].judged.text)
     (copies,) = [index for index, one in enumerate(walked) if STATEMENT in one]
     assert VERIFIER_PARAGRAPH in walked[copies + 1], walked[copies + 1]
@@ -1023,27 +1148,120 @@ def test_where_the_standards_say_nothing_the_paragraph_has_nothing_to_act_on(
     said = sentence_carrying(verifier_paragraph(shipped()[name].judged),
                              NOTHING_TO_ACT_ON)
     assert VERIFIER_PARAGRAPH in said, said
-    assert "this paragraph has nothing to act on" in said, said
+    assert "have nothing to act on" in said, said
 
 
 @pytest.mark.parametrize("name", WORKFLOWS)
 def test_a_test_the_run_wrote_that_is_not_needed_is_a_repairable_finding(name):
-    """The eighth criterion: a test the run wrote or changed that meets a
-    criterion is a repairable finding naming the category above that its own
-    workflow gives the stage owning the tests — the one owning a defect in the
-    tests themselves where a stage is confined to them, the one owning the
-    code where none is — and not the other. The absence has its control: the
-    other words planted into a copy of the whole prompt, in the paragraph,
-    are found by the same reading."""
+    """The eighth criterion: a test the run wrote that meets a criterion is a
+    repairable finding naming the category owning a defect in a test, which the
+    prompt's workflow layer gives, of a test that is not needed among others,
+    to the stage owning the tests there — the category owning a defect in the
+    tests themselves where a stage is confined to them, the one owning the code
+    where none is — and not the other. The absence has its control: the other
+    words planted into a copy of the whole prompt, in that passage, are found
+    by the same reading."""
     judged = shipped()[name].judged
-    own, other = owner_words(judged)
     said = verifier_paragraph(judged)
     assert unsaid(said, REPAIRABLE_CLAIMS) == [], said
-    assert f"naming the category above {own}" in said, said
-    assert other not in said, said
+    own, other = owner_words(judged)
+    (passage,) = passages_about(judged.text, OF_ONE_NOT_NEEDED)
+    assert own in passage, passage
+    assert other not in passage, passage
 
-    copy = planted(judged.text, VERIFIER_PARAGRAPH, other)
-    assert other in paragraph_containing(copy, VERIFIER_PARAGRAPH)
+    copy = planted(judged.text, OF_A_COPY, other)
+    assert other in passages_about(copy, OF_ONE_NOT_NEEDED)[0]
+
+
+#: What made a test not needed, as the verifier's list tells the kinds apart:
+#: each by the words its item opens on, with what that item must say is done.
+#: The first is what the case above holds.
+MADE_SO_BY = {
+    "A test this run wrote": (),
+    "An existing test this run's own edit made so": (
+        "has that edit undone",
+        "a repairable finding naming the same category",
+        "asking for the test as the run found it",
+    ),
+    "An existing test the story's change made so": (
+        "is removed, where the workflow layer above says this workflow's "
+        "stages may carry a removal",
+        "in its words the test, the criterion it meets and what in the change "
+        "made it so",
+        "Ask for it only in a verdict that passes",
+        "a failed one leaves it to the verification after the retry",
+    ),
+    "Any other is one this run may not remove": (
+        "a test that met a criterion before this run",
+        "an existing one the story's change made so under a workflow whose "
+        "stages may carry no removal",
+        "any of these kinds you first notice on a verification a pass "
+        "returned to, one this run wrote and one its own edit made so included",
+        "Put all of those in one finding raised only to be filed",
+        "so the run files one brief for them",
+        "name in it each test, the criterion it meets and why",
+        "name their files in `paths`",
+        "draw its slug from what those tests check",
+        "already named such a finding, raise it again under the same slug",
+        "A test a routed finding is already about is left out of it",
+    ),
+}
+
+
+def ways_of_dealing_with_one(text: str) -> list[str]:
+    """The items of the verifier's list of what is done about a test that is
+    not needed, each flowed."""
+    (passage,) = [one for one in text.split("\n\n")
+                  if VERIFIER_PARAGRAPH in flowed(one)]
+    return question_bullets(passage)
+
+
+@pytest.mark.parametrize("name", WORKFLOWS)
+def test_what_is_done_about_a_test_turns_on_what_made_it_not_needed(name):
+    """story-309: the verifier's list gives each kind one item and holds no
+    item of any other kind, and each item says what is done about it: the
+    run's edit undone, a removal asked for by a verdict that passes where the
+    workflow's stages may carry one, and everything else put in one finding
+    raised only to be filed."""
+    items = ways_of_dealing_with_one(shipped()[name].judged.text)
+    assert len(items) == len(MADE_SO_BY), items
+    for item, (made_by, says) in zip(items, MADE_SO_BY.items()):
+        assert item.startswith(made_by), item
+        assert unsaid(item, says) == [], item
+
+
+#: How the verifier's list is opened: which of its items a test belongs to by
+#: when it is first noticed, by the words that find each sentence, and what it
+#: must say.
+TURNS_ON = "What is done about a test that meets one of their criteria turns on"
+TURNS_ON_CLAIMS = ("what made it so and on when you first notice it",)
+LATE_GOES_LAST = ("A test of any kind that you first notice on a verification a "
+                  "pass returned to belongs to the last item")
+LATE_GOES_LAST_CLAIMS = (
+    "whatever made it so",
+    "each item before that one is for a test first noticed on the first "
+    "verification of an attempt",
+)
+
+
+@pytest.mark.parametrize("name", WORKFLOWS)
+def test_a_test_first_noticed_after_a_pass_is_one_the_run_may_not_remove(name):
+    """story-309: whatever made it so, a test first noticed on a verification
+    a pass returned to belongs to the list's last item, the one whose tests go
+    in the one brief, as the standards' account of weakening has it. Said
+    before the list, so no item of it reads as covering such a test; and said
+    of that item, which is the one the case above holds to naming the run's
+    own tests among them."""
+    judged = shipped()[name].judged
+    said = verifier_paragraph(judged)
+    turns_on = sentence_carrying(said, TURNS_ON)
+    assert unsaid(turns_on, TURNS_ON_CLAIMS) == [], turns_on
+    late = sentence_carrying(said, LATE_GOES_LAST)
+    assert unsaid(late, LATE_GOES_LAST_CLAIMS) == [], late
+
+    items = ways_of_dealing_with_one(judged.text)
+    assert said.index(LATE_GOES_LAST) < said.index(items[0]), said
+    assert items[-1].startswith(list(MADE_SO_BY)[-1]), items[-1]
 
 
 @pytest.mark.parametrize("name", WORKFLOWS)
@@ -1051,41 +1269,44 @@ def test_a_removal_of_wording_is_established_from_the_diff(name):
     """The eighth criterion: where the story asked for wording to be removed,
     the verifier establishes the removal from the diff rather than asking for
     a standing test that the wording is gone."""
-    said = verifier_paragraph(shipped()[name].judged)
+    said = removal_paragraph(shipped()[name].judged)
     assert unsaid(said, FROM_THE_DIFF_CLAIMS) == [], said
 
 
 @pytest.mark.parametrize("name", WORKFLOWS)
 def test_the_paragraph_holds_on_every_verification(name):
-    """The eighth criterion: all of it holds on every verification of the
-    run — the first, one a correction or repair pass returned to, and one
-    following a retry — as the rule on copies above it does."""
-    said = verifier_paragraph(shipped()[name].judged)
+    """The eighth criterion: a removal fails the verdict, and one of wording is
+    established from the diff, on every verification of the run — the first,
+    one a correction or repair pass returned to, and one following a retry — as
+    the rule on copies does."""
+    said = removal_paragraph(shipped()[name].judged)
     assert unsaid(said, EVERY_VERIFICATION_CLAIMS) == [], said
 
 
 @pytest.mark.parametrize("name", WORKFLOWS)
 def test_an_existing_test_the_run_removed_fails_the_verdict(name):
     """An existing test the run removed is weakening, and fails the verdict
-    with a retry naming the same category the paragraph routes a repairable
-    finding to."""
-    said = verifier_paragraph(shipped()[name].judged)
+    with a retry naming the category owning a defect in a test, unless the
+    workflow layer accepts the removal."""
+    said = removal_paragraph(shipped()[name].judged)
     assert unsaid(said, REMOVAL_FAILS_CLAIMS) == [], said
 
 
 @pytest.mark.parametrize("name", VALIDATING)
-def test_the_story_verifier_fails_a_removal_the_story_did_not_call_for(name):
+def test_the_story_verifier_accepts_only_a_removal_something_called_for(name):
     """The ninth criterion: under a workflow whose tests are owned by a stage
-    confined to them, an existing test the run removed fails the verdict,
-    with a retry naming the category owning a defect in the tests themselves,
-    where the story did not call for removing it, where the record carrying
-    the list does not list it, or where it meets no criterion."""
+    confined to them, a removal is accepted only where the story called for it
+    or a verification of the run that passed asked for it, where the record
+    carrying the list lists it, and where it meets a criterion. The verifier
+    looks for that verification where the prompt says this run's verdicts are,
+    because a resume moves the ones before it: that place is held against a
+    resumed run in
+    `tests/test_a_finding_raised_only_to_be_left_is_listed_or_filed.py`."""
     one = shipped()[name]
-    said = verifier_paragraph(one.judged)
+    said = removal_passage(one.judged)
     record = record_carrying_the_list(one.owner)
-    claims = (*UNCALLED_REMOVAL_CLAIMS, f"where {record} does not list it")
+    claims = (*ACCEPTED_REMOVAL_CLAIMS, f"{record} lists it")
     assert unsaid(said, claims) == [], said
-    assert f"naming the category above {owner_words(one.judged)[0]}" in said
 
 
 # ==========================================================================
@@ -1103,11 +1324,13 @@ TURNED_AWAY_CLAIMS = (
     "is not this workflow's work",
     "its verifier fails any removal of an existing test",
 )
-FAILED_WHATEVER_WAS_ASKED = "whether or not the story asked for it"
+FAILED_WHATEVER_WAS_ASKED = (
+    "no removal is accepted, whether or not the story or a verification asked "
+    "for it")
 
 #: What that sentence says where the workflow's verifier accepts a removal
-#: the story called for; the verifier's paragraph fails only a removal the
-#: story did not call for, which UNCALLED_REMOVAL_CLAIMS holds it to.
+#: the story called for, which ACCEPTED_REMOVAL_CLAIMS holds the passage of its
+#: workflow layer to.
 CLAIMED = "Choose it too for work"
 CLAIMED_CLAIMS = (
     "takes no census",
@@ -1124,19 +1347,19 @@ def test_a_statement_whose_verifier_fails_every_removal_turns_removal_work_away(
     stage owns the tests, the verifier fails any removal of an existing test
     whether or not the story asked for it; so that workflow's statement says
     work removing existing tests is not its work, naming that verdict as the
-    reason — and the verifier's paragraph says the same."""
+    reason — and the verifier's workflow layer says the same."""
     one = shipped()[name]
     said = sentence_carrying(one.statement, REMOVAL_WORK)
     assert unsaid(said, TURNED_AWAY_CLAIMS) == [], said
-    assert FAILED_WHATEVER_WAS_ASKED in verifier_paragraph(one.judged)
+    assert FAILED_WHATEVER_WAS_ASKED in removal_passage(one.judged)
 
 
 @pytest.mark.parametrize("name", VALIDATING)
 def test_a_statement_whose_verifier_accepts_a_called_for_removal_claims_removal_work(
         name):
     """From the other side: under a workflow whose tests are owned by a stage
-    confined to them, the verifier fails a removal only where the story did
-    not call for it, so that workflow's statement claims work removing
+    confined to them, the verifier accepts a removal the story called for, so
+    that workflow's statement claims work removing
     existing tests — a sentence of its own choosing it too for that work,
     because it takes no census and its verifier accepts a removal the plan
     called for."""
@@ -1144,7 +1367,7 @@ def test_a_statement_whose_verifier_accepts_a_called_for_removal_claims_removal_
     said = sentence_carrying(one.statement, REMOVAL_WORK)
     assert said.startswith(CLAIMED), said
     assert unsaid(said, CLAIMED_CLAIMS) == [], said
-    assert UNCALLED_REMOVAL_CLAIMS[0] in verifier_paragraph(one.judged)
+    assert ACCEPTED_REMOVAL_CLAIMS[0] in removal_passage(one.judged)
 
 
 # ==========================================================================
@@ -1158,15 +1381,17 @@ INSPECTOR_CLAIMS = (
     "the defects that matter are defects in the validation itself",
     "a test the repository standards below say is not needed",
     "where they say nothing about it, there is no such finding to report",
-    "Removing such a test belongs to a story planned for it",
+    "where the change you are reading did, it belongs to the run that made "
+    "that change",
+    "it belongs to a story planned for it",
 )
 
 
 def test_the_inspector_reports_a_test_that_is_not_needed_and_leaves_its_removal():
     """The Inspector's guidance for the tests half names a test the standards
     say is not needed among the defects in the validation it reports, has no
-    such finding where they say nothing, and leaves the test's removal to a
-    story planned for it."""
+    such finding where they say nothing, and leaves the test's removal to the
+    run whose change made it so, or to a story planned for it."""
     said = paragraph_containing(template(inspection.INSPECTOR_PROMPT),
                                 TESTS_HALF)
     assert unsaid(said, INSPECTOR_CLAIMS) == [], said
