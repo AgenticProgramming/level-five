@@ -41,6 +41,9 @@ What it holds:
     context, the state, the creator, the tree or the version — nor for
     statuses that could not be read, which it asks for again as many times as
     the adapter's `read_attempts` setting says, whatever that is set to;
+  * the account that recorded a pass, the accounts the settings name, the
+    repository's owner and the repository are each matched whatever capitals
+    they are written in, and one differing in a letter is another's;
   * a lookup whose server came from a push URL ssh gave no answer for, and
     which finds no pass, says why, as a failed post does, whether the
     statuses could not be read or held no trusted pass; one where ssh
@@ -774,6 +777,85 @@ def test_an_account_the_settings_name_is_trusted_and_no_other(tmp_path):
     assert not found_a_pass(look_up(
         environment, settings=conftest.tracker_settings(
             **{TRUSTED_ACCOUNTS_SETTING: [STRANGER]})))
+
+
+def in_other_capitals(name: str) -> str:
+    swapped = name.swapcase()
+    assert swapped != name and swapped.lower() == name.lower(), name
+    return swapped
+
+
+def differing_in_a_letter(name: str) -> str:
+    """`name` with its first letter replaced by another one."""
+    return ("b" if name[0].lower() == "a" else "a") + name[1:]
+
+
+REPOSITORYS_NAME = REPOSITORY.split("/")[1]
+
+
+def _answered_as(name: str) -> Callable[[dict], None]:
+    """The status's own address naming the repository `name` under its owner."""
+    def change(record: dict) -> None:
+        record["url"] = record["url"].replace(f"/{REPOSITORYS_NAME}/", f"/{name}/")
+    return change
+
+
+#: Each name a recorded pass is trusted by, respelled in one place by the way
+#: of respelling given: the change that makes to the record, and the accounts
+#: the settings then name.
+NAMED_IN_A_PASS = {
+    "the-owner-who-recorded-it": lambda respelled: (_made_by(respelled(OWNER)), []),
+    "the-actions-bot": lambda respelled: (_made_by(respelled(ACTIONS_BOT)), []),
+    "a-trusted-account-as-it-recorded-it": lambda respelled: (
+        _made_by(respelled(NAMED_ACCOUNT)), [NAMED_ACCOUNT]),
+    "a-trusted-account-as-the-settings-write-it": lambda respelled: (
+        _made_by(NAMED_ACCOUNT), [respelled(NAMED_ACCOUNT)]),
+    "the-repository-as-github-answers-it": lambda respelled: (
+        _answered_as(respelled(REPOSITORYS_NAME)), []),
+}
+
+#: How a name is respelled, and whether it is then still the same one.
+RESPELLED = ((in_other_capitals, True), (differing_in_a_letter, False))
+
+
+@pytest.mark.parametrize("named", sorted(NAMED_IN_A_PASS))
+def test_a_name_a_pass_is_trusted_by_is_matched_whatever_capitals_it_is_written_in(
+        named, tmp_path):
+    """GitHub ignores letter case in an account's name and a repository's, so
+    one written in other capitals is the same one. The control is the same
+    record with one letter of that name changed, which is another's and is no
+    pass."""
+    for respelled, same in RESPELLED:
+        change, accounts = NAMED_IN_A_PASS[named](respelled)
+        environment, ledger = a_trusted_record(tmp_path / respelled.__name__)
+        change_the_record(ledger, change)
+
+        found = look_up(environment, settings=conftest.tracker_settings(
+            **{TRUSTED_ACCOUNTS_SETTING: accounts}))
+
+        assert found_a_pass(found) is same, (respelled.__name__, found.stderr)
+
+
+@pytest.mark.parametrize("part", ["the-owner", "the-name"])
+def test_a_pass_is_found_where_the_question_writes_the_repository_in_other_capitals(
+        part, tmp_path):
+    """The question's owner, or its repository's name, in capitals the record
+    does not write it in. GitHub answers such a question for the repository it
+    names, so the fake is told to answer the record for it, the record's own
+    address and its creator as they were recorded. The control is the same
+    question one letter away, naming another repository than the record's."""
+    for respelled, same in RESPELLED:
+        environment, ledger = a_trusted_record(tmp_path / respelled.__name__)
+        asked = (f"{respelled(OWNER)}/{REPOSITORYS_NAME}" if part == "the-owner"
+                 else f"{OWNER}/{respelled(REPOSITORYS_NAME)}")
+
+        def answered_for_it_too(state: dict) -> None:
+            state["statuses"][asked] = state["statuses"][REPOSITORY]
+        conftest.rewrite_tracker_ledger(ledger, answered_for_it_too)
+
+        found = look_up(environment, repo=asked)
+
+        assert found_a_pass(found) is same, (asked, found.stderr)
 
 
 def test_with_no_version_required_a_record_carrying_none_is_trusted(tmp_path):

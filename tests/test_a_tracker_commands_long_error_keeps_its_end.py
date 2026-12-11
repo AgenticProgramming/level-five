@@ -321,7 +321,7 @@ def an_adapter_job(job: str, error: str) -> tracker.AdapterJob:
         raise tracker_jobs.Failure(REFUSED, error)
 
     def runner(name, question, _settings, *, timeout, cwd=None, env=None,
-               stdout_limit=None, stderr_limit=None):
+               stdout_limit=None, stderr_limit=None, declared=None):
         return tracker_jobs.run(name, question, make_job, {name: fails},
                                 stdout_limit=stdout_limit, stderr_limit=stderr_limit)
 

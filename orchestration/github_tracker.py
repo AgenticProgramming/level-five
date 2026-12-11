@@ -32,15 +32,29 @@ board field its `*_field` setting names while a project is set
 (`_Job.classification_columns`) and otherwise in a hidden marker, and its
 key, paths, slug and the kind it was filed under in markers. The kind's label
 is applied only where no board field holds the kind, and a filing tried again
-applies it only where the issue carries no kind label. A field or option the
-board lacks for a part the brief carries leaves the filing pending, the
-issue it made named, until the board has it. A fetch reads each part back
-from where the issue holds it now (`tracker_jobs.fetched`), reading the
-issue's item on the board only where some part is held there, found among the
-items the board holds by the issue's node id, so a value a
-person corrects on the board reaches the next plan; an issue filed before
+applies it only where the issue carries no label naming a kind
+(`tracker_jobs.kind_labels`). What keeps a board's field from holding a part
+the brief carries — the board has no such field, the field is not
+single-select, or it has no such option (`_Job.reading`) — leaves the filing
+pending, the issue it made named, until the board is put right; where the
+setting naming the field is emptied instead, the next sync gives that issue
+the part's marker (`tracker_jobs.with_missing_markers`). A fetch reads each
+part back from where the issue holds it now (`tracker_jobs.fetched`), reading
+the issue's item on the board only where some part is held there, so a value a
+person corrects on the board reaches the next plan, and names each part it
+finds nowhere with where it looked; an issue filed before
 this, by this adapter or by the deleted script, carries an encoded copy of
-its brief (`l5-payload: `), read only for a part it holds nowhere else.
+its brief (`l5-payload: `), read only for a part it holds nowhere else. A
+question asking for a key alone reads the issue, and for a key that is not a
+number what tells whether the issue is at home, and nothing of the board.
+
+An issue's item on the board is found in one place, for a fetch and the
+status job alike (`_item_on_the_board`): among what the board's own filter
+answers for the issue's number, and only where it is not there, in the
+board's whole list, archived items included, from its end. Either way the
+item is the one whose issue has the issue's node id. Neither job reads the
+board's fields. A filing, a story's move and the setup job do, every one the
+board holds, each with its type and its options.
 
 What every tracker adapter's jobs share — the markers and the composing and
 reading of a filed body, the choice of the issue filed under a key among those
@@ -61,11 +75,14 @@ checked, never as a condition met. The status job only reads too, and a read
 it cannot make fails it rather than answering an empty column.
 
 An issue body is never put on gh's command line; create and edit hand it over
-on stdin with `--body-file -`. An item's board field values are read whole,
-paging through them until none remain; a page that cannot be read is a failure
-to know, never an empty item. One rule matches a configured field name to the
-board's, for reading and writing alike: spaces removed and case ignored, while
-option names stay verbatim.
+on stdin with `--body-file -`. A board's fields and items, an item's field
+values and an issue's blockers are read page by page until none remain
+(`_every_node`); a page that cannot be read is a failure to know, never an
+empty item or a field the board lacks. One rule matches a configured field
+name to the board's, for reading and writing alike: spaces removed and case
+ignored, while option names stay verbatim. The names a recorded pass is
+trusted by, an account's and the repository's, are matched with letter case
+ignored (`tracker_jobs.same_name`), as GitHub ignores it.
 
 Each job answers as a command would: an exit status and what it printed. A job
 that runs past its bound answers as a command killed at it.
@@ -76,6 +93,7 @@ import json
 import os
 import re
 import time
+from dataclasses import dataclass, field
 from urllib.parse import quote
 
 import adapters
@@ -117,6 +135,13 @@ SSH_PORT_443_SERVERS = {"ssh.github.com": GITHUB_SERVER}
 #: shortened copy (`tracker_jobs.fitted_body`).
 BODY_LIMIT = 65536
 
+#: How many items one page of a paged read asks for: the most GitHub answers.
+PAGE_SIZE = 100
+
+#: The type GitHub gives a board field whose value is one of its options, the
+#: only type a brief's details and a story's column are written to.
+SINGLE_SELECT = "SINGLE_SELECT"
+
 CATEGORY_LABEL_COLOR = "ededed"
 #: The most labels the filing's read of the repository's labels asks for; a
 #: page holding this many without the filing label is a failure to know.
@@ -141,10 +166,12 @@ def _field_setting(part: str) -> adapters.Setting:
                  else "a hidden marker in the issue's text")
     return adapters.Setting(
         f"{part}_field", _T, "",
-        f"The board field a brief's {part} is held in while project is set, and read "
-        f"back from by a fetch; empty, or no project, holds it in {elsewhere} instead. "
-        "A field or option the board lacks leaves the filing pending, naming them, "
-        "until the board has them.")
+        f"The single-select board field a brief's {part} is held in while project is "
+        f"set, and read back from by a fetch; empty, or no project, holds it in "
+        f"{elsewhere} instead. A field the board lacks or holds as another type, or an "
+        "option it lacks, leaves the filing pending, naming it, until the board is put "
+        "right. Changing this moves nothing already filed: each brief keeps the part "
+        "where this named when it was filed.")
 
 
 SETTINGS: tuple[adapters.Setting, ...] = (
@@ -160,7 +187,8 @@ SETTINGS: tuple[adapters.Setting, ...] = (
     adapters.Setting("trusted_accounts", adapters.TEXT_LIST, (),
                      "Accounts whose recorded suite pass CI trusts, beside the "
                      "repository's owner and GitHub's Actions bot "
-                     "(github-actions[bot])."),
+                     "(github-actions[bot]). Letter case is ignored in each name, as "
+                     "GitHub ignores it."),
     adapters.Setting(SEARCH_LIMIT, adapters.POSITIVE_INTEGER, 500,
                      "How many issues one search for what is filed may return. A "
                      "single path whose page fills is reported as nothing known rather "
@@ -191,10 +219,14 @@ SUMMARY = (
     "name with spaces and letter case ignored, and a column exactly as the board "
     "spells it. Each part of a brief's classification is held once, in its field "
     "where one is named and otherwise in a hidden marker in the issue's text, "
-    "and a field or option the board lacks leaves the filing pending until the "
-    "board has it. An empty column leaves the board's status as it is. l5-init "
-    "lists what the board still needs, such as its Item closed workflow, each "
-    "time it runs."
+    "and a field the board lacks or holds as a type other than single-select, "
+    "or an option it lacks, leaves the filing pending until the board is put "
+    "right. Changing project or a field setting moves nothing already filed: a "
+    "brief keeps each part where the settings held it when it was filed, so "
+    "put a changed setting back, or give the values where the settings look "
+    "now, before planning an older brief. An empty column leaves the board's "
+    "status as it is. l5-init lists what the board still needs, such as a field, "
+    "an option or its Item closed workflow, each time it runs."
 )
 
 #: The Actions variable naming the harness's repository, the optional Actions
@@ -282,57 +314,164 @@ def same_field_name(left: str, right: str) -> bool:
     return left.replace(" ", "").casefold() == right.replace(" ", "").casefold()
 
 
-def _every_node(job: "_Job", variable: str, node_id: str, query: str, connection: str,
-                unknown: str):
-    """Every node of the connection `connection` on the node `node_id`, read
-    through `query` page by page with an `after` cursor until none remain.
+@dataclass(frozen=True)
+class _Connection:
+    """One list GitHub answers page by page, and how it is asked for.
 
-    The one paged GraphQL read, for an item's field values, an issue's
-    blockers, the board items an issue names and the items a board holds
-    alike: `query` takes the node as `$variable` and the cursor as `$after`.
-    The nodes are yielded as each page is read, so a caller looking for one
-    asks for no page after the one holding it. Each page is a read, asked
-    again as every read is; a page refused after its attempts, one that is
-    not the connection asked for, and a cursor that is empty or comes round
-    again each fail the job with `unknown`, so a page that cannot be read is
-    a failure to know rather than an empty answer."""
+    `name` is the connection's on a node of the type `on`, whose id the query
+    takes as the variable `variable`; `node` is what is asked of each of its
+    nodes. `arguments` are the arguments it takes beside its page and
+    `declares` the variables they read, each written as the query writes it.
+    It is read from its start, or, where `from_the_end`, from its last page
+    back.
+    """
+
+    variable: str
+    on: str
+    name: str
+    node: str
+    arguments: str = ""
+    declares: str = ""
+    from_the_end: bool = False
+
+    @property
+    def cursor(self) -> str:
+        """The argument, and the variable, a page after the first is asked by."""
+        return "before" if self.from_the_end else "after"
+
+    @property
+    def more(self) -> str:
+        """The name in a page's `pageInfo` that says whether another follows."""
+        return "hasPreviousPage" if self.from_the_end else "hasNextPage"
+
+    def following(self, info: dict) -> tuple[bool, str]:
+        """Whether a page follows the one carrying `info`, and its cursor."""
+        if not info.get(self.more):
+            return False, ""
+        return True, str(info.get("startCursor" if self.from_the_end else "endCursor") or "")
+
+    @property
+    def query(self) -> str:
+        size, info = (("last", "hasPreviousPage startCursor") if self.from_the_end
+                      else ("first", "hasNextPage endCursor"))
+        return f"""
+    query(${self.variable}: ID!, ${self.cursor}: String{self.declares}) {{
+      node(id: ${self.variable}) {{
+        ... on {self.on} {{
+          {self.name}({size}: {PAGE_SIZE}, {self.cursor}: ${self.cursor}{self.arguments}) {{
+            pageInfo {{ {info} }}
+            nodes {{ {self.node} }}
+          }}
+        }}
+      }}
+    }}"""
+
+
+def _every_node(job: "_Job", connection: _Connection, node_id: str, unknown: str,
+                **variables: str):
+    """Every node of `connection` on the node `node_id`, read page by page
+    until none remain, `variables` being the values of the variables its
+    arguments read.
+
+    The one paged GraphQL read, for a board's fields and its items, an item's
+    field values and an issue's blockers alike. The nodes are yielded as each
+    page is read, so a caller looking for one asks for no page after the one
+    holding it. Each page is a read, asked again as every read is; a page
+    refused after its attempts, one that is not the connection asked for or
+    does not say whether another follows, and a cursor that is empty or comes
+    round again each fail the job with `unknown`, so a page that cannot be
+    read is a failure to know rather than an empty answer, or a whole one."""
     cursor = ""
     seen = set()
     while True:
-        args = ["api", "graphql", "-f", f"{variable}={node_id}"]
+        args = ["api", "graphql", "-f", f"{connection.variable}={node_id}"]
+        for name, value in variables.items():
+            args += ["-f", f"{name}={value}"]
         if cursor:
-            args += ["-f", f"after={cursor}"]
-        args += ["-f", f"query={query}"]
+            args += ["-f", f"{connection.cursor}={cursor}"]
+        args += ["-f", f"query={connection.query}"]
         answered = job.read(args)
         if answered.returncode != 0:
             job.fail(f"{unknown}{_said(answered)}")
         document = _json(answered.stdout)
         try:
-            page = document["data"]["node"][connection]
-            nodes = page["nodes"]
+            page = document["data"]["node"][connection.name]
+            nodes, info = page["nodes"], page["pageInfo"]
         except (TypeError, KeyError):
             job.fail(unknown)
-        if not isinstance(nodes, list):
+        if not (isinstance(nodes, list) and isinstance(info, dict)
+                and isinstance(info.get(connection.more), bool)):
             job.fail(unknown)
         yield from nodes
-        info = page.get("pageInfo") if isinstance(page, dict) else None
-        if not (isinstance(info, dict) and info.get("hasNextPage")):
+        more, cursor = connection.following(info)
+        if not more:
             return
-        cursor = info.get("endCursor") or ""
         if not cursor or cursor in seen:
             job.fail(unknown)
         seen.add(cursor)
 
 
+#: A board's fields, each with its type and, for a single-select one, the
+#: options it offers.
+_FIELDS = _Connection(
+    "project", "ProjectV2", "fields",
+    "... on ProjectV2FieldCommon { id name dataType } "
+    "... on ProjectV2SingleSelectField { options { id name } }")
+
+#: An item's single-select values, each with the name of its field.
+_FIELD_VALUES = _Connection(
+    "item", "ProjectV2Item", "fieldValues",
+    "... on ProjectV2ItemFieldSingleSelectValue "
+    "{ name field { ... on ProjectV2FieldCommon { name } } }")
+
+#: The issues an issue is blocked by.
+_BLOCKED_BY = _Connection("issue", "Issue", "blockedBy", "id")
+
+
+@dataclass(frozen=True)
+class BoardField:
+    """One field of the board: its id, its name as the board spells it, the
+    type GitHub gives it, and the id of each option it offers by the option's
+    name, in the board's order, none for a field that is not single-select."""
+
+    id: str
+    name: str
+    type: str
+    options: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What writing a value to a field of the board takes: the field's id and
+    the option's, or, where the board cannot hold the value there, what keeps
+    it from doing so, in words naming the field and the project."""
+
+    field_id: str = ""
+    option_id: str = ""
+    lacks: str = ""
+
+
+def _board_field(node) -> BoardField | None:
+    """A field of the board out of what GitHub answered for it, or None where
+    it answered no name and id for one."""
+    if not (isinstance(node, dict) and node.get("id") and node.get("name")):
+        return None
+    options = {str(one.get("name")): str(one["id"]) for one in node.get("options") or []
+               if isinstance(one, dict) and one.get("id")}
+    return BoardField(str(node["id"]), str(node["name"]), str(node.get("dataType") or ""),
+                      options)
+
+
 class _Job(tracker_jobs.Job):
     """One job's state, and what it knows of the board it moves items on."""
 
-    def __init__(self, settings: dict, timeout: float, cwd, env):
+    def __init__(self, settings: dict, timeout: float, cwd, env,
+                 declared: tracker.Declared | None = None):
         # The clock is this module's, read when the job starts, so a test
         # standing in for it here is the clock every pause is taken through.
-        super().__init__(settings, timeout, cwd, env, clock=time)
+        super().__init__(settings, timeout, cwd, env, clock=time, declared=declared)
         self.project_id = ""
-        self.fields: dict | None = None
+        self.fields: tuple[BoardField, ...] | None = None
         self.item_values: dict | None = None
         self.item_id = ""
 
@@ -346,6 +485,22 @@ class _Job(tracker_jobs.Job):
             return ()
         return tuple(part for part in tracker_jobs.CLASSIFICATION
                      if self.settings[f"{part}_field"])
+
+    def looked_for(self, part: str) -> str:
+        """The board field that should hold `part`, and whether the board
+        holds an item for the issue at all; or no field, and the settings
+        that are empty. The board's fields are not read by a fetch, and of an
+        item's values only its single-select ones are, so an item with no value
+        there, one holding a value of another type and a board with no field of
+        that name read alike."""
+        setting = f"{part}_field"
+        empty = [name for name in ("project", setting) if not self.settings[name]]
+        if empty:
+            return (f"no board field, because the {' and '.join(empty)} "
+                    f"{'setting is' if len(empty) == 1 else 'settings are'} empty")
+        where = ("the issue's card holds no single-select value under that name"
+                 if self.item_id else "the board holds no card for the issue")
+        return f"the board field {self.settings[setting]} of project {self.project}, where {where}"
 
     def gh(self, args: list[str], *, input: bytes | None = None) -> GhResult:
         """One gh call, made once."""
@@ -361,7 +516,8 @@ class _Job(tracker_jobs.Job):
         return [self.project, "--owner", self.settings["project_owner"]]
 
     def read_the_project(self, cost: str = "none of its fields were set") -> None:
-        if self.fields is not None:
+        """The board's node id, read once in the job."""
+        if self.project_id:
             return
         viewed = self.read(["project", "view", *self.project_args(), "--format", "json"])
         if viewed.returncode != 0:
@@ -371,28 +527,45 @@ class _Job(tracker_jobs.Job):
         project_id = document.get("id") if isinstance(document, dict) else None
         if not project_id:
             self.fail(f"project {self.project} named no id")
-        listed = self.read(["project", "field-list", *self.project_args(), "--format", "json"])
-        if listed.returncode != 0:
-            self.fail(f"the fields of project {self.project} could not be read{_said(listed)}")
-        fields = _json(listed.stdout)
-        if not isinstance(fields, dict):
-            self.fail(f"project {self.project} named no fields")
         self.project_id = str(project_id)
-        self.fields = fields
 
-    def field_id_for(self, name: str) -> str:
-        for field in (self.fields or {}).get("fields") or []:
-            if isinstance(field, dict) and same_field_name(str(field.get("name", "")), name):
-                return str(field.get("id") or "")
-        return ""
+    def read_the_fields(self, cost: str = "none of its fields were set") -> None:
+        """Every field the board holds, every page of them, read once in the
+        job; a page that cannot be read fails it, `cost` saying what is then
+        not done, so no field is called missing from a list cut short."""
+        if self.fields is not None:
+            return
+        self.read_the_project(cost)
+        unknown = f"the fields of project {self.project} could not be read, so {cost}"
+        held = (_board_field(node)
+                for node in _every_node(self, _FIELDS, self.project_id, unknown))
+        self.fields = tuple(one for one in held if one is not None)
 
-    def option_id_for(self, name: str, option: str) -> str:
-        for field in (self.fields or {}).get("fields") or []:
-            if isinstance(field, dict) and same_field_name(str(field.get("name", "")), name):
-                for one in field.get("options") or []:
-                    if isinstance(one, dict) and one.get("name") == option and one.get("id"):
-                        return str(one["id"])
-        return ""
+    def field_named(self, name: str) -> BoardField | None:
+        """The board's field a configured `name` names, by `same_field_name`,
+        or None where the board holds none."""
+        for one in self.fields or ():
+            if same_field_name(one.name, name):
+                return one
+        return None
+
+    def reading(self, name: str, value: str = "") -> Reading:
+        """What writing `value` to the board's field `name` takes, or what
+        keeps the field from holding it: the board has no such field, the
+        field is not single-select, or it offers no such option, an option
+        being matched exactly as spelled. With no `value`, the field alone is
+        read. The one such reading, for a filing, a story's move and the
+        setup job alike."""
+        held = self.field_named(name)
+        if held is None:
+            return Reading(lacks=f"project {self.project} has no field named {name}")
+        if held.type != SINGLE_SELECT:
+            return Reading(lacks=f"the field {name} of project {self.project} is not "
+                                 f"single-select (its type is {held.type or 'not known'})")
+        if value and value not in held.options:
+            return Reading(held.id, lacks=f"the field {name} of project {self.project} has "
+                                          f"no option named {value}")
+        return Reading(held.id, held.options.get(value, ""))
 
     def read_the_item(self) -> None:
         """The item's single-select values, every page of them."""
@@ -400,24 +573,8 @@ class _Job(tracker_jobs.Job):
             return
         unknown = (f"the field values of item {self.item_id} in project {self.project} "
                    "could not be read, so its fields are unknown")
-        query = """
-    query($item: ID!, $after: String) {
-      node(id: $item) {
-        ... on ProjectV2Item {
-          fieldValues(first: 100, after: $after) {
-            pageInfo { hasNextPage endCursor }
-            nodes {
-              ... on ProjectV2ItemFieldSingleSelectValue {
-                name
-                field { ... on ProjectV2FieldCommon { name } }
-              }
-            }
-          }
-        }
-      }
-    }"""
         values: dict = {}
-        for node in _every_node(self, "item", self.item_id, query, "fieldValues", unknown):
+        for node in _every_node(self, _FIELD_VALUES, self.item_id, unknown):
             if (isinstance(node, dict) and node.get("name") is not None
                     and isinstance(node.get("field"), dict)
                     and node["field"].get("name") is not None):
@@ -456,8 +613,9 @@ def _raise_the_limit(limit: int) -> str:
             "be raised further")
 
 
-def _filed_under(job: _Job, key: str, marker: str, searched: str) -> str:
-    """The URL of the issue filed under `key`, or "" where none is.
+def _filed_under(job: _Job, key: str, marker: str, searched: str) -> dict | None:
+    """The issue filed under `key`, its URL and body among what is answered
+    for it, or None where none is.
 
     GitHub is searched for `marker`, the key's marker, as a quoted phrase, in
     issues of every state, and up to `search_limit` issues are read with each
@@ -509,33 +667,43 @@ def _filed_under(job: _Job, key: str, marker: str, searched: str) -> str:
     except tracker_jobs.UnreadableNumber as unread:
         job.fail(f"{unread.words(searched)}{_said(result)}")
     if issue is None:
-        return ""
+        return None
     url = str(issue.get("url") or "").strip()
     if not url:
         job.fail(f"{searched} chose issue {issue.get('number')}, which carries its marker "
                  f"but named no URL, so nothing was created{_said(result)}")
-    return url
+    return {**issue, "url": url}
+
+
+def _finish_the_body(job: _Job, entry: tracker_jobs.Entry, issue: dict) -> None:
+    """Give the issue found under the entry's own key the marker of each part
+    of its brief held nowhere (`tracker_jobs.with_missing_markers`), written
+    over the body the search for the key answered; nothing is written where
+    none is missing."""
+    body = tracker_jobs.with_missing_markers(job, entry, str(issue.get("body") or ""))
+    if body is None:
+        return
+    edited = job.gh(["issue", "edit", issue["url"], "--body-file", "-"],
+                    input=body.encode("utf-8"))
+    if edited.returncode != 0:
+        job.fail(f"the issue is filed at {issue['url']} but the parts of its brief no board "
+                 f"field is to hold could not be written into its text{_said(edited)}")
 
 
 def _set_board_field(job: _Job, part: str, field_name: str, value: str) -> str:
     """Write the brief's `part`, `value`, to the item's `field_name` where the
     item holds nothing there yet, so a value a person set is never
-    overwritten. Answers "" where it is held there, and otherwise what the
-    board lacks to hold it — the field, or the option — naming the field and
-    the value, for the filing to wait on."""
+    overwritten. Answers "" where it is held there, and otherwise what keeps
+    the field from holding it (`_Job.reading`), naming the field and the
+    value, for the filing to wait on."""
     job.read_the_item()
     if job.board_value(field_name):
         return ""
-    job.read_the_project()
-    field_id = job.field_id_for(field_name)
-    if not field_id:
-        return (f"project {job.project} has no field named {field_name} to hold the "
-                f"brief's {part}, {value}")
-    option_id = job.option_id_for(field_name, value)
-    if not option_id:
-        return (f"{field_name} in project {job.project} has no option named {value} to "
-                f"hold the brief's {part}")
-    result = job.edit_item(field_id, option_id)
+    job.read_the_fields()
+    taking = job.reading(field_name, value)
+    if taking.lacks:
+        return f"{taking.lacks}, so it cannot hold the brief's {part}, {value}"
+    result = job.edit_item(taking.field_id, taking.option_id)
     if result.returncode != 0:
         job.fail(f"the item is on project {job.project} but its {field_name} could not "
                  f"be set to {value}{_said(result)}")
@@ -553,19 +721,8 @@ def _issue_id(job: _Job, reference: str) -> str:
 
 
 def _already_blocked_by(job: _Job, issue: str) -> set[str]:
-    query = """
-    query($issue: ID!, $after: String) {
-      node(id: $issue) {
-        ... on Issue {
-          blockedBy(first: 100, after: $after) {
-            pageInfo { hasNextPage endCursor }
-            nodes { id }
-          }
-        }
-      }
-    }"""
     unknown = f"what {issue} is blocked by could not be read, so no blocker was recorded"
-    return {str(n["id"]) for n in _every_node(job, "issue", issue, query, "blockedBy", unknown)
+    return {str(n["id"]) for n in _every_node(job, _BLOCKED_BY, issue, unknown)
             if isinstance(n, dict) and n.get("id")}
 
 
@@ -614,11 +771,12 @@ def _repository_holds_label(job: _Job, label: str) -> bool:
     return False
 
 
-def _shows_a_kind(job: _Job, url: str) -> bool:
-    """Whether the issue at `url` carries a label that counts as a brief's
-    kind label (`tracker_jobs.kind_labels`), its labels read as every read is.
-    Labels that cannot be read fail the filing, naming the issue, since a kind
-    label added without knowing could stand beside one somebody corrected."""
+def _shows_a_kind(job: _Job, url: str, category: str) -> bool:
+    """Whether the issue at `url` needs no label for the kind `category`, as
+    it carries that label or one naming a kind (`tracker_jobs.shows_a_kind`),
+    its labels read as every read is. Labels that cannot be read fail the
+    filing, naming the issue, since a kind label added without knowing could
+    stand beside one somebody corrected."""
     result = job.read(["issue", "view", url, "--json", "labels"])
     document = _json(result.stdout) if result.returncode == 0 else None
     labels = document.get("labels") if isinstance(document, dict) else None
@@ -626,7 +784,7 @@ def _shows_a_kind(job: _Job, url: str) -> bool:
         job.fail(f"the issue is filed at {url} but its labels could not be read, so "
                  "whether it already carries a kind label is not known and none was "
                  f"added{_said(result)}")
-    return bool(tracker_jobs.kind_labels(job, tracker_jobs.label_names(labels)))
+    return tracker_jobs.shows_a_kind(job, category, tracker_jobs.label_names(labels))
 
 
 def _sync(job: _Job, question: bytes) -> str:
@@ -643,18 +801,16 @@ def _sync(job: _Job, question: bytes) -> str:
 
     existing = _filed_under(job, key, f"{KEY_MARKER_PREFIX}{key}", f"the search for {key}")
     if existing:
-        url = existing
+        url = existing["url"]
         job.made = url
+        _finish_the_body(job, entry, existing)
     else:
-        landed_on = ""
         for alias in entry.aliases:
             landed_on = _filed_under(job, alias, f"{KEY_MARKER_PREFIX}{alias}",
                                      f"the search for {alias}, a key {key} may already "
                                      "be filed under,")
             if landed_on:
-                break
-        if landed_on:
-            return landed_on
+                return landed_on["url"]
         # gh refuses to create an issue naming a label the repository lacks, so
         # a read, asked again as every read is, finds out whether the
         # repository holds the filing label, and only where it does not is the
@@ -685,12 +841,12 @@ def _sync(job: _Job, question: bytes) -> str:
     # The kind's label is applied only where no board field holds the kind,
     # and is then its one visible place; beside a category field it would be
     # a second place to correct the kind, and the two could disagree. An issue
-    # a past sync made is given it only where it carries no kind label, as a
-    # board field is written only where it is empty, so a kind somebody
-    # corrected while the filing waited stays as they left it.
+    # a past sync made is given it only where it carries no label naming a
+    # kind, as a board field is written only where it is empty, so a kind
+    # somebody corrected while the filing waited stays as they left it.
     if (category and "category" not in columns
-            and not (existing and _shows_a_kind(job, url))):
-        label = f"{settings['category_label_prefix']}{category}"
+            and not (existing and _shows_a_kind(job, url, category))):
+        label = tracker_jobs.kinds_own_label(job, category)
         made = job.gh(["label", "create", label, "--color", CATEGORY_LABEL_COLOR,
                        "--description", f"l5 brief category: {category}", "--force"])
         if made.returncode != 0:
@@ -714,28 +870,25 @@ def _sync(job: _Job, question: bytes) -> str:
         if status_option:
             job.read_the_item()
             if not job.board_value(status_field):
-                job.read_the_project()
-                field_id = job.field_id_for(status_field)
-                option_id = job.option_id_for(status_field, status_option)
-                if not field_id:
-                    job.fail(f"project {job.project} has no field named {status_field}")
-                if not option_id:
-                    job.fail(f"{status_field} in project {job.project} has no option "
-                             f"named {status_option}")
-                edited = job.edit_item(field_id, option_id)
+                job.read_the_fields()
+                taking = job.reading(status_field, status_option)
+                if taking.lacks:
+                    job.fail(f"the issue is filed at {url} but {taking.lacks}, so its "
+                             f"{status_field} could not be set to {status_option}")
+                edited = job.edit_item(taking.field_id, taking.option_id)
                 if edited.returncode != 0:
                     job.fail(f"the item is on project {job.project} but its {status_field} "
                              f"could not be set to {status_option}{_said(edited)}")
-        # Each part a board field holds is held nowhere else, so a field or an
-        # option the board lacks leaves the entry pending, naming them, rather
-        # than landing a brief a fetch could never read back whole.
+        # Each part a board field holds is held nowhere else, so whatever keeps
+        # a field from holding its part leaves the entry pending, naming it,
+        # rather than landing a brief a fetch could never read back whole.
         lacking = [why for part in columns if entry.classification[part]
                    for why in [_set_board_field(job, part, settings[f"{part}_field"],
                                                 entry.classification[part])] if why]
         if lacking:
             job.fail(f"the issue is filed at {url} but the board cannot yet hold every "
                      f"part of its brief: {'; '.join(lacking)}. The entry waits, and the "
-                     "next sync after the board has them writes them to this issue")
+                     "next sync after the board is put right writes them to this issue")
 
     if wanted:
         _record_blockers(job, url, wanted)
@@ -818,7 +971,7 @@ def _at_home(job: _Job, key: str, url: str, number: str) -> bool:
     read is made only where the names differ — for an issue genuinely
     elsewhere, or a home under a former name — and is asked again as every
     read is; where it is refused after its attempts, or answers no address,
-    whether the issue is at home cannot be established and the fetch fails.
+    whether the issue is at home cannot be established and the job fails.
     """
     read = job.read(["browse", "--no-browser"])
     home = read.stdout.strip().rstrip("/") if read.returncode == 0 else ""
@@ -843,55 +996,68 @@ def _at_home(job: _Job, key: str, url: str, number: str) -> bool:
     return repository == current.casefold()
 
 
-#: The items the configured board holds, each with the node id of the issue
-#: it stands for, by the board's node id. The board's own list is read rather
-#: than the items an issue says it is on: GitHub answered an issue's
-#: `projectItems` with none for issues that were on a board owned by the
-#: signed-in account, in a repository an organization owns, while the board's
-#: own list holds every item it has. The items are asked for archived and
-#: unarchived alike: GitHub leaves an archived item out of the list unless it
-#: is asked for, and an archived item still holds the brief's parts. A draft
-#: or a pull request on the board names no issue.
-_BOARD_ITEMS_QUERY = """
-    query($project: ID!, $after: String) {
-      node(id: $project) {
-        ... on ProjectV2 {
-          items(first: 100, after: $after, archivedStates: [ARCHIVED, NOT_ARCHIVED]) {
-            pageInfo { hasNextPage endCursor }
-            nodes { id content { ... on Issue { id } } }
-          }
-        }
-      }
-    }"""
+#: What is asked of each item of a board: its id, and the node id of the issue
+#: it stands for. A draft or a pull request on the board names no issue.
+_ITEM = "id content { ... on Issue { id } }"
+
+#: The items of the board its own filter answers for `$filter`, in the states
+#: GitHub lists by default, which leaves archived ones out: GitHub's published
+#: schemas offer the argument naming the states only from Enterprise Server
+#: 3.22, and the filter from 3.20. Given `#` and an issue's number, the filter
+#: answers that issue's item, as it did on 2026-12-10 for every item on this
+#: repository's board. It also answers an item holding that number as a
+#: field's value — `#2` answered more than 400 — so what it answers is never
+#: taken to be the one issue's.
+_FILTERED_ITEMS = _Connection("project", "ProjectV2", "items", _ITEM,
+                              arguments=", query: $filter", declares=", $filter: String!")
+
+#: Every item the board holds, from its end, where new ones stand. The items
+#: are asked for archived and unarchived alike: GitHub leaves an archived item
+#: out of the list unless it is asked for, and an archived item still holds
+#: the brief's parts.
+_EVERY_ITEM = _Connection("project", "ProjectV2", "items", _ITEM,
+                          arguments=", archivedStates: [ARCHIVED, NOT_ARCHIVED]",
+                          from_the_end=True)
 
 
-def _item_on_the_board(job: _Job, issue: str, unknown: str) -> str:
+def _item_on_the_board(job: _Job, issue: str, number: str, unknown: str) -> str:
     """The node id of the item standing for the issue on the configured
-    board, or "" where the board holds none for it: the board's items,
-    archived ones included, read page by page until the one whose issue has
-    the node id `issue`. A page that cannot be read fails the job with
-    `unknown`. A fetch and the status read both find an item here."""
-    for node in _every_node(job, "project", job.project_id, _BOARD_ITEMS_QUERY, "items",
-                            unknown):
-        content = node.get("content") if isinstance(node, dict) else None
-        if (isinstance(content, dict) and str(content.get("id") or "") == issue
-                and node.get("id")):
-            return str(node["id"])
+    board, or "" where the board holds none for it.
+
+    The board's filter is asked for the issue's `number` first. Only where the
+    item is not among what it answers — one added moments ago, an archived
+    one, or none at all — is the board's whole list read, from its end; that
+    it holds no item for the issue is established by nothing less. In both,
+    the item is the one whose issue has the node id `issue`, never one taken
+    by its number or its place. The board is asked rather than the issue:
+    GitHub answered an issue's own `projectItems` with none for issues on a
+    board owned by the signed-in account, in a repository an organization
+    owns.
+
+    A page that cannot be read, of either, fails the job with `unknown`. A
+    fetch and the status read both find an item here."""
+    for items, asked in ((_FILTERED_ITEMS, {"filter": f"#{number}"}), (_EVERY_ITEM, {})):
+        for node in _every_node(job, items, job.project_id, unknown, **asked):
+            content = node.get("content") if isinstance(node, dict) else None
+            if (isinstance(content, dict) and str(content.get("id") or "") == issue
+                    and node.get("id")):
+                return str(node["id"])
     return ""
 
 
-def _board_values(job: _Job, key: str, issue_node: str) -> dict:
+def _board_values(job: _Job, key: str, issue_node: str, number: str) -> dict:
     """What the issue's item on the configured board holds in each field a
-    part of a brief's classification is held in, "" where it holds nothing
-    there or the issue is not on the board. Every read is asked again as
-    every read is, and one that cannot be made fails the fetch."""
+    part of a brief's classification is held in, "" where it holds no
+    single-select value there, and nothing at all where the issue is not on
+    the board. Every read is asked again as every read is, and one that cannot
+    be made fails the fetch."""
     if not issue_node:
         job.fail(f"the item {key} named no id, so where its brief is held on project "
                  f"{job.project} is not known and no brief is answered")
     job.read_the_project(f"where the brief of {key} is held on it is not known and no "
                          "brief is answered")
     job.item_id = _item_on_the_board(
-        job, issue_node,
+        job, issue_node, number,
         f"the items of project {job.project} could not be read, so where the brief "
         f"of {key} is held on it is not known and no brief is answered")
     if not job.item_id:
@@ -899,6 +1065,21 @@ def _board_values(job: _Job, key: str, issue_node: str) -> dict:
     job.read_the_item()
     return {part: job.board_value(job.settings[f"{part}_field"])
             for part in job.classification_columns()}
+
+
+def _resolve(job: _Job, key: str) -> str:
+    """The key and label of the issue `key` names, as a fetch of it answers
+    them (`tracker_jobs.resolved`), from a read of the issue's number and
+    address and, for a key that is not a number, what `_at_home` reads. Its
+    text, its labels and the board are not read."""
+    result = job.read(["issue", "view", key, "--json", "number,url"])
+    document = _json(result.stdout) if result.returncode == 0 else None
+    if not isinstance(document, dict):
+        job.fail(f"the item {key} could not be read, so no key is answered for it"
+                 f"{_said(result)}")
+    number, url = str(document.get("number")), str(document.get("url") or "")
+    return tracker_jobs.resolved(job, key, number, address=url, home=HOME,
+                                 is_home=lambda: _at_home(job, key, url, number))
 
 
 def _fetch(job: _Job, key: str) -> str:
@@ -909,9 +1090,8 @@ def _fetch(job: _Job, key: str) -> str:
 
     The issue is read once, its title, body and labels with it. Where a part
     of a brief's classification is held in a board field, the issue's item
-    is found among the items the configured board holds, matched by the
-    issue's node id (`_item_on_the_board`), and its field values read
-    (`_Job.read_the_item`), and only then; nothing is written."""
+    on the configured board is found (`_item_on_the_board`) and its field
+    values read (`_Job.read_the_item`), and only then; nothing is written."""
     result = job.read(["issue", "view", key, "--json", "body,number,url,title,labels,id"])
     document = _json(result.stdout) if result.returncode == 0 else None
     if not isinstance(document, dict):
@@ -922,7 +1102,7 @@ def _fetch(job: _Job, key: str) -> str:
                                 address=url, is_home=lambda: _at_home(job, key, url, number),
                                 home=HOME, title=str(document.get("title") or ""),
                                 labels=tracker_jobs.label_names(document.get("labels")),
-                                columns=lambda: _board_values(job, key, issue_node))
+                                columns=lambda: _board_values(job, key, issue_node, number))
 
 
 def _item_of(issue: dict, asked) -> dict:
@@ -935,7 +1115,7 @@ def _item_of(issue: dict, asked) -> dict:
 def _query(job: _Job, question: bytes) -> str:
     asked = tracker_jobs.read_query(question)
     if asked.key:
-        return _fetch(job, asked.key)
+        return _resolve(job, asked.key) if asked.key_alone else _fetch(job, asked.key)
     paths = list(asked.paths)
     if not paths:
         return tracker_jobs.NO_ITEMS
@@ -1021,16 +1201,11 @@ def _item(job: _Job, question: bytes) -> None:
         if not job.item_id:
             job.fail(f"project {job.project} named no item for {key}, so it was not "
                      f"moved to {option}")
-        job.read_the_project()
-        field_id = job.field_id_for(field_name)
-        if not field_id:
-            job.fail(f"project {job.project} has no field named {field_name}, so {key} "
-                     f"was not moved to {option}")
-        option_id = job.option_id_for(field_name, option)
-        if not option_id:
-            job.fail(f"{field_name} in project {job.project} has no option named "
-                     f"{option}, so {key} was not moved")
-        moved = job.edit_item(field_id, option_id)
+        job.read_the_fields()
+        taking = job.reading(field_name, option)
+        if taking.lacks:
+            job.fail(f"{taking.lacks}, so {key} was not moved to {option}")
+        moved = job.edit_item(taking.field_id, taking.option_id)
         if moved.returncode != 0:
             job.fail(f"the item is on project {job.project} but its {field_name} could "
                      f"not be set to {option}{_said(moved)}")
@@ -1115,7 +1290,16 @@ def _statuses(text: str) -> list | None:
     return [status for page in pages if isinstance(page, list) for status in page]
 
 
+#: The repository a commit status belongs to, as its address names it.
+_REPOSITORY_OF_A_STATUS = re.compile(r"/repos/([^/]+/[^/]+)/statuses/")
+
+
 def _lookup(job: _Job, question: bytes) -> str:
+    """The first pass recorded on a commit asked about that may be trusted: a
+    success in this repository under the harness's context, naming the tree
+    and the runner asked for, whose creator is the repository's owner,
+    GitHub's Actions bot or a trusted account. The creator and the repository
+    are each matched by `tracker_jobs.same_name`, letter case ignored."""
     asked = tracker_jobs.read_lookup_question(job, question)
     tree, prefix = asked.tree, asked.prefix
     where = _repository(job, asked.document)
@@ -1124,11 +1308,11 @@ def _lookup(job: _Job, question: bytes) -> str:
     server, repo = where
     host = server.host
     owner = repo.split("/")[0]
-    trusted = {owner, "github-actions[bot]", *job.settings["trusted_accounts"]}
+    trusted = (owner, "github-actions[bot]", *job.settings["trusted_accounts"])
     unread: list[tuple[str, str]] = []
     for commit in asked.commits:
-        result = job.read(_api(host, ["--paginate",
-                                      f"repos/{repo}/commits/{commit}/statuses?per_page=100"]))
+        result = job.read(_api(host, [
+            "--paginate", f"repos/{repo}/commits/{commit}/statuses?per_page={PAGE_SIZE}"]))
         statuses = _statuses(result.stdout) if result.returncode == 0 else None
         if statuses is None:
             unread.append((commit, _said(result)))
@@ -1137,10 +1321,12 @@ def _lookup(job: _Job, question: bytes) -> str:
             if not isinstance(status, dict):
                 continue
             creator = status.get("creator") if isinstance(status.get("creator"), dict) else {}
-            if (f"/repos/{repo}/statuses/" in str(status.get("url") or "")
+            login = str(creator.get("login") or "")
+            held_in = _REPOSITORY_OF_A_STATUS.search(str(status.get("url") or ""))
+            if (held_in and tracker_jobs.same_name(held_in.group(1), repo)
                     and status.get("context") == PASS_CONTEXT
                     and status.get("state") == "success"
-                    and (creator.get("login") or "") in trusted
+                    and any(tracker_jobs.same_name(login, one) for one in trusted)
                     and tracker_jobs.pass_names(str(status.get("description") or ""),
                                                 tree, prefix)):
                 return tracker_jobs.found_pass(
@@ -1220,51 +1406,89 @@ def _copied_close_why(job: _Job) -> str:
 
 
 def _board_checks(job: _Job, needed: list, unchecked: list) -> None:
-    """The board's Status options, classification fields and automations."""
-    settings = job.settings
+    """The board's Status field and its options, its classification fields
+    and theirs, and its automations."""
     try:
-        job.read_the_project("its Status options, fields and automations were not "
-                             "checked")
+        job.read_the_fields("its Status options, fields and automations were not "
+                            "checked")
     except tracker_jobs.Failure as failure:
         unchecked.append(_Unchecked(f"project {job.project}", failure.message))
         return
-    status = settings["status_field"]
-    if not job.field_id_for(status):
-        unchecked.append(_Unchecked(
-            "the configured columns", f"project {job.project} has no field named "
-            f"{status}, so its options could not be read"))
-    else:
-        options = [str(one.get("name")) for field in job.fields.get("fields") or []
-                   if isinstance(field, dict)
-                   and same_field_name(str(field.get("name", "")), status)
-                   for one in field.get("options") or [] if isinstance(one, dict)]
-        for column in tracker_jobs.configured_columns(settings):
-            if not job.option_id_for(status, column):
-                needed.append(_Needed(
-                    f"{status} has no option {column!r}",
-                    f"a filing or a story's move to {column} fails; the board's "
-                    f"{status} options are: {', '.join(options) or 'none'}",
-                    f"the board's {status} field, or the column setting naming "
-                    f"{column} in {CONFIG_WHERE}; a column is matched exactly as "
-                    "spelled"))
+    _status_checks(job, needed)
     for part in tracker_jobs.CLASSIFICATION:
-        name = settings[f"{part}_field"]
-        if name and not job.field_id_for(name):
-            needed.append(_Needed(
-                f"project {job.project} has no field named {name}",
-                f"a filing whose brief carries a {part} waits, pending, until the board "
-                "has the field",
-                f"the board, or the tracker block's {part}_field in {CONFIG_WHERE}"))
+        if job.settings[f"{part}_field"]:
+            _part_checks(job, part, needed, unchecked)
     _automation_checks(job, needed, unchecked)
 
 
+def _options_of(job: _Job, name: str) -> str:
+    """The options the board's field `name` offers, as an item lists them."""
+    held = job.field_named(name)
+    return ", ".join(held.options) if held and held.options else "none"
+
+
+def _status_checks(job: _Job, needed: list) -> None:
+    """The Status field, where it cannot hold a column at all, and otherwise
+    every configured column it has no option for."""
+    status = job.settings["status_field"]
+    lacks = job.reading(status).lacks
+    if lacks:
+        needed.append(_Needed(
+            lacks,
+            "a filing that lands in a column waits, pending, and every story's move "
+            "fails, until the board has a single-select field of that name",
+            f"the board, or the tracker block's status_field in {CONFIG_WHERE}"))
+        return
+    for column in tracker_jobs.configured_columns(job.settings):
+        lacks = job.reading(status, column).lacks
+        if lacks:
+            needed.append(_Needed(
+                lacks,
+                f"a filing or a story's move to {column} fails; the board's "
+                f"{status} options are: {_options_of(job, status)}",
+                f"the board's {status} field, or the column setting naming "
+                f"{column} in {CONFIG_WHERE}; a column is matched exactly as "
+                "spelled"))
+
+
+def _part_checks(job: _Job, part: str, needed: list, unchecked: list) -> None:
+    """The field holding a brief's `part`, where it cannot hold one at all,
+    and otherwise every value the part may have that it has no option for.
+    The values are read from where each is declared (`tracker.Declared`);
+    where they cannot be read the options are not checked, and a part the
+    harness holds no list for, the area, has none to check."""
+    name = job.settings[f"{part}_field"]
+    lacks = job.reading(name).lacks
+    if lacks:
+        needed.append(_Needed(
+            lacks,
+            f"a filing whose brief carries a {part} waits, pending, until the board "
+            "has a single-select field of that name",
+            f"the board, or the tracker block's {part}_field in {CONFIG_WHERE}"))
+        return
+    values, unreadable = job.declared.values(part)
+    if unreadable:
+        unchecked.append(_Unchecked(
+            f"the options of the board's {name} field",
+            f"what a brief's {part} may be could not be read: {unreadable}"))
+    for value in map(_text, values):
+        lacks = job.reading(name, value).lacks
+        if lacks:
+            needed.append(_Needed(
+                lacks,
+                f"a filing whose brief's {part} is {value} waits, pending, until the "
+                f"board has the option; the board's {name} options are: "
+                f"{_options_of(job, name)}",
+                f"the board's {name} field: add the option {value}, exactly as spelled"))
+
+
 #: The board's automations, by the project's node id.
-_WORKFLOWS_QUERY = """
-    query($project: ID!) {
-      node(id: $project) {
-        ... on ProjectV2 { workflows(first: 100) { nodes { name enabled } } }
-      }
-    }"""
+_WORKFLOWS_QUERY = f"""
+    query($project: ID!) {{
+      node(id: $project) {{
+        ... on ProjectV2 {{ workflows(first: {PAGE_SIZE}) {{ nodes {{ name enabled }} }} }}
+      }}
+    }}"""
 
 
 def _automation_checks(job: _Job, needed: list, unchecked: list) -> None:
@@ -1424,56 +1648,22 @@ def _close(job: _Job, question: bytes) -> str:
 # status
 # ==========================================================================
 
-#: The issue's own items on boards, read first because it is one page for
-#: almost every issue.
-_ISSUE_ITEMS_QUERY = """
-    query($node: ID!, $after: String) {
-      node(id: $node) {
-        ... on Issue {
-          projectItems(first: 100, after: $after) {
-            pageInfo { hasNextPage endCursor }
-            nodes { id project { id } }
-          }
-        }
-      }
-    }"""
-
-
-def _board_item(job: _Job, issue: str, key: str) -> str:
-    """The id of the issue's item on the configured board, "" where the issue
-    is on no item of that board: the issue's own list of board items first,
-    and where it names none on the board, the board's own items
-    (`_item_on_the_board`), every page of each list read until the item is
-    found. The issue's side answers only the boards the reading account may
-    see from the issue, so reading both before answering "on no board" keeps
-    a column that exists from being answered as none. A page that cannot be
-    read is a failure to know."""
-    unknown = (f"the items of project {job.project} could not be read, so whether {key} "
-               "is on it is not known")
-    for node in _every_node(job, "node", issue, _ISSUE_ITEMS_QUERY, "projectItems", unknown):
-        project = node.get("project") if isinstance(node, dict) else None
-        if (isinstance(project, dict) and str(project.get("id") or "") == job.project_id
-                and node.get("id")):
-            return str(node["id"])
-    return _item_on_the_board(job, issue, unknown)
-
-
 def _status(job: _Job, question: bytes) -> str:
     """Which moments the item's Status stands for and which stories' copies its
     body carries, read without writing.
 
     The issue's state and body are read in one request, and, where a board is
-    configured, the board, the issue's item on it — found among the issue's
-    own board items, never by adding it — and that item's field values, every
-    page of them; the Status is the value of the configured status field,
-    matched by the one rule a field name is matched by. An issue on no item
-    of the board answers no column. The copies are answered with a board and
-    without one. Every read is asked again as every read is, and one that
-    cannot be made fails the job: a column that cannot be read is not an
-    empty one.
+    configured, the board's node id, the issue's item on it — found as a fetch
+    finds it (`_item_on_the_board`), never by adding it — and that item's
+    field values, every page of them; the Status is the value of the
+    configured status field, matched by the one rule a field name is matched
+    by. An issue on no item of the board answers no column. The copies are
+    answered with a board and without one. Every read is asked again as every
+    read is, and one that cannot be made fails the job: a column that cannot
+    be read is not an empty one.
     """
     key = tracker_jobs.read_status_question(job, question)
-    read = job.read(["issue", "view", key, "--json", "id,state,body"])
+    read = job.read(["issue", "view", key, "--json", "id,number,state,body"])
     document = _json(read.stdout) if read.returncode == 0 else None
     if (not isinstance(document, dict) or not document.get("id")
             or not isinstance(document.get("state"), str) or not document["state"]):
@@ -1483,7 +1673,10 @@ def _status(job: _Job, question: bytes) -> str:
     if not job.project:
         return tracker_jobs.status_answer(job, "", closed=closed, board=False, body=body)
     job.read_the_project(cost=f"the column of {key} is not known")
-    item = _board_item(job, str(document["id"]), key)
+    item = _item_on_the_board(
+        job, str(document["id"]), str(document.get("number")),
+        f"the items of project {job.project} could not be read, so whether {key} is on "
+        "it is not known")
     if not item:
         return tracker_jobs.status_answer(job, "", closed=closed, board=True, body=body)
     job.item_id = item
@@ -1498,10 +1691,13 @@ def _status(job: _Job, question: bytes) -> str:
 
 def run_job(job: str, question: bytes, settings: dict, *, timeout: float,
             cwd: str | None = None, env: dict | None = None,
-            stdout_limit=None, stderr_limit=None) -> tracker.Outcome:
-    """Carry out one job as a command would: an exit status, stdout and stderr."""
+            stdout_limit=None, stderr_limit=None,
+            declared: tracker.Declared | None = None) -> tracker.Outcome:
+    """Carry out one job as a command would: an exit status, stdout and stderr.
+    `declared` is what is declared of the values a brief's parts may hold, the
+    harness's own lists where none is handed over."""
     return tracker_jobs.run(
-        job, question, lambda: _Job(settings, timeout, cwd, env),
+        job, question, lambda: _Job(settings, timeout, cwd, env, declared),
         {tracker.SYNC: _sync, tracker.QUERY: _query, tracker.ITEM: _item,
          tracker.PASS: _pass, tracker.LOOKUP: _lookup, tracker.SETUP: _setup,
          tracker.CLOSE: _close, tracker.STATUS: _status},

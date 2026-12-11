@@ -116,7 +116,17 @@ AUTHORS = [
     pytest.param(BOT, (BELOW, False), {}, False, id="an-access-tokens-bot-below-it"),
     pytest.param(BOT, (BELOW, False), {TRUSTED_ACCOUNTS: [BOT]}, True,
                  id="an-access-tokens-bot-named-as-trusted"),
+    # GitLab ignores letter case in an account's name, so a name is the
+    # account's whichever of the two writes it in other capitals, and one a
+    # letter away is another account's.
+    pytest.param(STRANGER, None, {TRUSTED_ACCOUNTS: [STRANGER.swapcase()]}, True,
+                 id="named-in-other-capitals"),
+    pytest.param(STRANGER.title(), None, {TRUSTED_ACCOUNTS: [STRANGER]}, True,
+                 id="posting-in-other-capitals"),
+    pytest.param(STRANGER, None, {TRUSTED_ACCOUNTS: [f"{STRANGER[:-1]}s"]}, False,
+                 id="named-a-letter-away"),
 ]
+assert STRANGER.title() != STRANGER != f"{STRANGER[:-1]}s" and STRANGER.swapcase() != STRANGER
 
 
 @pytest.mark.parametrize("poster, membership, block, trusted", AUTHORS)
