@@ -121,7 +121,7 @@ def test_each_line_an_agent_prints_is_in_the_log_once_the_harness_has_read_it(
     log = tmp_path / "logs" / "a-run.log"
     log.parent.mkdir()
     earlier = "what an earlier turn wrote\n"
-    log.write_text(earlier, encoding="utf-8")
+    log.write_text(earlier, encoding="utf-8", newline="\n")
     held: list[str] = []
     monkeypatch.setattr(agent_runner.subprocess, "Popen", an_agent_reading(log, held))
 
