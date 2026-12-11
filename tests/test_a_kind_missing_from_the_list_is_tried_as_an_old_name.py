@@ -89,6 +89,7 @@ from test_filed_query import (
     ASKED,
     MAX_TEXT_LENGTH,
     QUERY_JOB,
+    SEARCH_LIMIT_SETTING,
     STUB_ENVIRONMENT,
     a_filed_brief,
     answering,
@@ -520,26 +521,65 @@ def test_hand_filing_that_could_not_ask_tries_only_the_recorded_names(
     assert "dedupe did not run" in status_text(filed).lower()
 
 
-def test_a_brief_found_again_lands_on_the_issue_filed_under_the_unrecorded_kind(
-        tmp_path, listing_root, monkeypatch):
-    """End to end through the adapter, as another machine would meet it: the
-    issue was filed under a kind this list never named, the adapter's query
-    reports that kind for it under the tracker's own name for the item, hand
-    filing enqueues the brief carrying the key that kind gives it and names
-    the kind in its status, and the adapter's sync lands the entry on the
-    issue it already has rather than creating a second."""
+def filed_under_the_unrecorded_kind(tmp_path, monkeypatch, *briefs: dict):
+    """The fake tracker holding an issue for each of `briefs`, in order, as the
+    adapter filed it under the kind nobody recorded, named in this process's
+    environment, and the issues' addresses."""
     environment, ledger = stub_tracker(tmp_path)
-    brief = a_brief_on_the_list()
-    url = file_through_the_adapter(
-        tmp_path, environment, key=key_under(brief),
-        payload=story_brief.payload(under(brief)))
+    urls = [file_through_the_adapter(
+        tmp_path, environment, key=key_under(one),
+        payload=story_brief.payload(under(one))) for one in briefs]
     for name in STUB_ENVIRONMENT:
         monkeypatch.setenv(name, environment[name])
+    return environment, ledger, urls
+
+
+def test_a_brief_filed_under_an_unrecorded_kind_is_recognised_before_it_is_filed_again(
+        tmp_path, listing_root, monkeypatch):
+    """End to end through the adapter, as another machine would meet it: the
+    issue was filed under a kind this list never named, and the adapter's
+    query reports that kind for it and the key it is filed under. Hand filing
+    tries the key that kind gives the brief, finds it on the item, and files
+    nothing, naming the issue and the kind in its status. The brief about
+    other work is the control, which is filed although the kind is tried."""
+    brief = a_brief_on_the_list()
+    _environment, _ledger, (url,) = filed_under_the_unrecorded_kind(
+        tmp_path, monkeypatch, brief)
 
     target = target_repository(tmp_path, name="finds-it-again")
     outcome = brief_filing.file_brief(brief, conftest.tracker_block(), target,
                                       listing_root)
     assert outcome.dedupe_ran, outcome.dedupe_reason
+    assert outcome.outcome == brief_filing.ALREADY_FILED, outcome
+    assert outcome.tracker_key == url
+    assert GONE in status_text(outcome)
+    assert entries(target) == []
+
+    other = a_brief_on_the_list(slug="zzz-other-work-about-the-same-file")
+    control = brief_filing.file_brief(
+        other, conftest.tracker_block(),
+        target_repository(tmp_path, name="files-other-work"), listing_root)
+    assert control.outcome == FILED, control
+
+
+def test_a_brief_the_check_could_not_find_lands_on_the_issue_filed_under_the_unrecorded_kind(
+        tmp_path, listing_root, monkeypatch):
+    """What is left where the check could not be made in full: the page the
+    search for the brief's path may read holds other work filed under the
+    same kind, and not the brief's own issue after it. Hand filing is told
+    the path was not checked and enqueues the brief carrying the key that kind
+    gives it, and the adapter's sync, which searches for that key, lands the
+    entry on the issue it already has rather than creating a third."""
+    brief = a_brief_on_the_list()
+    other = a_brief_on_the_list(slug="zzz-other-work-about-the-same-file")
+    environment, ledger, (_others, url) = filed_under_the_unrecorded_kind(
+        tmp_path, monkeypatch, other, brief)
+
+    target = target_repository(tmp_path, name="finds-it-again")
+    outcome = brief_filing.file_brief(
+        brief, conftest.tracker_block(**{SEARCH_LIMIT_SETTING: "1"}), target,
+        listing_root)
+    assert outcome.dedupe_answered and not outcome.dedupe_ran, outcome
     assert outcome.outcome == FILED, outcome
     assert GONE in status_text(outcome)
     (entry,) = entries(target)
@@ -550,7 +590,7 @@ def test_a_brief_found_again_lands_on_the_issue_filed_under_the_unrecorded_kind(
                           fields={ALIASES: entry[ALIASES]})
     assert landed.returncode == 0, landed.stderr
     assert landed.stdout.strip().splitlines()[-1] == url
-    assert len(ledger_state(ledger)["issues"]) == 1
+    assert len(ledger_state(ledger)["issues"]) == 2
 
 
 # ==========================================================================

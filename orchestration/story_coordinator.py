@@ -2992,11 +2992,12 @@ def append_event(
         "cost_usd": cost_usd,
         "scope_files": scope_files,
         "invocations": invocations,
-        # Whether that inspection's filed query answered. Written on every
-        # inspection entry including one where it did, rather than only where it
-        # did not, because a boolean has a false to say and absence would then
-        # mean either that or an entry written before this field existed — the
-        # treatment `discarded_session_block` already gets one log over. The
+        # Whether that inspection's filed query checked every path of every
+        # scope it covered. Written on every inspection entry including one
+        # where it did, rather than only where it did not, because a boolean
+        # has a false to say and absence would then mean either that or an
+        # entry written before this field existed — the treatment
+        # `discarded_session_block` already gets one log over. The
         # `is not None` filter below is what lets a false through.
         "dedupe_ran": dedupe_ran,
         # Whether that inspection was made at all — whether an invocation

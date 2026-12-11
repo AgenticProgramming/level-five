@@ -32,6 +32,10 @@ once, and both adapters use it:
   of its own (`issue_filed_under`). An issue carrying the marker whose number
   is not a whole number is never chosen: where one is among them, which
   issue is the earliest is not known, and the lookup fails;
+- **how the dedupe answer ends** (`dedupe_answer`): what was read, with the
+  asked paths it does not cover in full named and why, where a read was
+  refused or the job's time ran out after something had been read, and the
+  failure itself where nothing had;
 - **how each job's question is read**, with the words a malformed one is
   refused in — an item question carrying both a document and a status among
   them, refused as one carrying neither is, before anything is read or
@@ -83,7 +87,9 @@ once, and both adapters use it:
   its bound — so neither an adapter's own words nor the tool's quoted in them
   print it. The address itself is still named, without it. This is the one
   place either adapter removes it, and what a job answers on stdout is left
-  as it is;
+  as it is, except the reason a dedupe answer gives for a path it left: that
+  quotes a tool's words, so it is answered without the user information
+  (`dedupe_answer`);
 - **the setup answer's shape**: what the tracker still needs set up, each
   with what goes wrong until it is done and where to do it, and the checks
   the adapter could not make (`setup_answer`, `read_setup_answer`), and the
@@ -395,8 +401,8 @@ def brief_body(body: str) -> str:
     every story's projection region, its begin and end markers included —
     with the blank lines left at its end dropped.
 
-    The one reader of an issue's brief body: a fetch answers it as the
-    brief's body, and the dedupe answers it as an item's summary. A closer
+    The one reader of an issue's brief body: a fetch answers it whole as the
+    brief's body, and the dedupe answers its opening as an item's summary. A closer
     the filing wrote after a fence the brief's body left open is the brief's
     text, so a body filed open comes back closed."""
     rows = markdown_fences.lines(body or "")
@@ -598,9 +604,12 @@ def run(name: str, question: bytes, make_job, jobs: dict, *,
     the adapter's function answering it, which returns what it prints on
     stdout, or None where it prints nothing. A job past its bound answers as
     a command killed at it; a failure answers with its code and its words; and
-    anything else a job raises answers 75 for a sync and 1 for the others.
-    Every answer, one stopped at its bound among them, is held to the limits
-    given, as a configured command's output is read.
+    anything else a job raises answers 75 for a sync and 1 for the others. A
+    question asking what is filed that had read something before its bound
+    passed or a read was refused ends neither way: it answers what it read,
+    with exit status zero (`dedupe_answer`). Every answer, one stopped at its
+    bound among them, is held to the limits given, as a configured command's
+    output is read.
 
     A sync that answers transiently — a failure with 75, a raise, or its
     bound passing — after its item was found or created (`Job.made`) prints
@@ -969,26 +978,36 @@ def fetched(job: Job, key: str, number: str, body: str, *, address: str,
 
 
 def filed_item(key: str, title: str, body: str, asked) -> dict:
-    """One item of the dedupe answer: the asked paths it carries, its body as
-    a fetch reads it, and the kind it was filed under.
+    """One item of the dedupe answer: the asked paths it carries, the opening
+    of its body, the keys it is filed under, and the kind it was filed under.
 
     A path is attributed only where its marker is a line of its own, trailing
-    whitespace aside, outside every fenced code block, as the kind is read
-    only from a marker on such a line, so a brief quoting another's markers
-    in a fenced block, a code span or an indented code block is not
-    attributed its paths. The kind is the category marker's, which records
-    the kind the brief was filed under, or, for an issue filed before that
-    marker was written, its encoded copy's; a kind a person corrected on the
-    board is not it, since what a brief is filed under does not change. The
-    summary is the body exactly as a fetch answers it (`brief_body`).
+    whitespace aside, outside every fenced code block, as the kind and the
+    keys are read only from a marker on such a line, so a brief quoting
+    another's markers in a fenced block, a code span or an indented code
+    block is attributed none of them. The kind is the category marker's,
+    which records the kind the brief was filed under, or, for an issue filed
+    before that marker was written, its encoded copy's; a kind a person
+    corrected on the board is not it, since what a brief is filed under does
+    not change. The summary is the opening of the body a fetch answers whole
+    (`brief_body`), cut to `tracker.ITEM_SUMMARY_LENGTH`.
+
+    `key` is the issue's address, which no brief is filed under, so the keys
+    its own key markers hold are answered beside it, under `filed_under`:
+    they are what a brief about to be filed is compared with. An issue
+    carrying no key marker is answered without the field.
     """
     carried = set(marker_values(body, PATH_MARKER_PREFIX))
     item = {
         "key": key,
         "title": title,
-        "summary": brief_body(body),
+        "summary": brief_body(body)[:tracker.ITEM_SUMMARY_LENGTH],
         "paths": [one for one in asked if one in carried],
     }
+    filed_under = [one for one in dict.fromkeys(marker_values(body, KEY_MARKER_PREFIX))
+                   if one]
+    if filed_under:
+        item["filed_under"] = filed_under
     kinds = marker_values(body, CATEGORY_MARKER_PREFIX)
     if kinds:
         kind = kinds[-1]
@@ -1002,8 +1021,49 @@ def filed_item(key: str, title: str, body: str, asked) -> dict:
     return item
 
 
-def items_answer(items: list[dict]) -> str:
-    return compact({"items": items})
+#: Why a path went unanswered where the job's own bound passed first.
+OUT_OF_TIME = "the tracker job ran out of time before this path was answered for in full"
+
+#: The most characters of why an answer was cut short that each path it left
+#: carries. Every one of them carries it, so for a scope of many paths a long
+#: refusal repeated whole could by itself make the answer longer than is read.
+STOPPED_REASON_LENGTH = 240
+
+
+def dedupe_answer(job: Job, items: list[dict], unchecked: dict[str, str] | None = None, *,
+                  stopped: Exception | None = None, left=(), read: bool = True) -> str:
+    """The dedupe question's answer, whole or cut short.
+
+    `items` is what was read, and `unchecked` maps each asked path already
+    known not to be answered in full to why. `stopped` is what ended the
+    reading early, where something did: the job's bound passing (`Expired`)
+    or a read that failed after its attempts (`Failure`). `left` is then the
+    asked paths it left unanswered, and `read` says whether anything had been
+    read before it.
+
+    The one end of an answer cut short, for both adapters. Where nothing had
+    been read, `stopped` is raised again, so the job ends as a job stopped or
+    refused ends. Where something had, the items stand and each of `left` is
+    named with why, on one line and by its end where it is long
+    (`STOPPED_REASON_LENGTH`), so the harness can ask again about those paths
+    alone; the whole of it is said on stderr. The reason is answered without
+    the user information an address in it carries, since stdout is printed as
+    answered. An answer with nothing unchecked carries no such field.
+    """
+    named = dict(unchecked or {})
+    if stopped is not None:
+        if not read:
+            raise stopped
+        why = stopped.message if isinstance(stopped, Failure) else OUT_OF_TIME
+        job.say(f"the answer was cut short and carries what was read: {why}")
+        why = tracker.tail(" ".join(without_user_information(why).split()),
+                           STOPPED_REASON_LENGTH)
+        named.update(dict.fromkeys(left, why))
+    answer: dict = {"items": items}
+    if named:
+        answer["unchecked"] = [{"path": path, "reason": why}
+                               for path, why in named.items()]
+    return compact(answer)
 
 
 # --- item ----------------------------------------------------------------

@@ -406,7 +406,7 @@ NOT_GIT = {
         "the outbox's filing command's error output, whose tail says why a "
         "filing was refused or deferred: the command is the target's tracker "
         "command, not git",
-    ("orchestration/filed_query.py", "run_bounded", "run.stderr"):
+    ("orchestration/filed_query.py", "_run", "run.stderr"):
         "the filed query's error output, whose tail a non-zero exit carries: "
         "the command is the target's tracker command, not git",
     ("orchestration/item_update.py", "invoke", "run.stderr"):

@@ -163,16 +163,6 @@ tracker:
   # differently from the defaults.
   in_progress_column: In Progress
   ready_to_merge_column: Implementation Complete
-# How many items the harness reads out of one answer to what is filed. This
-# repository declares it because a full scope against its tracker answers with
-# more than the 50-item default — the tracker has held every brief of every
-# story, and one path alone had 75 filed against it when this was measured on
-# 2026-09-17 — and an item the harness drops past the cap is an item the
-# inspector never dedupes against, with the drop named in the record and never
-# shown to the inspector. The bound on how long the query may run is not
-# raised beside it: it answers a full scope in under ten seconds at the
-# adapter's page limit, so the default holds.
-filed_query_max_items: 200
 # How long filing one outbox entry may take before it is stopped, in seconds:
 # the bound the adapter's sync job is held to. An entry stopped at it is left
 # pending rather than failed — running past a bound establishes nothing about

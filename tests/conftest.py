@@ -3713,8 +3713,9 @@ SSH_SLEEP_VARIABLE = "L5_FAKE_SSH_SLEEPS"
 
 #: The option `ssh -G` prints the server it would connect to under, and the
 #: status ssh exits with when an error occurred: facts about OpenSSH the fake
-#: holds, from its manual page, and no value the harness declares, so a
-#: harness reading another option is caught rather than agreed with.
+#: holds, from its manual page. The option is OpenSSH's own, so it is stated
+#: here apart from the harness's spelling of it (`tracker_jobs.SSH_SERVER_OPTION`),
+#: and a harness reading another option is caught rather than agreed with.
 SSH_PRINTS_THE_SERVER_AS = "hostname"
 SSH_ERROR_EXIT = 255
 
@@ -4014,10 +4015,33 @@ TRACKER_LEDGER_VARIABLE = "L5_STUB_LEDGER"
 
 #: How a test tells the fake to refuse a call: a comma-separated list of call
 #: names, each refused every time, or refused a count of times and answered
-#: afterwards where `REFUSAL_SEPARATOR` and a count follow it. The count spent
-#: is held in the ledger, because every call is a fresh process.
+#: afterwards where `REFUSAL_SEPARATOR` and a count follow it. A second
+#: separator and a count after that answer the call that many times before the
+#: refusing starts, so a job is refused partway: `refused_after` writes one.
+#: The counts spent are held in the ledger, because every call is a fresh
+#: process.
 TRACKER_FAIL_VARIABLE = "L5_STUB_FAILS_AT"
 TRACKER_REFUSAL_SEPARATOR = ":"
+
+
+def refused_after(answered: int, call: str, *, times: int | None = None) -> str:
+    """What tells the fake `gh`, in `TRACKER_FAIL_VARIABLE`, or the fake
+    `glab`, in `GLAB_FAIL_VARIABLE`, to answer `call` `answered` times and
+    refuse it after that: every time, or `times` times and then answer again."""
+    return TRACKER_REFUSAL_SEPARATOR.join(
+        [call, "" if times is None else str(times), str(answered)])
+
+
+#: Set, it makes the fake `gh` read `OR` between a search's terms as though it
+#: asked for all of them, as an older GitHub Enterprise server may.
+TRACKER_OR_AS_ALL_VARIABLE = "L5_STUB_READS_OR_AS_ALL"
+
+#: The one qualifier of an issue search the fake `gh` reads, GitHub's own: it
+#: leaves out the issues closed as completed. A fact about GitHub the fake
+#: holds, stated here apart from the adapter's spelling of it
+#: (`github_tracker.NOT_COMPLETED`), so an adapter that spells it another way
+#: is caught rather than agreed with.
+TRACKER_NOT_COMPLETED = "-reason:completed"
 
 #: Call names a test names in `TRACKER_EMPTY_VARIABLE` are answered with
 #: nothing and a zero exit: a tracker that was reached and had nothing to say.
@@ -4117,9 +4141,17 @@ implementation:
                       --body-file names, or stdin where that is "-"; prints
                       its URL. A --label the repository does not hold is
                       refused before anything is filed, as gh does.
-  issue list --search matches quoted terms joined by OR against each issue's
-                      body; an issue matches when it carries any of them, and
-                      matches are answered in the order the fake holds them.
+  issue list --search matches quoted terms against each issue's body, joined
+                      as GitHub's search joins them: terms beside each other
+                      are all required, OR asks for either side of it and
+                      binds more loosely than that, and parentheses group. So
+                      `"a" OR "b" -reason:completed` leaves the completed
+                      issues out of what carries b alone, and
+                      `("a" OR "b") -reason:completed` out of both. That is
+                      the one qualifier it reads; any other word outside
+                      quotes is refused. Told to read OR as all, it answers
+                      only the issues carrying every side of one. Matches are
+                      answered in the order the fake holds them.
                       --limit is honoured, so a filled page is something the
                       fake can produce. --json answers a JSON list of the
                       fields asked for; --jq is refused, since the adapter
@@ -4255,11 +4287,25 @@ def refuse(message):
     sys.exit(1)
 
 
+def still_spared(call, count):
+    """Whether `call` is among the first `count` a refusal of it spares,
+    counting the ones it has spared."""
+    spent = state["spared"].get(call, 0)
+    if spent >= count:
+        return False
+    state["spared"][call] = spent + 1
+    save()
+    return True
+
+
 def told_to_fail(call):
     for entry in (os.environ.get("@FAIL@", "") or "").split(","):
-        name, _, limit = entry.partition("@SEPARATOR@")
+        name, _, rest = entry.partition("@SEPARATOR@")
         if name != call:
             continue
+        limit, _, spared = rest.partition("@SEPARATOR@")
+        if spared and still_spared(call, int(spared)):
+            return False
         if not limit:
             return True
         spent = state["refusals"].get(call, 0)
@@ -4395,12 +4441,42 @@ def board_key(name):
     return name.replace(" ", "").lower()
 
 
-def search_terms(argv):
-    text = flag(argv, "--search", "") or ""
-    quoted = re.findall(r'"([^"]*)"', text)
-    if quoted:
-        return [term for term in quoted if term]
-    return [text] if text else []
+def search_terms(text):
+    """The terms a search quotes."""
+    return [term for term in re.findall(r'"([^"]*)"', text) if term]
+
+
+def matches_search(text):
+    """What the search `text` asks of an issue, as a function of the issue.
+    A search quoting no term matches no issue."""
+    words = re.findall(r'"[^"]*"|[()]|[^\\s()"]+', text)
+    unread = [word for word in words
+              if word[0] != '"' and word not in ("(", ")", "OR", "@NOT_COMPLETED@")]
+    if unread:
+        refuse("the stub reads no such word in a search: %s" % " ".join(unread))
+    either = all if os.environ.get("@OR_AS_ALL@") else any
+
+    def alternatives(left, issue):
+        found = [together(left, issue)]
+        while left and left[0] == "OR":
+            left.pop(0)
+            found.append(together(left, issue))
+        return either(found)
+
+    def together(left, issue):
+        found = []
+        while left and left[0] not in ("OR", ")"):
+            word = left.pop(0)
+            if word == "(":
+                found.append(alternatives(left, issue))
+                left.pop(0)
+            elif word == "@NOT_COMPLETED@":
+                found.append(issue.get("stateReason") != "COMPLETED")
+            else:
+                found.append(word.strip('"') in issue["body"])
+        return all(found)
+
+    return lambda issue: bool(search_terms(text)) and alternatives(list(words), issue)
 
 
 def record_issue_call(command):
@@ -4603,21 +4679,20 @@ elif argv[:2] == ["issue", "list"]:
     save()
     if told_to_fail("@ISSUE_LIST@"):
         refuse("the stub was told to fail at issue list")
-    terms = search_terms(argv)
-    if len(terms) > 1 and told_to_fail("@BATCHED_SEARCH@"):
+    search = flag(argv, "--search", "") or ""
+    if len(search_terms(search)) > 1 and told_to_fail("@BATCHED_SEARCH@"):
         refuse("the stub was told to fail at a batched search")
     if "--jq" in argv:
         refuse("the stub was asked for something it does not do: %s"
                % " ".join(argv))
     fields = (flag(argv, "--json", "") or "").split(",")
-    matched = [issue for issue in issues
-               if any(term in issue["body"] for term in terms)]
+    matches = matches_search(search)
+    matched = [issue for issue in issues if matches(issue)]
     limit = flag(argv, "--limit")
     if limit is not None:
         matched = matched[:int(limit)]
     state.setdefault("search_answers", []).append(
-        {"search": flag(argv, "--search", "") or "",
-         "answered": [issue["number"] for issue in matched]})
+        {"search": search, "answered": [issue["number"] for issue in matched]})
     save()
     print(json.dumps([{one: issue.get(one) for one in fields}
                       for issue in matched]))
@@ -4855,6 +4930,8 @@ _FAKE_GH_NAMES = {
     "@STUB_ACCOUNT@": TRACKER_STUB_ACCOUNT,
     "@PAGE_SIZE@": TRACKER_PAGE_SIZE_VARIABLE,
     "@SLEEP@": TRACKER_SLEEP_VARIABLE,
+    "@OR_AS_ALL@": TRACKER_OR_AS_ALL_VARIABLE,
+    "@NOT_COMPLETED@": TRACKER_NOT_COMPLETED,
     "@LABEL_CREATE@": LABEL_CREATE_CALL,
     "@LABEL_LIST@": LABEL_LIST_CALL,
     "@LABEL_ADD@": LABEL_ADD_CALL,
@@ -4920,8 +4997,9 @@ def empty_tracker_state(projects: dict | None = None) -> dict:
         # One entry per invocation of any kind, in order: its name, and its
         # name with its whole argv.
         "attempts": [], "invocations": [],
-        # How many times each named call has already been refused.
-        "refusals": {},
+        # How many times each named call has already been refused, and how many
+        # it was answered before a refusal that spares some of them started.
+        "refusals": {}, "spared": {},
         # The repository's Actions variables, by name, the organization's
         # shared with it, by name, and its default branch.
         "variables": [], "organization_variables": [],
@@ -5034,22 +5112,46 @@ def seed_tracker_issue_elsewhere(ledger: Path, repository: str, number: int, *,
     return url
 
 
+def seed_tracker_issues(ledger: Path, bodies: Sequence[str], *, state: str = "OPEN",
+                        reason: str | None = None) -> list[str]:
+    """Give the fake `gh`'s own repository one more issue per body, as though
+    somebody had filed them, in one rewrite of its ledger, and answer their
+    addresses. Each is in `state`, closed for `reason` where it is closed for
+    one, both as GitHub spells them."""
+    made: list[str] = []
+
+    def give(held: dict) -> None:
+        for body in bodies:
+            number = len(held["issues"]) + 1
+            url = "%s/issues/%d" % (held["repository"], number)
+            held["issues"].append({"number": number,
+                                   "title": f"an issue seeded as number {number}",
+                                   "body": body, "labels": [], "url": url, "state": state,
+                                   "stateReason": reason})
+            made.append(url)
+
+    rewrite_tracker_ledger(ledger, give)
+    return made
+
+
 def seed_tracker_issue(ledger: Path, *, body: str = "", state: str = "OPEN") -> str:
     """Give the fake `gh`'s own repository one more issue carrying `body`, as
     though somebody had filed it, in `state` as GitHub spells one, and answer
     the issue's address."""
-    made: list[str] = []
+    (made,) = seed_tracker_issues(ledger, [body], state=state)
+    return made
 
-    def give(held: dict) -> None:
-        number = len(held["issues"]) + 1
-        url = "%s/issues/%d" % (held["repository"], number)
-        held["issues"].append({"number": number, "title": f"an issue seeded as number {number}",
-                               "body": body, "labels": [], "url": url, "state": state,
-                               "stateReason": None})
-        made.append(url)
 
-    rewrite_tracker_ledger(ledger, give)
-    return made[0]
+def filed_body(paths: Sequence[str], *, text: str = "xyzzy: what the brief says",
+               keys: Sequence[str] = ()) -> str:
+    """The body of an issue a brief about `paths` was filed as, for a test
+    seeding one: its text, then a key marker for each of `keys` and a path
+    marker for each path, each the line the harness writes it on."""
+    import tracker_jobs
+
+    markers = [*(f"{tracker_jobs.KEY_MARKER_PREFIX}{one}" for one in keys),
+               *(f"{tracker_jobs.PATH_MARKER_PREFIX}{one}" for one in paths)]
+    return "\n\n".join([text, "\n".join(tracker_jobs.marker_line(one) for one in markers)])
 
 
 def put_on_the_board(ledger: Path, board: str, url: str, values: dict | None = None, *,
@@ -5270,6 +5372,101 @@ def lines_printed(answer: TrackerRun) -> list[str]:
     return [line for line in (answer.stdout + answer.stderr).splitlines() if line.strip()]
 
 
+def time_runs_out_after(calls: int, made) -> TimeModuleWith:
+    """The clock one adapter job reads, on which the job's bound passes once
+    `made()`, how many calls the fake it asks has been made, reaches `calls`.
+
+    Stands in for an adapter module's own `time`, so a job's time runs out
+    partway at a point the test chooses rather than where the machine gets to
+    in some number of seconds. No time passes on it before that, and its first
+    reading is the one the job counts its bound from, so a job with no calls
+    to make before its time runs out is given a start like any other.
+    """
+    started: list[bool] = []
+
+    def monotonic() -> float:
+        if not started:
+            started.append(True)
+            return 0.0
+        return float("inf") if made() >= calls else 0.0
+
+    return TimeModuleWith(monotonic=monotonic)
+
+
+# ---------------------------------------------------------------------------
+# A fake filed-query command: a tracker no adapter covers, asked what is filed
+#
+# One program and one ledger, started through the interpreter running the
+# suite. It answers each question from the items its ledger holds, as an
+# adapter answers one: the items carrying an asked path, each with the asked
+# paths it carries. What it records is every question it was asked.
+# ---------------------------------------------------------------------------
+
+#: What the fake says on stderr where it refuses a question.
+FILED_QUERY_REFUSAL = "xyzzy: the fake filed-query command was told to refuse"
+
+#: Why the fake says it left a path it did not cover.
+FILED_QUERY_LEFT = "xyzzy: the fake filed-query command did not get to it"
+
+FAKE_FILED_QUERY = '''
+"""A fake filed-query command. It reaches no tracker."""
+import json
+import sys
+
+ledger = sys.argv[1]
+with open(ledger, encoding="utf-8") as handle:
+    state = json.load(handle)
+question = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+state["questions"].append(question)
+with open(ledger, "w", encoding="utf-8") as handle:
+    json.dump(state, handle)
+
+if state["answers"] is not None and len(state["questions"]) > state["answers"]:
+    sys.stderr.write(state["refusal"] + "\\n")
+    sys.exit(3)
+able = [path for path in question["paths"] if path not in state["never_covers"]]
+covered = able if state["covers"] is None else able[:state["covers"]]
+items = []
+for item in state["items"]:
+    carried = [path for path in covered if path in item["paths"]]
+    if carried:
+        items.append(dict(item, paths=carried))
+document = {"items": items}
+left = [path for path in dict.fromkeys(question["paths"]) if path not in covered]
+if left:
+    document["unchecked"] = [{"path": path, "reason": state["left"]} for path in left]
+sys.stdout.buffer.write(json.dumps(document).encode("utf-8"))
+'''
+
+
+def fake_filed_query(directory: Path, items: Sequence[dict], *, covers: int | None = None,
+                     never_covers: Sequence[str] = (), answers: int | None = None
+                     ) -> tuple[str, Path]:
+    """A configured filed-query command answering from `items`, and its ledger.
+
+    Each item is one the filed-items schema takes, its `paths` the paths it is
+    filed against. The command covers every asked path in one answer unless
+    told otherwise: `covers` is how many of them one answer covers, and
+    `never_covers` names paths no answer does, each path left out named as
+    unchecked. `answers` is how many questions it answers before it refuses
+    every one after. It writes its program and its ledger under `directory`.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    program = directory / "what-is-filed.py"
+    program.write_text(FAKE_FILED_QUERY, encoding="utf-8")
+    ledger = directory / "what-was-asked.json"
+    ledger.write_text(json.dumps({
+        "items": list(items), "covers": covers, "never_covers": list(never_covers),
+        "answers": answers, "refusal": FILED_QUERY_REFUSAL, "left": FILED_QUERY_LEFT,
+        "questions": []}), encoding="utf-8")
+    return interpreter_command(program, str(ledger)), ledger
+
+
+def filed_query_questions(ledger: Path) -> list[list[str]]:
+    """The paths of each question the fake filed-query command was asked, in order."""
+    return [one["paths"] for one in json.loads(ledger.read_text(encoding="utf-8"))["questions"]]
+
+
 # ---------------------------------------------------------------------------
 # The fake glab: a `glab` the suite writes, standing in for GitLab
 #
@@ -5295,7 +5492,8 @@ GLAB_LEDGER_VARIABLE = "L5_FAKE_GLAB_LEDGER"
 
 #: Call names the fake refuses, written as the fake `gh`'s refusals are: each
 #: refused every time, or a count of times where `TRACKER_REFUSAL_SEPARATOR`
-#: and a count follow it.
+#: and a count follow it, or only after a count of them was answered
+#: (`refused_after`).
 GLAB_FAIL_VARIABLE = "L5_FAKE_GLAB_FAILS_AT"
 
 #: Call names the fake carries out and then answers with nothing and a zero
@@ -5335,7 +5533,9 @@ GLAB_HOSTNAME_REFUSES = (":", "/")
 
 #: The most items one page of a GitLab listing holds, whatever `per_page`
 #: asks: a fact about GitLab the fake holds, from GitLab's REST API
-#: documentation, and no value the adapter declares.
+#: documentation, stated here apart from the page size the adapter asks for
+#: (`gitlab_tracker.PAGE_SIZE`), so an adapter that asks for more than GitLab
+#: gives is caught rather than agreed with.
 GITLAB_MOST_PER_PAGE = 100
 
 #: What separates a scoped label's scope from its value, GitLab's way: a
@@ -5532,11 +5732,25 @@ def route(asked):
     return names.get((asked["method"], shape), "@UNANSWERED@"), parts[1], rest, query
 
 
+def still_spared(call, count):
+    """Whether `call` is among the first `count` a refusal of it spares,
+    counting the ones it has spared."""
+    spent = state["spared"].get(call, 0)
+    if spent >= count:
+        return False
+    state["spared"][call] = spent + 1
+    save()
+    return True
+
+
 def told(variable, call):
     for entry in (os.environ.get(variable, "") or "").split(","):
-        name, _, limit = entry.partition("@SEPARATOR@")
+        name, _, rest = entry.partition("@SEPARATOR@")
         if name != call:
             continue
+        limit, _, spared = rest.partition("@SEPARATOR@")
+        if spared and still_spared(call, int(spared)):
+            return False
         if not limit:
             return True
         spent = state["refusals"].get(call, 0)
@@ -5913,8 +6127,9 @@ def empty_glab_state(*, tier: str = GITLAB_FREE, projects: Sequence[str] = (),
         "users": {},
         # One entry per request of any kind, in order, whatever it answered.
         "invocations": [],
-        # How many times each named call has already been refused.
-        "refusals": {},
+        # How many times each named call has already been refused, and how many
+        # it was answered before a refusal that spares some of them started.
+        "refusals": {}, "spared": {},
     }
 
 

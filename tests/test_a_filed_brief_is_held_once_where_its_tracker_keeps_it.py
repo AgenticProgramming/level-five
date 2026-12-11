@@ -59,8 +59,8 @@ holds:
     markers; and an archived item is read as an unarchived one is.
 
   * **the dedupe.** Each issue's kind is the kind it was filed under, though
-    a fetch answers the corrected one, and its summary is the body a fetch
-    answers.
+    a fetch answers the corrected one, and its summary is the opening of the
+    body a fetch answers, which for the short bodies here is the whole of it.
 
   * **an older issue** carrying an encoded copy is answered each part from
     where the issue holds it — its title, its body, its path markers, its
