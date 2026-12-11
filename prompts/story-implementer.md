@@ -37,8 +37,9 @@ breaks is adapted to the change rather than weakened. A copy of a declared
 value your change broke, rewritten so that it accepts any value, is not
 weakening, as those standards say; retyped to the new value, it is still a
 copy. Removing a test stays the work of the stage that owns validation, and
-only where the story calls for that removal: a test those standards would say
-is not needed is still not yours to remove.
+only where the story calls for that removal or a verification of this run that
+passed asks for it: a test those standards would say is not needed is still
+not yours to remove.
 
 The architecture documents are named below rather than pasted in: they are
 often too large to send whole with every turn. Before you change a module, open

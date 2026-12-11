@@ -1226,18 +1226,43 @@ def left_by_both_entries(tmp_path: Path, name: str) -> Path:
     return run_dir
 
 
-def dropped_by_the_earlier_entry(tmp_path: Path, name: str) -> Path:
+def dropped_by_the_earlier_entry(tmp_path: Path, name: str,
+                                 slug: str = DECLINED["slug"]) -> Path:
     """A resumed run whose current entry's records are `recorded`'s, and
     whose earlier entry routed the declined finding and dropped it as not
-    worth filing."""
+    worth filing, under its own slug or the one given."""
     run_dir = tmp_path / name
     recorded(run_dir)
     earlier = story_coordinator.entry_dir(run_dir, 1)
     earlier.mkdir(parents=True)
     story_inspection.write_findings(earlier, ARTIFACT, FIRST, STORY_ID,
-                                    ran=True, findings=[DECLINED])
+                                    ran=True,
+                                    findings=[{**DECLINED, "slug": slug}])
     fixed.account(earlier, verdict(decline=[declining(
-        DECLINED["slug"], reason=DROP_REASON, small=DROP_WORDS)]))
+        slug, reason=DROP_REASON, small=DROP_WORDS)]))
+    return run_dir
+
+
+#: A finding a verdict named only to leave, with a classification a brief is
+#: filed from, under a slug nothing else in these records holds.
+NAMED_ONLY_SLUG = "zzz-entry-named-only-to-be-left"
+NAMED_ONLY = {
+    SLUG_PART: NAMED_ONLY_SLUG, "reason": DECLINE_REASON,
+    story_inspection.RAISED_FIELD:
+        "MARKER-ENTRY-NAMED-ONLY nothing checks the helper's empty case",
+    story_inspection.RAISED_PATHS: [inspected.CHANGED_TEST],
+    story_inspection.CLASSIFICATION: {
+        part: value for part, value in fixed.OWN_CLASSIFICATION.items()
+        if part != SLUG_PART},
+}
+
+
+def named_only_on_the_first_attempt(tmp_path: Path, name: str) -> Path:
+    """A retried entry whose first attempt's verdict named a finding only to
+    leave it, its second attempt's records as `recorded` writes them."""
+    run_dir = fixed.accounting_dir(tmp_path, name, DECLINED)
+    fixed.account(run_dir, verdict(decline=[NAMED_ONLY]))
+    recorded(run_dir, attempt=FIRST + 1)
     return run_dir
 
 
@@ -1295,6 +1320,14 @@ SITUATIONS = {
         at_the_root(story_inspection.accounting_artifact_file(ARTIFACT, FIRST)),
         part_holding(DECLINED_LIST, DECLINED["slug"], OPTIONAL_PART),
         DECLINED["slug"], COST_NOT_FILED_FROM, DECLINE_REASON, FIRST),
+    # Since story-309 a finding a verdict named only to be left is filed
+    # whichever attempt named it, so of the same attempt its entry costs the
+    # finding what an entry of the last attempt's does.
+    "a finding named only to be left on an attempt before the last": Situation(
+        named_only_on_the_first_attempt,
+        at_the_root(story_inspection.accounting_artifact_file(ARTIFACT, FIRST)),
+        part_holding(OWN_LEFT_LIST, NAMED_ONLY_SLUG, OPTIONAL_PART),
+        NAMED_ONLY_SLUG, COST_FILED_UNDECIDED, DAMAGED_GROUND, FIRST),
     "a finding a later entry repaired": Situation(
         repaired_by_the_later_entry, in_the_earlier_entry(DECISIONS_RECORD),
         part_holding(DECLINED_LIST, DECLINED["slug"], OPTIONAL_PART),
@@ -1307,6 +1340,12 @@ SITUATIONS = {
         dropped_by_the_earlier_entry, at_the_root(DECISIONS_RECORD),
         part_holding(DECLINED_LIST, DECLINED["slug"], OPTIONAL_PART),
         DECLINED["slug"], COST_NOTHING, NOT_FILED),
+    "a finding of its own another record of the run counts as dropped": Situation(
+        lambda tmp_path, name: dropped_by_the_earlier_entry(
+            tmp_path, name, OWN_LEFT_KEY),
+        at_the_root(DECISIONS_RECORD),
+        part_holding(OWN_LEFT_LIST, OWN_LEFT_KEY, OPTIONAL_PART), OWN_LEFT_KEY,
+        COST_NOTHING, NOT_FILED),
 }
 
 
@@ -1327,6 +1366,11 @@ def test_the_filing_names_once_each_damaged_decisions_entry_with_what_it_cost(
     finding of the checking stage's own lost with its entry; or no finding at
     all. The finding is filed, closing with what the situation says, or not
     filed, as the cost says.
+
+    A drop costs the entry nothing whichever reader raised the copy the entry
+    is about: one an inspection routed, or one the checking stage raised
+    itself, where an earlier entry's inspection routed the defect under the
+    same slug and that entry's verdict dropped it.
 
     The control is the whole directory, which the filing says nothing naming
     the decisions record of.

@@ -82,7 +82,7 @@ Every absence asserted here carries a demonstration that it can fail:
   * "the question carries no paths" sits beside the dedupe question put to the
     same fake, whose document does carry them;
   * "the long body was not shortened" sits beside the same text through the
-    dedupe query, which shortens it and says so;
+    dedupe query, which cuts it to its opening;
   * "an empty key asks the command nothing" sits beside the same command asked
     a non-empty key, which does record a question;
   * "a brief naming an undefined workflow is refused" sits beside the same
@@ -176,6 +176,7 @@ import plan_approval
 import plan_validation
 import schema_validator
 import story_coordinator
+import tracker
 import tracker_jobs
 import watch
 
@@ -424,11 +425,12 @@ def test_a_body_past_the_dedupe_per_field_bound_comes_back_whole(tmp_path,
     is a brief that plans wrong.
 
     Its control is the second half: the same text carried by the *dedupe*
-    answer is shortened to the bound and the shortening is named -- so the
-    whole body here is this question being unbounded rather than a bound that
-    never fires.
+    answer is cut to the opening an item carries -- so the whole body here is
+    this question being unbounded rather than a bound that never fires. The
+    body is past that length and past the bound every other text of an item
+    is held to, so neither reaches it.
     """
-    long_body = "b" * (MAX_TEXT_LENGTH + 1)
+    long_body = "b" * (max(MAX_TEXT_LENGTH, tracker.ITEM_SUMMARY_LENGTH) + 1)
     brief = a_brief(body=long_body)
 
     answer = fetched(with_a_brief(tmp_path / "fetching", brief), tmp_path,
@@ -436,7 +438,6 @@ def test_a_body_past_the_dedupe_per_field_bound_comes_back_whole(tmp_path,
 
     assert answer.fetched is True, answer.reason
     assert answer.brief["body"] == long_body
-    assert len(answer.brief["body"]) > MAX_TEXT_LENGTH
     assert long_body in brief_fetch.render(answer.brief, ONE_KEY)
 
     shortened = filed_query.query(
@@ -447,8 +448,7 @@ def test_a_body_past_the_dedupe_per_field_bound_comes_back_whole(tmp_path,
             name="dedupe-answer.sh"))},
         target_root=tmp_path)
     assert shortened.answered is True, shortened.reason
-    assert len(shortened.items[0].summary) == MAX_TEXT_LENGTH
-    assert shortened.excluded
+    assert shortened.items[0].summary == long_body[:tracker.ITEM_SUMMARY_LENGTH]
 
 
 # ==========================================================================
@@ -1318,10 +1318,10 @@ def test_the_adapter_answers_both_questions_and_neither_changed_the_other(
     """One adapter, two questions.
 
     The dedupe question still answers with the item filed against the paths,
-    and its summary is the body exactly as the fetch answers it: none of the
-    harness's own marker lines leak into it, though the issue carries them --
-    they are not prose a reader wants in a tracker summary. The fetch answers
-    with the brief.
+    and its summary is the opening of the body the fetch answers, the whole of
+    it for a brief this short: none of the harness's own marker lines leak
+    into it, though the issue carries them -- they are not prose a reader
+    wants in a tracker summary. The fetch answers with the brief.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_brief()

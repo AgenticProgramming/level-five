@@ -606,8 +606,7 @@ def test_a_refactor_stage_told_the_suite_result_is_told_the_declared_record(
     harness, renamed = renamed_record_harness
     placeholder = "{{clean_clone_result}}"
     told = [stage["name"] for stage in REFACTOR_STAGES
-            if placeholder in (PROMPTS / stage["prompt"]).read_text(
-                encoding="utf-8")]
+            if placeholder in conftest.prompt_as_given(stage["prompt"])]
     verifier = REFACTOR_STAGES[-1]["name"]
     assert verifier in told, told
 
@@ -800,7 +799,7 @@ REFACTOR_IMPLEMENTER = REFACTOR_WRITER["prompt"]
 REFACTOR_VERIFIER = REFACTOR_STAGES[-1]["prompt"]
 
 def prompt_text(name: str) -> str:
-    return (PROMPTS / name).read_text(encoding="utf-8")
+    return conftest.prompt_as_given(name)
 
 
 def test_the_implementer_prompt_says_test_edits_are_its_work_and_the_census_governs():
@@ -853,5 +852,5 @@ def test_the_verifier_prompt_names_no_category_its_workflow_does_not_declare():
 def test_the_verifier_prompt_says_this_workflow_has_no_validation_category():
     """Not merely silent about it: a verifier that met a defect in the tests
     themselves would otherwise have to guess."""
-    text = prompt_text(REFACTOR_VERIFIER).lower()
+    text = " ".join(prompt_text(REFACTOR_VERIFIER).lower().split())
     assert "declares no category" in text

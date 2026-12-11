@@ -701,7 +701,7 @@ VERIFIER_STATEMENTS = {
 @pytest.mark.parametrize("statement", list(VERIFIER_STATEMENTS))
 def test_each_verifier_fails_a_run_that_broke_the_rule(name, statement):
     claims = VERIFIER_STATEMENTS[statement]
-    text = template(name)
+    text = conftest.prompt_as_given(name)
     assert says_in_one_passage(text, claims), (statement, about_planned(text))
 
 

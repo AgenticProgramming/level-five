@@ -55,10 +55,18 @@ either mode and on every path that writes one, the run-time writer cannot be
 called without them, and neither answers true for an inspection that asked no
 filed query or made no invocation.
 
+Since story-311 a query can answer for some of a scope's paths and not for
+others, and a dedupe made in part is said on the same terms: every route that
+reports the check names each path it did not check and why, in one wording, or
+says that none of them was checked, and says nothing of it where every path
+was. `dedupe_ran` is true only where every path of every scope was checked. Each
+of those is driven beside the same route whose query covered every path.
+
 Nothing here reaches a model: the fake runner both modes are driven against is
 `tests/test_an_inspection_records_what_it_cost.py`'s, whose autouse guard fails
 any test in this module that reaches the real one. Nothing here reaches a
-tracker either: the filed-query commands are two files this module wrote.
+tracker either: the filed-query commands are files this module or
+`tests/conftest.py` wrote.
 """
 from __future__ import annotations
 
@@ -68,6 +76,7 @@ from pathlib import Path
 
 import pytest
 
+import brief_filing
 import conftest
 import filed_query
 import harness_config
@@ -76,9 +85,12 @@ import story_coordinator
 import story_inspection
 
 import test_the_post_story_inspection_reports_its_other_outcomes as reports
+from test_a_record_commit_that_fails_is_reported import events_log_lines
 from test_an_inspection_records_what_it_cost import (  # noqa: F401 - shared
-    ROOMY_CAP,                                        # idioms and fixtures
+    CHANGED_SOURCE,                                   # idioms and fixtures
+    ROOMY_CAP,
     SEVERITY_ENUM,
+    SIBLING_SOURCE,
     STORY_ID,
     broad_inspection,
     build_target,
@@ -92,6 +104,13 @@ from test_an_inspection_records_what_it_cost import (  # noqa: F401 - shared
     routed_logs,
     run_dir_of,
 )
+from test_inspection import SOURCE_FILE, brief, harness_mirror, target_repository
+from test_inspection_findings_reach_the_story import (
+    BOTH_FINDING,
+    CHANGED_FILE,
+    SIBLING_FILE,
+)
+from test_the_assist_agent_files_a_brief import report_text as status_text
 from test_the_post_story_inspection_reports_its_other_outcomes import (  # noqa: F401
     pre_stage_harness,
 )
@@ -642,3 +661,172 @@ def test_a_failed_dedupe_is_reported_outside_the_per_scope_lines(tmp_path):
 def printed_for_comparison(failed: str, ran: str) -> str:
     """Both reports, for the message of a comparison that came back empty."""
     return f"failed:\n{failed}\nran:\n{ran}"
+
+
+# ==========================================================================
+# A dedupe made in part
+#
+# One path of the scope is never covered, so the query answers for the others
+# and names that one. Each route is driven a second time with a query covering
+# every path, which is the control for what the first one says.
+# ==========================================================================
+
+
+def query_leaving(directory: Path, *never: str) -> dict:
+    """What a target's configuration departs in for a filed-query command that
+    answers for every path but `never`, written as its file's line carries it."""
+    command, _ = conftest.fake_filed_query(directory, [], never_covers=never)
+    return {filed_query.COMMAND_KEY: conftest.yaml_command(command)}
+
+
+def names_unchecked(text: str, path: str) -> bool:
+    """Whether `text` names `path` as left and gives the query's reason."""
+    return path in text and conftest.FILED_QUERY_LEFT in text
+
+
+def test_what_went_unchecked_is_worded_once_and_names_each_path_with_its_reason():
+    """The one wording every report below carries. Paths left for one reason
+    are named together, a scope none of whose paths was checked says so rather
+    than listing them all, and a whole answer says nothing."""
+    def answer(*unchecked, answered=True, reason=""):
+        return filed_query.Answer(
+            answered=answered, reason=reason, asked=("zzz-a", "zzz-b", "zzz-c"),
+            unchecked=tuple(filed_query.Unchecked(*one) for one in unchecked))
+
+    assert filed_query.unchecked_said(answer()) == ""
+
+    some = filed_query.unchecked_said(answer(("zzz-a", "too long"), ("zzz-c", "too long")))
+    assert "zzz-a" in some and "zzz-c" in some and some.count("too long") == 1
+    assert "zzz-b" not in some
+
+    apart = filed_query.unchecked_said(answer(("zzz-a", "too long"), ("zzz-c", "too late")))
+    assert apart.index("zzz-a") < apart.index("too long") < apart.index("zzz-c") \
+        < apart.index("too late")
+
+    every = filed_query.unchecked_said(
+        answer(*((path, "too late") for path in ("zzz-a", "zzz-b", "zzz-c"))))
+    silent = filed_query.unchecked_said(answer(
+        *((path, "refused") for path in ("zzz-a", "zzz-b", "zzz-c")),
+        answered=False, reason="refused"))
+    for said, why in ((every, "too late"), (silent, "refused")):
+        assert "none of the paths asked about was checked" in said and why in said, said
+        assert "zzz-a" not in said, said
+
+
+def test_a_runs_inspection_names_each_path_it_did_not_check_and_counts_them(
+        tmp_path, harness, monkeypatch):
+    """A line of its own in events.log, the count in the summary beside it, and
+    the record saying dedupe did not run."""
+    def driven(name: str, *never: str) -> Path:
+        target = build_target(tmp_path / name, **{
+            story_inspection.MAX_FILES_KEY: ROOMY_CAP,
+            **query_leaving(tmp_path / f"{name}-query", *never)})
+        code, inspector, _runner = narrow_run(target, harness, monkeypatch,
+                                              findings=[finding()])
+        assert code == 0 and inspector.invocations
+        return target
+
+    in_part = driven("in-part", SIBLING_SOURCE)
+    (note,) = notes_in(in_part)
+    assert SCOPE_LABEL in note and names_unchecked(note, SIBLING_SOURCE), note
+    assert CHANGED_SOURCE not in note, note
+    assert "dedupe ran in part: 1 path(s) not checked" in summary_of(in_part)
+    assert one_record(in_part)[DEDUPE_RAN] is False
+
+    whole = driven("whole")
+    assert notes_in(whole) == []
+    assert "dedupe" not in summary_of(whole)
+    assert one_record(whole)[DEDUPE_RAN] is True
+
+
+def test_a_run_whose_query_could_not_answer_says_none_of_its_paths_was_checked(
+        tmp_path, harness, monkeypatch):
+    target = target_asking(tmp_path, "refused", REFUSES)
+    assert narrow_run(target, harness, monkeypatch, findings=[finding()])[0] == 0
+
+    (note,) = notes_in(target)
+    assert "none of the paths asked about was checked" in note, note
+
+
+def test_a_broad_inspection_checked_in_part_names_the_path_and_records_it_did_not_run(
+        tmp_path, harness):
+    """Through `scripts/l5-inspect`'s own report of a real inspection: said on
+    the scope's line, and again outside the per-scope lines, naming the path."""
+    def driven(name: str, *never: str) -> tuple[Path, str]:
+        target = build_target(tmp_path / name, **query_leaving(
+            tmp_path / f"{name}-query", *never))
+        found, _inspector = broad_inspection(target, harness, findings=[finding()])
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            assert conftest.load_script("l5-inspect").report(found, found.dry_run) == 0
+        return target, buffer.getvalue()
+
+    in_part, printed = driven("broad-in-part", SIBLING_SOURCE)
+    whole, printed_whole = driven("broad-whole")
+
+    (added,) = [line for line in top_level(printed) if "dedupe" in line.lower()]
+    _, _, beneath = printed.partition(added)
+    assert names_unchecked(beneath, SIBLING_SOURCE), printed
+    assert "in part (1 path(s) not checked)" in printed, printed
+    assert one_record(in_part)[DEDUPE_RAN] is False
+
+    assert [line for line in top_level(printed_whole) if "dedupe" in line.lower()] == []
+    assert "in part" not in printed_whole, printed_whole
+    assert one_record(whole)[DEDUPE_RAN] is True
+
+
+def test_the_completion_filing_names_each_path_the_tracker_did_not_check(
+        tmp_path, pre_stage_harness):
+    """Its note says the check ran in part and which of the filed briefs' paths
+    it did not cover; the brief is filed all the same."""
+    def said(name: str, *never: str) -> list[str]:
+        target, run_dir = reports.filing_driven(
+            tmp_path, pre_stage_harness, name, findings=(BOTH_FINDING,),
+            **query_leaving(tmp_path / f"{name}-query", *never))
+        assert BOTH_FINDING["slug"] in reports.queued_text(target)
+        return [line for line in events_log_lines(run_dir) if "already-filed check" in line]
+
+    (note,) = said("filing-in-part", SIBLING_FILE)
+    assert "ran in part" in note and names_unchecked(note, SIBLING_FILE), note
+    assert CHANGED_FILE not in note, note
+
+    (none_checked,) = said("filing-none", SIBLING_FILE, CHANGED_FILE)
+    assert "none of the paths asked about was checked in full" in none_checked, none_checked
+
+    assert said("filing-whole") == []
+
+
+def test_filing_by_hand_says_which_of_the_briefs_paths_was_not_checked(tmp_path):
+    """The brief is filed anyway, and the developer is told what one like it
+    may already be filed against."""
+    root = harness_mirror(tmp_path)
+    beside = "zzz-src/beside.py"
+    filed = brief(paths=[SOURCE_FILE, beside])
+
+    def outcome_of(name: str, *never: str) -> brief_filing.Outcome:
+        command, _ = conftest.fake_filed_query(tmp_path / f"{name}-query", [],
+                                               never_covers=never)
+        return brief_filing.file_brief(
+            filed, {filed_query.COMMAND_KEY: command},
+            target_repository(tmp_path, name=name), root)
+
+    in_part = outcome_of("by-hand-in-part", beside)
+    assert in_part.outcome == brief_filing.FILED
+    assert in_part.dedupe_answered and not in_part.dedupe_ran
+    (line,) = [one for one in status_text(in_part).splitlines() if "ran in part" in one]
+    assert names_unchecked(line, beside) and SOURCE_FILE not in line, line
+
+    whole = outcome_of("by-hand-whole")
+    assert whole.dedupe_ran
+    assert "in part" not in status_text(whole), status_text(whole)
+
+
+def test_a_report_is_of_a_dedupe_that_ran_only_where_every_path_was_checked():
+    """One scope of two with one path unchecked, and neither. A scope's own
+    `ran` says its query answered, which is true of both."""
+    whole = inspection.Dedupe(scope=A_SCOPE, ran=True, known=0)
+    in_part = inspection.Dedupe(scope=A_SCOPE, ran=True, known=2, unchecked=1,
+                                unchecked_said="not checked in full: zzz (why)")
+
+    assert inspection.Report(dedupe=(whole, whole)).dedupe_ran is True
+    assert inspection.Report(dedupe=(whole, in_part)).dedupe_ran is False

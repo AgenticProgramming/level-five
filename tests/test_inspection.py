@@ -986,12 +986,11 @@ def test_a_finding_naming_an_undefined_workflow_is_dropped_and_named(tmp_path):
 def test_no_filed_path_carries_a_line_number(tmp_path):
     """Read off the entry the queue holds, for a finding that cited a line.
 
-    The reason is mechanical: the reference sync command writes one searchable
-    marker per path a payload carries and the query command searches for the
-    marker of a bare path, so a path filed with a line number is invisible to
-    every scoped query that follows. The control is the same finding's body,
-    which does carry the line — the citation is not lost, it is where a reader
-    looks for it.
+    The reason is mechanical: an adapter's sync job writes one marker per path
+    a payload carries and its query job looks for the marker of a bare path,
+    so a path filed with a line number is invisible to every scoped query that
+    follows. The control is the same finding's body, which does carry the line
+    — the citation is not lost, it is where a reader looks for it.
     """
     cited = brief(paths=[f"{SOURCE_FILE}:12", f"{SOURCE_FILE}:12:7",
                          OTHER_SOURCE_FILE],
@@ -1197,21 +1196,30 @@ def test_the_same_searches_report_a_module_that_hashes_and_a_second_queue_call()
 # --------------------------------------------------------------------------
 
 
-def test_the_query_is_asked_about_the_scopes_paths_and_its_answer_is_injected(
+def test_the_query_is_asked_about_the_scopes_paths_and_its_answer_is_handed_over(
         tmp_path):
-    """Asked before the invocation, and injected into the prompt as data.
+    """Asked before the invocation, and handed to it as data, in a file the
+    prompt names.
 
     The question is observed at the command — the fake writes what it read on
-    stdin — and the answer is observed in the rendered prompt, so neither is
-    inferred from the call.
+    stdin — and the answer is observed by the invocation, which reads the file
+    its prompt names while it runs, so neither is inferred from the call.
     """
     transcript = tmp_path / "the-question"
     item = {"key": "zzz-already-filed-1",
             "title": "something a tracker already carries",
             "summary": "reported once before", "paths": [SOURCE_FILE]}
-    found = inspecting(tmp_path, act=writes(brief()), config=configuration(
-        **{filed_query.COMMAND_KEY: recording_query(tmp_path, transcript,
-                                                    item)}))
+    listed = []
+
+    def reads_the_list_and_writes(artifact: Path, index: int) -> None:
+        path = inspection.already_filed_list(artifact)
+        listed.append((path, path.read_text(encoding="utf-8")))
+        writes(brief())(artifact, index)
+
+    found = inspecting(
+        tmp_path, act=reads_the_list_and_writes, config=configuration(
+            **{filed_query.COMMAND_KEY: recording_query(tmp_path, transcript,
+                                                        item)}))
 
     # The inspection commits its own record into the target, so the tracked
     # set *afterwards* carries a file that did not exist when the question was
@@ -1234,9 +1242,10 @@ def test_the_query_is_asked_about_the_scopes_paths_and_its_answer_is_injected(
             inspection.blocked_prefixes(found.harness))
         if path not in recorded
     ]
-    prompt = found.prompt(0)
-    assert item["key"] in prompt
-    assert item["title"] in prompt
+    ((path, text),) = listed
+    assert str(path) in found.prompt(0)
+    assert item["key"] in text
+    assert item["title"] in text
     assert found.report.dedupe[0].ran is True
     assert found.report.dedupe[0].known == 1
 
@@ -1440,9 +1449,9 @@ def test_a_pending_entry_is_dropped_as_queued_rather_than_as_already_filed(
         tmp_path):
     """Two states, two reasons, driven side by side so the two can be compared.
 
-    A pending entry is written down here and seen by no tracker, so it is not
-    the evidence a landed one is: reporting it as filed would claim the harness
-    filed something nothing external has seen. It is dropped, the report does
+    A pending entry is written down here and not known to have landed on a
+    tracker, so it is not the evidence a landed one is: reporting it as filed
+    would claim a filing that has not landed. It is dropped, the report does
     not count it as newly filed, and the reason differs from the one the same
     finding produces when its entry has landed.
     """

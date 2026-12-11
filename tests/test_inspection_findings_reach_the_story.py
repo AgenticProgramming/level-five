@@ -2801,17 +2801,21 @@ def test_the_accounting_offers_no_way_to_stop_a_run():
     # rejected one; `postponed`, the postponed repairs the returning
     # verification declined or left unanswered; and `own_findings`, the
     # findings the checking stage raised itself, as it wrote them. Each is an
-    # input to the rule and none is a way to stop anything.
+    # input to the rule and none is a way to stop anything. `followed`
+    # (story-310) names the findings an earlier stretch's inspection routed,
+    # which are decided in that stretch's record: an input too.
     assert list(parameters) == [
         "run_dir", "target_root", "config", "harness_root", "story_id",
         "artifact", "attempt", "verdict", "refused_slugs", "abandoned",
-        "rejected", "refused_files", "decided", "postponed", "own_findings"]
+        "rejected", "refused_files", "decided", "postponed", "own_findings",
+        "followed"]
     # No stage list, because it inspects nothing, and no runner, because it
     # invokes nothing — the two the post-story sibling has that this does not.
     assert set(sibling) - set(parameters) == {"stages", "runner"}
     assert set(parameters) - set(sibling) == {
         "artifact", "attempt", "verdict", "refused_slugs", "abandoned",
-        "rejected", "refused_files", "decided", "postponed", "own_findings"}
+        "rejected", "refused_files", "decided", "postponed", "own_findings",
+        "followed"}
 
 
 @pytest.mark.parametrize("text", ["", "not json", "[1, 2]"],
@@ -2888,12 +2892,14 @@ def test_every_accounting_call_site_reads_nothing_from_it():
     nothing in the stage loop: they word two events and decide nothing.
 
     Two call sites, and what the second is: the accounting made on the verdict,
-    and the amendment the repair block makes where it meets that pass's spent
-    allowance. That one is asked at the block rather than predicted above the
-    accounting because the clean-clone check sits between them and routes a
-    failed check away, so a prediction would record an abandonment by a pass
-    the run never reached. Both discard what they answer, which is the property
-    here; the count is what makes a third site somebody has to account for.
+    and the amendment made where the coordinator, deciding what the verdict
+    sends back, meets a spent repair allowance. That one is asked where the
+    allowance is met rather than predicted above the accounting because,
+    where no correction goes back, a red fresh-clone run or a roll-back holds
+    the repairs back before their allowance is met, so a prediction would
+    record an abandonment by a pass the run never considered. Both discard
+    what they answer, which is the property here; the count is what makes a
+    third site somebody has to account for.
     """
     calls = pre_stage_calls_in(
         COORDINATOR_SOURCE, story_inspection.account_after_verdict)
@@ -2952,7 +2958,7 @@ def test_the_judging_prompt_asks_for_the_slug_and_says_what_an_unnamed_one_becom
     entry raised from a routed finding name the finding's slug in its
     location, and says why: a routed finding the verdict does not name is filed
     as a brief."""
-    text = prompt.read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(prompt)
     marker = f"{{{{{FINDINGS_FIELD}}}}}"
     introducing = text[:text.index(marker)].rstrip().split("\n\n")[-1]
     assert "`slug`" in introducing, introducing

@@ -537,7 +537,7 @@ def test_the_category_description_points_at_where_each_kind_is_defined():
 
 def test_the_two_mechanical_paragraphs_are_preserved_in_substance():
     """Neither depends on the premise this story widened: paths are bare because
-    the query searches for the marker of a bare path, and the identity is what
+    the query looks for the marker of a bare path, and the identity is what
     it is because a title drifts."""
     described = collapsed(BRIEF_SCHEMA["description"]).lower()
     assert "bare repository-relative paths" in described

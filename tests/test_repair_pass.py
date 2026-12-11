@@ -1,7 +1,7 @@
 """A finding about the story's own change is fixed by the stage that owns it.
 
 A verifier that wants a finding fixed had two routes, and most findings fit
-neither. A correctable finding re-enters at the stage the `correction_pass`
+neither. A correctable finding is made at the stage the `correction_pass`
 declaration names and is bounded to the words alone; a blocking issue fails the
 verdict and spends a retry. The repair pass is the third route: a passing
 verdict may carry `repairable_findings`, each naming a path, a location, the
@@ -13,9 +13,12 @@ again. It has the correction pass's cost and the retry routing's reach: no
 `retry_count`, no `attempts/attempt-N/` archive, no `retry-history.json` entry,
 and the passing verdict that routed it still stands. Each stage entered is
 granted the paths of the findings whose category resolved to it, for that
-pass alone: the record carries both pass counts at the moment it was written,
-and the grant ends when a retry moves the attempt or a pass of the other kind
-routes, which `tests/test_pass_grants_expire_with_the_pass.py` drives.
+pass alone: the record carries both pass counts as they stand once its pass was
+counted, and the grant ends when a retry moves the attempt or a later pass of
+either kind routes, which `tests/test_pass_grants_expire_with_the_pass.py`
+drives. A verdict carrying correctable findings too goes back once for all of
+it, which `tests/test_a_verdict_asking_for_both_kinds_of_fix_goes_back_once.py`
+drives.
 
 Because a repair may change behaviour, it is built on a verified tree: the
 coordinator runs the whole suite once in a fresh clone before every new
@@ -1870,7 +1873,7 @@ def test_every_shipped_stage_prompt_carries_the_slot():
     prompts = shipped_prompts()
     assert prompts
     for prompt in prompts:
-        text = (REPO_ROOT / "prompts" / prompt).read_text(encoding="utf-8")
+        text = conftest.prompt_as_given(prompt)
         assert text.count(slot) == 1, prompt
         assert f"{{{{{CORRECTION_FIELD}}}}}" in text, prompt
 
@@ -1914,7 +1917,7 @@ def test_the_assembler_renders_the_record_into_the_slot_and_none_without_it(
     assert without[REPAIR_FIELD] is None
 
     for prompt in shipped_prompts():
-        template = context_assembler.load_template(REPO_ROOT, prompt)
+        template = conftest.prompt_as_given(prompt)
         rendered = context_assembler.render(template, with_record)
         assert BEHAVIOUR_FINDING["finding"] in rendered, prompt
         assert "MARKER-STATEMENT" in rendered, prompt
@@ -1972,7 +1975,7 @@ def bounding_section(prompt: str) -> str:
     at the paragraph rather than at the mention, because the sentence that
     says what such a finding is precedes the sentence that names where it
     goes."""
-    text = (REPO_ROOT / "prompts" / prompt).read_text(encoding="utf-8")
+    text = conftest.prompt_as_given(prompt)
     assert REPAIRABLE in text, prompt
     mention = text.index(REPAIRABLE)
     start = text.rindex("\n\n", 0, mention)
@@ -2005,6 +2008,6 @@ def test_the_bound_is_stated_beside_the_correctable_findings_one():
     correctable-findings section, and the correctable one still says words
     and never behaviour."""
     for prompt in shipped_verifier_prompts():
-        text = flowed((REPO_ROOT / "prompts" / prompt).read_text(encoding="utf-8"))
+        text = flowed(conftest.prompt_as_given(prompt))
         assert text.index(CORRECTABLE) < text.index(REPAIRABLE), prompt
         assert "never behaviour" in text, prompt

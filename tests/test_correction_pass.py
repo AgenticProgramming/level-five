@@ -1525,7 +1525,7 @@ def verifier_field_section() -> str:
     The shipped template is the subject: what tells the verifier what may go in
     `correctable_findings` is this repository's own instruction to it.
     """
-    prompt = (REPO_ROOT / "prompts" / "story-verifier.md").read_text(encoding="utf-8")
+    prompt = conftest.prompt_as_given("story-verifier.md")
     assert "correctable_findings" in prompt
     return prompt[prompt.index("correctable_findings"):]
 
@@ -1537,7 +1537,7 @@ def test_the_shipped_entered_stages_prompt_makes_the_same_two_changes():
     """
     stage = shipped_correction_stage()
     paragraph = flowed(correction_paragraph(
-        (REPO_ROOT / "prompts" / stage["prompt"]).read_text(encoding="utf-8")))
+        conftest.prompt_as_given(stage["prompt"])))
     assert suite_demands(paragraph) == []
     assert "clean-clone check" in paragraph
     assert "before the verification the pass returns to" in paragraph
@@ -1746,5 +1746,5 @@ def test_that_stage_is_instructed_to_correct_whatever_the_finding_names():
     are in, so a docstring in orchestration source is inside it."""
     stage = shipped_correction_stage()
     paragraph = correction_paragraph(
-        (REPO_ROOT / "prompts" / stage["prompt"]).read_text(encoding="utf-8"))
+        conftest.prompt_as_given(stage["prompt"]))
     assert "the words each finding names and nothing else" in paragraph

@@ -15,7 +15,8 @@ as whole.
 
 This story raised the page limit to a size the fallback is not reached at,
 gave the per-path search the page-fill check the batched one had, and declared
-an item cap in this repository's configuration the whole answer fits under.
+an item cap in this repository's configuration the whole answer fits under,
+which story-311 took out again once an answer past a cap was asked for in parts.
 The query job is now the GitHub adapter's, run in this process, and the page
 limit is its `search_limit` setting. The subjects, kept apart:
 
@@ -31,13 +32,15 @@ limit is its `search_limit` setting. The subjects, kept apart:
     about the deployment and what is proved here is what a limit above every
     batch buys, whatever the default is.
 
-  * **a per-path page that fills is refused.** There is nothing narrower than
-    one path to re-ask, so a per-path page holding the limit is a page the
-    tracker may have truncated with no way to find out. Driven at the job,
-    where the exit is non-zero and the refusal names the path and the limit,
-    and through the harness, which reads it as nothing known. Its
-    discriminating control is a limit the batched page fills and no per-path
-    page does, where the fallback runs and answers whole.
+  * **a per-path page that fills is never read as whole.** There is nothing
+    narrower than one path to re-ask, so a per-path page holding the limit is
+    a page the tracker may have truncated with no way to find out. Until
+    story-311 one such page refused the whole answer; since then the answer
+    keeps what the page held and names that path, and no other, as unchecked.
+    Driven at the job, whose answer names the path and the limit, and through
+    the harness, whose answer is not whole. Its discriminating control is a
+    limit the batched page fills and no per-path page does, where the
+    fallback runs and answers whole.
 
   * **a page limit above what one GitHub search answers is refused.** Since
     story-290 the adapter declares GitHub's per-search cap beside its page
@@ -53,9 +56,10 @@ limit is its `search_limit` setting. The subjects, kept apart:
     `filed_query_timeout_seconds` is what `resolve_settings` reads, and where
     it declares nothing the source default is. What either value is, and
     whether it is declared at all, is a decision about this deployment, so it
-    is read rather than restated. A question answered with more items than
-    the source default carries them all under a cap a configuration declares,
-    and drops the excess under the default, saying so.
+    is read rather than restated. A question about one path answered with more
+    items than the source default carries them all under a cap a configuration
+    declares, and under the default names the path as unchecked, with how
+    many were not read.
 
 Every absence asserted here carries a demonstration that it can fail:
 
@@ -63,9 +67,8 @@ Every absence asserted here carries a demonstration that it can fail:
     same scope under a forced limit its batched pages fill, where the per-path
     searches are made and counted — and where the answer is the same items,
     which is the fallback and the batched search agreeing at this size;
-  * "nothing was dropped from the answer" under a declared cap sits beside the
-    same answer under the source default, where the excess is dropped and
-    named;
+  * "no path was left unchecked" under a declared cap sits beside the same
+    answer under the source default, where the path is named and why;
   * "the fake was never searched" under a limit above the cap sits beside the
     same question at the cap, where the fake is searched and answers.
 
@@ -75,6 +78,7 @@ through `filed_query.query` under the harness's own default bound.
 """
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 
@@ -92,6 +96,7 @@ from test_a_filed_query_scales_with_its_scope import (  # noqa: F401
     LIMIT,
     Searches,
     THE_SCOPE_THAT_DID_NOT_ANSWER,
+    a_limit_searched_under,
     answer_for,
     file_against,
     paths_in,
@@ -189,6 +194,13 @@ def briefs_against_each_batch(filed: dict[str, tuple[str, ...]],
         for start in range(0, len(paths), BATCH)]
 
 
+def a_limit_no_batch_fills(per_batch: list[int]) -> int:
+    """A page limit above what any batch holds, and one a scope of that many
+    batches is searched for under rather than read for in one reading of
+    every filed brief, so what is counted is what the batches cost."""
+    return max(max(per_batch) + 1, a_limit_searched_under(len(per_batch)))
+
+
 def test_a_scope_whose_every_batch_outgrew_the_old_page_answers_without_the_fallback(
         tmp_path):
     """The criterion the story turns on, counted at the tracker.
@@ -216,11 +228,10 @@ def test_a_scope_whose_every_batch_outgrew_the_old_page_answers_without_the_fall
     per_batch = briefs_against_each_batch(filed, paths)
     assert len(per_batch) == math.ceil(len(paths) / BATCH)
     assert all(THE_PAGE_THAT_FILLED < count for count in per_batch), per_batch
-    a_limit_no_batch_fills = max(per_batch) + 1
 
     answer, searches = answer_under(
         tmp_path, environment, paths, config={MAX_ITEMS_KEY: len(filed)},
-        block={SEARCH_LIMIT_SETTING: a_limit_no_batch_fills})
+        block={SEARCH_LIMIT_SETTING: a_limit_no_batch_fills(per_batch)})
 
     assert answer.answered is True, answer.reason
     assert len(searches.made) == math.ceil(len(paths) / BATCH)
@@ -233,6 +244,7 @@ def test_a_scope_whose_every_batch_outgrew_the_old_page_answers_without_the_fall
         {key: tuple(sorted(carrying)) for key, carrying in filed.items()}
     assert len(answer.items) == len(filed)
     assert answer.excluded == ()
+    assert answer.unchecked == ()
 
 
 def test_the_same_scope_under_a_limit_its_pages_fill_is_re_asked_and_agrees(
@@ -240,10 +252,12 @@ def test_the_same_scope_under_a_limit_its_pages_fill_is_re_asked_and_agrees(
     """The control for the absence above, and story-131's property at this
     size: under a limit the batched pages fill, every batch is re-asked one
     path at a time, the per-path searches are made and counted, and the
-    fallback's answer is the same items as the batched one.
+    fallback's answer is the same items as the batched one. Under so small a
+    limit one reading of every filed brief is tried first, and its page fills
+    too.
 
-    The forced limit is above what any single path holds, so it is the batched
-    page alone that fills; the per-path refusal is the next section's subject.
+    The forced limit is above what any single path holds, so no path's own
+    page fills; one that does is the next section's subject.
     The answer it is compared with is asked under the limit the case above
     supplies, so the two halves differ in the limit and in nothing else.
     """
@@ -256,11 +270,10 @@ def test_the_same_scope_under_a_limit_its_pages_fill_is_re_asked_and_agrees(
         for path in paths)
     a_limit_the_batched_pages_fill = most_against_one_path + 1
     assert a_limit_the_batched_pages_fill < min(per_batch)
-    a_limit_no_batch_fills = max(per_batch) + 1
 
     whole, unfilled_cost = answer_under(
         tmp_path, environment, paths, config={MAX_ITEMS_KEY: len(filed)},
-        block={SEARCH_LIMIT_SETTING: a_limit_no_batch_fills})
+        block={SEARCH_LIMIT_SETTING: a_limit_no_batch_fills(per_batch)})
     fallen_back, filled_cost = answer_under(
         tmp_path, environment, paths,
         config={MAX_ITEMS_KEY: len(filed)},
@@ -275,7 +288,7 @@ def test_the_same_scope_under_a_limit_its_pages_fill_is_re_asked_and_agrees(
 
 
 # ==========================================================================
-# A per-path page that fills is refused rather than answered short
+# A per-path page that fills is named rather than answered as whole
 # ==========================================================================
 
 
@@ -288,15 +301,13 @@ def a_path_holding_more_than_a_page(tmp_path: Path, environment: dict,
     return hot, filed
 
 
-def test_a_per_path_page_that_fills_fails_the_whole_answer_at_the_job(
-        tmp_path):
-    """Driven at the job: the exit status is non-zero and the refusal, which is
-    the last thing it says, names the path whose page filled and the limit it
-    filled — and not a path whose page did not.
+def test_a_per_path_page_that_fills_names_that_path_alone_at_the_job(tmp_path):
+    """Driven at the job: the answer names the path whose page filled and the
+    limit it filled, and no path whose page did not.
 
     The control is the same question under a limit no page fills, which the
-    job answers with a zero exit, so the non-zero exit above is the filled
-    page's and not what any question to this tracker gets.
+    job answers naming none, so the path above is the filled page's and not
+    what any question to this tracker gets.
     """
     environment, _ledger = stub_tracker(tmp_path)
     paths = scope_of(BATCH + 2)
@@ -311,11 +322,11 @@ def test_a_per_path_page_that_fills_fails_the_whole_answer_at_the_job(
             **{SEARCH_LIMIT_SETTING: a_limit_one_path_fills}),
         environment, cwd=tmp_path)
 
-    assert result.returncode != 0, result.stdout
-    refusal = result.stderr.strip().splitlines()[-1]
-    assert hot in refusal, result.stderr
-    assert str(a_limit_one_path_fills) in refusal, result.stderr
-    assert paths[0] not in refusal, result.stderr
+    assert result.returncode == 0, result.stderr
+    document = json.loads(result.stdout)
+    assert [one["path"] for one in document["unchecked"]] == [hot]
+    assert str(a_limit_one_path_fills) in document["unchecked"][0]["reason"], document
+    assert {item["key"] for item in document["items"]} < set(filed)
 
     unfilled = conftest.run_tracker_job(
         QUERY_JOB, {"paths": list(paths)},
@@ -323,13 +334,17 @@ def test_a_per_path_page_that_fills_fails_the_whole_answer_at_the_job(
             **{SEARCH_LIMIT_SETTING: a_limit_no_page_fills}),
         environment, cwd=tmp_path)
     assert unfilled.returncode == 0, unfilled.stderr
+    whole = json.loads(unfilled.stdout)
+    assert "unchecked" not in whole
+    assert {item["key"] for item in whole["items"]} == set(filed)
 
 
-def test_a_per_path_page_that_fills_is_read_as_nothing_known(tmp_path):
+def test_a_per_path_page_that_fills_is_never_read_as_every_brief_about_it(tmp_path):
     """Driven through the harness: with the limit forced below the number of
-    briefs against one path, a scope containing that path is answered as
-    nothing known rather than as an answer carrying the truncated page; the
-    same scope under a limit no page fills is answered with every brief."""
+    briefs against one path, a scope containing that path is answered with
+    what the page held and the path named as unchecked, rather than as a whole
+    answer carrying the truncated page; the same scope under a limit no page
+    fills is answered whole with every brief."""
     environment, _ledger = stub_tracker(tmp_path)
     paths = scope_of(BATCH + 2)
     hot, filed = a_path_holding_more_than_a_page(tmp_path, environment, paths,
@@ -337,37 +352,39 @@ def test_a_per_path_page_that_fills_is_read_as_nothing_known(tmp_path):
     a_limit_one_path_fills = len(filed) - 1
     a_limit_no_page_fills = len(filed) + 1
 
-    refused, refused_cost = answer_for(
+    short, short_cost = answer_for(
         tmp_path, environment, paths,
         block={SEARCH_LIMIT_SETTING: a_limit_one_path_fills})
 
-    assert knows_nothing(refused)
-    assert hot in refused.reason, refused.reason
-    # The batched page filled first and the fallback ran: the refusal came
-    # from a per-path search, not from the batched one being read short.
-    assert len(refused_cost.batched) >= 1
-    assert hot in paths_in(refused_cost.per_path)
+    assert short.answered is True, short.reason
+    assert not short.whole
+    assert [one.path for one in short.unchecked] == [hot]
+    assert len(short.items) == a_limit_one_path_fills
+    assert {item.key for item in short.items} < set(filed)
+    # The batched page filled first and the fallback ran: the path was left by
+    # a per-path search, not by the batched one being read short.
+    assert len(short_cost.batched) >= 1
+    assert hot in paths_in(short_cost.per_path)
 
     whole, whole_cost = answer_for(
         tmp_path, environment, paths,
         block={SEARCH_LIMIT_SETTING: a_limit_no_page_fills})
 
-    assert whole.answered is True, whole.reason
+    assert whole.whole, whole.reason
     assert {item.key for item in whole.items} == set(filed)
     assert all(tuple(item.paths) == (hot,) for item in whole.items)
-    assert whole_cost.per_path == []
+    assert paths_in(whole_cost.per_path) == []
 
 
 def test_a_limit_only_the_batched_page_fills_still_falls_back_and_answers(
         tmp_path):
-    """The discriminating control: the refusal is for a per-path page that
-    fills, not for a batched page that fills.
+    """The discriminating control: a path is named for its own page that fills,
+    not for a batched page that fills.
 
     Several briefs on one path and one each on two others in the same batch: a
     limit one short of their total, and above what the hot path holds, fills
     the batched page and no per-path page, so the batch is re-asked one path
-    at a time and answered whole — the fallback story-131 added, still running
-    beneath the refusal this story added.
+    at a time and answered whole — the fallback story-131 added.
     """
     environment, _ledger = stub_tracker(tmp_path)
     paths = scope_of(BATCH)
@@ -383,7 +400,7 @@ def test_a_limit_only_the_batched_page_fills_still_falls_back_and_answers(
         tmp_path, environment, paths,
         block={SEARCH_LIMIT_SETTING: a_limit_only_the_batch_fills})
 
-    assert answer.answered is True, answer.reason
+    assert answer.whole, answer.reason
     assert {item.key for item in answer.items} == filed
     assert len(cost.batched) == 1
     assert paths_in(cost.per_path) == sorted(paths)
@@ -508,26 +525,27 @@ def test_what_this_repository_declares_or_leaves_out_is_what_the_settings_read(
 
 
 def test_the_configured_cap_is_what_the_query_obeys_rather_than_the_default(
-        tmp_path):
-    """A question answered with more items than the source default: under a
-    cap a configuration declares above that many, every item is carried and
-    nothing is dropped; under the default the excess is dropped and the drop
-    is named — which is the control for the empty `excluded` above, and the
-    item the inspector never dedupes against. The cap is this case's own, so
-    what this repository happens to declare does not decide it, and so is the
-    page limit both halves are asked under, so where the declared default sits
-    does not decide whether a page fills."""
+        tmp_path, monkeypatch):
+    """One path answered with more items than the source default: under a cap a
+    configuration declares above that many, every item is carried and the path
+    is checked; under the default the path is named as unchecked, with the cap
+    and how many items were not read — which is the control for the empty
+    `unchecked` above, and the briefs an inspection could not dedupe against.
+
+    The default is put at a number this case picks, and so are the cap and the
+    page limit both halves are asked under, so where a shipped default sits
+    decides nothing here."""
+    the_default = 3
+    monkeypatch.setattr(filed_query, "DEFAULT_MAX_ITEMS", the_default)
     environment, _ledger = stub_tracker(tmp_path)
-    paths = scope_of(BATCH)
-    filed = {file_against(tmp_path, environment, f"k-{index}",
-                          [paths[index % len(paths)]])
-             for index in range(DEFAULT_MAX_ITEMS + 1)}
-    a_cap_every_item_fits_under = len(filed)
+    paths = scope_of(1)
+    filed = {file_against(tmp_path, environment, f"k-{index}", paths)
+             for index in range(the_default + 2)}
     a_limit_no_page_fills = len(filed) + 1
 
     under_the_configured_cap, _ = answer_under(
         tmp_path, environment, paths,
-        config={MAX_ITEMS_KEY: a_cap_every_item_fits_under},
+        config={MAX_ITEMS_KEY: len(filed)},
         block={SEARCH_LIMIT_SETTING: a_limit_no_page_fills})
     under_the_default, _ = answer_for(
         tmp_path, environment, paths,
@@ -536,11 +554,12 @@ def test_the_configured_cap_is_what_the_query_obeys_rather_than_the_default(
     assert under_the_configured_cap.answered is True, \
         under_the_configured_cap.reason
     assert {item.key for item in under_the_configured_cap.items} == filed
-    assert under_the_configured_cap.excluded == ()
+    assert under_the_configured_cap.unchecked == ()
 
     assert under_the_default.answered is True, under_the_default.reason
-    assert len(under_the_default.items) == DEFAULT_MAX_ITEMS
+    assert len(under_the_default.items) == the_default
     assert {item.key for item in under_the_default.items} < filed
-    stated = " ".join(under_the_default.excluded)
+    assert [one.path for one in under_the_default.unchecked] == list(paths)
+    stated = under_the_default.unchecked[0].reason
     assert MAX_ITEMS_KEY in stated, stated
-    assert str(len(filed) - DEFAULT_MAX_ITEMS) in stated, stated
+    assert str(len(filed) - the_default) in stated, stated

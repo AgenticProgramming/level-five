@@ -1024,9 +1024,9 @@ def told_by_its_reader(template: str, target: Path, tmp_path: Path,
 
 
 def kinds_told(template: str, kinds) -> list[dict]:
-    """The kinds a template is told of a list: every one, or the defects."""
-    text = context_assembler.load_template(REPO_ROOT, template)
-    if EVERY_KIND in text:
+    """The kinds a template is told of a list, in its own words or in those of
+    a shared text it names: every one, or the defects."""
+    if EVERY_KIND in conftest.prompt_as_given(template):
         return list(kinds)
     return [kind for kind in kinds if kind[DEFECT]]
 

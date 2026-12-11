@@ -49,8 +49,21 @@ how to record it as a name a current kind replaced, naming the list's file.
 checks the envelope; the plan-time `fetch` reads the whole brief out of the
 answer and validates it, and `resolve` — what `story_lookup` calls when
 `l5-run`, `l5-status`, `l5-watch` or `l5-plan --resume` is given a key — reads
-only the canonical key and the display label. The fetch refuses on every failure; the resolution never does,
-and answers the key as typed with the reason the command could not resolve it.
+only the canonical key and the display label. A resolution asks a built-in adapter for those two alone, so it
+costs reading the issue and what placing it takes, and nothing that only
+composing the brief reads or refuses stops it; a configured command is asked
+the same document for both,
+because its contract knows no other. The fetch refuses on every failure; the
+resolution never does, and answers the key as typed with the reason it could
+not be resolved.
+
+**A part the tracker holds nowhere is refused with where it was looked for.**
+A built-in adapter names, beside the brief, each part it found nowhere and
+where it looked. Where the schema requires such a part, the refusal carries
+that, and says a brief keeps each part where the settings held it when it was
+filed, since a column setting changed afterwards is the usual reason a part
+is no longer where anything looks. An answer naming none is refused in the
+schema's words alone.
 
 **The brief itself is a plan-time input only.** Nothing here writes the brief
 anywhere, stores it or reads it back, and no coordinator, run, resume or sweep
@@ -68,6 +81,7 @@ import filed_query
 import harness_config
 import schema_validator
 import story_brief
+import tracker
 import tracker_jobs
 
 #: The shape a command answers a brief-fetch question with.
@@ -123,13 +137,16 @@ class _Answer:
 
 
 def _ask(key: str, config: dict, target_root: Path | None,
-         harness_root: Path | None) -> _Answer:
+         harness_root: Path | None, *, key_alone: bool = False) -> _Answer:
     """Ask the tracker the fetch question about `key`, once.
 
     The one place the question is asked: the settings resolved through the
     tracker seam, the adapter's query job or the configured command run under
     its bound, its stdout read as one JSON document and held to the
-    fetched-brief envelope. Raises on nothing.
+    fetched-brief envelope. `key_alone` says only the key and label are
+    wanted, which an adapter's question carries (`tracker_jobs.KEY_ALONE`);
+    a configured command is handed the same document either way. Raises on
+    nothing.
     """
     settings, problem = filed_query.resolve_settings(config)
     if problem:
@@ -145,8 +162,11 @@ def _ask(key: str, config: dict, target_root: Path | None,
             ),
             configured=False,
         )
-    question = json.dumps({"key": key}, sort_keys=True)
-    text, problem = filed_query.run_bounded(settings, question, target_root)
+    question = {"key": key}
+    if key_alone and isinstance(settings.answerer(), tracker.AdapterJob):
+        question[tracker_jobs.KEY_ALONE] = True
+    text, problem = filed_query.run_bounded(
+        settings, json.dumps(question, sort_keys=True), target_root)
     if text is None:
         return _Answer(reason=problem)
     try:
@@ -189,11 +209,15 @@ def resolve(key: str, config: dict, target_root: Path | None = None,
     or answered without a key — the key is answered as typed with the reason.
     The key is compared, never interpreted: whatever the command answers is
     the canonical key.
+
+    A built-in adapter is asked for the key and label alone, so it reads the
+    issue and what placing it takes, and an issue whose brief a fetch refuses
+    still resolves.
     """
     typed = str(key)
     if not typed.strip():
         return Resolved(typed)
-    answer = _ask(typed, config, target_root, harness_root)
+    answer = _ask(typed, config, target_root, harness_root, key_alone=True)
     if answer.document is None:
         return Resolved(typed, "", answer.reason if answer.configured else "")
     canonical = _answered(answer.document, "key")
@@ -216,6 +240,31 @@ def _refused(reason: str) -> Fetched:
     return Fetched(brief=None, reason=reason)
 
 
+#: What a refusal naming a part found nowhere says after the parts: why one is
+#: where nothing looks, and the ways out.
+KEPT_WHERE_IT_WAS_FILED = (
+    "A brief keeps each part where the settings held it when it was filed, so "
+    "a setting changed since then has to be put back, or the values given "
+    "where the settings look now"
+)
+
+
+def _nowhere_said(document: dict, brief, shape: dict) -> str:
+    """What a refusal adds for the parts `shape` requires, `brief` lacks and
+    the answer names as found nowhere: each with where it was looked for, then
+    `KEPT_WHERE_IT_WAS_FILED`. "" where there is no such part, as for an
+    answer naming none. A part the shape does not require is not said, since
+    planning reads nothing of it."""
+    missing = [one for one in document.get(tracker_jobs.FOUND_NOWHERE) or ()
+               if one[tracker_jobs.NOWHERE_PART] in shape.get("required", ())
+               and one[tracker_jobs.NOWHERE_PART] not in brief]
+    if not missing:
+        return ""
+    said = "; ".join(f"{one[tracker_jobs.NOWHERE_PART]}, looked for in "
+                     f"{one[tracker_jobs.NOWHERE_LOOKED_FOR]}" for one in missing)
+    return f". Found nowhere: {said}. {KEPT_WHERE_IT_WAS_FILED}"
+
+
 def fetch(key: str, config: dict, target_root: Path | None = None,
           harness_root: Path | None = None) -> Fetched:
     """The brief filed under `key`, or the reason it could not be planned from.
@@ -234,6 +283,10 @@ def fetch(key: str, config: dict, target_root: Path | None = None,
     the key not having resolved, and is worded differently from an answer that
     could not be obtained at all -- a command that ran and looked has said
     something a command that never ran has not.
+
+    A brief lacking a part the schema requires is refused naming, where the
+    answer says, every such part and where each was looked for
+    (`_nowhere_said`).
     """
     if not str(key).strip():
         # The one refusal made without asking the command, because there is
@@ -300,7 +353,7 @@ def fetch(key: str, config: dict, target_root: Path | None = None,
                 f"\"{schema_validator.ENTRY_REPLACES}\" on that kind, in "
                 f"{kinds.file}, and the brief is then read as that kind"
             )
-        return _refused(reason)
+        return _refused(reason + _nowhere_said(document, brief, shape))
 
     undefined = workflow_problem(brief, harness_root)
     if undefined:

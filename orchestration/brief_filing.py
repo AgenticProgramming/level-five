@@ -52,7 +52,11 @@ brief's keys rather than about a scope: its own identity's key, and the key of
 each identity it may already be filed under — under a name the list of kinds
 records its kind as replacing, and under any kind the tracker's answer reports
 for an item about its paths that the list does not account for. The filed
-query asks a tracker what it holds against this brief's paths; the receipt
+query asks a tracker what it holds against this brief's paths, and an item it
+reports is this brief where one of those keys is one the item can be
+recognised by (`filed_query.by_every_key`): its own, or one it is filed under,
+since an adapter names an item by its address and no brief is filed under
+that. The receipt
 index, the local queue and the in-flight directory beneath it — where an entry
 a sweep is filing sits until the filing is settled — are asked directly for
 the entry each key would be written to, which is a file read apiece because a
@@ -64,13 +68,26 @@ state that entry is in decides what it is evidence of: a landed entry means a
 provider named what it holds and suppresses, and the outcome says so in the
 one wording `outbox.ALREADY_FILED_LOCALLY_WORDING` declares, which names no
 directory; a pending entry, in the queue or held by a sweep, is written down
-here and seen by no tracker, so it is reported as already
-queued rather than already filed; a failed one is terminal and suppresses
+here and not known to have landed on a tracker, though an earlier attempt may
+already have made its item, which the entry then names, so it is reported as
+already queued rather than already filed, its filing not having landed; a
+failed one is terminal and suppresses
 nothing, because it is a brief that reached nobody and suppressing on it would
 lose the brief permanently with no signal. A query that could not answer costs
 dedupe and costs nothing else — the brief is filed anyway and the developer is
 told dedupe did not run, because losing dedupe is not a reason to lose the
-brief.
+brief. One whose answer left some of the brief's paths unchecked is used for
+what it did report, and the developer is told which paths and why.
+
+**Every outcome names the brief.** One the tracker holds is named by that
+item's key and title; one this harness filed earlier, by the reference it
+landed under; one waiting in the queue, by its key there, and by the item an
+earlier attempt already made where there is one. One newly filed is named by
+its title and the queue's key, and the report says that key is the queue's and
+that the tracker gives the brief one of its own when it is sent. So a person,
+or a plan recording which brief carries a gap, names it by the tracker's key
+wherever one is known. A brief refused or lost is held nowhere, so it has no
+key and is named by its title.
 
 **A brief filed over a failed entry is said so.** Filing it writes a whole
 pending entry at the key, which erases the failed entry's attempts and last
@@ -85,7 +102,7 @@ from __future__ import annotations
 
 import json
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 if __name__ == "__main__" and __package__ is None:  # pragma: no cover - launch
@@ -115,8 +132,9 @@ HARNESS_ROOT = Path(__file__).resolve().parents[1]
 #: The outcomes, one per way this can end. Each is named so that a developer
 #: reading the result is told which of them decided it, and the three dedupe
 #: outcomes are distinct because they are not the same evidence: a tracker
-#: holds it, this harness filed it, or this harness has it written down and no
-#: tracker has seen it.
+#: holds it, this harness filed it, or this harness has it written down and it
+#: is not known to have landed on a tracker, though an earlier attempt may
+#: already have made its item, which the entry then names.
 FILED = "filed"
 ALREADY_FILED = "already filed"
 ALREADY_FILED_LOCALLY = "already filed by this harness"
@@ -141,11 +159,22 @@ class Outcome:
     key — so nothing here is named after one and nothing is reported as filed
     on one.
 
-    `dedupe_ran` is a statement about the filed query alone. The local queue is
+    `title` is what the brief is called: the tracker's title for an item it
+    reported, the brief's own otherwise, and empty where the document names
+    none. `tracker_key` is the tracker's own key for it wherever one is known:
+    the item the filed query reported, the reference an earlier filing landed
+    under, or the item an earlier attempt already made for an entry still
+    waiting. It is empty where the tracker is not known to hold the brief.
+
+    `dedupe_ran` is whether the filed query checked every one of the brief's
+    paths, and is a statement about that query alone. The local queue is
     a subset that knows only what this machine filed, so reading it says
     nothing about a brief somebody else filed, and an answer nobody could get
     from the tracker is dedupe not having run whatever the queue said.
-    `dedupe_asked` is whether the question was reached at all, which is what
+    `dedupe_answered` is whether the query answered at all, and `unchecked`
+    says which paths it did not check and why, or that it checked none, and is
+    empty where it checked them all. `dedupe_asked` is whether the question
+    was reached at all, which is what
     keeps a brief refused above it from being reported as one whose dedupe
     failed — a check that never ran did not fail.
 
@@ -169,11 +198,15 @@ class Outcome:
     #: it was before.
     unaccounted: tuple[str, ...] = ()
     refiled_over_failure: bool = False
-    #: The key whose entry decided an already-filed-by-this-harness or an
-    #: already-queued outcome — the brief's own or one of its other keys — so
-    #: a caller that goes on to send or read that entry names the one this
-    #: harness holds. Empty on every other outcome.
+    #: The key whose entry decided an already-filed-by-this-harness, an
+    #: already-queued or a could-not-be-judged outcome — the brief's own or one
+    #: of its other keys — so a caller that goes on to send or read that entry
+    #: names the one this harness holds. Empty on every other outcome.
     held_under: str = ""
+    title: str = ""
+    tracker_key: str = ""
+    dedupe_answered: bool = False
+    unchecked: str = ""
 
     @property
     def filed(self) -> bool:
@@ -211,6 +244,21 @@ def read_brief(path: Path):
 #: gives them two chances to disagree about which directory answers for which
 #: state. The name this module already exposed resolves to the same object.
 local_state = outbox.local_state
+
+
+def _title_of(brief: dict) -> str:
+    """What a brief calls itself, or "" where it names no title as text."""
+    title = brief.get("title")
+    return " ".join(title.split()) if isinstance(title, str) else ""
+
+
+def _item_already_made(target_root: Path, key: str,
+                       harness_root: Path | None) -> str:
+    """The tracker item an earlier attempt already made for the entry waiting
+    under `key`, or "" where the entry names none or could not be read."""
+    held, _ = outbox.held_entries(target_root, harness_root)
+    return next((outbox.waiting(one).reference for one in held
+                 if one["key"] == key and one["state"] == outbox.PENDING), "")
 
 
 def brief_refusal(brief: dict, config: dict, target_root: Path,
@@ -295,11 +343,14 @@ def file_brief(brief: dict, config: dict, target_root: Path,
     the enqueue is made once, for a brief that survived all of them.
 
     Raises on nothing. Every failure comes back as an outcome carrying its
-    reason, so a failure to file is a status rather than a traceback.
+    reason, so a failure to file is a status rather than a traceback. Every
+    outcome names the brief, by the tracker's own key for it wherever one is
+    known.
     """
+    title = _title_of(brief)
     refused = brief_refusal(brief, config, target_root, harness_root)
     if refused is not None:
-        return refused
+        return replace(refused, title=title)
     kinds = story_brief.kind_list(
         harness_root,
         harness_config.brief_categories_file(
@@ -318,7 +369,7 @@ def file_brief(brief: dict, config: dict, target_root: Path,
     waits_on, blocked = story_brief.resolve_blockers(
         brief, key, target_root, harness_root)
     if blocked:
-        return Outcome(BLOCKERS_REFUSED, blocked)
+        return Outcome(BLOCKERS_REFUSED, blocked, title=title)
 
     paths = story_brief.bare_paths(brief)
     answer = filed_query.query(paths, config, target_root, harness_root)
@@ -331,32 +382,45 @@ def file_brief(brief: dict, config: dict, target_root: Path,
     others = story_brief.identities(
         brief, story_brief.other_names(brief, kinds, answer.items))[1:]
     aliases = tuple(outbox.identity_key(one) for one in others)
-    keys = {key, *aliases}
-    asked = {"dedupe_asked": True, "dedupe_ran": answer.answered,
+    every = (key, *aliases)
+    asked = {"dedupe_asked": True, "dedupe_ran": answer.whole,
+             "dedupe_answered": answer.answered,
              "dedupe_reason": answer.reason,
+             "unchecked": filed_query.unchecked_said(answer),
              "unaccounted": story_brief.unaccounted_report(unaccounted, kinds)}
-    if answer.answered and any(item.key in keys for item in answer.items):
+    # What the answer reports is compared by every key its items are filed
+    # under, as the inspections compare a finding.
+    known = filed_query.by_every_key(answer.items)
+    reported = next((known[one] for one in every if one in known), None)
+    if reported is not None:
         return Outcome(ALREADY_FILED,
                        "the filed query already reported it against these "
-                       "paths", **asked)
+                       "paths", title=reported.title or title,
+                       tracker_key=reported.key, **asked)
 
-    states = [local_state(target_root, one, harness_root)
-              for one in (key, *aliases)]
+    asked["title"] = title
+    states = [local_state(target_root, one, harness_root) for one in every]
     if outbox.UNJUDGED in states:
         # Filing over an entry that could not be judged could file over one
         # that is really pending, so this refuses and names the shape's file.
         return Outcome(QUEUE_UNJUDGED, outbox.entry_shape_problem(harness_root),
-                       **asked)
-    every = (key, *aliases)
+                       held_under=every[states.index(outbox.UNJUDGED)], **asked)
     if outbox.LANDED in states:
+        held = every[states.index(outbox.LANDED)]
+        reference, _ = outbox.landed_reference(target_root, held, harness_root)
         return Outcome(ALREADY_FILED_LOCALLY,
                        outbox.ALREADY_FILED_LOCALLY_WORDING,
-                       held_under=every[states.index(outbox.LANDED)], **asked)
+                       held_under=held, tracker_key=reference, **asked)
     if outbox.PENDING in states:
+        held = every[states.index(outbox.PENDING)]
+        made = _item_already_made(target_root, held, harness_root)
         return Outcome(ALREADY_QUEUED,
                        "the local queue holds it pending, so it is written "
-                       "down here and no tracker has seen it yet",
-                       held_under=every[states.index(outbox.PENDING)], **asked)
+                       "down here " + (
+                           f"and waiting to be sent, though {outbox.ITEM_ALREADY_MADE} "
+                           "an item for it on the tracker" if made else
+                           "and no tracker is known to have it yet"),
+                       held_under=held, tracker_key=made, **asked)
     # A key the queue holds *failed* reaches here deliberately and is filed: a
     # failed entry is terminal, no later sync will file it, and suppressing on
     # it would lose the brief permanently with no signal. It is replaced at the
@@ -383,6 +447,38 @@ def file_brief(brief: dict, config: dict, target_root: Path,
 # --------------------------------------------------------------------------
 
 
+#: What a brief the tracker has not been sent is told of its key there.
+KEY_STILL_TO_COME = "the tracker gives the brief a key of its own when it is sent"
+
+
+def named(outcome: Outcome) -> list[str]:
+    """What names the brief an outcome is about, a line to each fact.
+
+    Its title, with the tracker's own key for it where the tracker is known
+    to hold it. Then the queue's key, said to be the queue's, for a brief the
+    queue holds — except that the key a filing reached the queue under is
+    already on the line above, so a filed brief's is only said to be the
+    queue's — and for one this harness filed where no key of the tracker's
+    could be read. A brief refused or lost is held nowhere and is named by its
+    title alone, and a document naming no title names nothing.
+    """
+    title = f': "{outcome.title}"' if outcome.title else ""
+    said = []
+    if outcome.tracker_key:
+        said.append(f"the brief is {outcome.tracker_key} on the tracker{title}")
+    elif title:
+        said.append(f"the brief{title}")
+    if outcome.filed:
+        said.append(f"that key is the local queue's; {KEY_STILL_TO_COME}")
+    elif outcome.held_under and (outcome.outcome != ALREADY_FILED_LOCALLY
+                                 or not outcome.tracker_key):
+        coming = (f"; {KEY_STILL_TO_COME}"
+                  if outcome.outcome == ALREADY_QUEUED and not outcome.tracker_key
+                  else "")
+        said.append(f"the local queue's key for it is {outcome.held_under}{coming}")
+    return said
+
+
 def report(outcome: Outcome) -> int:
     """Say what happened, and answer with the status that says it too.
 
@@ -400,6 +496,8 @@ def report(outcome: Outcome) -> int:
         print(f"nothing was filed: {outcome.outcome}")
         if outcome.detail:
             print(f"  {outcome.detail}")
+    for said in named(outcome):
+        print(f"  {said}")
 
     # Said only where the question was reached: a brief refused above dedupe
     # did not have a dedupe that failed, and saying so would name a check that
@@ -407,10 +505,15 @@ def report(outcome: Outcome) -> int:
     if outcome.dedupe_asked:
         if outcome.dedupe_ran:
             print("  dedupe ran: the filed query answered")
+        elif outcome.dedupe_answered:
+            print(f"  dedupe ran in part: {outcome.unchecked}")
+            if outcome.filed:
+                print("      the brief was filed anyway, and one like it may "
+                      "already be filed against a path not checked")
         else:
-            said = ": " + outcome.dedupe_reason if outcome.dedupe_reason else ""
-            print(f"  dedupe did NOT run: the filed query could not answer"
-                  f"{said}")
+            said = outcome.unchecked or outcome.dedupe_reason
+            print("  dedupe did NOT run: the filed query could not answer"
+                  + (f": {said}" if said else ""))
             if outcome.filed:
                 # Said only where it is true. Losing dedupe is not a reason to
                 # lose the brief, so a query that could not answer costs

@@ -1961,16 +1961,18 @@ def test_the_filing_names_each_left_finding_a_findings_record_it_cannot_read_cos
 
 
 #: The report module's run that spends both its pass allowances: the first
-#: verdict asks for one routed finding to be corrected and another repaired;
-#: the verdict the correction pass returns to asks for both again, so the
-#: spent correction allowance abandons the first; and the verdict the repair
-#: pass returns to asks for the repair again, so the spent repair allowance
-#: abandons the second.
+#: verdict asks for one routed finding to be corrected; the verdict that pass
+#: returns to asks for it again and for another to be repaired, so the spent
+#: correction allowance abandons the first while the repair goes back without
+#: it; and the verdict the repair returns to asks for the repair again, so the
+#: spent repair allowance abandons the second.
 ABANDONED_FOUND = [reported.FOR_CORRECTION, reported.FOR_REPAIR]
 ASKING_FOR_BOTH = reported.passing(
     correctable=[reported.correcting(reported.FOR_CORRECTION)],
     repairable=[reported.repairing_entry(reported.FOR_REPAIR)])
-ABANDONING = [ASKING_FOR_BOTH, ASKING_FOR_BOTH,
+ABANDONING = [reported.passing(
+                  correctable=[reported.correcting(reported.FOR_CORRECTION)]),
+              ASKING_FOR_BOTH,
               reported.passing(
                   repairable=[reported.repairing_entry(reported.FOR_REPAIR)])]
 

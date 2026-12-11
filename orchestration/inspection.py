@@ -53,7 +53,19 @@ index is not a fallback for a query that failed, and the query is not a
 fallback for an index that is empty. A fallback would make the answer depend
 on which source responded, and story-093 went out of its way to make nothing
 known distinguishable from nothing filed precisely so a caller can say dedupe
-did not run. **`.harness/requests/` is
+did not run.
+
+**What the tracker reported is compared by every key it is filed under.** A
+finding's keys are digests of what it would be filed under, and an adapter
+names an item by the issue's address, so an item is recognised by the keys it
+says it is filed under as well as by its own (`by_every_key`, which is
+`filed_query`'s). What no key of a finding matches is for the Inspector to
+recognise by reading: every brief the query reported is written to one file
+(`ALREADY_FILED_LIST`), an inspection's prompt names that file and says to look
+each finding up in it, and no brief's title or text is in the prompt itself, so
+what a prompt costs does not grow with the backlog.
+
+**`.harness/requests/` is
 deliberately not a third source.** It holds the hand-written briefs a developer
 filed by editing a file, and a request file carries no slug, no category and no
 key, so there is nothing there to compare against the identity a brief is filed
@@ -78,10 +90,11 @@ asked about under its own key and its recorded names alone.
 
 **Which state a queue entry is in decides what it is evidence of.** A landed
 entry means the provider named what it holds, so it suppresses. A pending entry
-is in the queue, or held by a sweep that is filing it, and not yet on any
-tracker, so it is reported as already queued
-rather than already filed — treating it as filed would let the report claim it
-filed something new when nothing external has seen it. A failed entry is
+is in the queue, or held by a sweep that is filing it, and not known to have
+landed on a tracker, though an earlier attempt may already have made its item,
+so it is reported as already queued rather than already filed — its filing has
+not landed, and treating it as filed would let the report claim something not
+yet known. A failed entry is
 terminal and no later sync will file it, so it must not suppress: a failed entry
 is a finding that reached nobody, and suppressing on it would lose the finding
 permanently with no signal. "It is in the queue" is the tempting wrong rule.
@@ -90,7 +103,8 @@ permanently with no signal. "It is in the queue" is the tempting wrong rule.
 this machine filed; another machine's filings and anything filed by hand are
 invisible to it, so it can miss a duplicate the query would catch. That is why
 it is an addition rather than a replacement, and why `Report.dedupe_ran` remains
-a statement about the filed query alone.
+a statement about the filed query alone: that it checked every path of every
+scope.
 
 **What an inspection cost is carried, never re-derived.** The runner's own
 result already reports what its invocation spent, so that figure is kept rather
@@ -147,8 +161,10 @@ what it excluded: already filed by the tracker, already filed by this harness,
 already queued, malformed, an unknown workflow, beneath the severity floor, past
 the cap, lost by the queue.
 A scope whose filed query could not answer is reported as dedupe not having run,
-in those terms, and its findings are filed anyway — losing dedupe is not a
-reason to lose the findings.
+in those terms, and one whose answer left paths unchecked names each of them
+and why, in the filed query's one wording. What was read for the other paths is
+used, and the findings are filed anyway — losing dedupe is not a reason to lose
+the findings.
 
 **One `l5-inspect` works in a working tree at a time, and says when it began
 and when it ended.** Every inspection made in a tree writes its findings to one
@@ -235,6 +251,13 @@ BRIEF_SCHEMA = "story-brief"
 FINDINGS_ARTIFACT = "inspection-findings.json"
 INSPECTION_LOG = "inspection.log"
 
+#: Where the briefs the filed query reported are listed for an inspection, one
+#: to a line, beside the findings artifact and for the same reason: the
+#: invocation reads it with the tools it already has. It stands from before the
+#: first invocation until after the last, and no prompt names one an earlier
+#: inspection left.
+ALREADY_FILED_LIST = "already-filed.jsonl"
+
 #: The one tool a turn whose whole output is a file needs, granted on top of
 #: whatever the target already grants a stage, so an inspector can search the
 #: way a stage can and can also deliver.
@@ -302,10 +325,11 @@ ALREADY_FILED = "already filed"
 ALREADY_FILED_LOCALLY = "already filed by this harness"
 
 #: This harness holds it pending, in the queue or held by a sweep that is
-#: filing it: this harness has it written down and no tracker has seen it.
-#: Distinct from both reasons above because it is not the same evidence —
-#: nothing external holds it, so reporting it as filed would claim something
-#: that has not happened.
+#: filing it: this harness has it written down and it is not known to have
+#: landed on a tracker, though an earlier attempt may already have made its
+#: item. Distinct from both reasons above because it is not the same evidence —
+#: its filing has not landed, so reporting it as filed would claim something
+#: not yet known.
 ALREADY_QUEUED = "already queued"
 
 MALFORMED = "malformed"
@@ -815,6 +839,12 @@ class Dedupe:
     `ran` false is dedupe not having run for that scope. The inspection files
     what it found anyway: a query that could not answer costs dedupe and costs
     nothing else, which is the same bias the query module itself takes.
+
+    `unchecked` is how many of the scope's paths were not checked in full and
+    `unchecked_said` names them and why, as `filed_query.unchecked_said` words
+    it, or says that none was checked. Both are empty where every path was,
+    and an answer that left some unchecked is still one that ran: what it
+    reported is used.
     """
 
     scope: str
@@ -822,6 +852,21 @@ class Dedupe:
     known: int = 0
     reason: str = ""
     excluded: tuple[str, ...] = ()
+    unchecked: int = 0
+    unchecked_said: str = ""
+
+    @property
+    def whole(self) -> bool:
+        """Whether every path of the scope was checked."""
+        return self.ran and not self.unchecked
+
+
+#: How an answer's items are recognised and what it left unchecked is worded,
+#: each derived once in the query's own module and reached here by the filing
+#: at a run's completion, which compares and reports on the terms an
+#: inspection does.
+by_every_key = filed_query.by_every_key
+unchecked_said = filed_query.unchecked_said
 
 
 #: What this harness has already filed, derived in the one module where the two
@@ -1017,7 +1062,11 @@ class Report:
 
     @property
     def dedupe_ran(self) -> bool:
-        """Whether a filed query was asked and every scope's answered.
+        """Whether a filed query was asked and checked every path of every scope.
+
+        False where a scope's query did not answer, and where its answer left
+        any of the scope's paths unchecked: what was filed about such a path
+        may already be filed.
 
         A statement about the filed query alone, deliberately: the local index
         is a subset that knows only what this machine filed, so a duplicate
@@ -1028,7 +1077,7 @@ class Report:
         no filed query — a bound it could not obey, nothing in scope — did not
         run dedupe, and the vacuous true an empty list would give says it did.
         """
-        return bool(self.dedupe) and all(one.ran for one in self.dedupe)
+        return bool(self.dedupe) and all(one.whole for one in self.dedupe)
 
     @property
     def inspection_made(self) -> bool:
@@ -1335,33 +1384,65 @@ def _mark(target_root: Path, config: dict, act: str, said: str) -> str:
     return ""
 
 
-def _already_filed_block(answer) -> str:
-    """The items the query reported, rendered as data for the Inspector.
+def already_filed_list(artifact: Path) -> Path:
+    """Where the briefs the query reported are listed for the Inspector:
+    beside the findings artifact, `artifact`."""
+    return artifact.with_name(ALREADY_FILED_LIST)
 
-    Data to recognise its own earlier work by, and not instructions: the
-    deterministic drop below removes every finding filed under any key it may
-    already be filed under — its own identity's, and the identities its kind is
-    given under a name the list records as replaced or under a kind this answer
-    reports that the list does not account for — so what reaches the model is
-    the rest, items a query reported that this module could not match by any
-    of those keys, which is exactly what a reader rather than a comparison is
-    needed for.
+
+def _write_already_filed(listed: Path, items) -> None:
+    """Write each item the query reported to `listed`, one to a line as JSON.
+
+    A line opens with the item's title, so a reader scanning the file meets
+    what each brief is before its text; then its key, the paths it carries and
+    its text. UTF-8 with Unix line endings on every system, as every text the
+    harness writes.
+    """
+    listed.write_text(
+        "".join(
+            json.dumps({"title": item.title, "key": item.key,
+                        "paths": list(item.paths), "text": item.summary},
+                       ensure_ascii=False) + "\n"
+            for item in items),
+        encoding="utf-8", newline="\n")
+
+
+def _already_filed_block(answer, listed: Path | None = None) -> str:
+    """What the query established, rendered as data for the Inspector.
+
+    It says how many briefs the query reported and names the file listing them
+    (`listed`), and holds no brief's title or text: the Inspector looks each
+    finding up there, as its prompt says to. The deterministic drop removes
+    every finding filed under any key it may already be filed under, so what
+    the reading is for is the rest — the same work filed in other words —
+    which a reader rather than a comparison is needed for.
+
+    It says nothing is filed only where the answer is whole and empty, that
+    nothing is known where the query did not answer, and otherwise names each
+    path that was not checked and why.
     """
     if not answer.answered:
         return ("The query that would say what is already filed did not answer, "
                 "so nothing is known about it and dedupe has not run for this "
-                f"scope: {answer.reason}")
-    if not answer.items:
+                f"scope: {unchecked_said(answer)}")
+    if not answer.items and answer.whole:
         return "Nothing is already filed against these paths."
-    return "\n\n".join(
-        "\n".join(filter(None, [
-            f"key: {item.key}",
-            f"title: {item.title}",
-            f"summary: {item.summary}" if item.summary else "",
-            f"paths: {', '.join(item.paths)}" if item.paths else "",
-        ]))
-        for item in answer.items
-    )
+    said = []
+    if answer.items:
+        said.append(
+            f"The query reported {len(answer.items)} brief(s) already filed against "
+            "these paths. This file lists them, one to a line as JSON, each opening "
+            "with its title, then its key, the paths it is filed against and the "
+            f"opening of its text:\n\n\t{listed}")
+    else:
+        said.append("The query reported no brief, and it did not check every path, so "
+                    "it has not said that nothing is filed.")
+    if not answer.whole:
+        said.append(
+            f"The check is not whole: {unchecked_said(answer)}. A brief about such a "
+            "path may be filed that the query did not report, so file what you find "
+            "about it.")
+    return "\n\n".join(said)
 
 
 def _severity_floor_block(min_severity: int) -> str:
@@ -1393,9 +1474,11 @@ def _severity_floor_block(min_severity: int) -> str:
 
 def _render(harness_root: Path, target_root: Path, config: dict, scope: Scope,
             paths: tuple[str, ...], answer, artifact: Path,
-            min_severity: int = DEFAULT_MIN_SEVERITY) -> str:
+            min_severity: int = DEFAULT_MIN_SEVERITY,
+            listed: Path | None = None) -> str:
     """The prompt one invocation is given, telling the kinds of the target's
-    own list where it names one."""
+    own list where it names one, and naming `listed`, the file the briefs
+    already filed are listed in, where `answer` reported any."""
     context = context_assembler.schema_context(
         harness_root,
         harness_config.brief_categories_file(target_root, config, harness_root),
@@ -1416,7 +1499,7 @@ def _render(harness_root: Path, target_root: Path, config: dict, scope: Scope,
     context["repository_standards"] = context_assembler.standards_context(
         target_root, config
     )["repository_standards"] or None
-    context["already_filed"] = _already_filed_block(answer)
+    context["already_filed"] = _already_filed_block(answer, listed)
     context["severity_floor"] = _severity_floor_block(min_severity)
     context["findings_path"] = str(artifact)
     context["workflow_candidates"] = workflow_selection.candidate_block(
@@ -1636,7 +1719,7 @@ def _severity(finding) -> int | None:
 def _one_invocation(scope: Scope, target_root: Path, config: dict,
                     harness_root: Path, bound: Bounds, paths: tuple[str, ...],
                     answer, artifact: Path, log_path: Path, runner,
-                    effort: str | None = None):
+                    effort: str | None = None, listed: Path | None = None):
     """Invoke the Inspector once and read back what it wrote.
 
     Returns `(document, problem, cost)`: the envelope the invocation wrote and
@@ -1661,7 +1744,11 @@ def _one_invocation(scope: Scope, target_root: Path, config: dict,
 
     `effort` is passed to the runner only where one was given, so an invocation
     under no declaration — every broad-mode one — is made with exactly the
-    arguments it was made with before the keyword existed.
+    arguments it was made with before the keyword existed. `listed` is the
+    file the prompt names the briefs already filed in. It is the caller's to
+    write before the first invocation and to remove after the last, so the
+    retry is pointed at the same one; an invocation that raises removes it,
+    since the caller is not reached again.
     """
     artifact.unlink(missing_ok=True)
     try:
@@ -1670,7 +1757,7 @@ def _one_invocation(scope: Scope, target_root: Path, config: dict,
             granted.append(DELIVERY_TOOL)
         invoked = runner(
             _render(harness_root, target_root, config, scope, paths, answer,
-                    artifact, bound.min_severity),
+                    artifact, bound.min_severity, listed),
             stage=f"inspector:{scope.label}",
             cwd=target_root,
             log_path=log_path,
@@ -1692,6 +1779,10 @@ def _one_invocation(scope: Scope, target_root: Path, config: dict,
         # and a result carrying no cost both leave it None.
         cost = _reported_cost(invoked)
         document, problem = _read_findings(artifact, harness_root)
+    except BaseException:
+        if listed is not None:
+            listed.unlink(missing_ok=True)
+        raise
     finally:
         artifact.unlink(missing_ok=True)
     return document, problem, cost
@@ -1704,14 +1795,17 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
     """One scope: ask what is filed, invoke once, and read what was written.
 
     The order is the point. What is already filed against this scope's paths is
-    asked for *before* the invocation and injected into the prompt as data, and
-    a finding any of whose keys matches an item the query reported is dropped
-    without the model being asked about it a second time — its own identity's
-    key, and the keys of the identities its kind is given under a name the
-    list records as replaced or under a kind this answer reports that the list
-    does not account for. A query that could not answer is recorded as dedupe
-    not having run for this scope and the findings are filed anyway, asked
-    about under their own keys and recorded names alone.
+    asked for *before* the invocation and listed in a file the prompt names
+    (`ALREADY_FILED_LIST`), which stands through the retry and is removed
+    after it. A finding any of whose keys an item the query reported can be
+    recognised by is dropped without the model being asked about it a second
+    time — its own identity's key, and the keys of the identities its kind is
+    given under a name the list records as replaced or under a kind this
+    answer reports that the list does not account for. A query that could not
+    answer is recorded as dedupe not having run for this scope and the findings
+    are filed anyway, asked about under their own keys and recorded names
+    alone; one whose answer left paths unchecked is recorded with them, and
+    what it did report is used.
 
     `index` is the local queue read once for the whole inspection and handed
     down, because the queue is not scoped. It defaults to an empty index, so a
@@ -1759,11 +1853,13 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
         known=len(answer.items),
         reason=answer.reason,
         excluded=answer.excluded,
+        unchecked=len(answer.unchecked),
+        unchecked_said=unchecked_said(answer),
     )
     # The two sources are a union, decided by `already_filed`: a finding
     # either of them knows is dropped, and neither source's answer depends on
     # the other having answered.
-    known = frozenset(item.key for item in answer.items)
+    known = by_every_key(answer.items)
     # The list of kinds, read afresh for this scope, and the kinds this
     # scope's answer reported that it does not account for: a finding is
     # asked about under the names its kind is recorded as replacing and under
@@ -1779,9 +1875,16 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
 
     artifact, log_path = findings_paths(target_root, config)
     artifact.parent.mkdir(parents=True, exist_ok=True)
+    listed = already_filed_list(artifact)
     invoke = (scope, target_root, config, harness_root, bound, paths, answer,
-              artifact, log_path, runner, effort)
+              artifact, log_path, runner, effort, listed)
 
+    # An inspection killed before it finished leaves its list behind, and that
+    # one is never what this prompt names: it is removed whether or not this
+    # answer reported anything to list.
+    listed.unlink(missing_ok=True)
+    if answer.items:
+        _write_already_filed(listed, answer.items)
     document, first_problem, first_cost = _one_invocation(*invoke)
     costs = [first_cost]
     result.invocations = 1
@@ -1798,6 +1901,9 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
         document, second_problem, second_cost = _one_invocation(*invoke)
         costs.append(second_cost)
         result.invocations = 2
+    # Both invocations have read it, and it lists what was filed at a moment
+    # that has passed. One that raised removed it on the way out.
+    listed.unlink(missing_ok=True)
 
     # Summed on the terms the single figure was carried on: a cost neither
     # invocation reported stays None rather than becoming zero, because zero is
@@ -1932,12 +2038,14 @@ def already_filed(keys, known, index: LocalIndex, named: str,
     harness decides what becomes of a finding: an inspection, broad or narrow,
     before it files what it found or routes it to the story, and the filing at
     a run's completion before it files what the run left. `keys` is every key the finding may be filed under — `identity_keys`
-    gives them — `known` is the keys the tracker's answer reported, empty where
-    no answer was had, and `index` is the local record this harness keeps,
-    read once by the caller.
+    gives them — `known` is every key the items of the tracker's answer can be
+    recognised by, each with its item (`by_every_key`), empty where no answer
+    was had, and `index` is the local record this harness keeps, read once by
+    the caller.
 
     Asked in order, and the order decides only which source the reader is told
-    knew it: the tracker reported one of the keys (`ALREADY_FILED`); this
+    knew it: the tracker reported an item filed under one of the keys, which
+    the drop names (`ALREADY_FILED`); this
     harness's record holds one landed (`ALREADY_FILED_LOCALLY`, worded as
     `outbox.ALREADY_FILED_LOCALLY_WORDING`); this harness holds one pending,
     in the queue or held by a sweep that is filing it (`ALREADY_QUEUED`).
@@ -1949,16 +2057,19 @@ def already_filed(keys, known, index: LocalIndex, named: str,
     `local_index`. An index that could not be read holds no keys, which costs
     the local half of the check and nothing else.
     """
-    if keys & known:
+    item = next((known[key] for key in known if key in keys), None)
+    if item is not None:
         return Drop(ALREADY_FILED,
-                    f"{named}: the filed query already reported it", severity)
+                    f"{named}: the filed query already reported it, as {item.key} "
+                    f"({item.title})", severity)
     if keys & index.landed:
         return Drop(ALREADY_FILED_LOCALLY,
                     f"{named}: {outbox.ALREADY_FILED_LOCALLY_WORDING}", severity)
     if keys & index.queued:
-        # Written down here and seen by no tracker, so it is not the same
-        # evidence a landed entry is: it is reported as already queued, and
-        # the report does not count it as newly filed.
+        # Written down here and not known to have landed on a tracker, though
+        # an earlier attempt may already have made its item, so it is not the
+        # same evidence a landed entry is: it is reported as already queued,
+        # and the report does not count it as newly filed.
         return Drop(ALREADY_QUEUED,
                     f"{named}: the local queue holds it pending, not yet filed",
                     severity)

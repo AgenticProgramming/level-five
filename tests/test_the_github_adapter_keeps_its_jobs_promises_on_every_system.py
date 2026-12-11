@@ -1216,9 +1216,10 @@ def test_the_dedupe_answer_reports_only_issues_whose_body_carries_an_asked_marke
 @pytest.mark.parametrize("limit", [BELOW_THE_MOST, THE_MOST], ids=["below-the-most",
                                                                    "at-the-most"])
 def test_a_single_path_dedupe_page_that_fills_names_the_remedy(limit, tmp_path, monkeypatch):
-    """The batched search fills, so the path is searched alone, and that page
-    fills too: there is no narrower search, so what is filed is not known,
-    and the failure says what changes it as the key search's does."""
+    """There is no narrower search than one for a single path, so a page of it
+    that fills leaves what is filed for the path not known in full. Since
+    story-311 the job answers, naming the path as unchecked, and why says
+    what changes it as the key search's failure does."""
     environment, ledger = conftest.fake_tracker(tmp_path)
     phrase = path_phrase(AN_ASKED_PATH)
     the_searches_answer(monkeypatch, {phrase: a_page(limit, phrase)})
@@ -1226,20 +1227,25 @@ def test_a_single_path_dedupe_page_that_fills_names_the_remedy(limit, tmp_path, 
     answer = run(tracker.QUERY, {"paths": [AN_ASKED_PATH]}, environment, tmp_path,
                  block={SEARCH_LIMIT: str(limit)})
 
-    assert answer.returncode not in (0, None), answer
-    assert answer.stdout.strip() == ""
-    said = answer.stderr
-    assert AN_ASKED_PATH in said and SEARCH_LIMIT in said and str(limit) in said, said
+    assert answer.returncode == 0, answer.stderr
+    document = json.loads(answer.stdout)
+    # No issue of the page carries the path's marker, so none is reported.
+    assert document["items"] == []
+    (left,) = document["unchecked"]
+    assert left["path"] == AN_ASKED_PATH
+    said = left["reason"]
+    assert SEARCH_LIMIT in said and str(limit) in said, said
     if limit < THE_MOST:
         assert str(THE_MOST) in said and CANNOT_BE_RAISED not in said, said
     else:
         assert CANNOT_BE_RAISED in said, said
-    # The control: a page one short of the limit is answered.
+    # The control: a page one short of the limit is answered for in full, and
+    # its answer names nothing as unchecked.
     the_searches_answer(monkeypatch, {phrase: a_page(limit - 1, phrase)})
     answered = run(tracker.QUERY, {"paths": [AN_ASKED_PATH]}, environment, tmp_path,
                    block={SEARCH_LIMIT: str(limit)})
     assert answered.returncode == 0, answered.stderr
-    assert json.loads(answered.stdout)["items"] == []
+    assert json.loads(answered.stdout) == {"items": []}
 
 
 # ---------------------------------------------------------------------------

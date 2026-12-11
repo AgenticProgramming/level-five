@@ -54,12 +54,17 @@ hidden marker in the description, and its key, paths, slug and the kind it
 was filed under are in markers (`tracker_jobs.read_entry`). The kind's own
 label, under `category_label_prefix`, is applied only where no scope holds
 the kind, and a filing tried again applies it only where the issue carries no
-kind label, as it adds a scoped label only where the issue holds none in that
-scope. A fetch reads each part back from the issue's labels and description
-as they are now (`tracker_jobs.fetched`), so a label a person corrects
-reaches the next plan; more than one label in one classification scope, or
-more than one kind label, fails the fetch naming them rather than answering a
-guess. The "Blocked by" lines the adapter writes are left out of the body read
+label naming a kind (`tracker_jobs.kind_labels`), as it adds a scoped label
+only where the issue holds none in that scope; and where a `*_scope` setting
+was emptied while the filing waited, the issue an earlier attempt made is
+given the part's marker (`tracker_jobs.with_missing_markers`). A fetch reads
+each part back from the issue's labels and description as they are now
+(`tracker_jobs.fetched`), so a label a person corrects reaches the next plan,
+and names each part it finds nowhere with where it looked; more than one label
+in one classification scope, or more than one kind label, fails the fetch
+naming them rather than answering a guess. A question asking for a key alone
+reads the issue and what placing it takes, and none of this. The "Blocked by"
+lines the adapter writes are left out of the body read
 back, for a fetch and for the dedupe's summary alike (`_without_blocked_by`),
 since they are the adapter's words and not the brief's. A line is taken for
 one only where it stands directly above the key marker and names nothing but
@@ -139,16 +144,21 @@ that is not beneath its server's root, or a root that cannot be read, fails
 the job before anything is written.
 
 **A pass is trusted by role or by name.** A recorded pass is trusted where
-its author is named in `trusted_accounts` or is a member of the project,
-directly or inherited, at `trusted_minimum_role` or above; a project or group
-access token posts as a bot user who is a member at the token's role. A member
+its author is named in `trusted_accounts`, letter case ignored as GitLab
+ignores it in an account's name (`tracker_jobs.same_name`), or is a member of
+the project, directly or inherited, at `trusted_minimum_role` or above; a
+project or group access token posts as a bot user who is a member at the
+token's role. A member
 whose role comes through a group shared with the project is counted where
 GitLab lists them to the account the lookup reads as, which `_trusted` says
 when; where GitLab does not, their passes are trusted only by name.
 
 A refused read is asked again and a refused write is not, and the status job
 only reads. Each job answers as a command would: an exit status and what it
-printed, and a job that runs past its bound answers as a command killed at it.
+printed, and a job that runs past its bound answers as a command killed at it,
+except a question asking what is filed that had already read some briefs,
+which answers those filed against the asked paths and names every asked path
+(`tracker_jobs.dedupe_answer`).
 """
 from __future__ import annotations
 
@@ -228,7 +238,9 @@ def _scope_setting(part: str) -> adapters.Setting:
     return adapters.Setting(
         f"{part}_scope", _T, "",
         f"The scope a brief's {part} is held under as a scoped label, and read back "
-        f"from by a fetch; empty holds it in {elsewhere} instead.")
+        f"from by a fetch; empty holds it in {elsewhere} instead. Changing this moves "
+        "nothing already filed: each brief keeps the part where this named when it "
+        "was filed.")
 
 
 SETTINGS: tuple[adapters.Setting, ...] = (
@@ -285,7 +297,8 @@ SETTINGS: tuple[adapters.Setting, ...] = (
                      "trusted_accounts.",
                      choices=tuple(ROLES)),
     adapters.Setting("trusted_accounts", adapters.TEXT_LIST, (),
-                     "Accounts whose recorded suite pass CI trusts whatever their role."),
+                     "Accounts whose recorded suite pass CI trusts whatever their role. "
+                     "Letter case is ignored in each name, as GitLab ignores it."),
     *tracker_jobs.CLOSE_SETTINGS,
     *tracker_jobs.READ_SETTINGS,
 )
@@ -300,7 +313,10 @@ SUMMARY = (
     "written as scoped labels, <scope>::<value>. An empty column writes no "
     "status label; a part of a brief's classification with no scope is held in a "
     "hidden marker in the issue's text instead, and the kind in its own label. "
-    "GitLab makes any label the project lacks. "
+    "Changing a scope setting moves nothing already filed: a brief keeps each "
+    "part where the settings held it when it was filed, so put a changed scope "
+    "back, or give the values where the settings look now, before planning an "
+    "older brief. GitLab makes any label the project lacks. "
     "GitLab's adapter offers no file for closing a merged story's brief: with "
     "close_merged_briefs at yes, a brief is closed only once a job of the "
     "project's own CI runs l5-tracker close --before \"$CI_COMMIT_BEFORE_SHA\" "
@@ -438,9 +454,10 @@ class _Job(tracker_jobs.Job):
     """One job's state, the project it is about once it is known, and the web
     root of each GitLab it has read an address on."""
 
-    def __init__(self, settings: dict, timeout: float, cwd, env):
+    def __init__(self, settings: dict, timeout: float, cwd, env,
+                 declared: tracker.Declared | None = None):
         # The clock is this module's, read when the job starts.
-        super().__init__(settings, timeout, cwd, env, clock=time)
+        super().__init__(settings, timeout, cwd, env, clock=time, declared=declared)
         self.host = settings["host"].strip()
         self._project = ""
         self._project_answer: dict | None = None
@@ -454,6 +471,14 @@ class _Job(tracker_jobs.Job):
         each whose `*_scope` is set."""
         return tuple(part for part in tracker_jobs.CLASSIFICATION
                      if self.settings[f"{part}_scope"])
+
+    def looked_for(self, part: str) -> str:
+        """The scope that should hold `part`, in which the issue carries no
+        label, or no scope, and the setting that is empty."""
+        scope = self.settings[f"{part}_scope"]
+        if not scope:
+            return f"no scope, because the {part}_scope setting is empty"
+        return f"the scope {scope}, in which the issue carries no label"
 
     def own_label(self, label: str) -> bool:
         """The filing label, the rejection label, and every label in a scope
@@ -509,7 +534,7 @@ class _Job(tracker_jobs.Job):
         """What GitLab answers about the project a bare number resolves to —
         the configured one, or the one glab resolves from the target's git
         remote — read at most once in the job; where it cannot be read, the
-        fetch of `key` fails, saying so."""
+        fetch or the resolving of `key` fails, saying so."""
         if self._project_answer is None:
             configured = self.settings["project"].strip()
             read = self.get(f"projects/{_segment(configured)}" if configured
@@ -582,11 +607,14 @@ class _Job(tracker_jobs.Job):
                   f"{server} serves its web pages, so it names nothing there and nothing "
                   "was written")
 
-    def pages(self, endpoint: str, query: dict, *,
-              host: str | None = None) -> tuple[list | None, str]:
+    def pages(self, endpoint: str, query: dict, *, host: str | None = None,
+              found: list | None = None) -> tuple[list | None, str]:
         """Every item a listing holds, read page by page until one comes back
-        short; or None and why, where a page could not be read."""
-        found: list = []
+        short; or None and why, where a page could not be read. `found`, where
+        a caller gives one, is the list each page's items are added to as it
+        is read, so what was read before a page that could not be, or before
+        the job's time ran out, is the caller's still."""
+        found = [] if found is None else found
         page = 1
         while True:
             asked = urlencode({**query, "per_page": PAGE_SIZE, "page": page})
@@ -703,7 +731,7 @@ def _wanted_labels(job: _Job, entry: tracker_jobs.Entry) -> list[tuple[str, str]
         wanted.append((settings["label"], ""))
     category = entry.classification["category"]
     if category and "category" not in job.classification_columns():
-        wanted.append((f"{settings['category_label_prefix']}{category}", ""))
+        wanted.append((tracker_jobs.kinds_own_label(job, category), ""))
     for part in tracker_jobs.CLASSIFICATION:
         scope, value = settings[f"{part}_scope"], entry.classification[part]
         if scope and value:
@@ -739,15 +767,17 @@ def _add_missing_labels(job: _Job, entry: tracker_jobs.Entry, issue: dict,
                         address: str) -> None:
     """On an issue found under its own key, add in one edit whatever label it
     lacks: a scoped label only where it holds none in that scope, and the
-    kind's own label only where it carries no kind label
-    (`tracker_jobs.kind_labels`), so a value or a kind somebody corrected
+    kind's own label only where it carries none naming a kind
+    (`tracker_jobs.shows_a_kind`), so a value or a kind somebody corrected
     while the filing waited stays as they left it."""
     held = _labels(issue)
     scopes = {scope_of(one) for one in held}
-    shows_a_kind = bool(tracker_jobs.kind_labels(job, held))
+    category = entry.classification["category"]
+    kinds_own = tracker_jobs.kinds_own_label(job, category)
+    shows_a_kind = tracker_jobs.shows_a_kind(job, category, held)
     missing = [label for label, scope in _wanted_labels(job, entry)
                if label not in held and not (scope and scope in scopes)
-               and not (shows_a_kind and tracker_jobs.kind_labels(job, [label]))]
+               and not (shows_a_kind and label == kinds_own and not job.own_label(label))]
     if not missing:
         return
     added = job.write("PUT", f"projects/{job.project()}/issues/{issue.get('iid')}",
@@ -755,6 +785,25 @@ def _add_missing_labels(job: _Job, entry: tracker_jobs.Entry, issue: dict,
     if added.returncode != 0:
         job.fail(f"the issue is filed at {address} but the labels {', '.join(missing)} "
                  f"could not be added{said(added)}")
+
+
+def _finish_the_description(job: _Job, entry: tracker_jobs.Entry, issue: dict,
+                            address: str) -> dict:
+    """The issue found under its own key, its description given the marker of
+    each part of the brief held nowhere (`tracker_jobs.with_missing_markers`),
+    or as it was where none is missing and nothing is written. The issue is
+    answered as it then stands, so what is written into its description after
+    this is written over these markers too."""
+    updated = tracker_jobs.with_missing_markers(
+        job, entry, str(issue.get("description") or ""))
+    if updated is None:
+        return issue
+    written = job.write("PUT", f"projects/{job.project()}/issues/{issue.get('iid')}",
+                        {"description": updated})
+    if written.returncode != 0:
+        job.fail(f"the issue is filed at {address} but the parts of its brief no scope is to "
+                 f"hold could not be written into its description{said(written)}")
+    return {**issue, "description": updated}
 
 
 def _key_marker_at(rows: list[str], fenced: list[bool]) -> int | None:
@@ -928,6 +977,7 @@ def _sync(job: _Job, question: bytes) -> str:
     else:
         address = _address(job, issue, f"the issue filed under {entry.key}")
         job.made = address
+        issue = _finish_the_description(job, entry, issue, address)
         _add_missing_labels(job, entry, issue, address)
     if blockers:
         _record_blockers(job, issue, address, blockers, places)
@@ -943,9 +993,10 @@ def _carries(issue: dict, label: str) -> bool:
     return any(one.casefold() == wanted for one in _labels(issue))
 
 
-def _briefs(job: _Job) -> list[dict]:
+def _briefs(job: _Job) -> tuple[list[dict], Exception | None]:
     """Every open issue carrying the filing label, and every closed one
-    carrying it and the rejection label where one is set.
+    carrying it and the rejection label where one is set; and what stopped
+    the reading where something did, None where every page was read.
 
     The dedupe question is answered by reading these rather than by searching,
     because GitLab's issue search reads every term as AND and has no OR:
@@ -962,32 +1013,42 @@ def _briefs(job: _Job) -> list[dict]:
     costs a page of 100 per hundred briefs, 1.3 to 2.0 seconds a page, and this
     repository's own tracker held 100 open issues and 158 closed as not
     planned, 3 pages. So the cost grows with the open and rejected briefs
-    rather than with the scope. A page that cannot be read fails the answer
-    rather than shortening it.
+    rather than with the scope.
+
+    A page that cannot be read, and the job's time running out, stop the
+    reading, and the briefs read before it are answered beside what stopped
+    it. Which paths the briefs not read carry is not known, so a reading that
+    stopped vouches for no path.
     """
     settings = job.settings
     label, rejected = settings["label"], settings["rejected_label"]
-    endpoint = f"projects/{job.project()}/issues"
-    opened = {"state": "opened"}
-    if label:
-        opened["labels"] = label
-    found, why = job.pages(endpoint, opened)
-    if found is None:
-        job.fail("the open briefs could not all be read, so what is filed is not known"
-                 f"{why}")
-    briefs = [one for one in found if isinstance(one, dict)
+    opened: list = []
+    closed: list = []
+    stopped = None
+    try:
+        endpoint = f"projects/{job.project()}/issues"
+        asked = {"state": "opened"}
+        if label:
+            asked["labels"] = label
+        whole, why = job.pages(endpoint, asked, found=opened)
+        if whole is None:
+            job.fail("the open briefs could not all be read, so what is filed is not known"
+                     f"{why}")
+        if rejected:
+            asked = {"state": "closed",
+                     "labels": ",".join(one for one in (label, rejected) if one)}
+            whole, why = job.pages(endpoint, asked, found=closed)
+            if whole is None:
+                job.fail("the briefs closed as rejected could not all be read, so what is "
+                         f"filed is not known{why}")
+    except (tracker_jobs.Expired, tracker_jobs.Failure) as cut:
+        stopped = cut
+    briefs = [one for one in opened if isinstance(one, dict)
               and one.get("state") == "opened" and (not label or _carries(one, label))]
-    if not rejected:
-        return briefs
-    closed = {"state": "closed",
-              "labels": ",".join(one for one in (label, rejected) if one)}
-    found, why = job.pages(endpoint, closed)
-    if found is None:
-        job.fail("the briefs closed as rejected could not all be read, so what is filed "
-                 f"is not known{why}")
-    return briefs + [one for one in found if isinstance(one, dict)
-                     and one.get("state") == "closed" and _carries(one, rejected)
-                     and (not label or _carries(one, label))]
+    briefs += [one for one in closed if isinstance(one, dict)
+               and one.get("state") == "closed" and _carries(one, rejected)
+               and (not label or _carries(one, label))]
+    return briefs, stopped
 
 
 def _scoped_values(job: _Job, key: str, issue: dict) -> dict:
@@ -1008,6 +1069,26 @@ def _scoped_values(job: _Job, key: str, issue: dict) -> dict:
     return values
 
 
+def _issue_named(job: _Job, key: str, cost: str) -> dict:
+    """The issue `key` names, read once, or the job's failure, `cost` saying
+    what is then not known."""
+    where = job.where(key)
+    if where is None:
+        job.fail(f"the item {key} is not an issue reference ({REFERENCE_FORMS}), so {cost}")
+    return job.issue(where, f"the item {key} could not be read, so {cost}")
+
+
+def _resolve(job: _Job, key: str) -> str:
+    """The key and label of the issue `key` names, as a fetch of it answers
+    them (`tracker_jobs.resolved`), from the issue and what finding and
+    placing it reads. Nothing it says of its brief is read, so an issue whose
+    brief a fetch refuses resolves as any other."""
+    issue = _issue_named(job, key, "no key is answered for it")
+    return tracker_jobs.resolved(job, key, str(issue.get("iid")),
+                                 address=str(issue.get("web_url") or ""),
+                                 is_home=lambda: job.holds(issue, key), home=HOME)
+
+
 def _fetch(job: _Job, key: str) -> str:
     """The brief the issue `key` names holds, under the key
     `tracker_jobs.fetched` decides. The issue is read once: its title,
@@ -1016,11 +1097,7 @@ def _fetch(job: _Job, key: str) -> str:
     nothing is written. The description is read less the Blocked-by lines the
     adapter wrote into it (`_without_blocked_by`), so the body answered is the
     one the brief was filed with."""
-    where = job.where(key)
-    if where is None:
-        job.fail(f"the item {key} is not an issue reference ({REFERENCE_FORMS}), so its "
-                 "brief is not known")
-    issue = job.issue(where, f"the item {key} could not be read, so its brief is not known")
+    issue = _issue_named(job, key, "its brief is not known")
     return tracker_jobs.fetched(job, key, str(issue.get("iid")),
                                 _without_blocked_by(str(issue.get("description") or "")),
                                 address=str(issue.get("web_url") or ""),
@@ -1030,17 +1107,25 @@ def _fetch(job: _Job, key: str) -> str:
 
 
 def _query(job: _Job, question: bytes) -> str:
+    """The query question's answer: one brief by its key, or the open and
+    rejected briefs (`_briefs`) filed against the asked paths.
+
+    Where the reading of the briefs stopped after some were read, those filed
+    against the asked paths are answered and every asked path is named as not
+    answered for in full; where none had been read, the job fails
+    (`tracker_jobs.dedupe_answer`)."""
     asked = tracker_jobs.read_query(question)
     if asked.key:
-        return _fetch(job, asked.key)
+        return _resolve(job, asked.key) if asked.key_alone else _fetch(job, asked.key)
     if not asked.paths:
         return tracker_jobs.NO_ITEMS
     # A brief is reported only where `filed_item` attributes it an asked
     # path, as the GitHub adapter's query reports, so a path marker quoted
     # in a fenced code block reports nothing. Its description is read as a
-    # fetch reads it, so the summary is the body a fetch answers.
+    # fetch reads it, so the summary opens as the body a fetch answers does.
+    briefs, stopped = _briefs(job)
     wanted: dict[str, dict] = {}
-    for issue in _briefs(job):
+    for issue in briefs:
         key = str(issue.get("web_url") or issue.get("iid"))
         if key in wanted:
             continue
@@ -1049,7 +1134,9 @@ def _query(job: _Job, question: bytes) -> str:
                                        asked.asked)
         if any(item["paths"]):
             wanted[key] = item
-    return tracker_jobs.items_answer([wanted[key] for key in sorted(wanted)])
+    return tracker_jobs.dedupe_answer(job, [wanted[key] for key in sorted(wanted)],
+                                      stopped=stopped, left=dict.fromkeys(asked.paths),
+                                      read=bool(briefs))
 
 
 # ==========================================================================
@@ -1240,8 +1327,9 @@ def _pass(job: _Job, question: bytes) -> None:
 
 
 def _trusted(job: _Job, place: Place, author: dict, known: dict) -> bool:
-    """Whether a pass's author is trusted: named in `trusted_accounts`, or a
-    member of the project, directly or inherited, at the minimum role or above.
+    """Whether a pass's author is trusted: named in `trusted_accounts`, letter
+    case ignored (`tracker_jobs.same_name`), or a member of the project,
+    directly or inherited, at the minimum role or above.
 
     A project or group access token posts as a bot user who is a member at the
     token's role, so its passes are trusted by the same rule. Membership is
@@ -1261,7 +1349,8 @@ def _trusted(job: _Job, place: Place, author: dict, known: dict) -> bool:
     in `trusted_accounts`.
     """
     username = str(author.get("username") or "")
-    if username and username in job.settings["trusted_accounts"]:
+    if any(tracker_jobs.same_name(username, one)
+           for one in job.settings["trusted_accounts"]):
         return True
     user = str(author.get("id") or "")
     if not user.isdigit():
@@ -1442,10 +1531,13 @@ def _status(job: _Job, question: bytes) -> str:
 
 def run_job(job: str, question: bytes, settings: dict, *, timeout: float,
             cwd: str | None = None, env: dict | None = None,
-            stdout_limit=None, stderr_limit=None) -> tracker.Outcome:
-    """Carry out one job as a command would: an exit status, stdout and stderr."""
+            stdout_limit=None, stderr_limit=None,
+            declared: tracker.Declared | None = None) -> tracker.Outcome:
+    """Carry out one job as a command would: an exit status, stdout and stderr.
+    `declared` is what is declared of the values a brief's parts may hold, the
+    harness's own lists where none is handed over."""
     return tracker_jobs.run(
-        job, question, lambda: _Job(settings, timeout, cwd, env),
+        job, question, lambda: _Job(settings, timeout, cwd, env, declared),
         {tracker.SYNC: _sync, tracker.QUERY: _query, tracker.ITEM: _item,
          tracker.PASS: _pass, tracker.LOOKUP: _lookup, tracker.SETUP: _setup,
          tracker.CLOSE: _close, tracker.STATUS: _status},

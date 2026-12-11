@@ -1227,5 +1227,5 @@ def test_each_shipped_stage_prompt_carries_the_record_placeholder_once(
     names = shipped_stage_prompts()
     assert names
     for name in names:
-        text = (REPO_ROOT / "prompts" / name).read_text(encoding="utf-8")
+        text = conftest.prompt_as_given(name)
         assert text.count(f"{{{{{key}}}}}") == 1, name

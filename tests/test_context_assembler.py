@@ -124,7 +124,7 @@ def test_tester_changed_files_renders_none_when_absent(target_root, harness_root
     )
     assert context["tester_changed_files"] is None
     verifier = context_assembler.render(
-        context_assembler.load_template(harness_root, "story-verifier.md"), context
+        conftest.prompt_as_given("story-verifier.md", harness_root), context
     )
     assert "{{" not in verifier
 
@@ -208,7 +208,7 @@ def test_every_schema_is_exposed_under_its_placeholder_name(target_root, harness
 def test_prompts_carry_schema_placeholders_not_inline_json(harness_root):
     implementer = (harness_root / "prompts" / "story-implementer.md").read_text(encoding="utf-8")
     tester = (harness_root / "prompts" / "story-tester.md").read_text(encoding="utf-8")
-    verifier = (harness_root / "prompts" / "story-verifier.md").read_text(encoding="utf-8")
+    verifier = conftest.prompt_as_given("story-verifier.md", harness_root)
 
     assert "{{changed_files_schema}}" in implementer
     assert "{{test_results_schema}}" in tester

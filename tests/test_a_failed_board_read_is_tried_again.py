@@ -34,10 +34,10 @@ The subjects are kept apart deliberately:
     many times the tracker was asked, which is what makes the comparison a
     comparison.
 
-  * **a read that answers with nothing.** A project naming no id, a field list
-    naming no fields and an item naming no URL are a misconfigured board
-    rather than a dropped connection, and each still gives up on the first
-    answer.
+  * **a read that answers with nothing.** A project naming no id, a read of
+    the board's fields answering none of them and an item naming no URL are a
+    misconfigured board rather than a dropped connection, and each still
+    gives up on the first answer.
 
   * **the writes.** Creating an issue, creating a label, adding one, adding an
     item to a board and editing a board's field are each refused and each must
@@ -46,11 +46,13 @@ The subjects are kept apart deliberately:
   * **the wait between attempts.** It is the configured number of seconds,
     once before each further attempt, and a write is never waited for.
 
-  * **the fetch's read of the items a board holds**, which is how the query
+  * **the fetch's reads of the items a board holds**, which are how the query
     job finds a brief's item where a part of its classification is held in
-    a board field. Refused once, it is asked again and the brief comes back
-    whole; refused throughout, the fetch fails rather than taking the board
-    for one holding nothing, which would answer a brief its markers hold.
+    a board field: what the board's filter answers for the issue's number
+    and, only where the item is not there, every item. Either refused once is
+    asked again and the brief comes back whole; either refused throughout
+    fails the fetch rather than taking the board for one holding nothing,
+    which would answer a brief its markers hold.
 
   * **the settings.** The attempt count and the wait are declared by the
     adapter, read in one place and named nowhere else in it, and this
@@ -118,6 +120,7 @@ from test_filed_query import (
     board_items,
     file_through_the_adapter,
     ledger_state,
+    rewrite_the_board,
     settings_of,
     setting,
     status_options,
@@ -127,6 +130,8 @@ from test_filed_query import (
 )
 
 GRAPHQL_CALL = conftest.GRAPHQL_CALL
+BOARD_FIELDS_CALL = conftest.BOARD_FIELDS_CALL
+BOARD_FILTER_CALL = conftest.BOARD_FILTER_CALL
 BOARD_ITEMS_CALL = conftest.BOARD_ITEMS_CALL
 ISSUE_CREATE_CALL = conftest.ISSUE_CREATE_CALL
 ISSUE_LIST_CALL = conftest.ISSUE_LIST_CALL
@@ -168,7 +173,7 @@ THE_WRITES = (
 THE_EMPTY_ANSWERS = (
     pytest.param(ISSUE_VIEW_CALL, "named no URL", id="the-items-url"),
     pytest.param("view", "named no id", id="the-projects-id"),
-    pytest.param("field-list", "named no fields", id="the-projects-fields"),
+    pytest.param(BOARD_FIELDS_CALL, "the fields of project", id="the-projects-fields"),
 )
 
 #: A story the item job is asked about; only its being named matters.
@@ -467,10 +472,10 @@ def test_a_read_that_answers_with_nothing_is_not_asked_again(call, says,
                                                              tmp_path):
     """Only a non-zero exit is asked again.
 
-    A project naming no id, a field list naming no fields and an item naming
-    no URL are all a board that answered and said nothing, which a second
-    attempt would answer identically. Each gives up on the first answer, in
-    the words it gave before.
+    A project naming no id, a read of the board's fields answering none of
+    them and an item naming no URL are all a board that answered and said
+    nothing, which a second attempt would answer identically. Each gives up
+    on the first answer, in words saying which of them it was.
 
     The control is the second half: the same call, in the same drive, refused
     rather than answering with nothing, is asked as many times as a read is
@@ -651,8 +656,8 @@ def a_dedupe_question_with_the_batch_refused_once(tmp_path, monkeypatch,
 
 def test_a_dedupe_search_refused_once_answers_without_falling_back(
         tmp_path, monkeypatch):
-    """A failed dedupe search is read by the harness as knowing nothing, so it
-    files anyway and the board collects duplicate briefs.
+    """A failed dedupe search leaves the paths it was for unchecked, so what
+    the harness files about them may duplicate a brief the board already holds.
 
     The question is put through the harness's own path, and the batch is
     refused once. It is asked again, answers, and the per-path fallback behind
@@ -688,92 +693,115 @@ def test_given_one_attempt_that_same_search_costs_the_fallback(
 
 
 # ==========================================================================
-# 7. The fetch's read of the items a board holds
+# 7. The fetch's reads of the items a board holds
 # ==========================================================================
+
+#: The reads a brief's item is found by: what the board's filter answers for
+#: the issue's number, and every item the board holds.
+THE_ITEM_READS = (BOARD_FILTER_CALL, BOARD_ITEMS_CALL)
 
 
 def a_fetch_whose_board_items_read_is_refused(root: Path, breaking: dict,
                                               overrides: dict | None = None, *,
-                                              on_the_board: bool):
+                                              on_the_board: bool,
+                                              seen_by_the_filter: bool = True):
     """The query job asked for one brief under this repository's block, which
     holds every part of a brief's classification in a board field, so the
     fetch reads the items the board holds to find the brief's own.
 
     `on_the_board`, the brief is filed through that block: its item is on
-    the board, and only its item holds those parts. Otherwise it is filed
+    the board, and only its item holds those parts. Where the item is then
+    not `seen_by_the_filter`, only the read of every item finds it.
+    Otherwise the brief is filed
     under the adapter's defaults, which name no board: the board holds no
     item for it, and the brief's markers hold every part, so a fetch reading
     a refused read as an empty board would answer the brief whole.
 
     `breaking` and `overrides` reach the fetch alone. Answers the fetch's
-    result and the reads of the board's items the fetch made."""
+    result and the reads of the board's items the fetch made, in order."""
     environment, ledger = stub_tracker(root)
     if on_the_board:
         url = file_through_the_adapter(root, environment, key="k-a-brief-on-the-board",
                                        payload=a_filed_brief(), copy=THIS_REPOSITORY)
         assert board_items(ledger), "the filing put no item on the board"
+        if not seen_by_the_filter:
+            rewrite_the_board(ledger, lambda project: project["items"][0].update(
+                {conftest.TRACKER_UNSEEN_BY_THE_FILTER: True}))
     else:
         url = file_through_the_adapter(root, environment, key="k-a-brief-off-the-board",
                                        payload=a_filed_brief())
         # The control for this absence is the branch above, where the same
         # reading finds the item the filing put there.
         assert board_items(ledger) == [], "the filing put an item on the board"
-    before = len(attempts(ledger, BOARD_ITEMS_CALL))
+    before = len(attempts(ledger))
     result = conftest.run_tracker_job(
         QUERY_JOB, {"key": url}, settings_of(THIS_REPOSITORY, **(overrides or {})),
         {**environment, **breaking}, cwd=root)
-    return result, attempts(ledger, BOARD_ITEMS_CALL)[before:]
+    return result, [one for one in attempts(ledger)[before:] if one in THE_ITEM_READS]
 
 
-def test_a_brief_whose_board_items_read_was_refused_once_still_comes_back_whole(tmp_path):
-    """The read that finds the brief's item on the board is a read like
-    every other, asked again when it is refused.
+def reads_up_to(call: str, times: int) -> list[str]:
+    """The reads of the board's items a fetch makes as far as `call`, that one
+    made `times` over: the filter's once ahead of the read of every item."""
+    return [*THE_ITEM_READS[:THE_ITEM_READS.index(call)], *[call] * times]
+
+
+@pytest.mark.parametrize("call", THE_ITEM_READS)
+def test_a_brief_whose_board_items_read_was_refused_once_still_comes_back_whole(
+        call, tmp_path):
+    """Each read that finds the brief's item on the board is a read like
+    every other, asked again when it is refused: the filter's, which answers
+    the item, and the read of every item, made where the filter does not.
 
     The brief's classification is held only in its item's fields, so the
     whole brief coming back is the second attempt finding the item."""
     result, asked = a_fetch_whose_board_items_read_is_refused(
-        tmp_path, refused(BOARD_ITEMS_CALL, times=1), on_the_board=True)
+        tmp_path, refused(call, times=1), on_the_board=True,
+        seen_by_the_filter=call == BOARD_FILTER_CALL)
 
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["brief"] == a_filed_brief()
-    assert asked == [BOARD_ITEMS_CALL] * 2
+    assert asked == reads_up_to(call, 2)
 
 
-def test_that_same_refusal_ends_the_fetch_given_one_attempt(tmp_path):
+@pytest.mark.parametrize("call", THE_ITEM_READS)
+def test_that_same_refusal_ends_the_fetch_given_one_attempt(call, tmp_path):
     """The control for the test above: the same fetch and the same single
     refusal, with the read given one attempt, ends without a brief, the
-    board's items asked for once."""
+    read refused asked for once and none made after it."""
     result, asked = a_fetch_whose_board_items_read_is_refused(
-        tmp_path, refused(BOARD_ITEMS_CALL, times=1), given_one_attempt(),
-        on_the_board=True)
+        tmp_path, refused(call, times=1), given_one_attempt(),
+        on_the_board=True, seen_by_the_filter=call == BOARD_FILTER_CALL)
 
     assert result.returncode != 0, result.stdout
     assert result.stdout.strip() == ""
     assert result.stderr.strip()
-    assert asked == [BOARD_ITEMS_CALL]
+    assert asked == reads_up_to(call, 1)
 
 
-def test_a_board_items_read_refused_throughout_fails_the_fetch(tmp_path):
+@pytest.mark.parametrize("call", THE_ITEM_READS)
+def test_a_board_items_read_refused_throughout_fails_the_fetch(call, tmp_path):
     """A board that cannot be read is a failure to know where the brief is
     held, not a board holding nothing for it.
 
     The brief is filed where its markers hold every part and the board holds
     no item for it, so a fetch that took the refused read for an empty board
     would answer it whole. The control is the same fetch with nothing
-    refused, which does answer it whole, so the failure is the refusal's."""
+    refused, which does answer it whole after both reads found no item, so
+    the failure is the refusal's."""
     answered, asked_once = a_fetch_whose_board_items_read_is_refused(
         tmp_path / "answered", {}, on_the_board=False)
     assert answered.returncode == 0, answered.stderr
     assert json.loads(answered.stdout)["brief"] == a_filed_brief()
-    assert asked_once == [BOARD_ITEMS_CALL]
+    assert asked_once == list(THE_ITEM_READS)
 
     result, asked = a_fetch_whose_board_items_read_is_refused(
-        tmp_path / "refused", refused(BOARD_ITEMS_CALL), on_the_board=False)
+        tmp_path / "refused", refused(call), on_the_board=False)
 
     assert result.returncode != 0, result.stdout
     assert result.stdout.strip() == ""
     assert result.stderr.strip()
-    assert asked == [BOARD_ITEMS_CALL] * READ_ATTEMPTS
+    assert asked == reads_up_to(call, READ_ATTEMPTS)
 
 
 # ==========================================================================
