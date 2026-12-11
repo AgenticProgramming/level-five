@@ -1,0 +1,201 @@
+story:
+  id: story-312
+  title: A brief is looked up and planned from without reading the whole GitHub board, every column a board holds is read, and a brief that cannot be filed or read whole says which column is at fault
+  description: |
+    Naming a story by its brief, as in l5-run 673, and planning from a brief both search the whole GitHub project board for one card, and first list the board's columns, which neither of them uses. On this repository's board that takes 8 to 16 seconds. It grows with the board, and in time it will reach the limit at which the harness gives up. Filing a brief does use that list, and is given at most thirty columns of it, so on a larger board a brief can wait for good on a column the board has. And a brief whose details the tracker holds can be refused, or lose one of them, without anyone being told why: an unrelated label is taken for the brief's kind, a column setting changed after the brief was filed leaves part of it where nothing looks, and a column of the wrong type, or one lacking an option a brief needs, holds up filings while l5-init says the board is ready. Separately, CI misses a suite pass already recorded, and runs the whole suite again, where a trusted name is written with a different capital letter.
+
+    After this story, looking up a brief's number reads that one issue, and planning from a brief finds its card through the board's own filter, so neither grows with the board. Every column a board has is read, or the harness says it could not. Only a label naming one of the repository's own kinds is read as a brief's kind. A brief that cannot be read whole is refused with where each missing part was looked for. A filing that was waiting on a column keeps that part if the repository stops using the column. A waiting filing and l5-init both say when a column is of a type that cannot hold a brief's details, and l5-init lists the options a column lacks. A recorded suite pass is trusted whatever letter case its names are written in. The architecture document states once where a brief's details are held, when its kind gets a label and when a filing waits, and its other passages point there.
+
+    It leaves alone where each part of a brief is held and the order planning looks in, the refusal of a brief showing two real kinds, a filing waiting while the board lacks a column or an option, every brief already filed (nothing is rewritten), who is trusted to record a suite pass, and repositories that reach their tracker through a command of their own, which is asked exactly what it is asked today. Only single-choice columns hold a brief's details, as now.
+
+    Planned from the brief filed under 691, which carries the work filed as #685, #686 and #687. The brief filed under 692, which waited on this one, is folded in whole, as the developer decided in planning, the missing options and the letter case added to it on 2026-12-10 included, and is closed as superseded. Its parts are the kind's label, a part found nowhere, a field that cannot hold a value and a recorded pass, below.
+
+    Measured while planning, on 2026-12-10, reading only, against this repository's board of 535 items. Resolving the key 673 took 8.3 seconds and five requests, and a sketch of this design took 0.8 seconds and one. Planning's fetch took 8.3 seconds for that card and 12.1 for one five pages in, and the sketch took 3 to 6 for either. Four to five of those seconds were gh project field-list, whose answer a fetch does not use; GitHub's own paged list of the same fields took 0.6 and gave the same ids, names and options, with each field's type. GitHub's filter on a board's items, given # and an issue's number, answered that issue's card for every one of the 535, and answered it alone for 532. It also matches a field holding that number as its value, so #2 answered more than 400 cards, its own among them.
+
+    Resolving a key. The fetch question can now say that only the key and label are wanted. brief_fetch.resolve asks an adapter that way, and the adapter answers from the issue, with the reads that place an address at home or elsewhere and nothing more. Everything that only composing the brief refuses then no longer stops a key being resolved. A repository's own command is handed the document it is handed today, for a resolution and for a fetch, and its answer is read as it is today.
+
+    Finding a card. github_tracker._item_on_the_board stays the one lookup, for a fetch and for the status read l5-reconcile makes. It asks the board's items through the filter, and reads the whole list, archived cards included and from its end, where new cards stand, only where the filter's answer does not hold the card, such as one added moments ago. Either way a card is matched by the node id of the issue it stands for, never by its number or place. The status read's own look through the issue's projectItems goes: GitHub answers none of them for this board, and the shared lookup finds a card without them. Neither caller reads the board's fields. The filtered read asks for what GitHub lists by default, because GitHub's published schemas offer the argument that adds archived cards only from Enterprise Server 3.22 and the filter from 3.20; an archived card is found by the whole list, as today. An issue the board holds no card for still costs the whole list, which is what establishes that it holds none.
+
+    Reading the fields. The board's fields are read through _every_node, the one paged read, each with its type and options, in place of gh project field-list. A page that cannot be read fails as any board read does, so a field is never called missing from a list that was cut short. Filings, a story's moves and l5-init's live check all read them this way, which also takes about four seconds off each filing and each move. The page size GitHub's paged reads ask for is stated once, as gitlab_tracker.PAGE_SIZE is.
+
+    A field that cannot hold a value. One reading says what keeps a field from holding a value: the board has no such field, the field is not single-select, or the field has no such option. The filing's Status and classification writes, the item job's move and l5-init's check use it, in place of the spellings _sync, _set_board_field and _item each have now. When a filing waits does not change; its reason names which of these it is. l5-init lists every configured field the board lacks or holds as another type, the Status field included, which until now it reported as not checked. For each part whose possible values the harness knows - the kinds the target's list declares, the severities, confidences and efforts the story-brief schema declares, and the workflows the harness defines - it also lists every value the part's field has no option for, as it does each column the Status field lacks. The area is left out, since the harness holds no list of areas. This repository's board lacks none.
+
+    The kind's label. tracker_jobs.kind_labels counts a label only where what follows the prefix is a kind the target's list declares, or a name one of them replaced. The list is story_brief.kind_list's, and reaches the adapter from the seam (tracker.AdapterJob), which is built from the configuration that names the list's file. Where the list cannot be read, every label under the prefix counts, as today. A filing tried again asks the same rule whether the issue already shows a kind, so an unrelated label no longer keeps the kind's label off. An issue whose only label under the prefix names no kind is read by the kind's marker. A misspelt correction is passed over the same way, which costs nothing, because planning does not use a brief's kind.
+
+    A part found nowhere. The fetch answer may name, in an optional field schemas/fetched-brief.schema.json declares, each part found nowhere and where it was looked for: the board field and whether the board holds a card for the issue, the GitLab scope, or the setting that is empty; and the issue's text. brief_fetch adds that to the refusal for every part the schema requires and the brief lacks, and says that a brief keeps each part where the settings held it when it was filed, so a setting changed since has to be put back or the values given where the settings look now. An answer naming none, a repository's own command's among them, is refused as today. A missing area is not said, because planning reads nothing of a brief's classification but its workflow. Each adapter's SUMMARY and README.md say that changing a column setting moves nothing already filed.
+
+    A filing finished after its setting is emptied. Today a filing waiting on a field the board lacks lands once somebody empties that field's setting, which l5-init's list offers as a way out, and the part is then held nowhere: reproduced while planning, a severity of 3 was lost and the brief could not be fetched. The same happens to a filing that never reached the board, for want of gh's project permission say, once the project is dropped. Where an entry has been offered before, so that its earlier attempt may have made the issue it finds, the sync now gives that issue the marker of each part the entry carries that no column holds and its text holds neither in a marker nor in an older encoded copy. The entry's own count of attempts says so, after a crash as well. An issue an entry finds on its first offer was filed already, and its text is left as it is.
+
+    A recorded pass. GitHub ignores letter case in an account's name and a repository's, and GitLab in an account's: on 2026-12-10 GitHub answered OCTOCAT as octocat and gitlab.com GitLab-BOT as gitlab-bot. github_tracker._lookup and gitlab_tracker._trusted compare them as written, so one capital letter means a recorded pass is never trusted, with nothing saying why. One comparison in tracker_jobs, letter case ignored, now serves GitHub's owner, trusted accounts and repository and GitLab's trusted accounts. The brief named GitHub alone; GitLab's adapter has the same fault.
+
+    What the architecture document says. "A filed brief is held once, where its tracker keeps it" states in full the rules that a part is written to a marker only where no column holds it, that the kind's label is applied only where no column holds the kind and which labels count as one, and when a filing waits on the board. Every other passage that states one names the function concerned and points there. Found while planning: the component entries of tracker_jobs.py, github_tracker.py and gitlab_tracker.py; the pairing paragraph of "The harness can ask what is already filed"; the notes heading "A filed brief carries its classification" and "A filed brief names the area of the system it concerns", and the parenthesis inside the second; "Both labels exist before they are applied" under "A tracker is reached through a built-in adapter or through configured commands, never both"; and "Its settings" and "Filing" under "A target on GitLab is reached through a built-in GitLab adapter". A passage keeps what it says of an older story's rule, as that story's account, and no fact is lost on the way.
+
+    What the texts say. These are made true: the module docstrings of github_tracker, gitlab_tracker, tracker_jobs, tracker and brief_fetch, and the docstrings and comments on the functions changed; GitHub's *_field setting description and SUMMARY, GitLab's *_scope and SUMMARY, category_label_prefix's description and both adapters' trusted_accounts; in schemas/fetched-brief.schema.json, that an answer carrying no brief says nothing is filed, which is not so of an answer asked for the key alone; in schemas/harness-config.schema.json, filed_query_command's account of the optional fields a fetch answer may carry; and README.md's account of what l5-init lists for GitHub, of the tracker block's settings and of whose recorded pass is trusted.
+
+    What the change would break, question by question.
+    - A second implementation. _every_node serves the fields and both reads of the cards; one lookup serves both callers and the status read's own goes; one reading of what a field lacks replaces three spellings; the kinds come from story_brief.kind_list and a part's values from where each is declared; one comparison of names serves both adapters; and the markers a finished issue gains are those read_entry composes. The machinery that validates the system was searched too: the fake gh and fake glab, the board helpers of tests/test_filed_query.py, the held-once module's two trackers and the setup module's board are extended rather than copied.
+    - Another path doing the same job. GitLab's adapter moves in step for resolving, labels, where a part was looked for, finishing an issue and trusting a pass; l5-run, l5-status and own_brief resolve through the one function; the configured-command route is asked nothing new. Looked in: the source directories, tests/, both architecture documents, README.md and the standards, and beyond them plugin/, templates/, .github/ and the installed configuration.
+    - The second time through. Every read is made afresh in each job and the fields once in a job. A filing tried again writes only an empty field, adds the kind's label only where none shows, and adds a marker only for a part held nowhere, so a third try adds nothing.
+    - Whether the validation can fail. A resolution sits beside a fetch of the same key, which does read the board; a card the filter answers beside one it misses, and behind another card the filter also matches; a list of fields past one page beside the same board lacking one of them; a wrong type beside a right one, and a field lacking one option beside one lacking none; an unrelated label beside two real ones; a changed setting beside the unchanged one; a waiting filing finished beside an issue found on a first offer; and a name differing in letter case beside one differing in a letter.
+    - An absent or unreadable value. A refused read of the cards or fields fails the job with gh's words, leaving a filing pending and a plan unstarted, and l5-init reports the board as not checked; a card in neither read is a board holding none; an unreadable list of kinds leaves the label rule as it is today and l5-init's options as not checked; and an answer with no account of where it looked adds nothing to the refusal.
+    - Written statements made untrue. Listed above under the architecture document and the texts.
+  workflow: story-workflow
+
+tasks:
+  - Resolving a key and finding a card, as "Resolving a key" and "Finding a card" say, on both adapters where both have the path.
+  - Reading the board's fields whole and saying what a field lacks, as "Reading the fields" and "A field that cannot hold a value" say, l5-init's live check and the options it lists included.
+  - Which labels name a kind, as "The kind's label" says, on both adapters, for a fetch and for a filing tried again.
+  - A fetch's account of a part found nowhere and the refusal that carries it, and finishing a filing whose setting was emptied, as "A part found nowhere" and "A filing finished after its setting is emptied" say, on both adapters.
+  - Trusting a recorded pass whatever letter case its names are written in, as "A recorded pass" says, on both adapters.
+  - Correct the statements "What the texts say" lists.
+  - Tester - write the new behaviour's tests and teach the fakes what GitHub was measured to do. The fake gh answers a board's fields page by page with each field's type, filters a board's items as GitHub does (by the issue's number, and by a field holding that number), answers them from the board's end when asked to, and can leave a card out of a filtered answer; it stops answering gh project field-list and an issue's projectItems, which nothing asks any longer, and the case refusing that second read goes with it.
+  - Tester - adapt the existing tests the change reaches, each still failing where the behaviour it asserts breaks. The sketch made while planning named them; they are the files in the technical plan whose reason says adapted.
+  - Documenter - make ARCHITECTURE.md say what "What the architecture document says" asks, and describe the new behaviour in the sections that cover it. Beside those named there, these are the component entries of tracker.py and brief_fetch.py; "l5-plan plans from a brief"; "A developer names a story by its brief"; "The status read" and "The tests" under "Every status a story's moments send reaches its item, and l5-reconcile repairs one that still disagrees"; "What a tracker still needs"; and the passages saying whose recorded pass is trusted. Find the restatements by searching, not from the list alone.
+
+acceptance_criteria:
+  - Resolving a key through either built-in adapter reads the issue and what finding and placing that issue already takes - on GitLab the project a bare number names, and for an address what places it at home or elsewhere - and nothing else. It answers the key and label a fetch of the same issue answers.
+  - A key is resolved on an issue whose brief a fetch refuses - one with two labels each naming a kind, two labels in one GitLab scope, an encoded copy that cannot be decoded, or a board that cannot be read.
+  - A repository's own filed-query command is handed, to resolve a key and to fetch a brief, the document it is handed today, and every answer it may give today is read as it is today.
+  - On GitHub, a fetch and the status read each find the card the board's filter answers with no other read of the board's items, wherever the card stands on the board. A card the filter does not answer, an archived one included, is still found, a card standing for another issue is never taken for it, and an issue the board holds no card for is answered as having none.
+  - Neither a fetch nor a status read asks for the board's fields.
+  - A filing, a story's move and l5-init's live check each see every field a board holds, however many it has. Where the list cannot be read to its end, the filing stays pending, the move fails and l5-init reports the board as not checked, and no field is called missing.
+  - A filing held back by the board, and a move it refuses, say of each field whether the board has no such field, the field is not single-select, or it has no such option, naming the field and the value. What a waiting filing writes, and that it lands on the same issue once the board is right, stay as they are.
+  - l5-init's live check lists every configured field, the Status field included, that the board lacks or holds as a type other than single-select, with what goes wrong until it is put right and where to do that. For each part whose possible values the harness knows, it lists every value the part's field has no option for. It lists nothing for a field that is single-select and lacks none.
+  - On both adapters a label counts as a brief's kind only where what follows the configured prefix is a kind the target's own list declares or a name one of them replaced. Any other label, under the default prefix or an empty one, changes neither what a fetch answers nor whether a filing tried again gives the issue its kind label. Two labels each naming a kind are still refused, naming both.
+  - On both adapters, planning from a brief the tracker can no longer answer whole is refused naming every required part found nowhere and where each was looked for, whether a setting was emptied, a project dropped or another named, a field or scope renamed, or the issue has no card. The refusal says that a brief keeps each part where the settings held it when it was filed.
+  - On both adapters, a filing still waiting when the setting that held one of its parts in a column is emptied, or on GitHub its project is dropped, lands with that part in a hidden marker in the issue, and is fetched whole. The text of an issue an entry finds on its first offer is left exactly as it was.
+  - A recorded suite pass is trusted whatever letter case is used, on GitHub for the account that recorded it, the trusted accounts, the repository's owner and the repository, and on GitLab for the account and the trusted accounts. A name that differs in anything but letter case is still not trusted.
+  - ARCHITECTURE.md states each rule "What the architecture document says" lists in full in "A filed brief is held once, where its tracker keeps it" and nowhere else. Every other passage that concerns one names the function and points there, and no fact it carried is missing from that section.
+  - Every statement listed under "What the texts say" describes what the code does.
+
+technical_plan:
+  likely_file_changes:
+    - file: orchestration/github_tracker.py
+      stage: implementer
+      reason: the card lookup, the paged fields, what a field lacks, l5-init's check, the status read's one lookup, finishing an issue, trusting a pass, and the texts
+    - file: orchestration/gitlab_tracker.py
+      stage: implementer
+      reason: the key alone, where a scoped part was looked for, finishing an issue, trusting a pass, and the texts
+    - file: orchestration/tracker_jobs.py
+      stage: implementer
+      reason: the question that wants the key alone, which labels name a kind, where each part was looked for, the markers an unfinished issue lacks and the one comparison of names
+    - file: orchestration/tracker.py
+      stage: implementer
+      reason: hands an adapter's job the target's list of kinds and the values each part may hold, read inside the call so no import cycle forms
+    - file: orchestration/brief_fetch.py
+      stage: implementer
+      reason: asks an adapter for the key alone, and carries where each part was looked for into the refusal
+    - file: schemas/fetched-brief.schema.json
+      stage: implementer
+      reason: the optional account of the parts found nowhere, and what an answer carrying no brief says
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: filed_query_command's account of the optional fields a fetch answer may carry
+    - file: README.md
+      stage: implementer
+      reason: what l5-init lists for GitHub, that changing a column setting moves nothing already filed, and whose pass is trusted
+    - file: tests/conftest.py
+      stage: tester
+      reason: the fake gh's fields and filter, as the tester's task says
+    - file: tests/test_a_briefs_key_is_resolved_from_its_issue_alone.py
+      stage: tester
+      reason: a resolution beside a fetch of the same issue, on both adapters and through a command
+    - file: tests/test_a_briefs_card_is_found_without_reading_the_whole_board.py
+      stage: tester
+      reason: the card by the filter and past it, for a fetch and a status read
+    - file: tests/test_a_board_field_that_cannot_hold_a_value_is_named.py
+      stage: tester
+      reason: fields past one page, a list that cannot be read, a missing field, another type and a missing option, for a filing, a move and l5-init, and each value l5-init finds no option for
+    - file: tests/test_a_briefs_kind_is_read_only_from_a_label_naming_one.py
+      stage: tester
+      reason: the label rule on both adapters, for a fetch and a filing tried again
+    - file: tests/test_a_brief_that_cannot_be_read_whole_says_where_it_was_looked_for.py
+      stage: tester
+      reason: settings changed after filing, and a waiting filing finished after its setting is emptied
+    - file: tests/test_the_reference_script_publishes_and_finds_a_trusted_pass.py
+      stage: tester
+      reason: a pass whose account, trusted account, owner or repository differs only in letter case
+    - file: tests/test_a_gitlab_pass_is_trusted_by_role_or_by_name.py
+      stage: tester
+      reason: a pass whose account differs from a trusted one only in letter case
+    - file: tests/test_filed_query.py
+      stage: tester
+      reason: adapted - the names of the field-list call and of the field lookups, which many modules import and which stop the module loading otherwise
+    - file: tests/test_a_filed_brief_is_held_once_where_its_tracker_keeps_it.py
+      stage: tester
+      reason: adapted - the board reads it counts, and the cases hiding a card from its issue
+    - file: tests/test_the_status_read_answers_an_items_moment_without_writing.py
+      stage: tester
+      reason: adapted - the status read finds a card by the one lookup, so the issue's own list is no read of its
+    - file: tests/test_a_failed_board_read_is_tried_again.py
+      stage: tester
+      reason: adapted - the empty field list's call and words, and the reads made for an issue with no card
+    - file: tests/test_an_adapter_says_what_its_tracker_still_needs.py
+      stage: tester
+      reason: adapted - a board without the Status field now lists it as needed, a field it calls held offers every option, and its stand-in adapter takes what the seam now hands a job
+    - file: tests/test_a_tracker_commands_long_error_keeps_its_end.py
+      stage: tester
+      reason: adapted - its stand-in adapter takes what the seam now hands a job
+    - file: tests/test_l5_init_asks_which_tracker_and_the_adapter_writes_its_block.py
+      stage: tester
+      reason: adapted - its stand-in adapter takes what the seam now hands a job
+    - file: tests/test_a_fetched_key_names_its_issue_when_handed_back.py
+      stage: tester
+      reason: adapted - its briefs carry every part, so a whole answer is compared whole
+    - file: tests/test_a_gitlab_address_under_a_sub_path_names_its_issue.py
+      stage: tester
+      reason: adapted - its brief carries every part, so a whole answer is compared whole
+    - file: tests/test_the_gitlab_adapter_keeps_its_jobs_promises_on_every_system.py
+      stage: tester
+      reason: adapted - its fetched briefs carry every part, so a whole answer is compared whole
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: the rules stated once, and the sections the documenter's task names
+
+scope:
+  modify:
+    - orchestration/github_tracker.py
+    - orchestration/gitlab_tracker.py
+    - orchestration/tracker_jobs.py
+    - orchestration/tracker.py
+    - orchestration/brief_fetch.py
+    - schemas/fetched-brief.schema.json
+    - schemas/harness-config.schema.json
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - schemas/story-brief.schema.json (which parts a brief must carry decides what planning refuses, and a brief missing one is still refused)
+    - orchestration/story_brief.py and schemas/brief-categories.vocabulary.json (the label rule uses the list of kinds and its one reading as they are, so a kind means the same to a label as to a brief)
+    - orchestration/outbox.py, orchestration/command_transport.py and orchestration/outbox_sweep.py (what pending, landed and failed mean stays, and an entry already reaches the adapter saying how often it has been offered)
+    - orchestration/story_lookup.py and orchestration/own_brief.py (they compare and record the key a resolution answers, which does not change)
+    - templates/config.yaml (its account of the two questions a repository's own command is asked stays true, because that command is asked nothing new)
+    - .harness/config.yaml (no setting is added, so a run resumed with the installed code meets none it does not know)
+
+verification_requirements:
+  - Confirm by test, through the fake gh and fake glab, each criterion on the code, on both adapters where it names both, with the controls the consequence answers give.
+  - Confirm from the fakes' records, not from what a job prints, which requests a resolution, a fetch and a status read make and which they do not.
+  - Confirm by test that a configured command's recorded question is the same document for a resolution and a fetch.
+  - Confirm each adapted test still fails where the behaviour it asserts breaks, and that the only case taken away is one about a read the story removes.
+  - Establish from the diff of ARCHITECTURE.md that each rule is stated once and that no fact a shortened passage carried was lost.
+
+constraints:
+  - A fetch, a resolution and a status read write nothing, and the order a fetch reads a part in stays as it is.
+  - No sync or fetch rewrites an issue already filed. A sync adds text only to the issue an entry offered before finds under its key, and only the marker of a part held nowhere.
+  - Nothing overwrites a field value, a label or a marker a person could have set.
+  - Every read is asked again as every read is, and every write is made once. GitHub is reached only through run_gh and GitLab only through run_glab.
+  - Who is trusted to record a pass, and what a pass must say to count, stay as they are.
+  - A field is matched to a configured name only by same_field_name, and an option name stays verbatim.
+  - No import cycle forms.
+  - No message, comment or document types a number a constant declares.
+  - Everything added works on macOS, Linux and Windows.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-10 11:27:13
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 691
+brief_label: #691

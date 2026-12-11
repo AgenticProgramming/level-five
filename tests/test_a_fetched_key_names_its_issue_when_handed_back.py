@@ -90,7 +90,10 @@ OTHER_PROJECT = "xyzzy-elsewhere/xyzzy-other"
 OTHER_SERVER = "gitlab.xyzzy-elsewhere.invalid"
 OTHER_REPOSITORY = "https://elsewhere.invalid/xyzzy-owner/xyzzy-other"
 A_SCOPE = "xyzzy-stage"
-GITHUB_BRIEF = {"title": "xyzzy: the lexer loses a line", "body": "It loses the last one.",
+#: Carrying every part `A_BRIEF` does, so a fetch of it names no part as found
+#: nowhere and its whole answer can be compared whole.
+GITHUB_BRIEF = {**A_BRIEF, "title": "xyzzy: the lexer loses a line",
+                "body": "It loses the last one.", "slug": "xyzzy-the-lexer-loses-a-line",
                 "paths": ["xyzzy-src/lexer.py"]}
 
 #: A column for every moment a story moves through, by the setting naming it.
