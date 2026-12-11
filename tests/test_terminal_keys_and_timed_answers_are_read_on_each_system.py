@@ -37,6 +37,12 @@ from operating_system import POSIX, WINDOWS
 UP_CODE, DOWN_CODE, LEFT_CODE, RIGHT_CODE = "H", "P", "K", "M"
 
 
+try:
+    import msvcrt as _WINDOWS_MSVCRT
+except ImportError:
+    _WINDOWS_MSVCRT = None
+
+
 class Console(types.ModuleType):
     """A stand-in for `msvcrt`, delivering keys a console would.
 
@@ -69,6 +75,14 @@ class Console(types.ModuleType):
         character = self._next()
         self.echoed.append(character)
         return character
+
+    def __getattr__(self, name: str):
+        """What a console does not deliver is the real module's, where there
+        is one: on Windows a run's lock is taken through `msvcrt.locking`
+        while the console stands in for the developer's keyboard."""
+        if _WINDOWS_MSVCRT is None:
+            raise AttributeError(name)
+        return getattr(_WINDOWS_MSVCRT, name)
 
 
 @pytest.fixture

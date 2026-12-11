@@ -1053,23 +1053,6 @@ def move_to_planning(
 # --------------------------------------------------------------------------
 
 
-def _git_path(worktree: Path, name: str) -> tuple[Path | None, str]:
-    """Where `name` lives in the worktree's own git directory, or why git
-    could not say.
-
-    Asked of git with `rev-parse --git-path`, which answers the per-worktree
-    directory for a linked worktree, so the record and the lock belong to the
-    one planning worktree and go when it is removed.
-    """
-    result = git_process.git(worktree, "rev-parse", "--git-path", name)
-    if result.returncode != 0 or not result.stdout.strip():
-        return None, git_words.said(result, "git could not name the worktree's git directory")
-    path = Path(result.stdout.strip())
-    if not path.is_absolute():
-        path = worktree / path
-    return path, ""
-
-
 #: The planning record's property naming the id planning claimed for the plan
 #: its worktree holds.
 CLAIMED_ID = "claimed_id"
@@ -1121,7 +1104,7 @@ def write_planning_record(
     the id the worktree holds, and it keeps the session id, the base and the
     starter beside it.
     """
-    path, problem = _git_path(worktree, PLANNING_RECORD)
+    path, problem = worktrees.git_path(worktree, PLANNING_RECORD)
     if path is None:
         return f"the planning record could not be placed in {worktree}: {problem}"
     record: dict[str, str] = {"workflow": workflow}
@@ -1191,7 +1174,7 @@ class PlanningRecord:
 
 def read_planning_record(worktree: Path) -> PlanningRecord:
     """Read the planning record, telling absent from usable from unusable."""
-    path, problem = _git_path(worktree, PLANNING_RECORD)
+    path, problem = worktrees.git_path(worktree, PLANNING_RECORD)
     if path is None:
         return PlanningRecord(
             True, problems=(f"the planning record in {worktree} could not be located: {problem}",)
@@ -1221,22 +1204,25 @@ def read_planning_record(worktree: Path) -> PlanningRecord:
     )
 
 
+#: What the planning lock is called in any problem with it.
+PLANNING_LOCK_NAMED = "the planning lock"
+
 #: An attempt at the planning lock, and the handle that holds it. The lock is
-#: taken by the harness's one implementation of an exclusive lock taken without
-#: waiting, which the run lock shares; `held_elsewhere` is the one failure that
-#: means something — a planning session still open, or a second run approving
-#: the same plan — and any other failure is in `problem`.
+#: taken by the harness's one implementation of an exclusive lock, which the
+#: run lock and the inspection lock share; `held_elsewhere` is the one failure
+#: that means something — a planning session still open, or a second run
+#: approving the same plan — and any other failure is in `problem`.
 PlanningLock = exclusive_lock.ExclusiveLock
 
 
 def take_planning_lock(worktree: Path) -> PlanningLock:
-    """Take the planning worktree's lock without waiting for it."""
-    path, problem = _git_path(worktree, PLANNING_LOCK)
+    """Take the planning worktree's lock without waiting for its holder."""
+    path, problem = worktrees.git_path(worktree, PLANNING_LOCK)
     if path is None:
         return PlanningLock(
-            None, problem=f"the planning lock in {worktree} could not be located: {problem}"
+            None, problem=f"{PLANNING_LOCK_NAMED} in {worktree} could not be located: {problem}"
         )
-    return exclusive_lock.take(path, "the planning lock")
+    return exclusive_lock.take(path, PLANNING_LOCK_NAMED)
 
 
 # --------------------------------------------------------------------------
@@ -2017,15 +2003,15 @@ def session_open(worktree: Path) -> bool:
     """Whether the planning session in `worktree` is still open.
 
     Asked of the planning lock the session's `l5-plan` holds until it exits,
-    by taking it without waiting and giving it straight back. A lock held
-    elsewhere is an open session; a lock that cannot be taken for any other
-    reason says nothing either way, and is answered as not open.
+    by a look that keeps nothing and makes no file. A lock a process holds is
+    an open session; a lock that has no file, or that could not be looked at,
+    says nothing either way, and is answered as not open.
     """
-    lock = take_planning_lock(worktree)
-    if lock.handle is None:
-        return lock.held_elsewhere
-    lock.release()
-    return False
+    path, _ = worktrees.git_path(worktree, PLANNING_LOCK)
+    return path is not None and (
+        exclusive_lock.look(path, PLANNING_LOCK_NAMED).answer
+        == exclusive_lock.HELD
+    )
 
 
 def kept_session_said(
@@ -2089,7 +2075,8 @@ def approve_waiting_plan(
     asks nothing and starts nothing when the plan carries an id other than the
     one its planning worktree holds, when more than one planning worktree
     holds a plan for the story, when there is no terminal, when a planning
-    session for the story is still open, when the planning worktree holds
+    session for the story is still open, when an `l5-inspect` is going in the
+    planning worktree, when the planning worktree holds
     anything but the session's artifacts, when the planning record cannot be
     used, when the workflow cannot be loaded, when the base or the remote
     cannot be used, or when the story branch carries a commit the base does
@@ -2217,6 +2204,12 @@ def approve_waiting_plan(
                 f"Let the planning session finish, or the other approval end, "
                 f"and run {command} again. {nothing}",
             ))
+        # The run this approval starts works in the planning worktree, so an
+        # l5-inspect going there is met here, before anything is asked,
+        # written or committed, rather than by the run after the approval.
+        beside = story_coordinator.refuse_beside_an_inspection(named, waiting.worktree)
+        if beside is not None:
+            return Outcome(False, beside)
         session = {path.relative_to(waiting.worktree).as_posix() for path in waiting.artifacts}
         others = [path for path in _changed_paths(waiting.worktree) if path not in session]
         if others:

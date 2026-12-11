@@ -178,6 +178,7 @@ import schema_validator
 import story_coordinator
 import tracker
 import tracker_jobs
+import watch
 
 #: What the modules say about themselves, read off them so this file names no
 #: key, bound or schema of its own.
@@ -961,11 +962,13 @@ def test_the_fetch_is_imported_by_the_planning_entry_point_the_lookup_and_the_ow
     the story's own brief, which reaches it for the canonical key of the
     reference its brief landed under, are the only importers, so another
     importer fails here and any one that stopped importing fails here too. The
-    lookup in turn is imported by the entry points that resolve a typed key
-    and by nothing else — the run and the status listing, and since story-268
-    the planning entry point, whose --resume reaches a kept session's story
-    through the lookup as l5-run does and which already imports the fetch —
-    and the story's own brief by the approval places — the planning script and
+    lookup in turn is imported by what resolves a typed key and by nothing
+    else — the run and the status listing, since story-268 the planning entry
+    point, whose --resume reaches a kept session's story through the lookup as
+    l5-run does and which already imports the fetch, and since story-313
+    l5-watch, which refuses a malformed key through it, and the module behind
+    l5-watch, which resolves the story it is told to follow through it — and
+    the story's own brief by the approval places — the planning script and
     the run-time approval it shares with `l5-run` — by the plan-time check
     that composes its brief, and by `l5-run`, which makes the completion
     attempt after a run. That is what makes "no coordinator, run, resume or
@@ -984,6 +987,8 @@ def test_the_fetch_is_imported_by_the_planning_entry_point_the_lookup_and_the_ow
         PLANNING_ENTRY_POINT,
         str(Path("scripts") / "l5-run"),
         str(Path("scripts") / "l5-status"),
+        str(Path("scripts") / "l5-watch"),
+        str(Path("orchestration") / Path(watch.__file__).name),
     }
     assert sources_importing(Path(resolver).stem, REPO_ROOT) == {
         PLANNING_ENTRY_POINT,

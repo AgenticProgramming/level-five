@@ -237,6 +237,21 @@ def test_cli_details_with_a_story_id_is_a_usage_error(cli_root):
     assert result.stdout == ""
 
 
+def test_cli_a_malformed_story_name_is_refused_apart_from_a_usage_error(cli_root):
+    """A `--story` value that names no story is refused with the status
+    `l5-run` refuses one with, and not the one a misuse of the command's
+    arguments exits with: the same value beside `-d`, which takes no story,
+    is still that."""
+    write_state(cli_root, "story-001")
+
+    refused = run_cli(cli_root, "--story", "not-a-story")
+    misused = run_cli(cli_root, "-d", "--story", "not-a-story")
+
+    assert (refused.returncode, misused.returncode) == (1, 2)
+    assert "not-a-story" in refused.stderr
+    assert refused.stdout == "" and misused.stdout == ""
+
+
 def test_cli_is_read_only(cli_root):
     """Every file in the primary checkout, the worktrees and the git directory
     is as it was after each way of invoking the command."""

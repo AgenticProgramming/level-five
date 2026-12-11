@@ -41,7 +41,7 @@
     },
     "filed_query_timeout_seconds": {
       "type": "string",
-      "description": "How long a filed-query command may run on one question before it is killed, in seconds — whichever question it is asked, the fetch l5-run and l5-status ask to resolve a typed key included. Each question has the whole of it however many paths it carries, so a command must not do work that grows with their number. A dedupe query asked in parts asks several questions, each held to this, and stops asking once it has taken a fixed multiple of it, naming the paths it had not reached. A string like every other configured scalar, because the config parser coerces nothing. A value that is not a positive number is reported by the settings resolution as a problem naming the key and the value, and it does not fall back to the default: zero would be no timeout at all, which is the failure the bound exists to prevent. A terminal caller may refuse on that problem; the total query consumes it into an answer that knows nothing. The kill reaches every process the command started rather than the command alone — on macOS and Linux its process group, the command being spawned in its own session, and on Windows the job object it is started in — so a command that spawned children of its own leaves none of them behind, and a command killed this way is read as having answered nothing. Unset, it is the default orchestration/filed_query.py declares as DEFAULT_TIMEOUT_SECONDS, a real duration rather than zero, so that every path through the query is bounded in time."
+      "description": "How long a filed-query command may run on one question before it is killed, in seconds — whichever question it is asked, the fetch l5-run, l5-status, l5-watch and l5-plan --resume ask to resolve a typed key included. Each question has the whole of it however many paths it carries, so a command must not do work that grows with their number. A dedupe query asked in parts asks several questions, each held to this, and stops asking once it has taken a fixed multiple of it, naming the paths it had not reached. A string like every other configured scalar, because the config parser coerces nothing. A value that is not a positive number is reported by the settings resolution as a problem naming the key and the value, and it does not fall back to the default: zero would be no timeout at all, which is the failure the bound exists to prevent. A terminal caller may refuse on that problem; the total query consumes it into an answer that knows nothing. The kill reaches every process the command started rather than the command alone — on macOS and Linux its process group, the command being spawned in its own session, and on Windows the job object it is started in — so a command that spawned children of its own leaves none of them behind, and a command killed this way is read as having answered nothing. Unset, it is the default orchestration/filed_query.py declares as DEFAULT_TIMEOUT_SECONDS, a real duration rather than zero, so that every path through the query is bounded in time."
     },
     "history_dir": {
       "type": "string",
@@ -81,7 +81,7 @@
     },
     "logs_dir": {
       "type": "string",
-      "description": "Directory, relative to the target root, holding raw agent output logs. Defaults to .harness/logs."
+      "description": "Directory, relative to the target root, holding raw agent output logs, each line written as the agent prints it. Defaults to .harness/logs. l5-watch reads a run's log and a tree's inspection log under this directory in the working tree each one works in."
     },
     "mandate_max_depth": {
       "type": "string",
@@ -109,7 +109,7 @@
     },
     "runs_dir": {
       "type": "string",
-      "description": "Directory, relative to the target root, holding per-run state, events and artifacts. Defaults to .harness/runs. l5-status looks for a story's run folder under this directory in every working tree of the repository — the tree on the story's branch first, then the others — rather than in the tree it is invoked from alone."
+      "description": "Directory, relative to the target root, holding per-run state, events and artifacts. Defaults to .harness/runs. l5-status and l5-watch look for a story's run folder under this directory in every working tree of the repository — the tree on the story's branch first, then the others — rather than in the tree they are invoked from alone."
     },
     "source_dirs": {
       "type": "array",

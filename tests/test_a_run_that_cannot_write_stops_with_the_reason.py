@@ -1144,12 +1144,21 @@ def test_an_ordinary_escalations_summary_names_no_stop_on_a_failed_write(
 # --------------------------------------------------------------------------
 
 
+#: The most lines the agent below prints. Each is some fifty bytes, so together
+#: they are more than any buffer between the harness and its log holds, and a
+#: turn nothing stops still ends having written half a megabyte or so.
+MOST_PRINTED = 10_000
+
+
 def agent_still_working(*, obeys: bool):
     """A stand-in for the agent's process, for `run_agent` to start.
 
-    It has begun its turn and is still working: its output is endless, a line
-    at a time, for as long as it lives, and it lives until it is stopped and
-    waited for. `obeys` says whether being asked to stop is enough, or whether
+    It has begun its turn and is still working: it prints a line at a time for
+    as long as it lives, and it lives until it is stopped and waited for.
+    Where nothing stops it, its output ends at `MOST_PRINTED` lines and it goes
+    on living, so a turn that should have been stopped and was not comes to
+    wait for it, which fails as below, rather than writing until the disk is
+    full. `obeys` says whether being asked to stop is enough, or whether
     it must be killed. Waiting with no limit for one never told to stop is
     what a real one never returns from, so it is a failure here rather than a
     hang. Nothing here waits: a wait with a limit on one that will not stop
@@ -1188,7 +1197,9 @@ def agent_still_working(*, obeys: bool):
             return self.returncode is None
 
         def _working(self):
-            while self.alive:
+            for _ in range(MOST_PRINTED):
+                if not self.alive:
+                    return
                 yield json.dumps({"type": "assistant",
                                   "message": {"content": []}}) + "\n"
 

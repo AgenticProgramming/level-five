@@ -52,7 +52,9 @@ claim, removes the worktree with the draft in it, and exits zero.
 
 l5-plan --resume names the session by the story's brief key, taken as l5-run
 takes its positional key -- one argument, whatever it holds -- and resolved
-through the lookup l5-run uses, or by --story and a story number or id.
+through the lookup l5-run uses, or by --story and a story number or id. Both
+together, and a --story value that is neither, are refused as l5-run refuses
+them.
 l5-plan's options may follow the key, or --story and its number, as they may
 lead the line, and --resume itself may follow the key: l5-plan <brief-key>
 --resume goes back exactly as l5-plan --resume <brief-key> does, and a --base
@@ -202,11 +204,12 @@ not re-read, and what survives the session is its canonical key and label —
 recorded together on the artifact's brief_key and brief_label fields by this
 script, which already holds them, or, for a plan approved later, by l5-run
 from the planning record this script leaves — and named in the story's
-description as prose by the planner. l5-run and l5-status find the story by
-that key; every line this script prints that names a story names it by the
-brief first and its story number in parentheses. Planning still
-happens the way it always has: the interview happens, the developer approves,
-and the mandate is stamped from what this process observed them answer.
+description as prose by the planner. l5-run, l5-status, l5-watch and l5-plan
+--resume find the story by that key; every line this script prints that names
+a story names it by the brief first and its story number in parentheses.
+Planning still happens the way it always has: the interview happens, the
+developer approves, and the mandate is stamped from what this process observed
+them answer.
 
 On that same path the brief's item is moved to planning immediately before the
 session opens — one status-only question carrying the reserved id, through
@@ -532,9 +535,19 @@ def request_and_after(rest: Sequence[str], resume: bool) -> tuple[list[str], lis
     begin with a dash is planned as text, options named among its words
     included, because nothing about such a line says which of its words were
     meant as options.
+
+    Beside --resume, wherever it stands, a brief key and --story with its
+    value are the request together, so the one function that names a story
+    refuses them as two answers rather than --story being read as an option.
     """
-    if resume and list(rest[:1]) == [brief_key_field.STORY_OPTION]:
-        request, after = list(rest[:2]), list(rest[2:])
+    story_option = brief_key_field.STORY_OPTION
+    if list(rest[1:3]) == [RESUME_OPTION, story_option] and len(rest) > 3:
+        return [rest[0], *rest[2:4]], [RESUME_OPTION, *rest[4:]]
+    at = list(rest).index(story_option) if resume and story_option in rest[:2] else None
+    if at is not None and len(rest) > at + 1:
+        keyed = at == 1 or (len(rest) > 2 and not rest[2].startswith("-"))
+        size = 3 if keyed else 2
+        request, after = list(rest[:size]), list(rest[size:])
     elif rest[:1] and not rest[0].startswith("-"):
         request, after = list(rest[:1]), list(rest[1:])
     else:
@@ -941,9 +954,10 @@ def resume_session(
     main, whether they were written ahead of --resume or after the story's
     name: the story's brief key, taken as l5-run takes its positional key — one
     argument that is not empty and does not start with a hyphen, whatever it
-    contains — or --story and a story number or id. A key is resolved through
-    the lookup l5-run uses, so a key naming no story or several is refused as
-    l5-run refuses it; --story is read by the same reader l5-run's --story is.
+    contains — or --story and a story number or id. Either goes through
+    `story_lookup.named`, the one function every command names a story by, so
+    a key naming no story or several, both given together, and a --story value
+    that is neither a number nor an id are refused as l5-run refuses them.
     Anything else left in `argv` is refused as request text — a key followed
     by more words the first of which does not begin with a dash, for
     instance, which main left unread as options because nothing about such
@@ -982,23 +996,25 @@ def resume_session(
             f"A session gone back to keeps the brief and the workflow it was "
             f"planned under. Name the story alone. {nothing}",
         )
-    key = None
-    story_id = None
-    if list(argv[:1]) == [brief_key_field.STORY_OPTION] and len(argv) == 2:
-        story_id = story_ids.story_id_of(argv[1])
-        if story_id is None:
-            return story_coordinator.refuse(
-                f"l5-plan: {brief_key_field.STORY_OPTION} takes a story number "
-                f"or a story id:",
-                [f"{argv[1]} is neither"],
-                f"Give it as --resume {brief_key_field.STORY_OPTION} 239 or "
-                f"--resume {brief_key_field.STORY_OPTION} story-239. {nothing}",
-            )
-    elif len(argv) == 1 and argv[0] and not argv[0].startswith("-"):
+    # What names the story: a brief key, or --story and its value, or both,
+    # which the one function that names a story refuses as it refuses them
+    # everywhere else.
+    story = key = None
+    rest = list(argv)
+    if brief_key_field.STORY_OPTION in rest[:2]:
+        at = rest.index(brief_key_field.STORY_OPTION)
+        if len(rest) > at + 1:
+            story = rest[at + 1]
+            del rest[at:at + 2]
+    if len(rest) == 1 and rest[0] and not rest[0].startswith("-"):
         # As l5-run reads its positional key: one argument, whatever it holds,
         # since the command printed to go back here names the story by any key
         # it records, one holding whitespace included.
-        key = argv[0]
+        key = rest.pop()
+    if (story is not None or key is not None) and not rest:
+        refused = story_lookup.malformed(PROCESS, key, story)
+        if refused is not None:
+            return refused
     elif not argv:
         return usage()
     else:
@@ -1043,13 +1059,11 @@ def resume_session(
         launching.claude_command()
     except launching.ClaudeUnavailable as error:
         return f"{PROCESS}: {error}"
-    if key is not None:
-        found = story_lookup.look_up(key, HARNESS_ROOT, target_root, config)
-        if not found.story_id:
-            return story_lookup.refuse(PROCESS, found)
-        if found.unresolved:
-            print(f"{PROCESS}: {story_lookup.unresolved_note(found)}", file=sys.stderr)
-        story_id = found.story_id
+    named = story_lookup.named(
+        PROCESS, key, story, HARNESS_ROOT, target_root, config)
+    if named.refused is not None:
+        return named.refused
+    story_id = named.story_id
     refusing = f"l5-plan will not go back to the planning session for {story_id}:"
     kept = plan_approval.kept_session(target_root, config, story_id)
     if kept is None:

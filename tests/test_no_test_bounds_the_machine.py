@@ -486,6 +486,11 @@ CLASSIFICATION = {
     # That the holder holds the lock before anything is asked of it is read
     # off the line it prints, which is waited for without a limit.
     "test_a_story_is_not_run_twice_at_once.py": ONLY_STOPS_A_HANG,
+    # Each command given a story's name that it should refuse, run to its end
+    # under a limit that only stops one that went on instead, as l5-watch
+    # would for good. A refusal is made at once and its words are what is
+    # asserted.
+    "test_every_command_that_names_a_story_refuses_alike.py": ONLY_STOPS_A_HANG,
     # The one command run for real, the part of the Linux hold that waits for
     # the harness process, waited for under a limit that only stops one that
     # never ends, once the process it waits for has been killed.

@@ -70,6 +70,15 @@ While the inspection runs, the machine is held from idle sleep (caffeinate on
 macOS, systemd-inhibit on Linux) and let go when this process exits; a closed
 lid still sleeps it, and where nothing can hold it the inspection says so once
 and carries on.
+
+It also holds a lock for the working tree it inspects, for as long as its
+process lives, and marks the tree's inspection log with a line as it begins and
+one as it ends, so l5-watch can follow it. Inspections made in one tree share
+their findings file and that log, so this is refused, before anything is
+invoked or filed, in a tree where another l5-inspect is going or where a
+story's run is working; inspections in different working trees go side by side.
+A lock or a line that cannot be made for any other reason is said once, and
+the inspection goes on.
 """
 import sys
 from pathlib import Path
@@ -81,6 +90,7 @@ import harness_config  # noqa: E402
 import inspection  # noqa: E402
 import keep_awake  # noqa: E402
 import launching  # noqa: E402
+import run_status  # noqa: E402
 import story_coordinator  # noqa: E402
 import tracker  # noqa: E402
 
@@ -305,6 +315,72 @@ def report(found, dry_run: bool) -> int:
     return 0
 
 
+#: What a refusal of an inspection in a tree in use says to do.
+INSPECT_ELSEWHERE = (
+    "Let it finish, or stop it, and inspect again, or inspect another working "
+    "tree of this repository now."
+)
+
+#: What every refusal here ends with.
+NOTHING_DONE = "Nothing was inspected and nothing was filed."
+
+
+def refused_beside_a_run(target_root: Path, config: dict) -> int | None:
+    """Refuse an inspection of a tree a story's run is working in, or None.
+
+    Asked once this inspection holds its own lock, as a run asks about an
+    inspection once it holds its own, so two started together cannot both go
+    on in one tree.
+    """
+    story_id = story_coordinator.run_working_in(target_root, config)
+    if not story_id:
+        return None
+    named = run_status.name_of(target_root, config, story_id, target_root)
+    return story_coordinator.refuse(
+        f"l5-inspect: a run of {named} is working in this working tree:",
+        [f"{target_root} stands on that story's branch, and the run is going"],
+        f"The run inspects what it changes, and the two would share one "
+        f"findings file. {INSPECT_ELSEWHERE} {NOTHING_DONE}",
+    )
+
+
+def inspect_holding_the_lock(target_root: Path, config: dict, paths, dry_run: bool) -> int:
+    """Inspect with the tree's inspection lock held, marking where it begins
+    and ends in the inspection log, and report what it did."""
+    lock = inspection.take_inspection_lock(target_root)
+    if lock.held_elsewhere:
+        return story_coordinator.refuse(
+            "l5-inspect: another l5-inspect is going in this working tree:",
+            [lock.problem],
+            f"Inspections in one tree share one findings file. "
+            f"{INSPECT_ELSEWHERE} {NOTHING_DONE}",
+        )
+    try:
+        if lock.problem:
+            print(f"l5-inspect: {lock.problem}; the inspection goes on without "
+                  "it, so nothing refuses a second l5-inspect beside this one "
+                  "and l5-watch does not see it.", file=sys.stderr)
+        refused = refused_beside_a_run(target_root, config)
+        if refused is not None:
+            return refused
+        unmarked = inspection.mark_beginning(target_root, config, paths)
+        if unmarked:
+            print(f"l5-inspect: {unmarked}; the inspection goes on.",
+                  file=sys.stderr)
+        with keep_awake.held_awake("l5-inspect"):
+            found = inspection.inspect(
+                target_root, config, HARNESS_ROOT, arguments=paths,
+                dry_run=dry_run,
+            )
+        unended = inspection.mark_ending(target_root, config, found)
+        # A log that could take neither line is said once.
+        if unended and not unmarked:
+            print(f"l5-inspect: {unended}.", file=sys.stderr)
+        return report(found, dry_run)
+    finally:
+        lock.release()
+
+
 def main() -> int:
     parsed = parse(sys.argv[1:])
     if parsed is None:
@@ -364,14 +440,10 @@ def main() -> int:
         return story_coordinator.refuse(
             "l5-inspect: Claude Code cannot be started:",
             [str(error)],
-            "Nothing was inspected and nothing was filed.",
+            NOTHING_DONE,
         )
 
-    with keep_awake.held_awake("l5-inspect"):
-        found = inspection.inspect(
-            target_root, config, HARNESS_ROOT, arguments=paths, dry_run=dry_run
-        )
-    return report(found, dry_run)
+    return inspect_holding_the_lock(target_root, config, paths, dry_run)
 
 
 if __name__ == "__main__":

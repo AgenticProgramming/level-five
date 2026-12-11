@@ -22,8 +22,9 @@ from the stage of its life that listing names:
   answered that the repository has no remote. Otherwise it is planning, and
   its line says what planned waits on;
 - a run begun, stopped or paused (the status a run records while it runs, the
-  statuses a stopped or paused run records, and the listing's labels for a
-  branch stopped or paused with no run folder) is in progress;
+  statuses a stopped or paused run records, and the listing's labels for a run
+  whose process has gone and for a branch stopped or paused with no run folder)
+  is in progress;
 - a finished story is ready to merge only where the board could have been
   told at its completion: git answered that there is no remote, or the remote
   holds the finished work at its tip or past it. Otherwise it is expected in
@@ -93,7 +94,7 @@ import json
 import sys
 import time
 from collections import Counter
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from pathlib import Path
 
 import git_process
@@ -112,12 +113,6 @@ PROCESS = "l5-reconcile"
 #: What the bound of one status read is called where it cannot be read.
 WHAT_IS_BOUNDED = "reading one item's column"
 
-def _status_while_running() -> str:
-    """The status a run records while it runs: the default of the coordinator's
-    run state's status field, read from that declaration."""
-    return next(field.default for field in fields(story_coordinator.RunState)
-                if field.name == "status")
-
 
 #: The stages of a story's life the listing names, grouped by how the moment
 #: each is expected at is decided: the planning and in-progress groups each
@@ -126,13 +121,15 @@ def _status_while_running() -> str:
 #: folder's row under the status that run recorded, so the run-in-progress
 #: group names those statuses — the one a run records while it runs, and the
 #: ones a stopped or paused run records — beside the listing's own labels for
-#: a branch stopped or paused with no run folder. A stage in none of these
+#: a run whose process has gone and for a branch stopped or paused with no run
+#: folder. A stage in none of these
 #: groups, such as a status recorded by an older harness or written by hand,
 #: is one l5-reconcile does not know: that story is named as not compared, and
 #: its item is neither read nor written.
 PLANNING_STAGES = (run_status.BEING_PLANNED, run_status.WAITING_FOR_APPROVAL)
 APPROVED_STAGES = (run_status.APPROVED_NOT_RUN,)
-IN_PROGRESS_STAGES = (_status_while_running(),
+IN_PROGRESS_STAGES = (story_coordinator.RUNNING_STATUS,
+                      run_status.PROCESS_GONE,
                       *story_coordinator.CONTINUED_RUN_STATUSES,
                       run_status.STOPPED_NO_RUN_FOLDER,
                       run_status.PAUSED_NO_RUN_FOLDER)

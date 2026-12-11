@@ -1,10 +1,21 @@
-"""Finding the story planned from a brief, for `l5-run` and `l5-status`.
+"""Turning what a developer typed to name a story into the story it names.
 
 A developer tracks work by its brief — the key their tracker files it under —
 while the harness names a run by the story number it reserved at planning. This
-module is the one place a brief key a developer typed is turned into the story
-number the run is named by, so `l5-run 464` and `l5-status 464` reach the story
-planned from brief 464 exactly as `--story` would have.
+module is the one place what was typed is turned into the story number the run
+is named by, for every command that takes one: `l5-run`, `l5-status`,
+`l5-watch` and `l5-plan --resume`. So `l5-run 464` and `l5-status 464` reach
+the story planned from brief 464 exactly as `--story` would have.
+
+**One function names a story.** `named` takes the brief key and the `--story`
+value as they were typed and answers the story or the refusal, so the steps
+between and the words of each refusal are written once. A key given together
+with `--story`, and a `--story` value that is neither a story number nor a
+story id, are refused in the same words under each command's own name, and
+every refusal here exits 1: 2 is what `l5-run` exits with where a run
+escalated. Those refusals need nothing but what was typed, so `malformed`
+makes them alone for a command that has refusals of its own to make before it
+looks a key up.
 
 **One bounded ask, then a comparison.** The typed key is put to the target's
 tracker's query job once (adapter or filed-query command), through
@@ -35,18 +46,91 @@ searched. A single readable match still runs when another artifact is
 unreadable, because an unreadable artifact could not run either.
 
 Nothing here writes anything, and the coordinator never reaches this module: a
-key is resolved in `l5-run`'s entry, before `run_story`, which behaves for a
+key is resolved in each command's entry, before `run_story`, which behaves for a
 story number exactly as it always did.
 """
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import brief_fetch
 import brief_key
+import harness_config
 import run_status
 import story_coordinator
+import story_ids
+
+
+@dataclass(frozen=True)
+class Named:
+    """What was typed to name a story, as the story it names or a refusal.
+
+    `refused` is the exit status of a refusal already printed, and None where
+    nothing was refused. `story_id` is the story named, and "" where nothing
+    was typed to name one or what was typed was refused.
+    """
+
+    story_id: str = ""
+    refused: int | None = None
+
+
+def malformed(process: str, key: str | None, story: str | None) -> int | None:
+    """Refuse what was typed where it cannot name a story, or None.
+
+    `key` is the brief key and `story` the `--story` value, each None where it
+    was not given. Asks nothing of the repository or its tracker.
+    """
+    option = brief_key.STORY_OPTION
+    if key is not None and story is not None:
+        return story_coordinator.refuse(
+            f"{process}: a brief key and {option} were both given:",
+            [f"brief key {key}", f"{option} {story}"],
+            f"Name the story one way: by its brief, or by its number with "
+            f"{option}. Nothing was run.",
+        )
+    if story is not None and story_ids.story_id_of(story) is None:
+        return story_coordinator.refuse(
+            f"{process}: {option} takes a story number or a story id:",
+            [f"{story} is neither"],
+            f"Give it as {option} 239 or {option} story-239. Nothing was run.",
+        )
+    return None
+
+
+def named(
+    process: str,
+    key: str | None,
+    story: str | None,
+    harness_root: Path,
+    target_root: Path,
+    config: dict | None = None,
+) -> Named:
+    """The story a brief key or a `--story` value names, or the refusal of it.
+
+    Every command that takes a story goes through here, under its own name,
+    `process`. A `--story` value is read as a number or an id and asks
+    nothing. A key is put to the target's tracker once and matched with what
+    each story recorded, and a key the tracker could not resolve, matched as
+    it was typed, is said on stderr. `config` is the target's configuration
+    where the caller has read it; where not it is read here, for a key alone.
+    """
+    refused = malformed(process, key, story)
+    if refused is not None:
+        return Named(refused=refused)
+    if story is not None:
+        return Named(story_ids.story_id_of(story) or "")
+    if key is None:
+        return Named()
+    if config is None:
+        config = harness_config.load_config(target_root)
+    found = look_up(key, harness_root, target_root, config)
+    if not found.story_id:
+        return Named(refused=refuse(process, found))
+    if found.unresolved:
+        print(f"{process}: {unresolved_note(found)}", file=sys.stderr)
+    return Named(found.story_id)
 
 
 @dataclass(frozen=True)

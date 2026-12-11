@@ -31,7 +31,9 @@ one reading:
 
   * a tree standing on a story branch holds that story's run folder, read
     through `story_coordinator.load_state` and rendered as the state records it
-    — this module names no run status of its own. Where no tree holds the
+    — this module names no run status of its own — except that a run recorded
+    as running whose run lock no process holds is one whose process has gone,
+    and is shown as `PROCESS_GONE`. Where no tree holds the
     story's run folder, the story is put to `plan_approval.waiting_among`, the
     decision the run-time lookup makes: where it offers the story's plan
     unrefused, the story is waiting for approval in the tree it offers the
@@ -71,8 +73,19 @@ the plan and offer it. It does not mean the checks the approval makes once it
 is asked would pass — a terminal to ask at, the planning lock, nothing else
 changed in the planning worktree, a readable planning record, a loadable
 workflow, a usable base and remote, a story branch carrying nothing the base
-lacks. Those are the approval's and not this listing's: the lock is never
-taken or probed and the network is never reached.
+lacks. Those are the approval's and not this listing's: the planning lock is
+never taken or looked at and the network is never reached.
+
+Whether a run recorded as running is still going is asked of its run lock, by
+the look the coordinator makes (`story_coordinator.look_at_run`), which keeps
+nothing and writes nothing. A killed run goes on recording itself as running,
+so its status alone cannot say. A run whose lock has no file, or cannot be
+read, is shown as it recorded itself. The same answer is in the listing, in
+the detail view, in the list `l5-run` shows and in what `l5-reconcile`
+compares, because each of them takes it from here. A run recorded as anything
+else is shown as that, whether or not its process is still going: one waiting
+in place for a usage limit is paused, and says so. The list `l5-run` shows,
+which offers no story whose run is going, asks that of the lock for itself.
 
 A story's run folder is the one in the tree standing on its branch, and
 otherwise the one in any tree's runs directory, the primary checkout's
@@ -120,7 +133,10 @@ TAIL_LINES = 10
 
 #: The stages of a story's life no run state records, worded once here and
 #: read by the tests rather than spelled again. A run's own status is never
-#: among them: it is rendered as the state records it.
+#: among them: it is rendered as the state records it. `PROCESS_GONE` is what
+#: stands in place of that status where a run recorded as running has no
+#: process left to run it, which is the one thing its state cannot record.
+PROCESS_GONE = "stopped, its process has gone"
 BEING_PLANNED = "being planned"
 WAITING_FOR_APPROVAL = "waiting for approval"
 APPROVED_NOT_RUN = "approved, not yet run"
@@ -226,11 +242,92 @@ def _try_load_state(run_dir: Path) -> story_coordinator.RunState | None:
         return None
 
 
+#: The file a run records its events in, one to a line.
+EVENTS_LOG = "events.log"
+
+#: The most read from a log at once.
+PIECE_BYTES = 256 * 1024
+
+
+def last_lines(
+    path: Path, count: int, *, enough: int | None = None
+) -> tuple[list[bytes], int]:
+    """The last `count` finished lines of the file at `path`, and the place in
+    it they end at.
+
+    Read backwards from the end a piece of `PIECE_BYTES` at a time, so however
+    large the file is only its end is read. A line ends at a line feed and
+    nowhere else, and is given without it; what stands after the last line
+    feed is not a finished line, is not given, and begins at the place
+    answered. Once `enough` bytes have been read, where it is given, the lines
+    found by then are all that is given, and a line longer than that is still
+    read back to its beginning to find where the last finished line ends. A
+    file that cannot be read raises the `OSError` the system gave.
+    """
+    with open(path, "rb") as log:
+        start = size = log.seek(0, os.SEEK_END)
+        pieces: list[bytes] = []
+        feeds = 0
+        while start and feeds <= count and not (
+                enough is not None and size - start >= enough and feeds):
+            begin = max(0, start - PIECE_BYTES)
+            log.seek(begin)
+            piece = log.read(start - begin)
+            pieces.append(piece)
+            feeds += piece.count(b"\n")
+            start = begin
+    tail = b"".join(reversed(pieces))
+    finished, feed, unfinished = tail.rpartition(b"\n")
+    if not feed:
+        return [], start
+    lines = finished.split(b"\n")
+    if start:
+        # Where the reading stopped is the middle of a line, not its start.
+        lines = lines[1:]
+    return lines[-count:] if count else [], start + len(tail) - len(unfinished)
+
+
 def tail_events(run_dir: Path, count: int = TAIL_LINES) -> list[str]:
-    path = run_dir / "events.log"
+    """The last lines of a run's events.log, its last one whether or not it is
+    finished, or nothing where the run has none."""
+    path = run_dir / EVENTS_LOG
     if not path.is_file():
         return []
-    return path.read_text(encoding="utf-8").splitlines()[-count:]
+    finished, end = last_lines(path, count)
+    with open(path, "rb") as log:
+        log.seek(end)
+        unfinished = log.read()
+    text = b"\n".join([*finished, unfinished]).decode("utf-8", "replace")
+    return text.splitlines()[-count:]
+
+
+def state_shown(
+    folder: RunFolder, story_id: str
+) -> tuple[story_coordinator.RunState | None, str]:
+    """A run's state, and the state it is shown in: the status it recorded,
+    `PROCESS_GONE` where it recorded itself as running and no process holds
+    its run lock, or `UNREADABLE`.
+
+    The one place that decides it. Only a run recorded as running is asked
+    about, because that is the one status that says a process is going and so
+    the one a process that has gone makes untrue. Any other is shown as it was
+    recorded, and is no evidence that no process is going: a run waiting in
+    place for a usage limit records itself as paused. A run writes how it
+    ended before it lets its lock go, so where the lock is found free the
+    state is read again: one that ended between the first reading and the look
+    is shown as it ended.
+    """
+    state = _try_load_state(folder.path)
+    if state is None or state.status != story_coordinator.RUNNING_STATUS:
+        return state, state.status if state else UNREADABLE
+    common, _ = worktrees.common_git_dir(folder.tree)
+    if common is None or story_coordinator.run_is_going(
+            story_coordinator.look_at_run(common, story_id), state.status):
+        return state, state.status
+    state = _try_load_state(folder.path)
+    if state is not None and state.status == story_coordinator.RUNNING_STATUS:
+        return state, PROCESS_GONE
+    return state, state.status if state else UNREADABLE
 
 
 # --------------------------------------------------------------------------
@@ -331,6 +428,26 @@ def run_figures(
     anchor = changed[-1] if changed else entries[0]
     return (_since(_stamp(anchor.get("timestamp")), now),
             _since(_stamp(entries[-1].get("timestamp")), now))
+
+
+def stage_at(run_dir: Path, when: float) -> str:
+    """The stage whose agent a run had started last at `when`, or "" where its
+    history records none.
+
+    Read off the same execution-history.json `run_figures` reads, whose
+    entries name the stage each start is of. A history that cannot be read
+    raises, so `l5-watch`, which asks, can say it once.
+    """
+    history = story_coordinator.load_history(run_dir)
+    started = [
+        entry for entry in history
+        if isinstance(entry, dict) and entry.get("event") == "stage-started"
+        and isinstance(entry.get("stage"), str)
+    ] if isinstance(history, list) else []
+    by_then = [entry for entry in started
+               if (_stamp(entry.get("timestamp")) or 0.0) <= when]
+    last = (by_then or started)[-1:]
+    return last[0]["stage"] if last else ""
 
 
 # --------------------------------------------------------------------------
@@ -448,13 +565,13 @@ def _run_row(
     story_id: str, folder: RunFolder, now: float, kinds: frozenset[str]
 ) -> Row:
     age, quiet = run_figures(folder.path, now, kinds)
-    state = _try_load_state(folder.path)
+    state, shown = state_shown(folder, story_id)
     if state is None:
-        return Row(story_id, UNREADABLE, age=age, quiet=quiet,
+        return Row(story_id, shown, age=age, quiet=quiet,
                    where=str(folder.tree))
     return Row(
         story_id,
-        state.status,
+        shown,
         state.current_stage or NO_FIGURE,
         str(state.retry_count),
         age,
@@ -510,7 +627,7 @@ def _planning_rows(
             rows.append(Row(carried, WAITING_FOR_APPROVAL,
                             age=_since(_mtime(path), now), where=str(tree)))
     if not planning.branch and planning.held_id not in {row.story_id for row in rows}:
-        record, _ = plan_approval._git_path(tree, plan_approval.PLANNING_RECORD)
+        record, _ = worktrees.git_path(tree, plan_approval.PLANNING_RECORD)
         rows.append(Row(planning.held_id, BEING_PLANNED,
                         age=_since(_mtime(record), now), where=str(tree)))
     return rows, notes
@@ -651,7 +768,8 @@ def in_flight(target_root: Path, config: dict, now: float) -> Listing:
     exactly where running its story would offer it. A story with no run
     folder and no plan offered is labelled by `branch_label` on both paths. A
     story whose finishing commit the base carries is left out, wherever its
-    work is.
+    work is. A run recorded as running whose process has gone is shown as
+    that, by `state_shown`.
     """
     kinds = state_changing_kinds()
     trees = worktrees.working_trees(target_root)
@@ -779,6 +897,15 @@ def _recorded_brief(
         text, _ = _artifact_on_story_branch(target_root, config, story_id, relative)
     found = _brief_from_text(text) if text is not None else None
     return found or ("", "")
+
+
+def name_of(
+    target_root: Path, config: dict, story_id: str, tree: Path | None = None
+) -> str:
+    """The story as every line names it, from the brief its artifact records in
+    `tree` or on its branch, or its number alone where neither can be read."""
+    return brief_key.story_name(
+        story_id, *_recorded_brief(target_root, config, story_id, tree))
 
 
 def with_recorded_brief(
@@ -1286,12 +1413,13 @@ def format_detail(
     where no identity was given or the run predates the record; who last
     resumed it is said only where a resume is recorded. Both lines come after
     every line the view printed before they existed, which print as they did.
+    A run recorded as running whose process has gone is shown as that in place
+    of its status, as the listing shows it.
     """
     config = harness_config.load_config(target_root)
     now = time.time() if now is None else now
     trees = worktrees.working_trees(target_root)
-    named = brief_key.story_name(
-        story_id, *_recorded_brief(target_root, config, story_id))
+    named = name_of(target_root, config, story_id)
     if trees:
         home = worktrees.find(
             target_root, story_coordinator.story_branch(config, story_id))
@@ -1306,7 +1434,7 @@ def format_detail(
     run_dir = folder.path
     recorded = _recorded_brief(target_root, config, story_id, folder.tree)
     named = brief_key.story_name(story_id, *recorded)
-    state = _try_load_state(run_dir)
+    state, shown = state_shown(folder, story_id)
     if state is None:
         raise RunStatusError(
             f"state.json for {named} at {run_dir} is missing or unreadable")
@@ -1315,7 +1443,7 @@ def format_detail(
     fields = [
         ("story", brief_key.story_name(state.story_id, *recorded)),
         ("story id", state.story_id),
-        ("status", state.status),
+        ("status", shown),
         ("current stage", state.current_stage or "-"),
         ("retry count", str(state.retry_count)),
         ("branch", state.branch),

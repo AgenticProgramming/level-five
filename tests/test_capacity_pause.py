@@ -11,7 +11,8 @@ wait. This module is laid out along the four decisions the story turned on:
     event for the final text and the reported cost; it classifies there too,
     from the flag on the message that ended the invocation, and carries the
     answer on `AgentResult`. The coordinator routes on that field and never on
-    a string, so nothing reads the run log back;
+    a string, so nothing that decides anything about a run reads the run log
+    back;
   * **what a pause commits.** The same two commits an escalation makes, through
     the same functions, under a subject of its own — because the readers that
     identify an escalation commit identify it by its subject, and a pause is
@@ -606,9 +607,10 @@ def test_a_reset_time_is_carried_from_the_structured_record():
 def test_the_classification_is_carried_off_the_ending_message(monkeypatch,
                                                               tmp_path):
     """Off the flagged message that ended the invocation, classified at the
-    result event that follows, so nothing reads the run log back. The control
-    is the identical invocation whose ending message carries no flag, which
-    classifies as nothing whatever its text says."""
+    result event that follows, so nothing that decides anything about a run
+    reads the run log back. The control is the identical invocation whose
+    ending message carries no flag, which classifies as nothing whatever its
+    text says."""
     said = "You've hit your monthly spend limit"
     stopped = invoke_run_agent(
         monkeypatch, tmp_path, exit_code=1,
