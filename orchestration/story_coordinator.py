@@ -71,6 +71,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from collections.abc import Callable, Iterable
@@ -89,9 +90,11 @@ import git_remote
 import git_words
 import harness_config
 import held_answers
+import inspection
 import item_update
 import launching
 import outbox_sweep
+import process_tree
 import requester
 import story_inspection
 import schema_validator
@@ -1861,9 +1864,16 @@ COMPLETED_EXECUTION_STATUS = "completed"
 #: running is resumed too once its process has died — the run lock tells a run
 #: still going from a dead one, refusing a second run while the first holds
 #: it — and its resume meets the same clean-tree check, leaving out only the
-#: harness's record directories. It is not offered from the list, which reads
-#: no lock; telling the two apart there is other work.
+#: harness's record directories. The list offers it as well, under the state
+#: `run_status` gives a run whose process has gone, which that module tells
+#: from a run still going by looking at the same lock.
 CONTINUED_RUN_STATUSES = ("escalated", "paused")
+
+#: The status a run records while it runs, read from the one place that
+#: declares it, the default of the run state's own status. A run whose process
+#: was killed still says it, so on its own it is not evidence that a run is
+#: going; `run_is_going` is.
+RUNNING_STATUS = RunState.status
 
 #: The fixed operation names for the checks and the inspection. A stage's
 #: operation is its own name, so it is not spelled here.
@@ -5607,6 +5617,151 @@ def suite_output_file(artifact: str) -> str:
     return f"{stem}-output.txt"
 
 
+#: The file in the run's directory that the whole-suite runs' output is copied
+#: to as it is printed, one after another in the one file. It is what
+#: `l5-watch` reads to show a suite while it runs, and nothing the run decides
+#: reads it: the record a check writes, and the output file beside that
+#: record, hold what the suite said.
+SUITE_COPY = "suite-output.log"
+
+#: The line each run of the suite opens its part of `SUITE_COPY` with.
+SUITE_BEGAN = "===== the suite began at {when} ====="
+
+
+class SuiteCopy:
+    """A suite's output copied to a file as the suite prints it.
+
+    Each piece is handed straight to the file as it is read, with no buffer
+    between, and a lock keeps a piece of one stream from landing inside a
+    piece of the other. What a run before this one left half a line of is
+    ended first, so the opening line is always a line of its own, and so is
+    whatever this one leaves.
+
+    A copy that cannot be made, or that fails partway, costs the copy and
+    nothing else: every failure here ends the copying and is raised to nobody.
+    A `path` of None copies nothing.
+    """
+
+    def __init__(self, path: Path | None):
+        self._path = path
+        self._file = None
+        self._writing = threading.Lock()
+        self._mid_line = False
+
+    def begin(self) -> None:
+        """Open the copy and write the line saying when this run began."""
+        if self._path is None:
+            return
+        opening = SUITE_BEGAN.format(when=time.strftime(HISTORY_TIMESTAMP_FORMAT))
+        try:
+            self._file = open(self._path, "ab+", buffering=0)
+            size = self._file.seek(0, 2)
+            if size:
+                self._file.seek(size - 1)
+                self._mid_line = self._file.read(1) != b"\n"
+        except (OSError, ValueError):
+            self._give_up()
+        self._end_the_line()
+        self.add(f"{opening}\n".encode("utf-8"))
+
+    def add(self, piece: bytes) -> None:
+        """Copy one piece of what the suite printed."""
+        with self._writing:
+            if self._file is None or not piece:
+                return
+            try:
+                remaining = memoryview(piece)
+                while remaining:
+                    remaining = remaining[self._file.write(remaining):]
+            except (OSError, ValueError):
+                self._give_up()
+                return
+            self._mid_line = not piece.endswith(b"\n")
+
+    def end(self) -> None:
+        """End the copy, and the line the suite left unfinished where it did."""
+        self._end_the_line()
+        with self._writing:
+            self._give_up()
+
+    def _end_the_line(self) -> None:
+        if self._mid_line:
+            self.add(b"\n")
+
+    def _give_up(self) -> None:
+        held, self._file = self._file, None
+        if held is not None:
+            try:
+                held.close()
+            except OSError:
+                pass
+
+
+#: The most of a suite's output read at once. A read answers with what is
+#: there, so this bounds a piece and delays nothing.
+SUITE_PIECE_BYTES = 64 * 1024
+
+#: How long an interrupted suite is given to end by itself before it is
+#: killed, which is what `subprocess.run` gives a command an interrupt reaches.
+#: An interrupt at a terminal reaches the suite as well.
+SUITE_INTERRUPT_GRACE_SECONDS = 0.25
+
+
+def _run_suite(
+    argv: list[str], cwd: Path, copy_path: Path | None
+) -> subprocess.CompletedProcess:
+    """Run a suite's command to its end, copying what it prints as it prints it.
+
+    Both streams are read as they come, each kept whole and each handed to
+    the copy at `copy_path` a piece at a time. What comes back is what
+    `subprocess.run` gives for a command whose output was captured as text:
+    the exit status and each stream whole, read as UTF-8 with a byte that is
+    not replaced and every line ending a line feed. A command that cannot be
+    started raises the `OSError` the system gave, with nothing copied.
+
+    Anything that ends the wait early, an interrupt above all, ends the suite
+    before it goes on.
+    """
+    process = subprocess.Popen(
+        argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+    )
+    copy = SuiteCopy(copy_path)
+    streams = (process.stdout, process.stderr)
+    kept: tuple[list[bytes], list[bytes]] = ([], [])
+
+    def read(stream, into: list[bytes]) -> None:
+        while piece := stream.read(SUITE_PIECE_BYTES):
+            into.append(piece)
+            copy.add(piece)
+
+    readers = [
+        threading.Thread(target=read, args=pair, daemon=True)
+        for pair in zip(streams, kept)
+    ]
+    try:
+        copy.begin()
+        for reader in readers:
+            reader.start()
+        for reader in readers:
+            reader.join()
+        returncode = process.wait()
+    except BaseException as ending:
+        if isinstance(ending, KeyboardInterrupt):
+            try:
+                process.wait(timeout=SUITE_INTERRUPT_GRACE_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+        process.kill()
+        process.wait()
+        copy.end()
+        raise
+    for stream in streams:
+        stream.close()
+    copy.end()
+    stdout, stderr = (process_tree.decoded(b"".join(pieces)) for pieces in kept)
+    return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
+
+
 @dataclass(frozen=True)
 class Restoration:
     """Which of the restored-or-removed halves each path fell to.
@@ -5972,6 +6127,10 @@ def run_clean_clone(
     caller names it, because the caller is the one that knows which result
     artifact this run is recorded under and the name is derived from that. It
     defaults to writing nothing, so a caller that names none records none.
+    Beside it, in `SUITE_COPY`, what the command prints is copied as it prints
+    it, so a run can be watched while its suite goes; a caller that names no
+    `output_path` has no copy made either. What is recorded, written to
+    `output_path` and returned is the same whatever becomes of the copy.
 
     `scope` is what the caller narrowed the configured command by, recorded on
     the result and interpreted nowhere: the harness neither parses nor
@@ -6011,13 +6170,10 @@ def run_clean_clone(
         # On Windows a runner named by a relative path is found from the
         # clone, as macOS and Linux find it; the command recorded is the one
         # configured.
-        result = subprocess.run(
+        result = _run_suite(
             launching.started_from([runner, *argv[1:]], clone),
-            cwd=clone,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+            clone,
+            output_path.parent / SUITE_COPY if output_path else None,
         )
     except OSError as error:
         # The clone was built; what could not be started is the configured
@@ -18476,16 +18632,92 @@ def _report_moved_item_command(
 # resolves the same file. A second l5-run of a story whose lock another process
 # holds is refused before it reads anything about the run's recorded state;
 # once that process has exited, however it exited, the lock is free. The lock
-# is the harness's one exclusive lock taken without waiting, the one the
-# planning lock is also taken through.
+# is taken, and looked at, through the harness's one exclusive lock, which the
+# planning lock and the inspection lock also go through.
+#
+# That lock is also what says whether a run is going, to every command that
+# says so: `l5-status`, the list `l5-run` shows, `l5-watch` and `l5-inspect`.
+# The status on disk does not say it — a killed run still records itself as
+# running, and a run waiting in place for a usage limit records itself as
+# paused while its process lives — so it is asked only where a look at the
+# lock cannot say.
 # --------------------------------------------------------------------------
 
 #: The run lock's file name in the repository's common git directory.
 RUN_LOCK_TEMPLATE = "l5-run-{story_id}.lock"
 
 
+def look_at_runs(common: Path) -> dict[str, exclusive_lock.Look]:
+    """What a look at each story's run lock answers, by story id.
+
+    `common` is the repository's common git directory, as
+    `worktrees.common_git_dir` names it. The stories are the ones whose run
+    lock has a file there, which is every story this harness has run in this
+    repository whether or not it is running now. Nothing is kept, nothing is
+    written and git is not asked. A directory that cannot be listed raises the
+    `OSError` the system gave.
+    """
+    before, after = RUN_LOCK_TEMPLATE.split("{story_id}")
+    return {
+        story_id: look_at_run(common, story_id)
+        for story_id in sorted(
+            path.name[len(before):-len(after)]
+            for path in common.iterdir()
+            if path.name.startswith(before) and path.name.endswith(after)
+        )
+    }
+
+
+def look_at_run(common: Path, story_id: str) -> exclusive_lock.Look:
+    """What a look at one story's run lock answers; see `look_at_runs`."""
+    return exclusive_lock.look(
+        common / RUN_LOCK_TEMPLATE.format(story_id=story_id),
+        f"the run lock for {story_id}",
+    )
+
+
+def run_is_going(look: exclusive_lock.Look, recorded: str) -> bool:
+    """Whether a run is going, from a look at its lock and the status it recorded.
+
+    The lock decides wherever the look could say. Where it could not — the
+    lock has no file, or could not be read — the run is taken at `recorded`,
+    the status its own state holds.
+    """
+    if look.answer == exclusive_lock.CANNOT_SAY:
+        return recorded == RUNNING_STATUS
+    return look.answer == exclusive_lock.HELD
+
+
+def run_working_in(tree: Path, config: dict) -> str:
+    """The story whose run is working in `tree`, or "" where none is.
+
+    A run works in the tree standing on its story's branch, so this is the
+    story whose run lock a process holds and whose branch `tree` stands on.
+    Only a lock a look finds held counts: `l5-inspect` is refused on this
+    answer, and it is refused only for what can be established.
+    """
+    branch = worktrees.standing_branch(tree)
+    common, _ = worktrees.common_git_dir(tree)
+    if not branch or common is None:
+        return ""
+    try:
+        looks = look_at_runs(common)
+    except OSError:
+        return ""
+    for story_id, look in looks.items():
+        if (look.answer == exclusive_lock.HELD
+                and story_branch(config, story_id) == branch):
+            return story_id
+    return ""
+
+
 def take_run_lock(target_root: Path, story_id: str) -> exclusive_lock.ExclusiveLock:
-    """Take the run lock for `story_id` without waiting for it."""
+    """Take the run lock for `story_id` without waiting for its holder.
+
+    Its file is given the time it was taken, which is when this run's process
+    began as far as anything watching can tell: `l5-watch` takes nothing an
+    inspection log held before then for this run's.
+    """
     name = f"the run lock for {story_id}"
     common, problems = worktrees.common_git_dir(target_root)
     if common is None:
@@ -18494,7 +18726,8 @@ def take_run_lock(target_root: Path, story_id: str) -> exclusive_lock.ExclusiveL
             problem=f"{name} could not be located: "
             f"{'; '.join(problems) or 'git named no common directory'}",
         )
-    return exclusive_lock.take(common / RUN_LOCK_TEMPLATE.format(story_id=story_id), name)
+    path = common / RUN_LOCK_TEMPLATE.format(story_id=story_id)
+    return inspection.dated_when_taken(exclusive_lock.take(path, name), path)
 
 
 def _refuse_run_still_going(story_id: str, problem: str) -> int:
@@ -18503,6 +18736,26 @@ def _refuse_run_still_going(story_id: str, problem: str) -> int:
         f"A run of {story_id} is still going in another process:",
         [problem],
         "Let it finish, or stop it, then run the story again.",
+    )
+
+
+def refuse_beside_an_inspection(named: str, tree: Path) -> int | None:
+    """Refuse a run that would work in a tree an `l5-inspect` is going in.
+
+    None where none is. The two would write one findings file and one
+    inspection log, and each could take or lose the other's findings. The run
+    has taken its own lock before this looks at the inspection's, and
+    `l5-inspect` takes its own before it looks at the run's, so of two started
+    together in one tree at least one sees the other.
+    """
+    if not inspection.inspection_going(tree):
+        return None
+    return refuse(
+        f"An l5-inspect is going in the working tree a run of {named} would "
+        f"work in:",
+        [f"it is inspecting {tree}"],
+        "Let it finish, or stop it, then run the story again. Nothing was "
+        "created or changed and no agent was invoked.",
     )
 
 
@@ -18990,6 +19243,16 @@ def run_story(
     # terminal commits — is against the tree the run works in.
     invoked_root = target_root
     run_root = resolve_run_root(invoked_root, config, invoked_branch)
+
+    # Pre-flight: an l5-inspect going in that tree writes the same findings
+    # file and the same inspection log this run's own inspection would. Only a
+    # tree that already stands can hold one. This run's lock was taken by the
+    # wrapper above, before this looks at the inspection's.
+    if not run_root.create:
+        beside = refuse_beside_an_inspection(
+            brief_key.story_name_of(story_id, reading.parsed), run_root.path)
+        if beside is not None:
+            return beside
 
     # Pre-flight: a list of brief kinds the configuration names has to load
     # before any agent is told the kinds or held to them, and nothing falls

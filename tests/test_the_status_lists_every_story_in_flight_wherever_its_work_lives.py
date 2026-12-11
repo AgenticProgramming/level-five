@@ -425,7 +425,7 @@ def test_a_planning_tree_is_listed_from_a_worktree_as_well(repository):
 
 
 def test_no_planning_lock_is_taken_or_probed(repository):
-    """The listing takes no lock, so it never stands in a session's way.
+    """The listing takes no planning lock, so it never stands in a session's way.
 
     Two observations. A tree whose lock was never taken has no lock file after
     the listing, and the control is the lock `take_planning_lock` takes, which

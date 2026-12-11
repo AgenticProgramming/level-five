@@ -531,6 +531,7 @@ ENTRY_POINTS = (
     ("l5-status", ()),
     ("l5-plan", ("a story request",)),
     ("l5-sync", ()),
+    ("l5-watch", ()),
 )
 
 
@@ -1099,9 +1100,9 @@ def test_find_target_root_exits_with_the_no_config_message(tmp_path):
 def test_every_entry_point_resolving_a_target_calls_the_shared_lookup():
     """Named for what it checks rather than for how many scripts it iterates.
 
-    It counted three when it was written and l5-sync makes it four, which is
-    the drift a count in a name always has: the name and the list said the
-    same thing, and only one of them moved.
+    Its name counted them when it was written, and every script added since
+    made the count wrong, which is the drift a count in a name always has: the
+    name and the list said the same thing, and only one of them moved.
     """
     for name, _ in ENTRY_POINTS:
         source = (SCRIPTS / name).read_text(encoding="utf-8")

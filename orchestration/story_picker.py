@@ -8,13 +8,23 @@ the same path a named story takes; Escape leaves with nothing run.
 
 **What is offered is read, never kept.** The stories are `run_status`'s
 enumeration of what is in flight, rebuilt on every invocation, narrowed to the
-states `l5-run` acts on: waiting for approval, approved and not yet run, and a
-run that stopped or paused, with a run folder or without one. The run statuses
-are the coordinator's own `CONTINUED_RUN_STATUSES`, the statuses a developer
-runs again to continue, and the other states are `run_status`'s own labels, so
-nothing here spells a state a second time. A run recorded as running is not
-offered: the list reads no run lock, so it cannot tell a run still going from
-one whose process died.
+states `l5-run` acts on: waiting for approval, approved and not yet run, a run
+that stopped or paused, with a run folder or without one, and a run whose
+process has gone. The run statuses are the coordinator's own
+`CONTINUED_RUN_STATUSES`, the statuses a developer runs again to continue, and
+the other states are `run_status`'s own labels, so nothing here spells a state
+a second time. The enumeration tells a run recorded as running whose process
+has gone from one still going, so the first is offered, and choosing it
+resumes it as naming it does. One whose lock has no file or cannot be read is
+listed as running, and is not offered.
+
+**No story whose run is going is offered, whatever state it is in.** A run
+records more than one state while its process lives: paused, while it waits in
+place for a usage limit to reset, and whatever the run before it stopped in, or
+nothing at all, until it has recorded itself as running. `l5-run` refuses a
+story whose run lock a process holds, so that lock is looked at for each story
+in one of the states above, and the story is left out where it is held. A lock
+that is free, has no file or cannot be read leaves the story offered.
 
 **The terminal is put back as it was on every exit.** The list reads keys one
 at a time in cbreak mode — interrupts still reach the process — and restores
@@ -43,21 +53,25 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
+import exclusive_lock
 import run_status
 import story_coordinator
 import terminal_input
+import worktrees
 
-#: The states `l5-run` can act on, as the enumeration labels them: a plan
-#: waiting for approval, one approved and not yet run, and a story that stopped
-#: or paused. A row with a run folder is continued from the state its run
-#: recorded; a row with no run folder found has no recorded state to continue,
-#: so choosing it starts a new run on the branch it already has, from the
-#: first stage unless `--stage` names another.
+#: The states `l5-run` can act on where no run of the story is going, as the
+#: enumeration labels them: a plan waiting for approval, one approved and not
+#: yet run, a story that stopped or paused, and a run whose process has gone.
+#: A row with a run folder is continued from the state its run recorded; a row
+#: with no run folder found has no recorded state to continue, so choosing it
+#: starts a new run on the branch it already has, from the first stage unless
+#: `--stage` names another.
 OFFERED_STATES = (
     run_status.WAITING_FOR_APPROVAL,
     run_status.APPROVED_NOT_RUN,
     run_status.STOPPED_NO_RUN_FOLDER,
     run_status.PAUSED_NO_RUN_FOLDER,
+    run_status.PROCESS_GONE,
     *story_coordinator.CONTINUED_RUN_STATUSES,
 )
 
@@ -77,17 +91,30 @@ class Choice:
 
 
 def offered(target_root: Path, config: dict, now: float | None = None) -> list[run_status.Row]:
-    """The stories `l5-run` could act on, in the enumeration's order."""
+    """The stories `l5-run` could act on, in the enumeration's order.
+
+    A story whose run lock a process holds is not one of them, whatever its
+    row says. The locks are looked at once the rows have been read, so a run
+    that started meanwhile is left out too.
+    """
     listing = run_status.in_flight(
         target_root, config, time.time() if now is None else now)
-    return [row for row in listing.rows if row.state in OFFERED_STATES]
+    common, _ = worktrees.common_git_dir(target_root)
+    return [
+        row for row in listing.rows
+        if row.state in OFFERED_STATES and not (
+            common is not None
+            and story_coordinator.look_at_run(common, row.story_id).answer
+            == exclusive_lock.HELD)
+    ]
 
 
 #: What an empty list says. It exits successfully: nothing went wrong and
 #: nothing was chosen.
 NOTHING_TO_RUN = (
     "l5-run: no story here is waiting for approval, approved and not yet run, "
-    "stopped or paused, so there is nothing to choose from."
+    "stopped or paused, unless its run is going now, so there is nothing to "
+    "choose from."
 )
 
 

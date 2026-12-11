@@ -5,8 +5,12 @@ going in another terminal: the second found the state saying "running" and
 resumed it, so two runs worked in one tree. A run now holds a lock for its
 story for as long as its process lives, kept where every working tree of the
 repository finds the same one, and a second run of the story is refused while
-another process holds it. The lock is the harness's one exclusive lock taken
-without waiting, the one the planning lock is taken through too.
+another process holds it. The lock is the harness's one exclusive lock, taken
+without waiting for its holder, the one the planning lock is taken through
+too. A lock held elsewhere is reported once a bounded number of tries has met
+it held, since something only looking at it may hold it for an instant; the
+tries, and the look itself, are the subject of
+`tests/test_a_lock_is_held_exclusively_on_each_system.py`.
 
 This module holds that criterion:
 
@@ -24,9 +28,11 @@ This module holds that criterion:
     lock go;
   * **the planning lock** — refuses while another process holds it, naming
     its file, and is taken once that process has exited, as it always was;
-  * **one implementation** — exactly one module of the orchestration takes a
-    lock on a file itself, and neither the coordinator nor the planning
-    approval is it.
+    and whether a planning session is open is a look at it, which leaves no
+    file where there was none;
+  * **one implementation** — one module of the orchestration, the one for
+    exclusive locks, takes a lock on a file itself, to hold it or to look at
+    it, and no other does.
 
 The holders are child processes started from this module, each taking its
 lock through the harness's own call and saying so before it waits on its
@@ -48,10 +54,11 @@ reports what it is there to catch:
     same invocation once the holder has exited, which invokes one and writes;
   * "the run that raised holds no lock" beside a holder that does, which the
     same second run is refused for;
-  * "neither the coordinator nor the planning approval takes a lock itself"
-    beside the same scan over a copy of the planning approval that does.
+  * "no other module takes a lock itself" beside the same scan over a copy of
+    the planning approval that does.
 
-Nothing here invokes a model, sleeps or reads a clock.
+Nothing here invokes a model, reads a clock or sleeps, but for the short waits
+a taker makes between its own tries at a lock that is held.
 """
 from __future__ import annotations
 
@@ -63,6 +70,7 @@ from pathlib import Path
 import pytest
 
 import conftest
+import exclusive_lock
 import plan_approval
 import story_coordinator
 
@@ -86,21 +94,24 @@ STILL_GOING = "still going"
 #: it is a defect or a hang, and fails naming the limit.
 NEVER_ENDS = 120
 
-#: A holder of one of the two locks. It takes the lock through the harness's
-#: own call, says whether it holds it, and then waits on its input until that
-#: is closed or it is killed. Arguments: the orchestration directory, which
-#: lock, the tree it is taken from and the story.
+#: A holder of one of the harness's locks. It takes the lock through the
+#: harness's own call, says whether it holds it, and then waits on its input
+#: until that is closed or it is killed. Arguments: the orchestration
+#: directory, which lock, the tree it is taken from and the story, which only
+#: a run's lock is named by.
 HOLDER = """\
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+import inspection
 import plan_approval
 import story_coordinator
 which, tree, story = sys.argv[2], Path(sys.argv[3]), sys.argv[4]
-if which == "run":
-    lock = story_coordinator.take_run_lock(tree, story)
-else:
-    lock = plan_approval.take_planning_lock(tree)
+lock = {
+    "run": lambda: story_coordinator.take_run_lock(tree, story),
+    "planning": lambda: plan_approval.take_planning_lock(tree),
+    "inspection": lambda: inspection.take_inspection_lock(tree),
+}[which]()
 print("held" if lock.handle is not None else "not held: " + lock.problem,
       flush=True)
 sys.stdin.read()
@@ -351,17 +362,15 @@ def modules_taking_a_lock(paths) -> list[str]:
 
 
 def test_both_locks_are_taken_by_one_implementation():
-    """The run lock and the planning lock are one implementation of taking an
-    exclusive lock without waiting: exactly one module of the harness's
-    orchestration takes a lock on a file itself, and neither the coordinator
-    nor the planning approval is it.
+    """Every lock is taken, and looked at, by one implementation: the module
+    of exclusive locks is the only one of the harness's orchestration that
+    takes a lock on a file itself, which a look has to do too, so no module
+    that holds one of the locks, or looks at one, does it on its own.
 
     The control is the next case, where the same scan finds a lock taken in a
     copy of the planning approval."""
     found = modules_taking_a_lock(sorted(ORCHESTRATION.glob("*.py")))
-    assert len(found) == 1
-    assert Path(story_coordinator.__file__).name not in found
-    assert Path(plan_approval.__file__).name not in found
+    assert found == [Path(exclusive_lock.__file__).name]
 
 
 @pytest.mark.parametrize("call", LOCKING)
@@ -414,3 +423,21 @@ def test_the_planning_lock_refuses_while_held_and_is_taken_once_let_go(
         assert taken.problem == ""
     finally:
         taken.release()
+
+
+def test_a_planning_session_is_open_while_its_lock_is_held_and_asking_leaves_no_lock(
+        target_root, holders):
+    """Whether a planning session is open is a look at its lock: open while
+    another process holds it and not before or after. Asking of a tree whose
+    lock nothing has taken makes no file for it, beside the holder, which
+    does."""
+    lock = planning_lock_file(target_root)
+    assert not plan_approval.session_open(target_root)
+    assert not lock.exists()
+
+    holder = holding(holders, "planning", target_root)
+    assert lock.exists()
+    assert plan_approval.session_open(target_root)
+
+    holder.killed()
+    assert not plan_approval.session_open(target_root)

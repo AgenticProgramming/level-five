@@ -149,16 +149,33 @@ the cap, lost by the queue.
 A scope whose filed query could not answer is reported as dedupe not having run,
 in those terms, and its findings are filed anyway — losing dedupe is not a
 reason to lose the findings.
+
+**One `l5-inspect` works in a working tree at a time, and says when it began
+and when it ended.** Every inspection made in a tree writes its findings to one
+file there and appends to one log, so two at once would each take or lose the
+other's. `l5-inspect` therefore holds a lock for the tree it inspects
+(`take_inspection_lock`) for as long as its process lives, which is what
+`inspection_going` looks at and how `l5-watch` and `l5-run` know that one is
+going. It also marks that log: a line as it begins, with the time and its
+scopes, and one as it ends, with what it found and filed (`mark_beginning`,
+`mark_ending`, read back by `read_mark`). While an `l5-inspect` is going, what
+follows the last beginning is its own, once it has written that beginning.
+Once none is going, a run may have inspected the tree since, and it opens its
+turns naming the change it made, as no `l5-inspect` does. A lock let go with
+no ending written is one whose process died. An inspection a run makes belongs
+to the run: it takes no such lock and writes no such line.
 """
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import agent_runner
 import context_assembler
+import exclusive_lock
 import filed_query
 import git_process
 import git_words
@@ -167,6 +184,7 @@ import outbox
 import schema_validator
 import story_brief
 import workflow_selection
+import worktrees
 
 #: What this producer files, and what the other one files: one derivation
 #: beneath both, so a brief a developer filed by hand and a finding this module
@@ -1171,6 +1189,150 @@ def findings_paths(target_root: Path, config: dict):
     """
     logs = target_root / config.get("logs_dir", DEFAULT_LOGS_DIR)
     return logs / FINDINGS_ARTIFACT, logs / INSPECTION_LOG
+
+
+# --------------------------------------------------------------------------
+# One l5-inspect in a working tree at a time
+# --------------------------------------------------------------------------
+
+#: The inspection lock's file name in the git directory of the working tree an
+#: `l5-inspect` inspects, beside where `l5-plan` keeps the planning lock.
+INSPECTION_LOCK = "l5-inspect.lock"
+
+#: What the inspection lock is called in any problem with it.
+INSPECTION_LOCK_NAMED = "the inspection lock"
+
+
+def inspection_lock_path(tree: Path) -> tuple[Path | None, str]:
+    """Where the inspection lock of the working tree at `tree` lives, or why
+    git could not say. It is asked as the planning lock's place is."""
+    return worktrees.git_path(tree, INSPECTION_LOCK)
+
+
+def dated_when_taken(
+    lock: exclusive_lock.ExclusiveLock, path: Path
+) -> exclusive_lock.ExclusiveLock:
+    """`lock`, with the file at `path` given the time it was taken where it was.
+
+    The file outlives every process that takes the lock, and nothing else
+    writes it, so its time says when the process now holding the lock took it.
+    The inspection lock and a story's run lock are both dated this way, for
+    `l5-watch`: what a log last written before that time holds was written by
+    something that went before. A file that cannot be given the time keeps the
+    one it had, and the lock is held all the same.
+    """
+    if lock.handle is not None:
+        try:
+            path.touch()
+        except OSError:
+            pass
+    return lock
+
+
+def take_inspection_lock(tree: Path) -> exclusive_lock.ExclusiveLock:
+    """Take the inspection lock of the working tree at `tree`, dating its file.
+
+    An inspection writes its beginning to the log only once it holds the lock,
+    so a log last written before the lock was taken holds nothing of this
+    inspection, and `l5-watch` takes none of it for this one's.
+    """
+    path, problem = inspection_lock_path(tree)
+    if path is None:
+        return exclusive_lock.ExclusiveLock(
+            None,
+            problem=f"{INSPECTION_LOCK_NAMED} of {tree} could not be located: "
+            f"{problem}",
+        )
+    return dated_when_taken(exclusive_lock.take(path, INSPECTION_LOCK_NAMED), path)
+
+
+def inspection_going(tree: Path) -> bool:
+    """Whether an `l5-inspect` is going in the working tree at `tree`.
+
+    True only where a look finds its lock held: a lock that has no file or
+    cannot be read says nothing, and nothing is refused on it.
+    """
+    path, _ = inspection_lock_path(tree)
+    return path is not None and (
+        exclusive_lock.look(path, INSPECTION_LOCK_NAMED).answer
+        == exclusive_lock.HELD
+    )
+
+
+#: The lines an `l5-inspect` marks the inspection log with, in the form the
+#: agent runner gives the line it opens each invocation with.
+INSPECTION_MARK = "===== l5-inspect {act} at {when}: {said} ====="
+BEGAN = "began"
+ENDED = "ended"
+
+
+@dataclass(frozen=True)
+class Mark:
+    """One line an `l5-inspect` marked the inspection log with.
+
+    `act` is `BEGAN` or `ENDED`, `when` the time it was written, and `said`
+    its scopes for a beginning and what it found and filed for an ending.
+    """
+
+    act: str
+    when: str
+    said: str
+
+
+_MARK_READ = re.compile(
+    re.escape(INSPECTION_MARK)
+    .replace(re.escape("{act}"), f"(?P<act>{BEGAN}|{ENDED})")
+    .replace(re.escape("{when}"),
+             r"(?P<when>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
+    .replace(re.escape("{said}"), "(?P<said>.*)")
+)
+
+
+def read_mark(line: str) -> Mark | None:
+    """The mark `line` is, or None where it is not one."""
+    found = _MARK_READ.fullmatch(line.strip())
+    return Mark(**found.groupdict()) if found else None
+
+
+def mark_beginning(target_root: Path, config: dict, arguments=()) -> str:
+    """Write the line an `l5-inspect` begins with, with the time and its
+    scopes; answers why it could not be written, or ""."""
+    return _mark(target_root, config, BEGAN,
+                 ", ".join(scope.label for scope in scopes(arguments, config)))
+
+
+def mark_ending(target_root: Path, config: dict, report: Report) -> str:
+    """Write the line an `l5-inspect` ends with, with the time and what it
+    found and filed; answers why it could not be written, or "".
+
+    Where a scope's invocations delivered no findings file it says so first,
+    because a count of none would otherwise read as having looked and found
+    nothing.
+    """
+    findings, filed, _ = counts(report)
+    said = f"found {findings}, " + (
+        f"would file {filed}, as a dry run files nothing" if report.dry_run
+        else f"filed {filed}"
+    )
+    if not was_made(report.dropped):
+        said = f"at least one scope came back with no findings file; {said}"
+    return _mark(target_root, config, ENDED, said)
+
+
+def _mark(target_root: Path, config: dict, act: str, said: str) -> str:
+    _, path = findings_paths(target_root, config)
+    line = INSPECTION_MARK.format(
+        act=act, when=time.strftime("%Y-%m-%d %H:%M:%S"),
+        said=" ".join(said.split()))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8", newline="\n",
+                  errors="replace") as marked:
+            marked.write(f"\n{line}\n")
+    except OSError as error:
+        return (f"the line saying this inspection {act} could not be written "
+                f"to {path}: {error}")
+    return ""
 
 
 def _already_filed_block(answer) -> str:

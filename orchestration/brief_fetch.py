@@ -48,8 +48,8 @@ how to record it as a name a current kind replaced, naming the list's file.
 **The question is asked in one place, for two callers.** `_ask` runs it and
 checks the envelope; the plan-time `fetch` reads the whole brief out of the
 answer and validates it, and `resolve` — what `story_lookup` calls when
-`l5-run` or `l5-status` is given a key — reads only the canonical key and the
-display label. The fetch refuses on every failure; the resolution never does,
+`l5-run`, `l5-status`, `l5-watch` or `l5-plan --resume` is given a key — reads
+only the canonical key and the display label. The fetch refuses on every failure; the resolution never does,
 and answers the key as typed with the reason the command could not resolve it.
 
 **The brief itself is a plan-time input only.** Nothing here writes the brief
@@ -348,7 +348,8 @@ def render(brief: dict, key: str) -> str:
     description, as prose a reader can follow. The brief itself is not written
     into the artifact, stored or re-read; what traces the story to it is the
     canonical key and label `l5-plan` records on the artifact once the plan is
-    approved, which `l5-run` and `l5-status` find the story by.
+    approved, which `l5-run`, `l5-status`, `l5-watch` and `l5-plan --resume`
+    find the story by.
     """
     lines = [brief["title"], "", brief["body"]]
 

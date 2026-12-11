@@ -2175,16 +2175,19 @@ def script_attributes(source: str, module: str) -> set[str]:
 
 def test_the_script_holds_no_decision_of_its_own(tmp_path):
     """Every judgement about scope, dedupe, bounds, identity and filing is the
-    module's: the script names the refusal, the inspection and the module's
+    module's: the script names the refusal, the inspection, the module's
     reading of whether a floor is no floor — decided from the declared range,
-    so the script holds no literal for it — and nothing else.
+    so the script holds no literal for it — the lock it holds for the tree it
+    inspects, and the two lines it marks the tree's log with, and nothing
+    else.
 
     The control is a planted script naming another entry point, which the same
     scan reports.
     """
     source = (SCRIPTS / "l5-inspect").read_text(encoding="utf-8")
     assert script_attributes(source, "inspection") == {
-        "bounds", "inspect", "no_floor"}
+        "bounds", "inspect", "no_floor", "take_inspection_lock",
+        "mark_beginning", "mark_ending"}
 
     planted = ("import inspection\n\n\n"
                "def main():\n"
@@ -2588,31 +2591,57 @@ def planted_root(tmp_path: Path, name: str, source: str) -> Path:
     return root
 
 
-#: Every source in the harness that may reach this module, held as a declared
-#: set for the reason `MODULES_THAT_MAY_NAME_THE_QUEUE` is: the set is checked
-#: in both directions, so an importer added without an entry here fails, and an
-#: entry naming a source that no longer imports it fails too.
+#: Every source in the harness that may make an inspection through this module,
+#: held as a declared set for the reason `MODULES_THAT_MAY_NAME_THE_QUEUE` is:
+#: the set is checked in both directions, so an importer added without an entry
+#: here or in the set below fails, and an entry naming a source that no longer
+#: imports it fails too. The sources that reach it for anything else are in the
+#: set below.
 #:
 #: Broad mode is a terminal command a developer asked for, and its entry point
 #: is one of them. The other is the run integration story-100 added: a
 #: completed run inspects what its story changed, so exactly one module inside
-#: `orchestration/` reaches this one, and it is the module whose whole subject
-#: is that. The suite reaches it too and is not scanned here, because a test
-#: importing the module under test is what a test does.
+#: `orchestration/` makes an inspection, and it is the module whose whole
+#: subject is that. The suite reaches this module too and is not scanned here,
+#: because a test importing the module under test is what a test does.
 MAY_IMPORT_THE_INSPECTION = {
     str(Path("scripts") / "l5-inspect"),
     str(Path("orchestration") / "story_inspection.py"),
 }
 
+#: The sources that reach this module for something other than making an
+#: inspection, each with what for. That none of them makes one is what the test
+#: below holds each of them to.
+MAY_ASK_WHETHER_ONE_IS_GOING = {
+    str(Path("orchestration") / "story_coordinator.py"):
+        "a run is refused in a working tree an l5-inspect is going in, and its "
+        "run lock's file is given the time it was taken, through the function "
+        "the inspection lock uses",
+    str(Path("orchestration") / "watch.py"):
+        "l5-watch finds the inspections going, and reads where each began and "
+        "ended in its tree's log",
+}
+
+#: What makes an inspection, by the name each is called by.
+MAKES_AN_INSPECTION = {
+    inspection.inspect.__name__, inspection.inspect_scope.__name__}
+
 
 def test_the_inspection_module_is_reached_from_the_two_callers_and_nowhere_else():
     """Nothing else in a run, a resume or a sweep invokes an inspection."""
     found = sources_importing("inspection", REPO_ROOT)
-    assert found == MAY_IMPORT_THE_INSPECTION
+    assert found == MAY_IMPORT_THE_INSPECTION | MAY_ASK_WHETHER_ONE_IS_GOING.keys()
     # Held shut from both sides: every declared importer is a source that
     # exists, so the set cannot be widened by naming a file nobody wrote.
-    for relative in MAY_IMPORT_THE_INSPECTION:
+    for relative in found:
         assert (REPO_ROOT / relative).is_file(), relative
+    # And an importer that only asks names nothing that makes one, while the
+    # two callers do, so the same reading is seen finding what it looks for.
+    for relative in found:
+        names = script_attributes(
+            (REPO_ROOT / relative).read_text(encoding="utf-8"), "inspection")
+        makes_one = bool(names & MAKES_AN_INSPECTION)
+        assert makes_one == (relative in MAY_IMPORT_THE_INSPECTION), relative
 
 
 def test_the_import_scan_reports_a_second_caller_when_there_is_one(tmp_path):

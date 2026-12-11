@@ -31,8 +31,8 @@ treat one. Beside it sits the one-line display label the command answered
 key or not at all.
 
 **One composition names a story, and one gives `l5-run` its arguments.**
-`story_name` is how every line `l5-plan`, `l5-run` and `l5-status` print names
-a story — the brief's recorded label, else its recorded key, then the story
+`story_name` is how every line `l5-plan`, `l5-run`, `l5-status`, `l5-watch` and
+`l5-inspect` print names a story — the brief's recorded label, else its recorded key, then the story
 number in parentheses, or the number alone for a story with no brief — and
 `run_arguments` is what every printed `l5-run` command, and every printed
 `l5-plan --resume` command, names a story by: the recorded key, or
@@ -73,7 +73,8 @@ LABEL_FIELD = "brief_label"
 #: filed for, whatever the block says.
 OWN_BRIEF_FIELD = "own_brief"
 
-#: The option `l5-run` and `l5-status` take a story number or id under.
+#: The option every command that is given a story takes its number or id under:
+#: `l5-run`, `l5-status`, `l5-watch` and `l5-plan --resume`.
 STORY_OPTION = "--story"
 
 
@@ -165,8 +166,8 @@ def story_name(story_id: str, key: str = "", label: str = "") -> str:
 
     The brief's label, else its key, then the story number in parentheses —
     `#464 (story-239)` — and the number alone for a story with no brief. Every
-    line the three commands print that names a story goes through this, so
-    none of them can come to name a story another way.
+    line a command prints that names a story goes through this, so none of
+    them can come to name a story another way.
     """
     shown = " ".join(str(label or key or "").split())
     return f"{shown} ({story_id})" if shown else story_id

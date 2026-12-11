@@ -10,8 +10,9 @@ This module holds the whole worktree concept, so no worktree knowledge lives in
 a script and none of it is spelled twice: where worktrees live, creating one at
 a start point, finding an existing one for a branch, reporting whether a tree
 stands on a branch, standing an existing one on a branch at a start point,
-removing a worktree together with its local branch, and giving a tree the build
-state the target's configured commands name.
+naming where a file kept in a tree's own git directory lives, removing a
+worktree together with its local branch, and giving a tree the build state the
+target's configured commands name.
 
 That last one is not only a worktree's problem, which is why it lives here
 rather than beside either caller. A fresh worktree holds tracked files alone, so
@@ -202,6 +203,25 @@ def common_git_dir(root: Path) -> tuple[Path | None, list[str]]:
     is kept there.
     """
     return _common_dir(root)
+
+
+def git_path(tree: Path, name: str) -> tuple[Path | None, str]:
+    """Where `name` lives in the git directory of the working tree at `tree`,
+    or why git could not say.
+
+    Asked of git with `rev-parse --git-path`, which answers a linked
+    worktree's own git directory rather than the repository's common one, so a
+    file kept there belongs to the one tree and goes when the tree is removed.
+    Planning's record and its lock are kept there, and so is the lock an
+    `l5-inspect` holds.
+    """
+    result = git_process.git(tree, "rev-parse", "--git-path", name)
+    if result.returncode != 0 or not result.stdout.strip():
+        return None, git_words.said(result, "git could not name the worktree's git directory")
+    path = Path(result.stdout.strip())
+    if not path.is_absolute():
+        path = tree / path
+    return path, ""
 
 
 def _exclude_file(root: Path) -> tuple[Path | None, list[str]]:
