@@ -50,9 +50,13 @@ Everything below arrived as a story the harness planned, executed, verified and 
 
 The roadmap, in the order it is being worked:
 
-- **Story review and pull request creation** as part of the story and refactor workflows.
 - **Multiple models and providers**, with each workflow stage able to use its own *(from Ch. 16)*.
+- **Configured test runners**, so a story's test runs can go somewhere other than the machine the story runs on, chosen through an adapter the way the tracker is. Planned runners:
+  - **Local**, the default, running every test where and how it runs today.
+  - **AWS Batch on Fargate**, splitting the whole suite across many containers so several stories running at once no longer compete for one machine.
 - **Remote harness execution** *(from Ch. 13)*.
+- **Story review and pull request creation** as part of the story and refactor workflows.
+- **A mobile app**, in a separate git repository, for watching and steering the harness's work from a phone.
 
 Further out, from Chapters 18 and 19: a fuller hook-based tool policy in place of the static `allowed_tools` allowlist, an adjudicator, and a real initialization library.
 
