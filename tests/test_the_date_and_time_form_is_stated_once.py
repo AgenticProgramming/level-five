@@ -17,26 +17,31 @@ than from the implementation:
     nothing but the standard library, so nothing from orchestration/;
   * **one place** — no other source file in orchestration/, scripts/ or
     hooks/ formats or parses a time with the form, whether it spells the form
-    out or names it, by the declaring module's own name for it or by one kept
-    for it anywhere else;
+    out, names it — by the declaring module's own name for it or by one kept
+    for it anywhere else — or restates it as a pattern for the time alone;
   * **the names kept** — each name the story keeps for the form, for the
     writer and for the reader is the module's own object, with no value or
     body of its own.
 
 The form is read from the module and is never typed here. "Reports nothing" is
-an absence, so the scan is shown to report each way of formatting or parsing a
-time with the form, planted in a copy of a shipped module's source, and to
-report the declaring module's own use of it once that module is read as if it
-were not the one declaring it.
+an absence, so the scan is shown, on a copy of a shipped module's source with
+each planted in it, to report the ways it looks for: the form spelled out, a
+name for the form handed to what formats or parses a time, and a pattern for
+the time alone — one that matches in full the text the form gives and not that
+text with its digits made letters, so a pattern taking any text is not one.
+It is also shown to report the declaring module's own use of the form once
+that module is read as if it were not the one declaring it.
 
 Nothing here reads a clock.
 """
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import sys
 import time
+import warnings
 from pathlib import Path
 
 import pytest
@@ -71,6 +76,17 @@ FORMATTING = frozenset({"strftime", "strptime", "format", "__format__"})
 
 SPELLED = "spells the form out"
 NAMED = "formats or parses a time with the form by a name for it"
+PATTERN = "restates the form as a pattern"
+
+#: A moment of this module's own, built from the local date and time it names.
+FIELDS = (2026, 12, 11, 13, 42, 58)
+MOMENT = time.mktime((*FIELDS, 0, 0, -1))
+
+#: The text the form gives for that moment, and the same text with each digit
+#: a letter. A pattern for the time alone matches the first in full and not
+#: the second; a pattern that takes any text matches both.
+SHOWN = local_time.written(MOMENT)
+LETTERED = re.sub(r"[0-9]", "x", SHOWN)
 
 
 # --------------------------------------------------------------------------
@@ -147,14 +163,34 @@ class Names:
         return False
 
 
+@functools.lru_cache(maxsize=None)
+def restates_the_form(text: str) -> bool:
+    """Whether `text`, compiled as a regular expression, is a pattern for the
+    time alone: one that matches in full the text the form gives for this
+    module's moment, and does not match that text with each digit a letter.
+    A text that does not compile is no pattern. Kept per text, so each text
+    the shipped sources hold is compiled once however many plants are read
+    beside them."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            pattern = re.compile(text)
+        except (re.error, OverflowError, RecursionError):
+            return False
+    return pattern.fullmatch(SHOWN) is not None and pattern.fullmatch(LETTERED) is None
+
+
 def uses_of_the_form(path: Path, tree: ast.Module, names: Names) -> list[tuple[str, str]]:
-    """Every place in `tree` that spells the form out, or hands a name for it
-    to what formats or parses a time, each as its kind and its code."""
+    """Every place in `tree` that spells the form out, hands a name for it to
+    what formats or parses a time, or restates it as a pattern for the time
+    alone, each as its kind and its code."""
     found: list[tuple[str, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             if FORM in node.value:
                 found.append((SPELLED, repr(node.value)))
+            elif restates_the_form(node.value):
+                found.append((PATTERN, repr(node.value)))
         elif isinstance(node, ast.Call) and _called(node) in FORMATTING:
             handed = [*node.args, *(keyword.value for keyword in node.keywords)]
             if any(names.names_the_form(path, one) for one in handed):
@@ -221,10 +257,33 @@ def test_the_declaring_module_is_exempt_by_being_the_one_that_declares_it():
 #: to go through the declaring module, and that defines no name for the form.
 HOST = Path(run_status.__file__).resolve()
 
+
+def as_a_pattern(shown: str, *, by_runs: bool) -> str:
+    """`shown` restated as a pattern for the time alone: each run of digits a
+    digit class with its length as a quantifier where `by_runs`, each digit a
+    digit class of its own otherwise, and every other character escaped."""
+    if by_runs:
+        return "".join(rf"\d{{{len(part)}}}" if part.isdigit() else re.escape(part)
+                       for part in re.findall(r"[0-9]+|[^0-9]+", shown))
+    return "".join(r"\d" if one.isdigit() else re.escape(one) for one in shown)
+
+
+#: The pattern this story removed from `inspection`, where it read a mark's
+#: time, restated from the text the form gives rather than typed: each run of
+#: digits a digit class with its length, in a group named when.
+MARK_TIME = f"(?P<when>{as_a_pattern(SHOWN, by_runs=True)})"
+
 #: Each way of formatting or parsing a time with the form that is planted, as
 #: what the plant adds to the host's source and the kind it is to be reported
-#: as. The form is spelled from its declaration where a plant spells it out.
+#: as. The form is spelled from its declaration where a plant spells it out,
+#: and a pattern for it is composed from the text it gives.
 PLANTED = {
+    "restated as a pattern for a mark's time, held by a name as inspection held it": (
+        f"\nimport re\n\n_PLANTED_READ = re.compile({MARK_TIME!r})\n", PATTERN),
+    "restated as a pattern of a digit class to each digit": (
+        f"\nimport re\n\ndef planted(text):\n"
+        f"    return re.fullmatch({as_a_pattern(SHOWN, by_runs=False)!r}, text)\n",
+        PATTERN),
     "spelled out to write a moment": (
         f"\nimport time\n\ndef planted(moment):\n"
         f"    return time.strftime({FORM!r}, time.localtime(moment))\n", SPELLED),
@@ -367,11 +426,6 @@ def test_an_import_from_orchestration_planted_in_the_module_is_reported(planted)
     source = DECLARING.read_text(encoding="utf-8")
 
     assert beyond_the_standard_library(f"{source}\n{planted}")
-
-
-#: A moment of this module's own, built from the local date and time it names.
-FIELDS = (2026, 12, 11, 13, 42, 58)
-MOMENT = time.mktime((*FIELDS, 0, 0, -1))
 
 
 def test_a_moment_is_written_as_the_local_date_and_time_it_names_to_the_second():
