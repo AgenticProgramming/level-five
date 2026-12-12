@@ -41,6 +41,7 @@ import plan_approval
 import plan_run_offer
 import run_status
 import story_coordinator
+import terminal_input
 
 from test_the_status_lists_every_story_in_flight_wherever_its_work_lives import (
     APPROVED, FINISHED, L5_STATUS, NOW, PLANNING, STORY, WAITING, a_planning_tree,
@@ -375,6 +376,10 @@ def test_main_highlights_only_on_a_terminal_with_no_color_unset_or_empty(
         return terminal
 
     monkeypatch.setattr(plan_run_offer, "can_prompt", can_prompt)
+    # A terminal supplied here is one whose console interprets colour, as a
+    # macOS or Linux terminal always does: on Windows the shared colour rule
+    # also asks the console, and a test runner's has none.
+    monkeypatch.setattr(terminal_input, "enable_vt_output", lambda **_: True)
     if no_color is None:
         monkeypatch.delenv(run_status.NO_COLOR, raising=False)
     else:
@@ -408,6 +413,7 @@ def test_the_shipped_command_prints_plain_text_into_a_pipe(repository, monkeypat
     assert run_status.HIGHLIGHT not in piped.stdout
 
     monkeypatch.setattr(plan_run_offer, "can_prompt", lambda stream: True)
+    monkeypatch.setattr(terminal_input, "enable_vt_output", lambda **_: True)
     monkeypatch.delenv(run_status.NO_COLOR, raising=False)
     assert run_status.main(repository) == 0
     assert PLANNING in highlighted(capsys.readouterr().out)

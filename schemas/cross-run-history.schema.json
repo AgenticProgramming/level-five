@@ -52,7 +52,7 @@
           },
           "timestamp": {
             "type": "string",
-            "description": "When the outcome occurred, in the same YYYY-MM-DD HH:MM:SS form events.log and execution-history.json use. It is what history_retention_days is compared against."
+            "description": "When the outcome occurred, in the local date-and-time form orchestration/local_time.py declares, which events.log and execution-history.json use too. It is what history_retention_days is compared against."
           },
           "requested_by": {
             "type": "string",
@@ -105,7 +105,7 @@
           },
           "timestamp": {
             "type": "string",
-            "description": "When the inspection ended, in the same YYYY-MM-DD HH:MM:SS form events.log and execution-history.json use. It is what history_retention_days is compared against."
+            "description": "When the inspection ended, in the local date-and-time form orchestration/local_time.py declares, which events.log and execution-history.json use too. It is what history_retention_days is compared against."
           },
           "findings": {
             "type": "integer",
@@ -133,7 +133,7 @@
           },
           "dedupe_ran": {
             "type": "boolean",
-            "description": "Whether this inspection's filed query answered for every scope it covered. False is an inspection made without dedupe: the findings were filed anyway, because a query that could not answer costs dedupe and costs nothing else, so what a false records is that this inspection may have refiled what is already in the tracker. It is a statement about the filed query alone. The local outbox queue is read as a second dedupe source and reading it successfully does not make dedupe complete — it holds only what this machine filed, so a brief filed from another checkout, another developer or the tracker's own interface is invisible to it, and the tracker's answer is the only tier that can see one. An absent tracker answer is therefore not an empty one: nothing filed and nothing known look identical in an item list, and this field is what separates them once the inspection is over and the run directory it reported into is gone. It is written by both modes and on every line, including one where the query did answer, because a boolean has a false to say and absence would then mean either that or a line written before this field existed. An inspection that made no invocation at all — the file cap unusable, nothing the story changed in an inspected scope, an inspection that could not run — records false, because no query answered for it. Which scope's query failed and why is not summarised here: it is in the run's own events.log for a narrow-mode inspection, where a failed dedupe gets a line of its own naming the scope and the reason, and in what l5-inspect printed for a broad one."
+            "description": "Whether this inspection's filed query checked every path of every scope it covered. False is an inspection made without the whole of dedupe: the query did not answer for a scope, or its answer left some of a scope's paths unchecked. What it did report was used and the findings were filed anyway, because a query that could not answer costs dedupe and costs nothing else, so what a false records is that this inspection may have refiled what is already in the tracker. It is a statement about the filed query alone. The local outbox queue is read as a second dedupe source and reading it successfully does not make dedupe complete — it holds only what this machine filed, so a brief filed from another checkout, another developer or the tracker's own interface is invisible to it, and the tracker's answer is the only tier that can see one. An absent tracker answer is therefore not an empty one: nothing filed and nothing known look identical in an item list, and this field is what separates them once the inspection is over and the run directory it reported into is gone. It is written by both modes and on every line, including one where the query checked every path, because a boolean has a false to say and absence would then mean either that or a line written before this field existed. An inspection that made no invocation at all — the file cap unusable, nothing the story changed in an inspected scope, an inspection that could not run — records false, because no query answered for it. Which paths went unchecked and why is not summarised here: it is in the run's own events.log for a narrow-mode inspection, where a dedupe that did not check every path gets a line of its own naming the scope and each path it did not check, or saying that none was checked, with the reason, and in what l5-inspect printed for a broad one."
           },
           "inspection_made": {
             "type": "boolean",
@@ -164,7 +164,7 @@
           },
           "timestamp": {
             "type": "string",
-            "description": "When the authorizing act was observed, in the same YYYY-MM-DD HH:MM:SS form events.log and execution-history.json use. It is what history_retention_days is compared against, and it is the conferred_at the block itself carries."
+            "description": "When the authorizing act was observed, in the local date-and-time form orchestration/local_time.py declares, which events.log and execution-history.json use too. It is what history_retention_days is compared against, and it is the conferred_at the block itself carries."
           },
           "conferred_by": {
             "type": "string",
@@ -211,7 +211,7 @@
           },
           "timestamp": {
             "type": "string",
-            "description": "When the retry was routed, in the same YYYY-MM-DD HH:MM:SS form events.log and execution-history.json use. It is what history_retention_days is compared against."
+            "description": "When the retry was routed, in the local date-and-time form orchestration/local_time.py declares, which events.log and execution-history.json use too. It is what history_retention_days is compared against."
           },
           "stage": {
             "type": "string",
@@ -274,7 +274,7 @@
           },
           "timestamp": {
             "type": "string",
-            "description": "When the operation completed, in the same YYYY-MM-DD HH:MM:SS form events.log and execution-history.json use. It is what orders the observations an estimate is read from, most recent first, and what history_retention_days is compared against."
+            "description": "When the operation completed, in the local date-and-time form orchestration/local_time.py declares, which events.log and execution-history.json use too. It is what orders the observations an estimate is read from, most recent first, and what history_retention_days is compared against."
           }
         }
       }
@@ -300,7 +300,7 @@
           },
           "timestamp": {
             "type": "string",
-            "description": "When the decision was recorded or the rejection judged, in the same YYYY-MM-DD HH:MM:SS form events.log and execution-history.json use. It is what history_retention_days is compared against."
+            "description": "When the decision was recorded or the rejection judged, in the local date-and-time form orchestration/local_time.py declares, which events.log and execution-history.json use too. It is what history_retention_days is compared against."
           },
           "stage": {
             "type": "string",
@@ -375,7 +375,7 @@
           },
           "timestamp": {
             "type": "string",
-            "description": "When the record was appended at the run's completion, in the same YYYY-MM-DD HH:MM:SS form events.log and execution-history.json use. It is what history_retention_days is compared against."
+            "description": "When the record was appended at the run's completion, in the local date-and-time form orchestration/local_time.py declares, which events.log and execution-history.json use too. It is what history_retention_days is compared against."
           },
           "slug": {
             "type": "string",

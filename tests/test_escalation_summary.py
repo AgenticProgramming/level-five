@@ -1155,6 +1155,13 @@ RETAINED_CLEAN_CLONE_OUTPUT = story_coordinator.suite_output_file(
     RETAINED_CLEAN_CLONE)
 
 
+#: The copy of what each whole-suite run prints, written as it prints it, taken
+#: from the coordinator's own name for it. Excluded for the reason the output
+#: baseline is: story-313 introduced it rather than the story this module is
+#: about.
+SUITE_COPY = story_coordinator.SUITE_COPY
+
+
 def retained_clean_clone(name: str) -> bool:
     return (fnmatch.fnmatch(name, RETAINED_CLEAN_CLONE)
             or fnmatch.fnmatch(name, RETAINED_CLEAN_CLONE_OUTPUT))
@@ -1179,7 +1186,7 @@ def test_an_escalation_writes_no_new_file_to_the_run_directory(
                and not path.name.startswith(TREE_SIGNATURE)
                and not path.name.startswith(TURN_REFERENCE)
                and not retained_clean_clone(path.name)
-               and path.name != OUTPUT_BASELINE}
+               and path.name not in (OUTPUT_BASELINE, SUITE_COPY)}
 
     # The exclusion sees the retained pairs this run wrote, so it is not
     # excluding by a pattern that matches nothing.

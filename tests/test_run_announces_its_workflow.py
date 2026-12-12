@@ -4,26 +4,28 @@ workflow it is executing.
 The announcement a run has always made named the story and not the definition
 running it. With two definitions differing in their stage lists, a reader
 watching a run go implementer then documenter cannot tell a correct refactor
-from a story that skipped its tester — so the first line on the console and
-the first line of `events.log` now name the workflow as well, and a resumed
-run says which definition it loaded in the first thing it says. The name is
-already resolved and already recorded in `state.json`; this is a matter of
-saying what the run already knows, which is why the constraint that matters is
-that nothing new is written: one `append_event` call per event, under the kind
-that event already carried.
+from a story that skipped its tester — so the first line of `events.log` now
+names the workflow as well, and a resumed run says which definition it loaded
+in the first thing it says. Since story-318 the terminal is no longer a copy
+of `events.log`: the first thing a run prints is the header of its short
+account, which names the workflow and the story too. The name is already
+resolved and already recorded in `state.json`; this is a matter of saying what
+the run already knows, which is why the constraint that matters is that
+nothing new is written: one `append_event` call per event, under the kind that
+event already carried.
 
 Written from the story's acceptance criteria rather than from the
 implementation, at two altitudes:
 
   * **the run.** Targets built under `tmp_path` are driven through the real
     `story_coordinator.run_story` with a fake agent runner, and the
-    announcement is read off that run's own console output, its own
-    `events.log` and its own `execution-history.json`.
+    announcement is read off that run's own `events.log` and its own
+    `execution-history.json`, and the header off its own terminal.
   * **the run somebody started from the planning offer.** The real
     `scripts/l5-plan` and the real `scripts/l5-run` are driven on a pty —
     on Windows, which has none, at the suite's stand-in for a terminal —
     against a throwaway repository with a stub started in place of `claude`,
-    and what that run announced is read from the output it was given. The story asks for
+    and the header that run printed is read from the output it was given. The story asks for
     this path to be observed rather than inferred from the code path it
     shares, because it is the path that would silently diverge.
 
@@ -39,7 +41,7 @@ unwritable, since one definition can only ever answer the question one way.
 Every absence asserted here carries a demonstration that the same check
 reports the violation it exists to catch:
 
-  * "the announcement names this definition and not the other" sits beside the
+  * "the header names this definition and not the other" sits beside the
     same story run under the other definition, where the names swap;
   * "the run wrote exactly one `workflow-started` entry" sits beside a run
     directory with a second one appended, which the same counter reports as
@@ -47,9 +49,9 @@ reports the violation it exists to catch:
   * "the resumed run names what it loaded rather than what the artifact now
     says" sits beside the artifact naming the other definition, which is what
     makes the two answers distinguishable at all;
-  * "a run started from the offer announces its workflow on its own terminal"
-    sits beside the same offer declined, where no run starts and nothing is
-    announced after the planning script's own last line.
+  * "a run started from the offer names its workflow on its own terminal"
+    sits beside the same offer declined, where no run starts and no header is
+    printed after the planning script's own last line.
 
 No model is invoked anywhere here: every coordinator run goes through the fake
 runner below, and every `claude` the end-to-end path reaches is the stub.
@@ -74,18 +76,10 @@ PLANNED_ID = "story-900"
 DEFAULT_BRANCH = "main"
 TESTS_DIR = "tests/"
 
-#: How `append_event` renders one event on the console and in `events.log`:
-#: a timestamp and the message. Written once here so both readings below
-#: recover the message the same way.
+#: How `append_event` renders one event in `events.log`: a timestamp and the
+#: message. Written once here so every reading below recovers the message the
+#: same way.
 EVENT_LINE = re.compile(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] (?P<message>.+)$")
-
-#: The same rendering, found anywhere in a line rather than at its start. A
-#: terminal shared by two processes carries one of them mid-line: `l5-plan`'s
-#: offer prompt ends without a newline, so the first thing the run it launches
-#: writes lands on the end of that prompt. Nothing `l5-plan` itself writes is
-#: rendered this way, so what this finds is the launched run's own output.
-EVENT_ANYWHERE = re.compile(
-    r"\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] (?P<message>.+)$")
 
 #: The event kinds the two announcements carry. They are the kinds those
 #: events already carried before this story, which is the constraint: no new
@@ -366,6 +360,17 @@ def message_of(line: str) -> str:
     return matched.group("message")
 
 
+def header_of(printed: str) -> str:
+    """The header a run printed first, between its two rules, as one text.
+
+    Fails where the first thing printed is not the header's opening rule, so
+    a header found later in the output is not read as the run's first word.
+    """
+    account = conftest.printed_account(printed)
+    assert account.opens_with_header, printed
+    return "\n".join(account.header)
+
+
 def events_of(target: Path, story_id: str = STORY_ID) -> list[str]:
     return [line for line in (run_dir_of(target, story_id) / "events.log")
             .read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -385,13 +390,14 @@ def entries_of_kind(history: list[dict], kind: str) -> list[dict]:
 # ==========================================================================
 
 
-def test_a_fresh_runs_first_console_line_names_the_workflow_and_the_story(
+def test_a_fresh_runs_first_words_name_the_workflow_and_the_story(
     environment, capsys,
 ):
-    """The criterion, read off the run's own output. Its control is the next
-    test, where the same story under the other definition announces the other
-    name and not this one — so "the name is in the line" cannot be satisfied
-    by a line that names every workflow or none."""
+    """The criterion, read off the run's own output: the first thing it prints
+    is its header, which names the workflow and the story. Its control is the
+    next test, where the same story under the other definition names the other
+    workflow and not this one — so "the name is in the header" cannot be
+    satisfied by a header that names every workflow or none."""
     target, harness = environment(EXECUTED, name="fresh",
                                   declared=EXECUTED["name"])
 
@@ -399,7 +405,7 @@ def test_a_fresh_runs_first_console_line_names_the_workflow_and_the_story(
                                        Runner(target, EXECUTED))
 
     assert code == 0
-    announced = message_of(first_line(capsys.readouterr().out))
+    announced = header_of(capsys.readouterr().out)
     assert EXECUTED["name"] in announced
     assert STORY_ID in announced
     assert OTHER["name"] not in announced
@@ -416,35 +422,36 @@ def test_the_same_story_under_the_other_definition_announces_that_one(
                                        Runner(target, OTHER))
 
     assert code == 0
-    announced = message_of(first_line(capsys.readouterr().out))
+    announced = header_of(capsys.readouterr().out)
     assert OTHER["name"] in announced
     assert EXECUTED["name"] not in announced
 
 
-def test_the_first_line_of_events_log_is_the_same_announcement(
+def test_the_first_line_of_events_log_names_what_the_header_names(
     environment, capsys,
 ):
-    """One write, two renderings: the console line and the log line carry the
-    same message, so a reader of either is reading the same event."""
+    """The first line of `events.log` is the announcement, naming the
+    workflow and the story, and the header the terminal shows names the same
+    two, so a reader of either learns which definition is executing."""
     target, harness = environment(EXECUTED, name="events",
                                   declared=EXECUTED["name"])
 
     story_coordinator.run_story(STORY_ID, harness, target,
                                 Runner(target, EXECUTED))
 
-    console = message_of(first_line(capsys.readouterr().out))
+    header = header_of(capsys.readouterr().out)
     logged = message_of(events_of(target)[0])
-    assert logged == console
-    assert EXECUTED["name"] in logged
-    assert STORY_ID in logged
+    for named in (EXECUTED["name"], STORY_ID):
+        assert named in logged and named in header
+    assert OTHER["name"] not in logged
 
 
 def test_the_announcement_is_one_workflow_started_entry_in_the_history(
     environment, capsys,
 ):
-    """The third rendering of the same write. The constraint the story sets is
-    that nothing new is written: the event keeps its kind, and there is one of
-    it rather than a second line beside it."""
+    """The second rendering of the same write. The constraint the story sets
+    is that nothing new is written: the event keeps its kind, and there is one
+    of it rather than a second line beside it."""
     target, harness = environment(EXECUTED, name="history",
                                   declared=EXECUTED["name"])
 
@@ -453,8 +460,7 @@ def test_the_announcement_is_one_workflow_started_entry_in_the_history(
 
     started = entries_of_kind(history_of(target), STARTED)
     assert len(started) == 1
-    assert started[0]["message"] == message_of(
-        first_line(capsys.readouterr().out))
+    assert started[0]["message"] == message_of(events_of(target)[0])
     assert started[0]["sequence"] == 1
 
 
@@ -484,9 +490,10 @@ def test_a_second_announcement_would_be_reported_by_the_same_counter(
 
 def test_a_resumed_run_says_which_workflow_it_loaded_first(environment,
                                                            capsys):
-    """The first thing a resumed run says names the definition the resume
-    loaded, and it comes from what the resume recorded in `state.json` rather
-    than from the artifact.
+    """The first thing a resumed run says — its header on the terminal, and
+    its first line in `events.log` — names the definition the resume loaded,
+    and it comes from what the resume recorded in `state.json` rather than
+    from the artifact.
 
     The two are made to disagree deliberately: between the escalation and the
     resume the artifact is amended to name the *other* definition, which is
@@ -511,10 +518,11 @@ def test_a_resumed_run_says_which_workflow_it_loaded_first(environment,
     story_coordinator.run_story(STORY_ID, harness, target,
                                 Runner(target, EXECUTED, OTHER))
 
-    announced = message_of(first_line(capsys.readouterr().out))
-    assert EXECUTED["name"] in announced
-    assert OTHER["name"] not in announced
-    assert message_of(events_of(target)[before]) == announced
+    header = header_of(capsys.readouterr().out)
+    logged = message_of(events_of(target)[before])
+    for announced in (header, logged):
+        assert EXECUTED["name"] in announced
+        assert OTHER["name"] not in announced
     assert state_of(target)["workflow"] == EXECUTED["name"]
 
 
@@ -665,16 +673,20 @@ def plan_and_answer(target: Planning, harness: Path, reply: str,
 
 
 def announced_on_the_terminal(output: str) -> list[str]:
-    """Every event the launched run rendered onto the terminal it was given.
+    """The header the launched run printed on the terminal it was given, line
+    by line, or nothing where no run printed one.
 
-    `l5-plan` writes nothing in this shape — its own lines are prefixed prose
-    — so every match is the run's, in the order the run wrote them. A declined
-    offer produces none at all, which is the control that makes this reading
-    say something rather than merely find text.
+    `l5-plan` draws no rule — its own lines are prefixed prose — so a header
+    found is the run's. A terminal shared by two processes carries the run's
+    first line mid-line: `l5-plan`'s prompt ends without a newline, so the
+    header's opening rule lands on the end of that prompt, which the reader of
+    the account allows for. A declined offer prints no header at all, which is
+    the control that makes this reading say something rather than merely find
+    text.
     """
-    return [matched.group("message").rstrip()
-            for line in output.splitlines()
-            if (matched := EVENT_ANYWHERE.search(line))]
+    if not conftest.has_a_header(output):
+        return []
+    return [line.rstrip() for line in conftest.printed_account(output).header]
 
 
 def planned_artifact() -> str:
@@ -702,10 +714,11 @@ def test_a_run_started_from_the_planning_offer_announces_its_workflow(
                               planned_artifact())))
 
     logged = message_of(events_of(offer_target.root, PLANNED_ID)[0])
-    assert EXECUTED["name"] in logged
-    assert PLANNED_ID in logged
-    assert OTHER["name"] not in logged
-    assert announced_on_the_terminal(output)[0] == logged
+    header = "\n".join(announced_on_the_terminal(output))
+    for announced in (logged, header):
+        assert EXECUTED["name"] in announced
+        assert PLANNED_ID in announced
+        assert OTHER["name"] not in announced
 
 
 def test_a_declined_offer_starts_no_run_and_announces_nothing(

@@ -339,7 +339,7 @@ def planted_adapter(asked: list) -> adapters.Adapter:
     """The planted adapter, whose runner records each job it is asked and
     answers a setup job with nothing still to set up."""
     def runner(job, question, settings, *, timeout, cwd=None, env=None,
-               stdout_limit=None, stderr_limit=None):
+               stdout_limit=None, stderr_limit=None, declared=None):
         asked.append((job, question))
         return tracker.Outcome(0, stdout=tracker_jobs.setup_answer([], []).encode())
 

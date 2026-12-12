@@ -425,7 +425,7 @@ def test_a_planning_tree_is_listed_from_a_worktree_as_well(repository):
 
 
 def test_no_planning_lock_is_taken_or_probed(repository):
-    """The listing takes no lock, so it never stands in a session's way.
+    """The listing takes no planning lock, so it never stands in a session's way.
 
     Two observations. A tree whose lock was never taken has no lock file after
     the listing, and the control is the lock `take_planning_lock` takes, which
@@ -867,12 +867,20 @@ def test_where_git_cannot_list_the_trees_the_listing_says_so_and_reads_the_invok
 def snapshot(*directories: Path) -> dict[str, str]:
     """Every file under each directory, its content's digest by its path —
     git directories included, so a ref, a lock or an index written anywhere
-    is a difference."""
+    is a difference.
+
+    Windows refuses to read a file whose lock another handle holds, so such a
+    file is captured by its size and the time it was last written, which a
+    write to it changes as surely as it changes the digest."""
     found = {}
     for directory in directories:
         for path in Path(directory).rglob("*"):
             if path.is_file():
-                found[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+                try:
+                    found[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+                except PermissionError:
+                    held = path.stat()
+                    found[str(path)] = f"held: {held.st_size} {held.st_mtime_ns}"
     assert found, (
         f"nothing to capture under {directories}: an \"as it was\" comparison "
         "of two empty captures agrees whatever was written")

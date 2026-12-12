@@ -40,9 +40,11 @@ see them.
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import outbox
+import run_display
 import tracker
 
 #: The command an entry is filed by running, for a tracker no adapter covers.
@@ -401,7 +403,7 @@ def sweep(target_root: Path, config: dict, harness_root: Path | None = None,
     if notes_to is not None:
         try:
             for note in [*summary.notes, *offered_and_waiting(summary)]:
-                print(f"outbox: {note}", file=notes_to)
+                run_display.problem(f"outbox: {note}", file=notes_to)
         except Exception:  # noqa: BLE001 - saying may not become the failure
             pass
     return summary
@@ -529,12 +531,21 @@ def _report(run_dir: Path, summary: outbox.Summary) -> None:
     and imported inside the body because the coordinator imports this module.
     Guarded for the reason everything else here is guarded: a sweep that could
     not report is still a sweep that must not stop a run.
+
+    The run's terminal shows no note, so where the sweep met a problem — a
+    note it left, or an entry that failed or was poisoned — the same line is
+    said whole there too, through the run's problem line on standard output,
+    where the note's echo said it before the run's short account replaced the
+    echo. A sweep that met none says nothing on the terminal.
     """
     if not worth_saying(summary):
         return
+    line = render(summary)
     try:
         from story_coordinator import append_event
 
-        append_event(Path(run_dir), render(summary), kind="note")
+        append_event(Path(run_dir), line, kind="note")
     except Exception:  # noqa: BLE001 - reporting may not become the failure
         pass
+    if summary.notes or summary.failed or summary.poisoned:
+        run_display.problem(line, file=sys.stdout)

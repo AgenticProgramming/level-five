@@ -17,7 +17,8 @@ brief key like any other. No story found, or more than one, is refused before
 anything runs, naming each one found and its --story form.
 
 Named nothing, at a terminal, this lists every story it could act on — waiting
-for approval, approved and not yet run, stopped or paused — named by its brief
+for approval, approved and not yet run, stopped, paused, or left recorded as
+running by a process that has gone — named by its brief
 with its number in parentheses, to choose from with the arrow keys: Enter runs
 the chosen story by its number and Escape leaves, successfully, having run
 nothing. Without a terminal this prints its usage and fails.
@@ -136,7 +137,9 @@ the run is refused until what it should start from is committed and the rest
 discarded. A run holds a lock for its story for as long as its process
 lives, so a second l5-run of a story still going, from this working tree or any
 other of the repository, is refused; once that process has exited, however it
-exited, the story runs. While the run goes, the machine is held from idle sleep
+exited, the story runs. A run is refused too, before it creates or changes
+anything, where it would work in a working tree an l5-inspect is going in.
+While the run goes, the machine is held from idle sleep
 (caffeinate on macOS, systemd-inhibit on Linux); a closed lid still sleeps it,
 and where nothing can hold it the run says so once and carries on.
 
@@ -176,8 +179,9 @@ suite_pass_command), the run then hands the pass job the pushed commit to
 record the passing whole-suite run its clean-clone check made — only where that check ran
 the configured test command unnarrowed, passed, and tested exactly the files
 the pushed commit holds outside the history, run and log directories — and
-says on stderr whether it was published; it refuses nothing and writes no
-file. A repository with no remote is told its branch
+says in its summary whether it was published, and on stderr why where it was
+not; it refuses nothing and writes no file. A repository with no remote is
+told its branch
 exists only in this clone. An escalated or paused run pushes nothing, and a
 re-run of a story that already finished says whether its branch is on the
 remote without pushing it.
@@ -213,6 +217,35 @@ An offered plan planned from typed request text, carrying no brief key,
 files a brief for itself on y, once it has passed every plan-time check and
 before it is committed, as planning does.
 
+What a run prints is a short account meant to be glanced at, not its events.
+It opens with a header between two rules: the story, its title, the workflow,
+the branch, the folder the run works in and, where the history gives one, how
+long the whole story should take — and, for a resume, the stage it resumes at
+— followed by the l5-watch command that follows the run's detail live and the
+path of its events.log. Each step — each stage, the fresh-clone suite run
+before the verifier, and each inspection — gets one line when it starts, with
+the time, its estimate and, outside the first pass, which retry or pass it
+belongs to, and one when it ends, with a symbol for how it ended, how long it
+took and what its agent invocations cost. A check inside a stage gets one
+short line saying what it decided, and each time the run goes back for
+another pass one line says why, how much there is to fix, where it goes back
+to and how much of the allowance that uses. A step that runs long says now
+and then that it is still running: one line redrawn in place on a terminal, a
+new line every so often anywhere else. Problems, pauses and stops are printed
+whole, in their own words. Colour and symbols appear only where the terminal
+can show them: colour only on a terminal with NO_COLOR unset or empty, and a
+plain stand-in for any symbol the output cannot encode. However a run that
+started ends — completed, stopped, paused, or interrupted with Ctrl-C, which
+prints no traceback and ends with the status an interrupt always ended it
+with — the last thing printed is a summary: a row per step with its pass,
+time, cost and result, the outcome, the branch and whether it was pushed,
+whether the suite pass was published and the board told, how many briefs the
+run filed, what the whole run has cost where earlier invocations spent too,
+and what to do next. A run refused before it starts prints no header and no
+summary. Nothing prints every event on the terminal: events.log holds every
+line word for word, and l5-watch --events shows a run's events as they are
+written.
+
 A story planned from typed text whose own brief could not reach the tracker
 when its plan was approved is linked once a run this command drove ends
 completed: the same brief is composed from the committed plan, filed or found
@@ -227,9 +260,12 @@ All of that lives in orchestration: this script parses its arguments, hands a
 brief key to story_lookup and a bare invocation to story_picker, and then makes
 one call into the run-time approval, passing --base through, before the run,
 which it hands the terminal question a usage limit asks and the identity
---requested-by gave, and one call into the completion attempt after a run
-that returned completed. The rule a given identity is held to, and the
-option's spelling, are orchestration's, shared with l5-plan.
+--requested-by gave, one call into the completion attempt after a run
+that returned completed, and, last, one call into the run's short account for
+its summary — after the machine is no longer held awake — and one into the
+platform layer that ends an interrupted run as an interrupt always ended it.
+The rule a given identity is held to, and the option's spelling, are
+orchestration's, shared with l5-plan.
 """
 import sys
 from pathlib import Path
@@ -245,8 +281,8 @@ import own_brief  # noqa: E402
 import plan_approval  # noqa: E402
 import plan_run_offer  # noqa: E402
 import requester  # noqa: E402
+import run_display  # noqa: E402
 import story_coordinator  # noqa: E402
-import story_ids  # noqa: E402
 import story_lookup  # noqa: E402
 import story_picker  # noqa: E402
 import usage_limit_question  # noqa: E402
@@ -278,13 +314,10 @@ def main() -> int:
             index += 1
     if len(positional) > 1:
         return usage()
-    if positional and options[story_option] is not None:
-        return story_coordinator.refuse(
-            f"{PROCESS}: a brief key and {story_option} were both given:",
-            [f"brief key {positional[0]}", f"{story_option} {options[story_option]}"],
-            f"Name the story one way: by its brief, or by its number with "
-            f"{story_option}. Nothing was run.",
-        )
+    key = positional[0] if positional else None
+    refused = story_lookup.malformed(PROCESS, key, options[story_option])
+    if refused is not None:
+        return refused
     # The person the run is asked for, where one was given, is held to the one
     # rule a given identity is held to before anything is looked up, fetched,
     # approved, created or run. Leaving the option off is never refused.
@@ -312,25 +345,13 @@ def main() -> int:
             [str(error)],
             "Nothing was run.",
         )
-    if options[story_option] is not None:
-        story_id = story_ids.story_id_of(options[story_option])
-        if story_id is None:
-            return story_coordinator.refuse(
-                f"{PROCESS}: {story_option} takes a story number or a story id:",
-                [f"{options[story_option]} is neither"],
-                f"Give it as {story_option} 239 or {story_option} story-239. "
-                f"Nothing was run.",
-            )
+    if key is not None or options[story_option] is not None:
         target_root = harness_config.find_target_root(Path.cwd())
-    elif positional:
-        target_root = harness_config.find_target_root(Path.cwd())
-        config = harness_config.load_config(target_root)
-        found = story_lookup.look_up(positional[0], HARNESS_ROOT, target_root, config)
-        if not found.story_id:
-            return story_lookup.refuse(PROCESS, found)
-        if found.unresolved:
-            print(f"{PROCESS}: {story_lookup.unresolved_note(found)}", file=sys.stderr)
-        story_id = found.story_id
+        named = story_lookup.named(
+            PROCESS, key, options[story_option], HARNESS_ROOT, target_root)
+        if named.refused is not None:
+            return named.refused
+        story_id = named.story_id
     else:
         if not (plan_run_offer.can_prompt(sys.stdin)
                 and plan_run_offer.can_prompt(sys.stdout)):
@@ -349,23 +370,37 @@ def main() -> int:
     )
     if not approval.go_on:
         return approval.status
-    with keep_awake.held_awake(PROCESS):
-        status = story_coordinator.run_story(
-            story_id,
-            HARNESS_ROOT,
-            target_root,
-            start_stage=options["--stage"],
-            base=options["--base"],
-            question=usage_limit_question.TerminalQuestion(sys.stdin, sys.stdout),
-            requested_by=requested_by,
-        )
-        # Outside run_story, after the run it drove has ended: where that run's
-        # recorded status is completed and the story was planned from typed text
-        # whose own brief could not reach the tracker at approval, the brief is
-        # filed or found and its key recorded now. It changes nothing about the
-        # status the run returned.
-        if status == 0:
-            own_brief.complete(story_id, HARNESS_ROOT, target_root)
+    status = None
+    interrupted = False
+    try:
+        with keep_awake.held_awake(PROCESS):
+            status = story_coordinator.run_story(
+                story_id,
+                HARNESS_ROOT,
+                target_root,
+                start_stage=options["--stage"],
+                base=options["--base"],
+                question=usage_limit_question.TerminalQuestion(sys.stdin, sys.stdout),
+                requested_by=requested_by,
+            )
+            # Outside run_story, after the run it drove has ended: where that
+            # run's recorded status is completed and the story was planned from
+            # typed text whose own brief could not reach the tracker at
+            # approval, the brief is filed or found and its key recorded now.
+            # It changes nothing about the status the run returned.
+            if status == 0:
+                own_brief.complete(story_id, HARNESS_ROOT, target_root)
+    except KeyboardInterrupt:
+        # Ctrl-C: everything the interrupt unwound has left the run's records
+        # as an interrupt always left them, and the machine is no longer held
+        # awake. What is left is to say so, in the summary, and to end as an
+        # interrupt always ended the process.
+        interrupted = True
+    # The last thing a run prints, however it ended; nothing for a run refused
+    # before it started.
+    run_display.finish(status, interrupted=interrupted)
+    if interrupted:
+        launching.end_interrupted()
     return status
 
 

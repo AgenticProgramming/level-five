@@ -188,6 +188,7 @@ import atomic_write
 import git_process
 import harness_config
 import inspection
+import run_display
 import story_brief
 import tracker
 
@@ -1014,6 +1015,21 @@ def _note(run_dir: Path, message: str) -> None:
         pass
 
 
+def _problem_note(run_dir: Path, message: str) -> None:
+    """A note reporting a failure: in events.log, and whole on the terminal.
+
+    Written as `_note` writes it, and said through the run's problem line on
+    standard output, where the note's echo said it before the run's short
+    account took the echo's place — the short account shows no note, so a
+    failure said only in one would no longer reach the person running the
+    story. Said only for a run's note: with no run directory there is no run
+    whose terminal this is. Never raises.
+    """
+    _note(run_dir, message)
+    if run_dir is not None:
+        run_display.problem(message, file=sys.stdout)
+
+
 def record_cost(run_dir: Path, cost: float | None, *, attempt: int) -> None:
     """Append what the inspection cost to that run's cost.json, and only there.
 
@@ -1194,11 +1210,12 @@ def commit_record(run_dir: Path, target_root: Path, config: dict,
     if recorded.committed:
         return recorded
     if recorded.written:
-        _note(run_dir, f"inspection record of {story_id} written but NOT "
-                       f"committed: {recorded.detail}")
+        _problem_note(run_dir, f"inspection record of {story_id} written but "
+                               f"NOT committed: {recorded.detail}")
     else:
-        _note(run_dir, f"inspection record of {story_id} NOT committed, "
-                       f"because it was not written: {recorded.detail}")
+        _problem_note(run_dir, f"inspection record of {story_id} NOT "
+                               f"committed, because it was not written: "
+                               f"{recorded.detail}")
     return recorded
 
 
@@ -1471,6 +1488,22 @@ def _drops_by_reason(dropped) -> dict:
     return reasons
 
 
+def _dedupe_clause(report) -> str:
+    """What a summary says of the filed query, or "" where it checked every
+    path of every scope.
+
+    That it did not run, or ran in part, with how many paths went unchecked:
+    the note beside the summary names each of them and why, so this counts
+    them.
+    """
+    if report.dedupe_ran:
+        return ""
+    unchecked = sum(one.unchecked for one in report.dedupe)
+    ran = bool(report.dedupe) and all(one.ran for one in report.dedupe)
+    clause = "; dedupe ran in part" if ran else "; dedupe did not run"
+    return clause + (f": {unchecked} path(s) not checked" if unchecked else "")
+
+
 def _summary(label: str, report, excluded, trimmed, log: str, *,
              to_the_story: int = 0, held: int = 0,
              detail: DetailWrite = DETAIL_WRITTEN) -> str:
@@ -1560,8 +1593,7 @@ def _summary(label: str, report, excluded, trimmed, log: str, *,
         line += f"; held for the run's completion: {held}"
     for reason, count in _drops_by_reason(report.dropped).items():
         line += f"; {reason}: {count}"
-    if not report.dedupe_ran:
-        line += "; dedupe did not run"
+    line += _dedupe_clause(report)
     clause = _log_clause(trimmed, excluded, log, detail)
     if clause:
         line += f"; {clause}"
@@ -1749,7 +1781,10 @@ def note_filed_briefs(run_dir: Path, label: str, report) -> None:
     the pick is the reader's to change. And a brief filed over a terminal
     failure gets one, because the filing overwrote the failed entry's attempts
     and last error — the only record of why filing that identity kept
-    failing — and this line is where the run says so.
+    failing — and this line is where the run says so. That one reports a
+    loss rather than recording what was filed, so it is said whole on the
+    terminal too, through `_problem_note`; the other two are in events.log
+    alone.
     """
     for brief, suggestion in report.unnamed_areas:
         line = f"{label}: no area was named for {brief.slug}"
@@ -1763,7 +1798,7 @@ def note_filed_briefs(run_dir: Path, label: str, report) -> None:
             f"chosen by the Inspector, and may be changed when it is planned",
         )
     for brief in report.refiled_over_failures:
-        _note(
+        _problem_note(
             run_dir,
             f"{label}: {brief.slug} was filed over a terminal failure: the "
             f"local queue held its key {brief.key} failed, and this filing "
@@ -1799,7 +1834,7 @@ def note_unreadable_queue(run_dir: Path, label: str, index, *,
     line = f"{label}: the local queue could not be read: {index.reason}"
     if costs:
         line += "; so " + ", and ".join(costs)
-    _note(run_dir, line)
+    _problem_note(run_dir, line)
 
 
 def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
@@ -1810,10 +1845,10 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
             files: bool) -> str:
     """Say what the inspection found, in the run's own record and the log.
 
-    Shared by both modes, so the notes a reader relies on — a dedupe that could
-    not answer, a local queue that could not be read, a tracker command that
-    moved under the run, and the notes about individual filed briefs — are
-    written on the same terms wherever the inspection ran. `held` is the
+    Shared by both modes, so the notes a reader relies on — a dedupe that did
+    not check every path, a local queue that could not be read, a tracker
+    command that moved under the run, and the notes about individual filed
+    briefs — are written on the same terms wherever the inspection ran. `held` is the
     pre-stage mode's count of what it held for the run's completion; the
     post-story mode holds nothing and passes none. `duration_seconds` is how
     long the invocation took, as `_invoke` measured it, carried onto the
@@ -1845,13 +1880,24 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
     # already there, which is a different thing from an inspection that found
     # nothing worth filing, and the two read alike at the end of a summary.
     # Said first, because the summary below it reports what was filed and this
-    # is what a reader needs in order to know what that count is worth.
+    # is what a reader needs in order to know what that count is worth. A
+    # dedupe that checked some of the paths gets one on the same terms, naming
+    # those it did not check and why, because what was filed about one of them
+    # is in the same doubt.
     for one in report.dedupe:
         if not one.ran:
-            _note(
+            _problem_note(
                 run_dir,
-                f"{label}: dedupe did not run for {one.scope}: {one.reason}; "
+                f"{label}: dedupe did not run for {one.scope}: "
+                f"{one.unchecked_said or one.reason}; "
                 f"what was filed may already be filed",
+            )
+        elif not one.whole:
+            _problem_note(
+                run_dir,
+                f"{label}: dedupe ran in part for {one.scope}: "
+                f"{one.unchecked_said}; what was filed about a path not "
+                f"checked may already be filed",
             )
     # Beside it, and on the same terms: a local queue that could not be read
     # leaves the queue's half of dedupe with nothing to read, and, where this
@@ -1862,9 +1908,10 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
     # that the list of kinds does not account for, with the items filed under
     # it and how to record it. Briefs were asked about under it too, so the
     # same work was not filed again; nothing was held back on its account.
-    # Where no answer reported one, nothing is said.
+    # Where no answer reported one, nothing is said. Each asks the developer
+    # to record the kind, so it is said on the terminal too.
     for said in getattr(report, "unaccounted_said", ()):
-        _note(run_dir, f"{label}: {said}")
+        _problem_note(run_dir, f"{label}: {said}")
     # Beside that note, and on the same terms: a run that holds a filed-query
     # command or a tracker block the tree no longer names launched its dedupe
     # the way this tree no longer says to, so an empty answer means a stale
@@ -1877,7 +1924,7 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
     # and the query's command key; noticing a moved configuration is not
     # reaching the query seam itself.
     for moved in tracker.moved(config, target_root, tracker.QUERY):
-        _note(
+        _problem_note(
             run_dir,
             f"{label}: {moved.describe()}, so the dedupe query answered for a "
             f"tracker the tree no longer points at; what was filed may already "
@@ -1905,7 +1952,7 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
         # A statement about the filed query alone, whatever the local index
         # said: that tier holds only what this machine filed, so reading it does
         # not make dedupe complete. Derived from the report, so it is false
-        # where no filed query was asked.
+        # where no filed query was asked and where one left a path unchecked.
         dedupe_ran=report.dedupe_ran,
         # Carried from the invocation's own result through the scope result,
         # never re-derived: nothing here reads an agent log back. None where the
@@ -1972,7 +2019,7 @@ def inspect_after_story(run_dir: Path, target_root: Path, config: dict,
         # and the git calls are captured — but "expected" is not the standard
         # this function is held to. Returning on every path means every path,
         # including one nobody has thought of.
-        print(
+        run_display.problem(
             f"the post-story inspection could not run: {error}", file=sys.stderr
         )
         # An inspection that failed says so where an inspection that succeeded
@@ -2169,7 +2216,7 @@ def inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
             owned=owned,
         )
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(
+        run_display.problem(
             f"the pre-stage inspection could not run: {error}", file=sys.stderr
         )
         try:
@@ -2312,8 +2359,8 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
         # holds. After `_report`, so the holding above is not cost by it,
         # and before the findings record, which is written last for the same
         # reason.
-        _note(run_dir, f"inspection record of {story_id} NOT written: "
-                       f"{write_problem}")
+        _problem_note(run_dir, f"inspection record of {story_id} NOT "
+                               f"written: {write_problem}")
     # Last, so a failure to write the record cannot cost the holding above it.
     # What this record holds is each finding about the story's own change
     # exactly as the Inspector wrote it — title, body, severity and paths
@@ -5186,8 +5233,8 @@ def account_after_verdict(run_dir: Path, target_root: Path, config: dict,
             first_of_attempt=first_of_attempt, **facts_of,
         )
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(f"the accounting after the verdict could not run: {error}",
-              file=sys.stderr)
+        run_display.problem(f"the accounting after the verdict could not run: {error}",
+                            file=sys.stderr)
         # A note, as the record of started fixes and the record of undone
         # repairs report theirs: it reaches events.log and the run's history
         # and not the cross-run inspection log, so a failed accounting is not
@@ -5202,8 +5249,8 @@ def account_after_verdict(run_dir: Path, target_root: Path, config: dict,
             artifact=artifact, attempt=attempt, verdict=verdict, first=first,
             say_answers=not again, again=again, **facts_of)
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(f"the accounting of the findings an earlier inspection found "
-              f"could not run: {error}", file=sys.stderr)
+        run_display.problem(f"the accounting of the findings an earlier inspection found "
+                            f"could not run: {error}", file=sys.stderr)
         try:
             _note(run_dir, f"{label}: what this verdict decided of the "
                            f"findings an earlier inspection found could not "
@@ -5217,8 +5264,8 @@ def account_after_verdict(run_dir: Path, target_root: Path, config: dict,
         _hand_owed_over(run_dir, artifact, label=label,
                         shape=brief_shape(target_root, config, harness_root))
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(f"what a merged finding still owed could not be handed over: "
-              f"{error}", file=sys.stderr)
+        run_display.problem(f"what a merged finding still owed could not be handed over: "
+                            f"{error}", file=sys.stderr)
         try:
             _note(run_dir, f"{label}: what a finding said to be the same as "
                            f"another still owed could not be handed to that "
@@ -5303,19 +5350,21 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
         # A first verdict that meets the findings record present and unable to
         # be read says so rather than staying silent: nothing it holds can be
         # accounted as routed, which is what such a verdict then does.
-        _note(run_dir,
-              f"{label}: the attempt's findings record {record_name} "
-              f"{findings.state}, so nothing it holds is accounted as routed "
-              f"on attempt {attempt}")
+        _problem_note(
+            run_dir,
+            f"{label}: the attempt's findings record {record_name} "
+            f"{findings.state}, so nothing it holds is accounted as routed "
+            f"on attempt {attempt}")
     elif first and record is not None and record.get("ran") and findings.left_out:
         # And one that meets a record that reads, of an inspection that ran,
         # names each entry the reading left out of it: those are not
         # accounted as routed, and the findings beside them are split exactly
         # as they would be were the left-out entries not there.
-        _note(run_dir,
-              f"{label}: the attempt's findings record {record_name} left out "
-              f"{'; '.join(one.said for one in findings.left_out)}, and none "
-              f"of those is accounted as routed on attempt {attempt}")
+        _problem_note(
+            run_dir,
+            f"{label}: the attempt's findings record {record_name} left out "
+            f"{'; '.join(one.said for one in findings.left_out)}, and none "
+            f"of those is accounted as routed on attempt {attempt}")
 
     routed_here = {_slug_of(one) for one in routed}
     # Every slug an inspection of the run has used, a held one included: an
@@ -5736,7 +5785,7 @@ def _keep_unreadable_decisions(run_dir: Path, reading: RecordReading,
             f"not be read and are not carried forward; it is kept unchanged "
             f"in {kept}, which nothing reads, and this verdict is accounted "
             f"as the attempt's first")
-    print(said, file=sys.stderr)
+    run_display.problem(said, file=sys.stderr)
     _note(run_dir, said)
 
 
@@ -6059,8 +6108,8 @@ def record_started_fixes(run_dir: Path, *, artifact: str, attempt: int,
                 run_dir, f"the record of the fixes started on attempt "
                          f"{attempt}", written_over)
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(f"the record of the fixes a pass or retry started could not be "
-              f"written: {error}", file=sys.stderr)
+        run_display.problem(f"the record of the fixes a pass or retry started could not be "
+                            f"written: {error}", file=sys.stderr)
         try:
             _note(run_dir,
                   f"the record of the fixes the pass or retry routed on attempt "
@@ -6097,8 +6146,8 @@ def record_fixes_taken_back(run_dir: Path, *, artifact: str, attempt: int,
                 run_dir, f"the record of the fixes not started on attempt "
                          f"{attempt}", written_over)
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(f"the record of the fixes a refused stage did not start could "
-              f"not be written: {error}", file=sys.stderr)
+        run_display.problem(f"the record of the fixes a refused stage did not start could "
+                            f"not be written: {error}", file=sys.stderr)
         try:
             _note(run_dir,
                   f"the record of the fixes the pass routed on attempt "
@@ -6115,7 +6164,7 @@ def _say_written_over(run_dir: Path, label: str,
     become the failure, so a note that cannot be written is passed over.
     """
     said = decisions_written_over(label, reading)
-    print(said, file=sys.stderr)
+    run_display.problem(said, file=sys.stderr)
     try:
         _note(run_dir, said)
     except Exception:  # noqa: BLE001 - reporting may not become the failure
@@ -6321,8 +6370,8 @@ def _account_in_homes(run_dir: Path, target_root: Path, config: dict,
                              current=home == this,
                              verdict_at=(this.place[0], this.attempt))
         except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-            print(f"the accounting for {home.said()} could not be amended "
-                  f"with a later verdict: {error}", file=sys.stderr)
+            run_display.problem(f"the accounting for {home.said()} could not be amended "
+                                f"with a later verdict: {error}", file=sys.stderr)
             try:
                 _note(run_dir,
                       f"the accounting for {home.said()} could not be amended "
@@ -6631,8 +6680,8 @@ def record_undone_repairs(run_dir: Path, *, artifact: str, attempt: int,
             findings=findings, entry=entry, current_entry=current_entry,
             directory=directory)
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(f"the accounting of an undone repair could not be amended: "
-              f"{error}", file=sys.stderr)
+        run_display.problem(f"the accounting of an undone repair could not be amended: "
+                            f"{error}", file=sys.stderr)
         try:
             _note(run_dir,
                   f"the accounting for attempt {attempt} could not be amended "
@@ -8101,16 +8150,18 @@ def file_at_completion(run_dir: Path, target_root: Path, config: dict,
     **Every brief it is handed is first put to the already-filed check** the
     inspections make — `inspection.already_filed`, the one decision — at the
     moment it files: what every inspection of the run held and every verdict
-    left, and the checking stage's own leftovers alike. A brief whose key the tracker's answer reported, or that
-    the local record holds landed, or that it holds pending — in the queue or
-    held by a sweep — is not filed and is named as a drop under the reason the
-    inspections use for that case, decided before the floor and the cap so it
-    never takes one of the cap's places. A key the local queue holds failed
-    suppresses nothing, as on every route. The tracker is asked once, about the
-    paths of what is to be filed, and only where a query command is
-    configured; where none is, nothing is asked and nothing is said of the
-    tracker, and where a configured command could not answer, events.log says
-    in one line that the tracker's half of the check did not run.
+    left, and the checking stage's own leftovers alike. A brief the tracker's
+    answer reports an item filed under, or that the local record holds landed,
+    or that it holds pending — in the queue or held by a sweep — is not filed
+    and is named as a drop under the reason the inspections use for that case,
+    decided before the floor and the cap so it never takes one of the cap's
+    places. A key the local queue holds failed suppresses nothing, as on every
+    route. One query is made, about the paths of what is to be filed, and only
+    where something answers one; where nothing is configured to, nothing is
+    asked and nothing is said of the tracker. Where the query could not answer,
+    events.log says in one line that the tracker's half of the check did not
+    run, and where its answer left paths unchecked, one line names each of them
+    and why.
 
     The local queue is read immediately before the filing, for that check and
     for its failed keys, which are handed over, so a brief filed under a key
@@ -8216,8 +8267,8 @@ def file_at_completion(run_dir: Path, target_root: Path, config: dict,
             run_dir, target_root, config, harness_root, story_id, stages
         )
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(f"the filing at completion could not run: {error}",
-              file=sys.stderr)
+        run_display.problem(f"the filing at completion could not run: {error}",
+                            file=sys.stderr)
         try:
             write_problem = _say(run_dir, f"{label}: it could not run: {error}",
                                  kind=FILED_EVENT, filed=0, dropped=0)
@@ -9593,7 +9644,7 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
             or read.decisions_left_out):
         said = unreadable_records_note(label, read.unreadable, read.unread,
                                        read.left_out, read.decisions_left_out)
-        print(said, file=sys.stderr)
+        run_display.problem(said, file=sys.stderr)
         _note(run_dir, said)
     # A run whose only findings left could not be filed for want of their text
     # still writes its line, so the counts and the clause saying why reach it.
@@ -9695,14 +9746,15 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
     # stage's own leftovers alike. Most of
     # them were checked when the inspection that found them ran, but that
     # check can be hours old — days, for a run stopped and resumed — and the
-    # checking stage's own were never checked at all. So the tracker is asked
-    # once, for the paths of what this filing is about to file, and its answer
-    # is used twice: for the keys it reports a brief may already be filed
-    # under, and for the kind each item was filed under, which gives a brief
-    # the keys of the other identities it may be filed under — asked about
-    # here and carried to the filing command's search. It asks nothing where
-    # it has nothing to file, and nothing where no query command is configured
-    # — and says so where it asked and got no answer.
+    # checking stage's own were never checked at all. So one query is made, for
+    # the paths of what this filing is about to file, and its answer is used
+    # twice: for every key its items are filed under, which the briefs' keys
+    # are compared with, and for the kind each item was filed under, which
+    # gives a brief the keys of the other identities it may be filed under —
+    # asked about here and carried to the filing command's search. It asks
+    # nothing where it has nothing to file, and nothing where nothing answers a
+    # query — and says so where it asked and got no answer, or one that did not
+    # check every path.
     kinds_file = harness_config.brief_categories_file(
         target_root, config, harness_root)
     kinds = story_brief.kind_list(harness_root, kinds_file)
@@ -9714,7 +9766,7 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
             config, target_root, harness_root,
         )
     reported = answer.items if answer is not None and answer.answered else ()
-    known = frozenset(item.key for item in reported)
+    known = inspection.by_every_key(reported)
     # The local queue, read once and immediately before the filing it
     # describes, for both its uses: the queue's half of the already-filed
     # check below, and the keys it held failed, so a brief this filing writes
@@ -9761,17 +9813,25 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
     # costs both, and the note names both.
     note_unreadable_queue(run_dir, label, index, refile=True, dedupe=True)
     if answer is not None and not answer.answered:
-        _note(
+        _problem_note(
             run_dir,
             f"{label}: the tracker could not be asked what is already filed: "
-            f"{answer.reason}; the tracker's half of the already-filed check "
-            f"did not run, so a brief this filing filed may already be filed; "
-            f"its briefs were asked about under their own keys and the names "
-            f"their kinds are recorded as replacing alone",
+            f"{inspection.unchecked_said(answer)}; the tracker's half of the "
+            f"already-filed check did not run, so a brief this filing filed "
+            f"may already be filed; its briefs were asked about under their "
+            f"own keys and the names their kinds are recorded as replacing "
+            f"alone",
+        )
+    elif answer is not None and not answer.whole:
+        _problem_note(
+            run_dir,
+            f"{label}: the tracker's half of the already-filed check ran in "
+            f"part: {inspection.unchecked_said(answer)}; a brief this filing "
+            f"filed about a path not checked may already be filed",
         )
     for said in story_brief.unaccounted_report(
             story_brief.unaccounted_kinds(reported, kinds), kinds):
-        _note(run_dir, f"{label}: {said}")
+        _problem_note(run_dir, f"{label}: {said}")
     # The already-filed drops and the verdict's own join the filing's, so the
     # line below counts and names all of them and a reader meets one account
     # of what did not reach the queue. The already-filed drops come first,
@@ -10675,8 +10735,8 @@ def _not_kept(run_dir: Path, problem: str) -> None:
     """Say on stderr and in events.log that the judgement records were not
     kept, and why; the run completes either way.
     """
-    print(f"the verification's judgements were not kept in the judgement "
-          f"log: {problem}", file=sys.stderr)
+    run_display.problem(f"the verification's judgements were not kept in the judgement "
+                        f"log: {problem}", file=sys.stderr)
     _note(run_dir,
           f"the verification's judgements of the findings this run left were "
           f"not kept in the judgement log: {problem}; the lines above, where "

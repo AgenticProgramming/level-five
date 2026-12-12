@@ -7,13 +7,15 @@ implementation:
   * **exactly the stories l5-run can act on.** One repository holds a story in
     every state a story can be listed under: waiting for approval, approved and
     not yet run, stopped and paused with no run folder, a run folder in each
-    status the coordinator continues — and, left out, a story being planned, a
-    finished one, a completed run, a run in a status nothing continues and a
-    branch carrying no plan. The list offers the first group and none of the
-    second, each named the way a person is shown a story, with its state. A
-    run still recorded as running is left out too, beside a stopped run the
-    list offers, since the list reads no run lock and so cannot tell a run
-    whose process died from one still going.
+    status the coordinator continues, a run whose process has gone — and, left
+    out, a story being planned, a finished one, a completed run, a run in a
+    status nothing continues, a run recorded as running whose lock says
+    nothing either way and a branch carrying no plan. The list offers the
+    first group and none of the second, each named the way a person is shown a
+    story, with its state. A run whose process is alive is left out too,
+    beside the same run once that process has been killed, which is offered.
+    What each way a run lock can stand is shown as is the subject of
+    `tests/test_a_run_whose_process_has_gone_is_told_from_one_still_going.py`.
 
   * **choosing.** The keys are typed into a real pty before the list reads
     them, as `tests/conftest.py`'s `a_terminal_for_stdin` types its replies,
@@ -68,7 +70,7 @@ import os
 import signal
 import subprocess
 import sys
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import conftest
@@ -96,6 +98,7 @@ from test_a_story_is_found_by_its_brief import (  # noqa: F401 - shared builders
     on_a_local_story_branch,
     waiting_in_a_planning_worktree,
 )
+from test_a_story_is_not_run_twice_at_once import holders, holding  # noqa: F401 - a fixture used by name
 from test_plan_commit import drain, start_on_a_pty, wait_for_the_pty_to_say
 from test_terminal_keys_and_timed_answers_are_read_on_each_system import Console
 from test_the_status_lists_every_story_in_flight_wherever_its_work_lives import (  # noqa: F401
@@ -235,6 +238,23 @@ def every_kind(root: Path, tmp_path: Path) -> Kinds:
     planless = "story-024"
     a_branch_carrying_no_plan(root, planless)
     left_out(planless, run_status.NO_PLAN_ON_BRANCH)
+
+    # Two runs recorded as running, neither one's lock held: one left the file
+    # a run's lock leaves, so its process has gone, and the other has no such
+    # file, so nothing says whether it has.
+    running = story_coordinator.RUNNING_STATUS
+    gone = "story-025"
+    a_story_with_a_run(root, gone, "key-of-a-run-whose-process-has-gone",
+                       "#gone", status=running)
+    lock = story_coordinator.take_run_lock(root, gone)
+    assert lock.handle is not None, lock.problem
+    lock.release()
+    offered(gone, run_status.PROCESS_GONE, "key-of-a-run-whose-process-has-gone",
+            "#gone")
+
+    unsaid = "story-026"
+    a_story_with_a_run(root, unsaid, "key-of-a-run-with-no-lock", status=running)
+    left_out(unsaid, running, "key-of-a-run-with-no-lock")
     return kinds
 
 
@@ -258,14 +278,11 @@ def test_the_fixture_lists_every_story_under_the_state_it_was_built_for(
 # --------------------------------------------------------------------------
 
 
-class ADrawnTerminal(io.StringIO):
-    """Where the list is drawn: a stream that is a terminal, keeping what was
-    written to it so it can be read afterwards. The keys are read from a real
-    pty; the drawing goes here so that nothing has to drain a pty while the
-    list is still drawing into it."""
-
-    def isatty(self) -> bool:
-        return True
+#: Where the list is drawn: the suite's stream that is a terminal, keeping what
+#: was written to it so it can be read afterwards. The keys are read from a
+#: real pty; the drawing goes here so that nothing has to drain a pty while the
+#: list is still drawing into it.
+ADrawnTerminal = conftest.ATerminalStream
 
 
 @contextlib.contextmanager
@@ -428,24 +445,15 @@ def test_every_status_the_coordinator_continues_is_offered_and_spelled_nowhere_e
     assert statuses_spelled_in(STORY_PICKER.read_text(encoding="utf-8")) == []
 
 
-def the_status_a_run_records_while_it_runs() -> str:
-    """The status a run is recorded under while it runs: the default of
-    `RunState`'s status field, read off the dataclass."""
-    return next(declared.default for declared in fields(story_coordinator.RunState)
-                if declared.name == "status")
-
-
-def test_a_run_still_recorded_as_running_is_not_offered(repository, monkeypatch):
-    """The list reads no run lock, so it cannot tell a run whose process died
-    while running from one still going — only the run lock a run holds can,
-    and telling the two apart in the list is other work — so the list does
-    not offer it, beside a stopped run it does offer.
+def test_a_run_still_recorded_as_running_is_not_offered(repository, holders):
+    """A run whose process is alive is not offered, beside a stopped run the
+    list does offer: a second `l5-run` of it would be refused as still going.
 
     What controls the absence: the listing names the running story, under the
-    status it records, so the list had it to leave out; and the same check,
-    over a list whose offered states take in that status, reports it — which
-    is what extending the continued run statuses with it would do."""
-    running = the_status_a_run_records_while_it_runs()
+    status it records, so the list had it to leave out; and once the process
+    holding its lock is killed, nothing else having changed, the same list
+    offers it."""
+    running = story_coordinator.RUNNING_STATUS
     still_running = story_ids.format_story_id(40)
     stopped = story_ids.format_story_id(41)
     a_story_with_a_run(repository, still_running, "key-of-a-run-still-going",
@@ -453,19 +461,42 @@ def test_a_run_still_recorded_as_running_is_not_offered(repository, monkeypatch)
     a_story_with_a_run(repository, stopped, "key-of-a-stopped-run",
                        status=story_coordinator.CONTINUED_RUN_STATUSES[0])
     config = config_of(repository)
+    run = holding(holders, "run", repository, still_running)
 
     offered = story_picker.offered(repository, config, NOW)
 
     assert [row.story_id for row in offered] == [stopped]
-
     listed = {row.story_id: row.state for row in run_status.in_flight(
         repository, config, NOW).rows}
     assert listed[still_running] == running
-    with monkeypatch.context() as patch:
-        patch.setattr(story_picker, "OFFERED_STATES",
-                      (*story_picker.OFFERED_STATES, running))
-        widened = story_picker.offered(repository, config, NOW)
-    assert [row.story_id for row in widened] == [still_running, stopped]
+
+    run.killed()
+    afterwards = story_picker.offered(repository, config, NOW)
+    assert [row.story_id for row in afterwards] == [still_running, stopped]
+
+
+def test_choosing_a_run_whose_process_has_gone_resumes_it_as_naming_it_does(
+        repository, monkeypatch, holders):
+    """The list of a repository whose one story is a run that was killed:
+    Enter reaches the approval and the run as naming the story does, at no
+    stage of its own, so the run goes on from the stage it recorded."""
+    key, label = "key-of-a-run-that-was-killed", "#killed"
+    gone = story_ids.format_story_id(40)
+    a_story_with_a_run(repository, gone, key, label,
+                       status=story_coordinator.RUNNING_STATUS)
+    holding(holders, "run", repository, gone).killed()
+
+    chosen = at_a_terminal(monkeypatch, repository, ENTER)
+
+    assert chosen.status == 0, chosen.drawn
+    assert f"{label} ({gone})" in chosen.drawn
+    assert run_status.PROCESS_GONE in chosen.drawn
+    assert chosen.started.runs == [
+        {"story_id": gone, "start_stage": None, "base": None}]
+    named_status, named = l5_run(monkeypatch, repository, key)
+    assert named_status == 0
+    assert named.approvals == chosen.started.approvals
+    assert named.runs == chosen.started.runs
 
 
 def statuses_spelled_in(source: str) -> list[str]:

@@ -50,9 +50,11 @@ from the story's acceptance criteria rather than from the implementation:
     differently for each.
 
   * **--story.** A number and an id name the same story; anything else is
-    refused; an id given without --story is a brief key like any other, which
-    is shown by a second story recording that id as its key and being the one
-    found.
+    refused, and so are a key and --story together, by both commands with one
+    status (that every command given a story refuses each in the same words is
+    `tests/test_every_command_that_names_a_story_refuses_alike.py`'s); an id
+    given without --story is a brief key like any other, which is shown by a
+    second story recording that id as its key and being the one found.
 
 How it is driven. The lookup is called directly where its answer is the
 subject. `l5-run` is loaded as a module and its `main` called with the
@@ -855,6 +857,12 @@ def test_l5_status_story_takes_a_number_or_an_id_and_shows_the_same_run(reposito
         assert names_the_folder(shown.stdout, run_dir), shown.stdout
 
 
+#: What a refusal of a story's name exits with, from every command given one:
+#: not the 2 that `l5-run` exits with where a run escalated, and that a command
+#: exits with where its other arguments are misused.
+REFUSED = 1
+MISUSED = 2
+
 #: Values that are neither a story number nor a story id.
 NEITHER = ("seven", "story-", "story-seven", f"{NUMBER}a", f"{NUMBERED}-and-more")
 
@@ -864,10 +872,10 @@ def test_a_story_value_that_is_neither_a_number_nor_an_id_is_refused(
         value, repository, monkeypatch):
     status, started = l5_run(monkeypatch, repository, STORY_OPTION, value)
 
-    assert status != 0
+    assert status == REFUSED
     assert started.approvals == [] and started.runs == []
     shown = l5_status(repository, STORY_OPTION, value)
-    assert shown.returncode != 0
+    assert shown.returncode == REFUSED
     assert shown.stdout == ""
 
 
@@ -902,22 +910,23 @@ def test_a_brief_key_and_story_together_are_refused(repository, tmp_path, monkey
 
     status, started = l5_run(monkeypatch, repository, CANONICAL, STORY_OPTION, STORY)
 
-    assert status != 0
+    assert status == REFUSED
     assert started.approvals == [] and started.runs == []
 
 
-@pytest.mark.parametrize("argv", [
-    ("-d", CANONICAL),
-    ("-d", STORY_OPTION, STORY),
-    ("--details", STORY_OPTION, STORY),
-    (CANONICAL, STORY_OPTION, STORY),
+@pytest.mark.parametrize("argv, status", [
+    (("-d", CANONICAL), MISUSED),
+    (("-d", STORY_OPTION, STORY), MISUSED),
+    (("--details", STORY_OPTION, STORY), MISUSED),
+    ((CANONICAL, STORY_OPTION, STORY), REFUSED),
 ])
-def test_l5_status_refuses_details_with_a_story_and_a_key_with_story(argv, repository):
+def test_l5_status_refuses_details_with_a_story_and_a_key_with_story(
+        argv, status, repository):
     """Its control is `-d` alone, which lists."""
     a_story_with_a_run(repository, STORY, CANONICAL)
 
     refused = l5_status(repository, *argv)
 
-    assert refused.returncode != 0
+    assert refused.returncode == status
     assert refused.stdout == ""
     assert l5_status(repository, "-d").returncode == 0

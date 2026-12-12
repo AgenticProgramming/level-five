@@ -14,7 +14,7 @@
       },
       "timestamp": {
         "type": "string",
-        "description": "Wall-clock time the event was appended, in the same YYYY-MM-DD HH:MM:SS form events.log uses."
+        "description": "Wall-clock time the event was appended, in the local date-and-time form orchestration/local_time.py declares, which events.log uses too."
       },
       "event": {
         "type": "string",
@@ -55,6 +55,7 @@
           "story-code-rolled-back",
           "finding-judged",
           "self-routed",
+          "returned-to-verification",
           "budget-stopped",
           "capacity-paused",
           "login-paused",
@@ -145,7 +146,7 @@
       },
       "dedupe_ran": {
         "type": "boolean",
-        "description": "Whether the inspection's filed query answered for every scope it covered. False is an inspection made without dedupe: the findings were filed anyway, because a query that could not answer costs dedupe and costs nothing else, so what this records is that the inspection may have refiled what is already in the tracker. It is a statement about the filed query alone and not about the local queue read beside it, which knows only what this machine filed and cannot see a duplicate filed from another checkout. Present on every entry that is an inspection, including one where the query did answer, because a boolean has a false to say and absence would otherwise mean either that or an entry written before this field existed. An inspection that made no invocation at all records false, because no query answered for it. Absent on every entry that is not an inspection, including the note a run appends beside an inspection's own entry naming the scope whose dedupe failed."
+        "description": "Whether the inspection's filed query checked every path of every scope it covered. False is an inspection made without the whole of dedupe: the query did not answer for a scope, or its answer left some of a scope's paths unchecked. The findings were filed anyway, because a query that could not answer costs dedupe and costs nothing else, so what this records is that the inspection may have refiled what is already in the tracker. It is a statement about the filed query alone and not about the local queue read beside it, which knows only what this machine filed and cannot see a duplicate filed from another checkout. Present on every entry that is an inspection, including one where the query checked every path, because a boolean has a false to say and absence would otherwise mean either that or an entry written before this field existed. An inspection that made no invocation at all records false, because no query answered for it. Absent on every entry that is not an inspection, including the note a run appends beside an inspection's own entry naming the scope whose dedupe did not check every path, and the paths."
       },
       "inspection_made": {
         "type": "boolean",
@@ -240,6 +241,51 @@
       "requested_by_source": {
         "type": "string",
         "description": "Where requested_by came from, on the workflow-started entry and on each resumed entry: supplied, given with --requested-by; git, read from the target repository's git identity; or none, where nothing was given and git names nobody. Absent on every other entry and on an entry written before the field existed, which reads as not recorded rather than as none given."
+      },
+      "estimate_seconds": {
+        "type": "number",
+        "description": "The estimate an entry announces, in seconds, which the run's short account shows on the terminal. On an entry starting a step — stage-started, inspection-started and suite-rerun-started — the seconds its line's parenthesised estimate states, read off the cross-run duration log at run start; on the whole-story-estimated entry, the figure for a story that is not sent back. Absent where the history holds too few observations to estimate from, and on every other entry. A report: nothing that routes, bounds or checks reads it."
+      },
+      "sent_back_seconds": {
+        "type": "number",
+        "description": "On the whole-story-estimated entry, the whole-story figure for a story that is sent back, in seconds, as its line states it. Absent on every other entry. A report read by nothing that routes."
+      },
+      "sent_back_share": {
+        "type": "number",
+        "description": "On the whole-story-estimated entry, the share of the counted stories that were sent back, between 0 and 1, which its line states rounded to the nearest five percent. Absent on every other entry. A report read by nothing that routes."
+      },
+      "pass_kind": {
+        "type": "string",
+        "enum": ["retry", "correction", "repair", "again"],
+        "description": "Which kind of pass an entry belongs to, on an entry that starts a step outside the run's first pass — stage-started, inspection-started, and the suite-rerun-started entry of the fresh-clone run — and on an entry that sends the run back for another pass — a failed verification routed to a retry, a correction or repair pass routed, a self-route: a retry, a correction pass, a repair pass, or the stage running again in place after a mechanical failure. On a start entry the innermost pass in force names it, read off the run's state. Absent in the run's first pass, on the returned-to-verification entry, which spends no pass, and on every other entry, and read by nothing that routes."
+      },
+      "pass_number": {
+        "type": "integer",
+        "description": "Beside pass_kind: which pass of that kind it is — the retry count, the correction or repair pass count, or how many times the stage has run again in place — read off the run's state. Absent wherever pass_kind is."
+      },
+      "pass_allowance": {
+        "type": "integer",
+        "description": "Beside pass_kind: how many passes of that kind the run may take — the workflow's retry ceiling, the declared correction or repair pass budget, or the re-runs in place the stage's two self-route budgets together allow. Absent wherever pass_kind is."
+      },
+      "to_fix": {
+        "type": "integer",
+        "description": "On an entry that sends the run back with something to fix, how many: the blocking issues a failed verification routed to a retry carries, or the findings a correction or repair pass carries. Absent on every other entry, including a self-routed entry and the returned-to-verification entry, which carry nothing to fix."
+      },
+      "fresh_clone": {
+        "type": "boolean",
+        "description": "True on the suite-rerun-started entry announcing the fresh-clone run before the verifier, which the run's short account shows as a step of its own; absent on the suite re-runs the revert check and the census make inside their stage, and on every other entry."
+      },
+      "regression": {
+        "type": "boolean",
+        "description": "On the suite-census-completed entry, whether the census found a regression, as its message says in words. Absent on every other entry."
+      },
+      "queued": {
+        "type": "integer",
+        "description": "On the outbox-sweep-started entry, how many queued briefs the sweep will attempt to file, the count its message states. Absent on every other entry."
+      },
+      "failed_write": {
+        "type": "boolean",
+        "description": "True on the escalated entry of a stop made because the run could not write one of its files or met another operating-system error, or because a completion could not be recorded — a write before its commit failed, or git refused the commit — which are the stops that set stopped_on_failed_write on the run's state. The run's short account reads it to say how the run ended. Absent on every other escalated entry and on every other entry."
       }
     }
   }

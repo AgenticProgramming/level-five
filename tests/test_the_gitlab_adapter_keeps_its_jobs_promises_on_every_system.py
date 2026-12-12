@@ -42,9 +42,10 @@ label of a scope rather than dropping the others.
     ones rather than searching, attributes exactly the asked paths each
     carries on a line of its own outside every fenced code block and reports
     no brief whose only marker for a path is quoted in one, with the kind each
-    was filed under and a summary that is its body as a fetch reads it,
-    reads every page until one comes back short, and fails rather than
-    shortening where a page cannot be read. A fetch answers the key that
+    was filed under and a summary that opens as its body does where a fetch
+    reads it, reads every page until one comes back short, and names every
+    asked path as unchecked where a page cannot be read, beside the briefs
+    the pages before it held. A fetch answers the key that
     names the issue when handed back, its label and the brief recorded on it:
     the issue's number, by any form of reference, where it is in the project
     a bare number names, and its address where it is in another project.
@@ -81,11 +82,12 @@ label of a scope rather than dropping the others.
   * **The seam.** Every glab call goes through the one bounded run with the
     time its job has left, and so does ssh; nothing but glab is started, and
     ssh only for a job whose server or link comes from an SSH push address; a job
-    past its bound answers as a command killed at it, ssh's wait included; a
-    refused read is asked again up to the configured attempts and a refused
-    write is made once; a failure carries a bounded tail of what glab said; an
-    absent glab fails each job with guidance; and no issue body travels on
-    glab's command line.
+    past its bound answers as a command killed at it, ssh's wait included,
+    unless it is a question asking what is filed that had read some briefs,
+    which answers those; a refused read is asked again up to the configured
+    attempts and a refused write is made once; a failure carries a bounded
+    tail of what glab said; an absent glab fails each job with guidance; and
+    no issue body travels on glab's command line.
 
 Every absence asserted here sits beside its control, named where it stands.
 """
@@ -176,11 +178,14 @@ OPTION_HOST = "-oProxyCommand=xyzzy-never-run"
 PATH_A, PATH_B, PATH_C, PATH_Z = ("xyzzy-src/a.py", "xyzzy-src/b.py",
                                   "xyzzy-src/c.py", "xyzzy-src/z.py")
 
+CLASSIFIED = {part: f"xyzzy-{part}-value" for part in tracker_jobs.CLASSIFICATION}
+#: A brief carrying every part a fetch looks for, so a fetch of it names no
+#: part as found nowhere and its whole answer can be compared whole.
 A_BRIEF = {"title": "xyzzy: the parser drops a token", "body": "It drops the last one.",
-           "paths": [PATH_A], "category": A_KIND}
+           "slug": "xyzzy-the-parser-drops-a-token",
+           "paths": [PATH_A], **CLASSIFIED, "category": A_KIND}
 FULL_BRIEF = {"title": "xyzzy: a brief carrying every classification",
-              "body": "Each part of it is classified.",
-              **{part: f"xyzzy-{part}-value" for part in tracker_jobs.CLASSIFICATION}}
+              "body": "Each part of it is classified.", **CLASSIFIED}
 
 #: A block naming the project the fake's remote names, so a job reads no
 #: project first and its first glab call is the one its work begins with.
@@ -876,9 +881,10 @@ def test_the_dedupe_answer_reports_open_briefs_and_rejected_closed_ones_with_the
         assert item["title"] == issue["title"]
         # The kind it was filed under, which its category marker records.
         assert item["category"] == A_KIND
-        # story-304: the summary is the body exactly as a fetch reads it —
-        # the brief's own words, every marker line the filing wrote left out
-        # though each is on the issue it summarises.
+        # story-304: the summary is the opening of the body as a fetch reads
+        # it, the whole of it for a body this short — the brief's own words,
+        # every marker line the filing wrote left out though each is on the
+        # issue it summarises.
         assert item["summary"] == f"what {keys[iid]} says"
         for marker in (tracker_jobs.KEY_MARKER_PREFIX, tracker_jobs.PATH_MARKER_PREFIX,
                        tracker_jobs.CATEGORY_MARKER_PREFIX):
@@ -963,25 +969,38 @@ def test_the_dedupe_answer_reads_every_page_until_one_comes_back_short(tmp_path)
     assert [one["page"] for one in opened] == expected
 
 
-def test_a_page_that_cannot_be_read_fails_the_dedupe_answer_rather_than_shortening_it(
-        tmp_path, monkeypatch):
-    """The adapter's answer fails, and the harness's own query of it knows
-    nothing rather than knowing of no brief. The control is the test above:
-    the same tracker, every page readable, answers the brief on the last
-    page."""
+@pytest.mark.parametrize("unreadable", ["1", "2"], ids=["the-first", "a-later-one"])
+def test_a_page_that_cannot_be_read_is_never_read_as_the_end_of_the_briefs(
+        unreadable, tmp_path, monkeypatch):
+    """A brief about the asked path is on the first page and another on the
+    last. Where a later page cannot be read, the adapter answers the first
+    brief and names the path as unchecked, and the harness's own query of it
+    says the path was not checked rather than that one brief is all there is.
+    Where the first page cannot be read nothing was, so the answer fails and
+    the query knows nothing. The control is the test above: the same tracker,
+    every page readable, answers the brief on the last page."""
     environment, ledger, _oldest = a_tracker_holding_three_pages(tmp_path)
-    unreadable = {conftest.GLAB_UNREADABLE_PAGE_VARIABLE: "2"}
+    newest = filed_brief(environment, ledger, tmp_path, "k-newest", [PATH_A])
+    refusing = {conftest.GLAB_UNREADABLE_PAGE_VARIABLE: unreadable}
 
-    failed = run(tracker.QUERY, {"paths": [PATH_A]}, environment, tmp_path, extra=unreadable)
+    answered = run(tracker.QUERY, {"paths": [PATH_A]}, environment, tmp_path, extra=refusing)
 
-    assert failed.returncode not in (0, None), failed
-    assert failed.stdout.strip() == ""
-    assert any(query_of(one).get("page") == "2"
+    assert any(query_of(one).get("page") == unreadable
                for one in conftest.glab_requests(ledger, conftest.GLAB_ISSUE_LIST))
-    monkeypatch.setenv(conftest.GLAB_UNREADABLE_PAGE_VARIABLE, "2")
+    monkeypatch.setenv(conftest.GLAB_UNREADABLE_PAGE_VARIABLE, unreadable)
     with conftest.glab_environment(environment):
         answer = filed_query.query([PATH_A], conftest.gitlab_block(), target_root=tmp_path)
-    assert knows_nothing(answer), answer
+
+    if unreadable == "1":
+        assert answered.returncode not in (0, None), answered
+        assert answered.stdout.strip() == ""
+        assert knows_nothing(answer), answer
+        return
+    assert set(answer_items(answered)) == {conftest.glab_issue_address(newest)}
+    assert [one["path"] for one in json.loads(answered.stdout)["unchecked"]] == [PATH_A]
+    assert [item.key for item in answer.items] == [conftest.glab_issue_address(newest)]
+    assert [one.path for one in answer.unchecked] == [PATH_A]
+    assert not answer.whole
 
 
 def path_marker(path: str) -> str:

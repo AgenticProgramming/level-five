@@ -848,6 +848,11 @@ def modules_reaching_the_outbox(sources: dict[str, str]) -> list[str]:
 #:                         with; it files through brief_filing and sends
 #:                         through the seam, and calls neither of the queue's
 #:                         own operations, which the check below decides.
+#:   run_display.py        names the sweep's event kind and reaches the queue
+#:                         not at all: the run's short account classifies
+#:                         every kind it shows, the sweep's start among them,
+#:                         by its name. It imports nothing from the queue and
+#:                         calls none of its operations.
 #:   run_status.py         reads the queue as data for the l5-status listing,
 #:                         building no transport and filing nothing.
 #:   story_brief.py        names the queue in prose and reaches it not at all:
@@ -871,6 +876,7 @@ MODULES_THAT_MAY_NAME_THE_QUEUE = (
     "item_update.py",
     f"{outbox_sweep.__name__}.py",
     f"{own_brief.__name__}.py",
+    "run_display.py",
     "run_status.py",
     "story_brief.py",
     "story_coordinator.py",
@@ -1356,26 +1362,23 @@ def test_reading_a_serializable_entry_back_is_unaffected(queue):
 # --------------------------------------------------------------------------
 
 
-def stderr_lines(capsys, *, logged: bool = False) -> list[str]:
-    """The drop's lines on stderr, with stdout held to what the sinks explain.
+def stderr_lines(capsys) -> list[str]:
+    """The drop's lines on stderr, with stdout held empty.
 
-    The coordinator's shared append echoes every line it writes to events.log
-    onto stdout, so a drop given a run directory leaves one there as well —
-    that is the log sink, not a second report. A drop given no run directory
-    never reaches that append, so stdout must be empty, and `logged` says
-    which of the two the caller is asserting about.
+    A drop is said on stderr alone. A drop given a run directory also reaches
+    that run's events.log through the coordinator's shared append, as a note,
+    and the run's short account shows no note on the terminal, so stdout is
+    empty whether or not the log sink was reached; the tests that give a run
+    directory read events.log for that sink.
     """
     captured = capsys.readouterr()
     on_stdout = [line for line in captured.out.splitlines() if line.strip()]
-    if logged:
-        assert on_stdout != [], "the log sink echoed nothing to stdout"
-    else:
-        assert on_stdout == [], f"a drop wrote to stdout: {on_stdout}"
+    assert on_stdout == [], f"a drop wrote to stdout: {on_stdout}"
     return [line for line in captured.err.splitlines() if line.strip()]
 
 
-def one_drop_line(capsys, *, logged: bool = False) -> str:
-    lines = stderr_lines(capsys, logged=logged)
+def one_drop_line(capsys) -> str:
+    lines = stderr_lines(capsys)
     assert len(lines) == 1, lines
     return lines[0]
 
@@ -1473,7 +1476,7 @@ def test_a_drop_given_a_run_directory_appends_to_that_runs_events_log(
     format spelled here."""
     assert outbox.enqueue(queue, PATH_PAYLOAD, IDENTITY,
                           run_dir=drop_run_dir) == ""
-    on_stderr = one_drop_line(capsys, logged=True)
+    on_stderr = one_drop_line(capsys)
 
     story_coordinator.append_event(drop_run_dir, COORDINATOR_LINE)
     lines = events_log_lines(drop_run_dir)
@@ -1495,7 +1498,7 @@ def test_a_drop_given_no_run_directory_writes_no_events_log_anywhere(
     # the sweep above looked for, so the empty sweep is a fact about the call
     # that omitted it rather than about a sweep looking in the wrong place.
     assert outbox.enqueue(queue, PATH_PAYLOAD, IDENTITY, run_dir=run_dir) == ""
-    assert one_drop_line(capsys, logged=True)
+    assert one_drop_line(capsys)
     assert events_logs_under(root) == [run_dir / "events.log"]
 
 

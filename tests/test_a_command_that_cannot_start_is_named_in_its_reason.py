@@ -25,16 +25,21 @@ NAMES_NO_PROGRAM = "The system cannot find the file specified"
 
 
 def refusing_to_start(program: str):
-    """`subprocess.run`, refusing to start `program` as Windows refuses one it
-    cannot find, and starting everything else."""
-    real = subprocess.run
+    """`subprocess.Popen`, refusing to start `program` as Windows refuses one
+    it cannot find, and starting everything else.
 
-    def run(argv, *args, **kwargs):
-        if [str(word) for word in argv][:1] == [program]:
-            raise FileNotFoundError(2, NAMES_NO_PROGRAM)
-        return real(argv, *args, **kwargs)
+    The suite is started through it directly and the census through
+    `subprocess.run`, which starts its program through it too, so the one
+    stand-in stands in front of both."""
+    real = subprocess.Popen
 
-    return run
+    class Starts(real):
+        def __init__(self, argv, *args, **kwargs):
+            if [str(word) for word in argv][:1] == [program]:
+                raise FileNotFoundError(2, NAMES_NO_PROGRAM)
+            super().__init__(argv, *args, **kwargs)
+
+    return Starts
 
 
 def unstartable(tmp_path: Path, name: str) -> tuple[str, str]:
@@ -51,7 +56,7 @@ def the_systems_words() -> str:
 def test_a_census_command_that_cannot_start_is_named_beside_the_systems_words(
         tmp_path, monkeypatch):
     program, command = unstartable(tmp_path, "census")
-    monkeypatch.setattr(subprocess, "run", refusing_to_start(program))
+    monkeypatch.setattr(subprocess, "Popen", refusing_to_start(program))
 
     counted, reason = story_coordinator._take_census(
         command, tmp_path, "in the clone")
@@ -66,7 +71,7 @@ def test_a_census_command_that_cannot_start_is_named_beside_the_systems_words(
 def test_a_suite_command_that_cannot_start_in_the_clone_is_named_beside_the_systems_words(
         target_root, tmp_path, monkeypatch):
     program, command = unstartable(tmp_path, "suite")
-    monkeypatch.setattr(subprocess, "run", refusing_to_start(program))
+    monkeypatch.setattr(subprocess, "Popen", refusing_to_start(program))
 
     result = story_coordinator.run_clean_clone(
         target_root, command, None, tmp_path / "scratch")

@@ -250,15 +250,15 @@ FILED_QUERY_TIMEOUT = 6.5
 QUERY_SLEEPS_PAST_THE_BOUND = 12
 
 #: How many items the fixture allows one answer to carry. A bound no harness
-#: would pick: the default written in harness source is fifty and this
-#: repository configures none. Its proof pins it from both sides — a command
-#: answering with more than the bound has exactly the bound read and the
-#: remainder named as dropped — and what makes both sides decisive is that the
-#: answered count sits between the configured bound and the default, so a
-#: harness that had fallen back to the default would read every item and drop
-#: none.
+#: would pick, and this repository configures none. Its proof pins it from both
+#: sides — a command answering with more than the bound about one path has
+#: exactly the bound read and the path named as not checked in full — and what
+#: makes both sides decisive is that the answered count sits between the
+#: configured bound and the default the query module declares, so a harness
+#: that had fallen back to the default would read every item and name nothing.
 FILED_QUERY_MAX_ITEMS = 3
 ITEMS_THE_COMMAND_ANSWERS_WITH = FILED_QUERY_MAX_ITEMS + 2
+assert ITEMS_THE_COMMAND_ANSWERS_WITH <= filed_query.DEFAULT_MAX_ITEMS
 
 #: The default `FILED_QUERY_TIMEOUT` sits below, read off the query module
 #: rather than written here.
@@ -2072,11 +2072,13 @@ def test_filed_query_max_items_is_the_bound_on_what_one_answer_carries(tmp_path)
     """The configured bound decides how much of an answer is read.
 
     A command answering with more items than the bound has exactly the bound
-    read, in the command's own order, and what the bound left out is named
-    rather than dropped silently. Both numbers are pinned: the answered count
-    sits between the configured bound and the default written in harness
-    source, so a harness that had fallen back to that default would read every
-    item and name nothing.
+    read, in the command's own order. One path is asked about, so there is no
+    question about fewer to ask in its place, and the path is named as not
+    checked in full with the bound and how many items were not read, rather
+    than the rest being dropped silently. Both numbers are pinned: the
+    answered count sits between the configured bound and the default written
+    in harness source, so a harness that had fallen back to that default would
+    read every item and name nothing.
     """
     answer = asked_what_is_filed(tmp_path,
                                  items=ITEMS_THE_COMMAND_ANSWERS_WITH,
@@ -2085,10 +2087,11 @@ def test_filed_query_max_items_is_the_bound_on_what_one_answer_carries(tmp_path)
     assert [item.key for item in answer.items] == [
         f"{QUERY_ITEM_KEY}-{ordinal}" for ordinal in range(FILED_QUERY_MAX_ITEMS)]
 
-    dropped = ITEMS_THE_COMMAND_ANSWERS_WITH - FILED_QUERY_MAX_ITEMS
-    stated = " ".join(answer.excluded)
+    not_read = ITEMS_THE_COMMAND_ANSWERS_WITH - FILED_QUERY_MAX_ITEMS
+    assert [one.path for one in answer.unchecked] == list(QUERY_PATHS)
+    stated = answer.unchecked[0].reason
     assert str(FILED_QUERY_MAX_ITEMS) in stated, stated
-    assert str(dropped) in stated, stated
+    assert str(not_read) in stated, stated
 
 
 def published_from(tmp_path: Path, *, sleeps: int = 0,

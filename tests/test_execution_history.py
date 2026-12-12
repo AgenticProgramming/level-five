@@ -878,7 +878,8 @@ DECLARED_RUN_HISTORY_READERS = {
         "run_figures reads a run's history for how long the run has been in "
         "its state and how long since it last recorded anything, which the "
         "status listing prints and nothing routes on; the listing writes "
-        "nothing",
+        "nothing. stage_at reads it for the stage whose agent was started "
+        "last, which l5-watch names the agent's lines by",
 }
 
 

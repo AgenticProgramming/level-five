@@ -1,0 +1,267 @@
+story:
+  id: story-318
+  title: l5-run prints a short account of a run made to be glanced at — a header, each step's start and result, why it went back, and a summary however it ends — and keeps the full record in its log
+  description: |
+    When you run a story, l5-run prints every event the run records, word for word, as one unbroken column of timestamped lines. The lines that matter — a step started, the suite failed, the verification passed, the run went back for another pass — look exactly like the bookkeeping around them, and some single lines run past a thousand characters: partway through one recent run, 106 lines had been printed, 17 of them over 200 characters and one of 1,456. Finding out where a run stands means reading back through all of it.
+
+    This story makes l5-run print a short account meant to be glanced at. It opens with a header: which story, its workflow, branch and working folder, how long it should take, and where to see the detail (the l5-watch command for the story, and the run's events.log). Each step — each stage, the full test suite, and the inspection — gets one line when it starts and one when it ends, with a symbol for how it ended, how long it took and what it cost. When the run goes back for another pass, one short line says why, how much there is to fix, where it goes back to and how much of its allowance that uses. A step that runs long says now and then that it is still running. Problems are printed in full and stand out. Every run ends with a summary table, however it ends — finished, stopped, paused or interrupted with Ctrl-C — and says what to do next. Colour and symbols appear only where the terminal can show them.
+
+    Nothing is lost: events.log keeps every line word for word, the committed history logs are unchanged, and l5-watch shows the detail live. The run's structured history (execution-history.json) gains a few optional fields carrying the numbers and verdicts the short lines show, and one going-back moment logged today as a plain note gets a kind of its own; no existing field or kind changes. The story leaves alone what any stage or check does, the questions a run asks at the terminal, every exit code, l5-watch's output, and l5-status apart from where its colour rule is read from.
+
+    Planned from the brief filed under 697, which waited on l5-watch (the brief filed under 522, merged as story-313).
+
+    Where this is today. append_event in orchestration/story_coordinator.py writes each event to events.log and execution-history.json and then prints `[timestamp] message`, so the terminal is a copy of the log. Other lines are printed directly: by the coordinator at pauses, at completion (the push, the suite-pass publish, the board status) and when a stop cannot be fully recorded; by orchestration/story_inspection.py when an inspection or one of its records fails; by orchestration/outbox.py and orchestration/outbox_sweep.py; after a completed run by own_brief.complete; and by keep_awake.py. A Ctrl-C mid-run ends in a Python traceback with nothing summarised. The developer decided during planning that the short lines read their numbers from fields the events carry, not from message words or a second reading of state, which is why execution-history.json gains fields although the brief lists it as left alone.
+
+    The one module. A new module, orchestration/run_display.py, owns the run's terminal. It holds:
+    - The classification: one table from event kind to what the terminal shows, refined by an entry's fields and never by its message's words. A kind the table does not name is shown, cut to one line that points at events.log, so nothing is hidden by oversight; kinds stories planned in parallel add (story-317 adds protected-files-put-back) are shown by this rule until someone classifies them.
+    - The display rule: colour only where standard output is a terminal, as plan_run_offer.can_prompt answers that, and NO_COLOR is unset or empty, and on Windows only where the console was made to interpret colour through terminal_input.enable_vt_output, its mode put back afterwards. It is one function, and run_status.main's highlight reads it too. One symbol per meaning, each with a plain stand-in used where the stream's encoding cannot encode it. A write to the terminal that fails is dropped and never raised. Where the answer differs by operating system it is decided in the platform layer.
+    - The composition of every line: header, step start, step result, check decision, going back, pause, problem, "still running", summary.
+    - What the summary needs from the run, reset at the start of each run so nothing carries from one run to the next in one process.
+    append_event keeps both of its writes exactly as they are and hands the entry to run_display in place of the print.
+
+    What the terminal shows for each kind of event.
+    - Header: workflow-started; resumed (says it is a resume and at which step); whole-story-estimated (the estimate line).
+    - Step start: stage-started; inspection-started; suite-rerun-started only for the fresh-clone suite run before the verifier, told apart by a field. The revert check's, the census's and the nominated test's re-runs happen inside their stage, whose own line stays open, and show nothing of their own.
+    - Step result: stage-completed (passed); verification-passed (passed); verification-failed (failed); clean-clone-passed (passed, or skipped where it reused an earlier passing run of the same tree); clean-clone-failed (failed); inspection-completed (how many problems it found, or that it was not made).
+    - One short line under its stage: what a check decided (revert-check-permitted, revert-check-reverted, revert-check-routed, suite-census-completed); a spent allowance (correction-pass-recorded, repair-pass-recorded); outbox-sweep-started (filing queued briefs).
+    - Going back: verification-failed routed to a retry, correction-pass-routed, repair-pass-routed, self-routed, and the new kind for returning to a verification after a roll-back.
+    - Pause, the step shown as paused and then the pause said whole: capacity-paused, login-paused.
+    - Stop, the step shown as failed and then the reason said whole as a problem: escalated, budget-stopped.
+    - End: story-completed; the summary follows once the run has finished everything after it.
+    - Nothing on the terminal, events.log only: note, stage-exception-applied, the three *-grant-applied kinds, scope-extension-refused, claim-support-checked, decision-refused, decision-recorded, decision-rejected, the three story-code-* kinds, finding-judged, inspection-accounted, inspection-filed (its count goes into the summary), and suite-run-completed (only older harnesses wrote it).
+    - Any other kind: shown, cut to one line pointing at events.log.
+
+    The fields. Each entry the short lines show carries what it shows as optional fields, written by the code that already puts them into the message:
+    - on an entry that starts a step: the estimate its line announces;
+    - on an entry that starts a step in a later pass, and on an entry that sends the run back: which kind of pass it is (a retry, a correction pass, a repair pass, or running again in place), its number and the allowance;
+    - on an entry that sends the run back: how many findings or blocking issues it carries to fix;
+    - on the fresh-clone run's start: that it is the fresh-clone run;
+    - on the whole-story estimate: its two figures and the share of stories sent back;
+    - on the census's completion: whether it found a regression, which today is only in its wording;
+    - on the outbox sweep's start: how many queued briefs it will try to file.
+    The return to a verification after a roll-back, logged today as a note whose words are "returning to a verification", gets a kind of its own. A step's cost is read from cost.json, the invocations recorded for that step. events.log does not change and no existing field or kind changes. The committed cross-run logs do not change: their declarations in schemas/cross-run-history.schema.json name none of the new fields, and the new kind routes to no log.
+
+    The other lines a run prints, accounted for.
+    - Before the header — pre-flight refusals through refuse(), the lock and lookup problems, the finished-branch report, resume refusals, a base that could not be refreshed, the junction line on Windows, keep_awake's start warning: unchanged, since nothing has started. A run refused before it starts prints no header and no summary.
+    - Problems met during the run — a pause or stop that could not commit or record what it left, a write that stopped the run, the findings account not derived, a push that did not land or could not be confirmed or attempted, a branch not pushed because no remote is configured, a record commit that failed, a suite pass not published for whatever reason, a board status withheld or not sent, a dropped outbox entry, the completion sweep's notes about entries left waiting, an inspection or accounting that could not run or whose record was not written, committed or read: each printed in its exact words, on the stream it goes to today, through run_display's problem line. The problem line never opens with a milestone's symbol and is never indented as a step's detail, and on a terminal it is drawn in the problem colour. Where such a problem today exists only as a note in events.log (several in story_inspection.py, and the In-progress board status not sent), the code that meets it also prints it through the problem line.
+    - The capacity question and its stop line: unchanged; the questions a run asks and how they are answered are left alone.
+    - Confirmations that something went as it should — pushed and landed, suite pass published, board status sent: clauses of the summary instead of lines of their own.
+    - Lines printed after the run by modules other commands share (keep_awake's end warning, own_brief's lines): unchanged in form, printed whole before the summary.
+
+    The header. Printed once, when the run starts, fresh or resumed, between two rules: the story named the way every line names it (its brief's label or key, then its number, through brief_key.story_name), its title cut as story_title cuts titles, the workflow, the branch, the working folder, and the whole-story estimate where the history gives one. A resume says it resumes and at which step. Then, once, the l5-watch command for the story, composed the way resume_command composes l5-run's, and the path of events.log.
+
+    Steps and going back. A stage, the fresh-clone suite run before the verifier ("suite") and the inspection are each a step. Its start line: a marker, the step's name, the clock time, the estimate where one is held, and its pass and allowance where it is not the first. Its result line: one symbol for passed, failed, sent back, paused or skipped (the same symbol means the same thing everywhere), the step's name, how long it took, and what it cost where cost.json records it; the inspection's also says how many problems it found. Each time the run goes back, one short line says what happened, how many things there are to fix, which step it goes back to and how much of the allowance is used. The findings themselves are not printed.
+
+    Still running. Once a step has run longer than an interval declared as a constant, the terminal says it is still running and for how long. On a terminal this is one line updated in place: never left half-drawn under anything else written to the terminal, a traceback included, and cleared when the step ends. Written to a file or a pipe it is a new line every so often, at a longer declared interval, never a line redrawn in place.
+
+    The summary, and an interrupt. However the run ends — completed; stopped (escalated, stopped on a cost ceiling, stopped because it could not write); paused (capacity or login); or interrupted — the last thing l5-run prints is a summary: a table with a row per step this invocation ran (its pass, time, cost and result) and a total; the outcome, the elapsed time, the branch and whether it was pushed (with the pushed tip), whether the suite pass was published and the board told, and how many briefs the run filed; what the whole run has cost where earlier invocations of it spent too; and the next thing to do. A run that did not complete says why and gives the command that continues it. Ctrl-C during a run prints that summary, says it was interrupted and how to continue it, and prints no traceback; the process ends with the status an interrupted run ends with today on each system, and the run's records are left exactly as an interrupted run leaves them today. The summary is printed by orchestration code that scripts/l5-run calls last, after own_brief.complete and after keep_awake's block has closed, so the script stays a thin entry point.
+
+    Short lines, and no way back. No milestone line is longer than a bound declared as a constant, for the reason PRINTED_TITLE_MAX_LENGTH gives (a conventional terminal line); where there is more to say, the line says where to read it. Exempt are problems, which are never shortened, and a header or summary line holding a path or a command, printed whole so it can be copied. No option or setting prints every event on the terminal: l5-watch --events shows a run's events without the agents' output, and events.log holds them all.
+
+    Documentation. README.md's Observability paragraph and l5-run's usage text say what the terminal shows and where the rest is, and the usage text's sentence that a run "says on stderr whether it was published" is corrected. ARCHITECTURE.md gains a section on the short account, and the passages describing the terminal as a copy of events.log are corrected (the task below names them). The coordinator's docstrings and comments describing what the console shows are corrected: append_event's, _announcement's, _suite_rerun_started's, inspection_started's, _report_push's, _record_push_account's, _publish_suite_pass's, _report_moved_item_command's, login_continuation's, the comment above the workflow-started announcement in run_story, and the comments in _complete about lines said on stderr.
+
+    What the change could break, from the consequence questions asked while planning:
+    - A second implementation. Searched both the harness's own code and its test machinery. The colour rule exists in l5-status today; this makes it one function both read rather than a copy. The pieces the new lines need are reused rather than written again: the "1h 32m" duration form (usage_limit_question.how_long), dollars (format_usd), the story's printed name (brief_key.story_name through story_named), titles (story_title), the resume command (resume_command), terminal detection (plan_run_offer.can_prompt) and Windows colour (terminal_input.enable_vt_output). In the test machinery, a stream that says it is a terminal and keeps what was written is already written three times — ADrawnTerminal in tests/test_l5_run_offers_a_list_when_naming_no_story.py, AConsoleStream in tests/test_l5_run_asks_when_a_usage_limit_stops_it.py and TerminalText in tests/test_plan_assignment_refusal.py — so the tester puts one in tests/conftest.py and the new modules and those three take it from there; the suite's other terminal stand-ins answer reads, which is another job.
+    - Another path doing the same job. l5-watch and l5-status show events too, and both read events.log, which does not change; l5-inspect's own output is another command's and not this story's; l5-plan's approve-and-run hands over to l5-run and so gets the new output unchanged. Looked in the source directories, the scripts, and the l5-plan path that starts a run.
+    - The second time through. A resume prints a header of its own saying where it resumes; the pass labels come from fields the coordinator writes from its state, so a resumed process labels correctly; every verdict that sends the run back gets its line; the display's per-run record is reset at each run's start, and the "still running" timer stops however a step or a run ends, so nothing prints after the summary.
+    - Whether the validation can fail. The tests drive whole runs through stand-in agents and read what was printed, with controls: an invented kind is shown, a bookkeeping kind is not, output that is not a terminal gets no escape sequence, and a stream that cannot encode the symbols gets the stand-ins and no exception.
+    - A value that is absent or unreadable. No estimate: no estimate part on the line. cost.json unreadable: the cost cell says so and nothing fails. Terminal width unknown: the declared bound. A failed write to the terminal: dropped, never raised — today the print sits inside the run's write path, where an error writing to the terminal is an operating-system error the run stops on.
+    - Written statements made untrue: README.md, the l5-run usage text, the ARCHITECTURE.md passages the documenter's task names, the coordinator's docstrings and comments above, and the tests' own accounts of the console, which the tester's adaptations correct. Searched the source directories, both architecture documents, README.md and tests/, and beyond them the prompts, templates and workflows, none of which describes the run's terminal.
+
+    Decisions the developer approved with the plan: "still running" updates one line in place on a terminal and adds a line every so often elsewhere; the three confirmations become summary clauses, while anything that did not happen stays a whole line on stderr; problems keep their exact words and stream, coloured on a terminal and carrying no prefix, so no tool or test reading a problem line meets different text; the summary is the last thing l5-run prints; Ctrl-C gives the summary, no traceback and the same exit status; the summary's rows are the steps this invocation ran, with the whole run's cost added where earlier invocations spent too.
+  workflow: story-workflow
+
+tasks:
+  - Write orchestration/run_display.py as "The one module" says, with the classification "What the terminal shows for each kind of event" lists.
+  - Have append_event hand each entry to run_display in place of its print, keeping its two writes exactly as they are.
+  - Add the optional fields and the new kind "The fields" describes, in schemas/execution-history.schema.json, append_event's parameters and each emitter, every new kind spelled in exactly one function.
+  - Account for every other line a run prints as "The other lines a run prints, accounted for" says, in the coordinator, story_inspection.py, outbox.py and outbox_sweep.py.
+  - Print the header, the step lines, the going-back lines and the "still running" line as "The header", "Steps and going back" and "Still running" say.
+  - Print the summary however a run ends, and handle an interrupt, as "The summary, and an interrupt" says, with scripts/l5-run calling the orchestration code that prints it last.
+  - Make run_status.main's highlight read the shared colour rule, leaving everything else l5-status shows as it is.
+  - Correct the statements "Documentation" names in README.md, the l5-run usage text and the coordinator's docstrings and comments.
+  - Tester - write the new behaviour's tests, put the one shared terminal stream in tests/conftest.py and have the three modules that write their own take it from there, and adapt the existing tests likely_file_changes names, each of which goes on asserting what it asserts today except where a criterion below changes it.
+  - Documenter - bring ARCHITECTURE.md in line. It gains a section on the short account and the component entry for run_display.py. The sections whose account of the terminal this makes untrue are the story_coordinator bullet under "Orchestration", "A capacity stop or a lapsed login pauses the run rather than ending it", "A completed run pushes its branch and confirms the remote holds it", "The planner proposes the workflow it plans for", "A check that re-runs the suite announces itself before it starts", "Every long operation says how long it is expected to take, from what it has taken before", "A starting run says what the whole story is expected to take", "Every estimate says whether its time is part of a stage, and each minute is counted once", "A run says which story it is", "The sweep runs where failure is free" and "A story carries its brief's key, and its item moves as the work does", and any other passage found saying a run's events are printed on its console.
+
+acceptance_criteria:
+  - While a run goes, standard output carries its header, each step's start and result lines, what each check inside a stage decided, each going-back line, each pause, each stop, the "still running" line and the closing summary. An event of a kind the classification keeps off the terminal — a note, a grant, a record of a decision, a claim-support result, a suite re-run inside a stage, an accounting line — prints nothing, and every event still reaches events.log word for word as it did before this story.
+  - Whether an event prints, and what its line says, is decided by one classification in orchestration/run_display.py from the event's kind and fields; no line is chosen, and no figure or verdict on it is taken, from the words of an event's message.
+  - An event of a kind the classification does not name is printed, on one line that points at events.log.
+  - A run's output opens with a header set off by a rule above and below that names the story as every line names it, its title, its workflow, its branch, its working folder and the whole-story estimate where the history gives one, and says there, once, where the rest is — the l5-watch command that follows this story and the path of its events.log; a resumed run's header says it resumes and at which step.
+  - Each stage, the fresh-clone suite run before the verifier and each inspection has a start line — a marker, its name, the clock time, its estimate where one is held, and, outside the run's first pass, which retry or pass it belongs to and the allowance — and a result line carrying the symbol for passed, failed, sent back, paused or skipped, its name, how long it took and, where cost.json records its invocations, what they cost. An inspection's result line says how many problems it found, and a fresh-clone run that reused an earlier passing run shows as skipped.
+  - Each time the run goes back — a failed verification sent to a retry, a correction pass, a repair pass, a stage running again in place, a return to a verification after a roll-back — one line says what happened, how many findings or blocking issues it carries to fix, which step it returns to and how much of the allowance is used, and no finding's text is printed.
+  - Each symbol means one thing wherever it is printed, and no meaning is carried by colour alone.
+  - A step that has run longer than the declared interval says that it is still running and for how long. On a terminal that is one line updated in place, nothing else written to the terminal — a milestone, a problem, a traceback — ever lands on it while it is drawn, and it is gone once the step ends. Output that is not a terminal never receives a line redrawn in place; it gets a new line at the longer declared interval.
+  - However a run that started ends — completed; escalated, stopped on a cost ceiling or stopped because it could not write; paused for capacity or for a login; interrupted — the last thing l5-run prints is a summary holding a row per step this invocation ran with its pass, time, cost and result and a total, the outcome, the elapsed time, the branch and whether it was pushed, whether the suite pass was published and the board told, how many briefs the run filed, what the whole run has cost where earlier invocations of it spent too, and the next thing to do, which for a run that did not complete is the reason and the command that continues it.
+  - An interrupt during a run prints that summary and no traceback, the process ends with the exit status an interrupted run ends with before this story on each system, and every other ending's exit status is unchanged.
+  - No milestone line is longer than the declared line bound, and where there is more to say the line says where to read it; a header or summary line holding a path or a command is printed whole.
+  - A refusal, an error, a problem and anything the person must act on is printed whole and in the words it has today, never shortened and never held back to a log, on the stream it goes to today; it never opens with a milestone's symbol, and on a terminal it is drawn in the problem colour. A problem that before this story reached the terminal only as an echoed note still reaches it whole.
+  - Colour reaches the output only where it is a terminal, as plan_run_offer.can_prompt answers that, and NO_COLOR is unset or empty, and on Windows only where the console was made to interpret it, the console's mode put back afterwards; l5-status's highlight is decided by the same function. Output to a file or a pipe carries no escape sequence.
+  - A symbol the output's encoding cannot encode is printed as its plain stand-in, printing never raises, and a failure writing to the terminal never stops, changes or fails the run.
+  - No option or setting makes l5-run print every event.
+  - events.log's lines are unchanged; execution-history.json gains only the optional fields and the one kind this story adds, every existing kind and field written as before; the committed cross-run logs are unchanged.
+  - The confirmations that a push landed, a suite pass was published and a board status was sent appear as clauses of the summary rather than as lines of their own, and nothing a run said before this story is lost: a line it no longer prints is in events.log, in the summary, or readable again from a command the summary names.
+  - A run refused before it starts prints no header and no summary, and its refusal is printed as it was before this story.
+  - README.md, the l5-run usage text, ARCHITECTURE.md and the coordinator's docstrings and comments describe the short account and where the full record is, and none of them still says that a run's events are printed on its terminal.
+
+technical_plan:
+  implementation_steps:
+    - Write orchestration/run_display.py with the classification, the display rule, the symbols and their stand-ins, the line bound and the two intervals as constants, the composition of every line and the per-run record, importing story_coordinator, where it needs it, inside the function that uses it, as story_inspection.py does, so no import cycle forms.
+    - Add the optional fields and the new kind to schemas/execution-history.schema.json and to append_event's parameters, and have each emitter write them from the values it already puts into its message; let whole_story_estimate return its figures beside its line, so no new reader of the whole-story derivation appears.
+    - Replace append_event's print with a guarded hand-off to run_display that cannot raise, and have run_story give run_display the run's facts the header needs once it is known that the run starts.
+    - Route each problem print the run's modules make during a run through run_display's problem line, unchanged in words and stream, and add that print where a problem is today only a note; fold the three confirmations into the summary.
+    - Have scripts/l5-run call the orchestration code that prints the summary after own_brief.complete and after keep_awake's block, and catch an interrupt there to print the summary and end as an interrupted run ends today, the way of ending decided in the platform layer where it differs by system.
+    - Make run_status.main ask run_display's colour rule.
+    - Correct README.md, the usage text, and the docstrings and comments "Documentation" names.
+  likely_file_changes:
+    - file: orchestration/run_display.py
+      stage: implementer
+      reason: the new module owning the run's terminal
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: append_event's hand-off, the fields on each emitter, the new kind, the header and the run's facts, the problem prints, the folded confirmations, and the docstrings and comments describing the console
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: its problem prints through the problem line, and a print beside each note that reports a failure and has none
+    - file: orchestration/outbox.py
+      stage: implementer
+      reason: the dropped-entry line through the problem line
+    - file: orchestration/outbox_sweep.py
+      stage: implementer
+      reason: the completion sweep's notes through the problem line, and the count the sweep's start carries
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: the highlight reads the shared colour rule
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: the new optional fields and the new kind
+    - file: scripts/l5-run
+      stage: implementer
+      reason: calls the summary last and catches an interrupt; its usage text describes the short account
+    - file: README.md
+      stage: implementer
+      reason: the Observability paragraph, and the sentences the folded confirmations make untrue
+    - file: orchestration/terminal_input.py
+      stage: implementer
+      reason: where an operating-system difference the display rule needs, such as which encoding a terminal shows, is not already answered by the platform layer
+    - file: orchestration/launching.py
+      stage: implementer
+      reason: where ending the process as an interrupted run ends today differs by system and is not already answered by the platform layer
+    - file: tests/conftest.py
+      stage: tester
+      reason: the one stream that says it is a terminal and keeps what was written
+    - file: tests/test_l5_run_prints_a_short_account_of_a_run.py
+      stage: tester
+      reason: whole runs through stand-in agents read for the header, the steps, going back, the hidden kinds, the fallback, the line bound and the problem lines
+    - file: tests/test_every_run_ends_with_a_summary_however_it_ends.py
+      stage: tester
+      reason: the summary on every ending, last, and the interrupt with its exit status
+    - file: tests/test_colour_and_symbols_appear_only_where_they_can_be_shown.py
+      stage: tester
+      reason: the shared colour rule with l5-status, NO_COLOR, Windows named to the platform layer, the stand-ins and failed writes
+    - file: tests/test_a_long_step_says_it_is_still_running.py
+      stage: tester
+      reason: the still-running line in place and on a pipe, under an injected clock
+    - file: tests/test_run_announces_its_workflow.py
+      stage: tester
+      reason: its first-console-line tests and the planning-offer test read event lines off the terminal; the first thing a run says still names the workflow and the story, in the header
+    - file: tests/test_a_run_says_which_story_it_is.py
+      stage: tester
+      reason: its announcement helper reads the first console line
+    - file: tests/test_a_repair_reaches_outside_the_storys_scope_within_bounds.py
+      stage: tester
+      reason: two tests read a grant line from stdout, which is now in events.log only
+    - file: tests/test_outbox.py
+      stage: tester
+      reason: its helper asserts a drop is echoed onto stdout by the log sink
+    - file: tests/test_the_post_story_inspection_reports_its_other_outcomes.py
+      stage: tester
+      reason: two tests make print raise to stand for an append that raised after its projection, and that print is gone
+    - file: tests/test_a_gap_in_the_storys_own_code_is_finished_under_a_recorded_decision.py
+      stage: tester
+      reason: it finds the return to a verification among the note entries, and that moment now has its own kind
+    - file: tests/test_a_brief_follows_its_story.py
+      stage: tester
+      reason: the ready-to-merge sent line moves into the summary, and its mutant anchors on the text "    if moved is not None:\n        print(\n" in _complete, which this change rewrites
+    - file: tests/test_a_passing_fresh_clone_is_published_for_the_pushed_tree.py
+      stage: tester
+      reason: the published suite pass is said once in the summary rather than once on stderr
+    - file: tests/test_every_line_names_a_story_by_its_brief_first.py
+      stage: tester
+      reason: at risk; every new line naming the story must name it brief-first, and its counts of lines naming the story read the new output
+    - file: tests/test_a_run_whose_agent_cannot_log_in_pauses.py
+      stage: tester
+      reason: at risk; it finds the pause on the console by the line ending in the pause's message
+    - file: tests/test_an_operation_announces_what_it_has_taken_before.py
+      stage: tester
+      reason: at risk; its scan lets an estimate reach only the renderers, and is told of the entry's field as one more place an estimate is handed, and of nothing else
+    - file: tests/test_a_run_estimates_the_whole_story.py
+      stage: tester
+      reason: at risk; its scan of which functions may name the whole-story derivation must still hold
+    - file: tests/test_l5_run_offers_a_list_when_naming_no_story.py
+      stage: tester
+      reason: ADrawnTerminal gives way to the shared terminal stream
+    - file: tests/test_l5_run_asks_when_a_usage_limit_stops_it.py
+      stage: tester
+      reason: AConsoleStream gives way to the shared terminal stream
+    - file: tests/test_plan_assignment_refusal.py
+      stage: tester
+      reason: TerminalText gives way to the shared terminal stream
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: the section on the short account and the passages the documenter's task names
+
+scope:
+  modify:
+    - orchestration/run_display.py
+    - orchestration/story_coordinator.py
+    - orchestration/story_inspection.py
+    - orchestration/outbox.py
+    - orchestration/outbox_sweep.py
+    - orchestration/run_status.py
+    - orchestration/terminal_input.py
+    - orchestration/launching.py
+    - schemas/execution-history.schema.json
+    - scripts/l5-run
+    - README.md
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/watch.py and scripts/l5-watch (l5-watch's own output is left as it is by the brief; l5-watch reads events.log, which this story keeps word for word)
+    - orchestration/usage_limit_question.py (the capacity question's wording, its choices and how an answer is read are the questions a run asks at the terminal, which the brief leaves alone; its how_long is reused as it stands)
+    - orchestration/plan_approval.py and orchestration/story_picker.py (the approval menu and the story list are shown before a run starts and are questions the brief leaves alone)
+    - orchestration/own_brief.py and orchestration/keep_awake.py (their lines are shared with l5-plan and l5-inspect, come before a run's header or before its summary, and are printed whole; what they print for those commands must not change)
+    - schemas/cross-run-history.schema.json (what the committed cross-run logs hold must not change; none of the new fields or the new kind is routed into them)
+    - .harness/docs/model-accounts.md (a planned design; the one line it plans for an account switch is classified by the story that builds it, and the fallback shows an unclassified kind until then)
+
+verification_requirements:
+  - Confirm each criterion by whole runs through stand-in agents, reading what l5-run printed on standard output and standard error and what events.log and execution-history.json hold, for a run that completes, one that is sent back and then completes, one that escalates, one stopped on a cost ceiling, one stopped because it could not write, one paused for capacity, one paused for a login, and one interrupted.
+  - Confirm once, for this story, that events.log is unchanged, by comparing the events.log lines a fixture run writes on the story's branch with the lines the same run writes on its base commit; every line must say the same, its timestamp and the run's own temporary paths aside.
+  - Confirm that every line the coordinator, story_inspection.py, outbox.py and outbox_sweep.py printed during a run before this story is now in events.log, in the summary, or printed whole on its stream, and that every new kind and field is declared in the schema and spelled by one emitter.
+  - Confirm the colour rule and the stand-ins on Windows as well as on macOS and Linux, through the platform layer named the system, and that l5-status's highlight follows the same function.
+  - Confirm each adapted test still asserts the behaviour it asserted before, except where a criterion changes it, and that no test holds a symbol, a kind, a field name, a bound or an interval to a typed copy.
+  - Confirm the statements "Documentation" names are corrected and that no other statement in README.md, the usage text, ARCHITECTURE.md or the coordinator's docstrings and comments still says a run's events are printed on its terminal.
+
+constraints:
+  - What any stage or check does, the questions a run asks at the terminal and how they are answered, and every exit code stay as they are.
+  - events.log's lines and how they are written stay exactly as they are; no existing execution-history field or kind changes meaning or is dropped; nothing new is declared in schemas/cross-run-history.schema.json.
+  - No configuration setting is added; the interval, the longer interval and the line bound are constants in run_display.py, and every text naming one of them is composed from the constant.
+  - Every operating-system difference the display or the interrupt's ending needs is decided in the platform layer, as the architecture standard requires.
+  - The helpers named under "A second implementation" are reused rather than written again.
+  - The estimate and the whole-story figures stay reports that no verdict, check, retry, routing decision or bound reads; the scans holding that are told of the entry's field as one more place they are handed, and of nothing else.
+  - A composed announcement still goes only to append_event, and each kind is still spelled in exactly one function.
+  - run_display never raises out of append_event's hand-off, its per-run record is reset at each run's start, and its timer stops however a step or a run ends.
+  - Every line naming the story names it through brief_key.story_name, as every other line does.
+  - Lines printed before a run's header stay as they are.
+  - The story-completed append_event block and the escalation's "the escalated event" part block in story_coordinator.py stay byte-for-byte as they are, because tests/test_a_run_commits_the_history_it_writes.py patches both by their exact text.
+  - Where an existing test contradicts a criterion of this plan, the test changes to hold what the plan says; only a failing test that contradicts no criterion shows a fault in the change.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-11 13:59:05
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 697
+brief_label: #697

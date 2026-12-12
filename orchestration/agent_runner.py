@@ -146,20 +146,38 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
+def record_time(record: object) -> float | None:
+    """The epoch second a record of the CLI's stream says it was written, or
+    None where it says none that can be read.
+
+    Read off the record's own `timestamp`, which the CLI writes in ISO 8601 —
+    in UTC ending in Z on the records that carry one. The Z is read as the
+    offset it stands for, because on the oldest interpreter the harness
+    supports `datetime.fromisoformat` reads an offset and not a Z, and any
+    other offset is honoured as written. A record that is not an object, or whose
+    timestamp is absent, is not a text, or is not a time that can be read,
+    has none, and nothing here raises.
+    """
+    stamp = record.get("timestamp") if isinstance(record, dict) else None
+    if not isinstance(stamp, str) or not stamp.strip():
+        return None
+    try:
+        return datetime.fromisoformat(
+            stamp.strip().replace("Z", "+00:00")).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
 def _refused_at(ending: dict, now: float | None) -> float:
     """The epoch second the refused message was written, or `now`.
 
-    Read off the message's own `timestamp`, which the CLI writes in ISO form;
-    where that is absent or unreadable, the moment the caller gives, and the
-    wall clock where it gives none.
+    Read off the message's own `timestamp` through `record_time`; where that
+    is absent or unreadable, the moment the caller gives, and the wall clock
+    where it gives none.
     """
-    stamp = ending.get("timestamp")
-    if isinstance(stamp, str) and stamp.strip():
-        try:
-            return datetime.fromisoformat(
-                stamp.strip().replace("Z", "+00:00")).timestamp()
-        except ValueError:
-            pass
+    written = record_time(ending)
+    if written is not None:
+        return written
     return time.time() if now is None else now
 
 
@@ -384,6 +402,11 @@ STOP_GRACE_SECONDS = 10
 WRITE_FAILURE_MARK = "_l5_names_its_write"
 
 
+#: The line each agent's turn opens its part of a log with, naming the stage
+#: whose agent it is. `l5-watch` reads it to say whose the lines after it are.
+TURN_OPENING = "===== stage: {stage} ====="
+
+
 def _failed_log_write(log_path: Path, error: OSError) -> OSError:
     """An OSError naming the run log, where a failed write names nothing."""
     words = error.strerror or str(error) or type(error).__name__
@@ -394,9 +417,15 @@ def _failed_log_write(log_path: Path, error: OSError) -> OSError:
 
 
 def _write_log(log, log_path: Path, text: str) -> None:
-    """Append to the run log, naming it where the write fails."""
+    """Append to the run log, naming it where the write fails.
+
+    What is written is handed to the file before this returns, so whatever
+    reads the log while the agent works finds each line once the harness has
+    read it, rather than when a buffer happens to fill.
+    """
     try:
         log.write(text)
+        log.flush()
     except OSError as error:
         raise _failed_log_write(log_path, error) from error
 
@@ -435,8 +464,9 @@ def run_agent(
 ) -> AgentResult:
     """Run `claude -p` with the rendered prompt on stdin.
 
-    Raw stream-json output is appended to log_path so every run remains
-    inspectable after the fact. The agent's final result message is
+    Raw stream-json output is appended to log_path, each line as it is read,
+    so a run can be watched while its agent works and remains inspectable
+    after the fact. The agent's final result message is
     returned to the coordinator, along with what the invocation reported
     spending, whether the service refused it for capacity, and whether it
     stopped because its agent could not log in. The text and the cost come off
@@ -544,7 +574,7 @@ def run_agent(
     rejection: dict | None = None
     proc: subprocess.Popen | None = None
     try:
-        _write_log(log, log_path, f"\n===== stage: {stage} =====\n")
+        _write_log(log, log_path, f"\n{TURN_OPENING.format(stage=stage)}\n")
         options = dict(
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

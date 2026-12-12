@@ -1,0 +1,268 @@
+story:
+  id: story-313
+  title: l5-watch follows the live output of everything running in a repository, or of the runs it is told to watch
+  description: |
+    Following a run today means finding its working folder, tailing its files by hand, one run at a time, and reading the agent's output as raw JSON. This story adds l5-watch. Typed alone, it follows everything running in the repository at once: each story's run, wherever its folder is, and each inspection started with l5-inspect. It prints what a run records as it happens, what its agent says and does, and what the test suite prints while it runs, as readable lines that each start with the story or inspection they came from. It picks up what starts while it watches and says how a run ended. When something has shown nothing new for a couple of minutes, it says that it is still going and for how long.
+
+    To make that true, some of what it watches has to change. A run now writes each line of its agent's output to its log as it arrives; today the lines wait in memory, and on a live run some reached the file more than four minutes late. A run copies what its test suite prints to a file as the suite prints it, with the recorded result exactly as before. And l5-inspect marks itself as running, as a run already does, so a second one in the same folder is refused; today two share one findings file, and each can lose or take the other's findings.
+
+    Two filed briefs are folded in, because they rest on the same pieces. l5-status, and the list l5-run shows, now say when a run's process has died instead of still calling it running, so they cannot disagree with l5-watch. And the steps that turn a brief's number into a story are written once, for every command that takes one. The story leaves alone what a run decides and records, everything else l5-status shows, and what a run prints on its own terminal as it goes.
+
+    Planned from the brief filed under 522. It folds in #502 and #484, which it supersedes. #697, #568 and the remote commands, #523 to #528, wait on it.
+
+    An illustration of what a person sees, not a specification:
+
+        #679 (story-310)  following its run in /…/level-five-worktrees/story-310
+        #679 (story-310)  [2026-12-10 07:27:27] verifier stage started (Estimated run time: 11 minutes)
+        #679 (story-310)    verifier: I'm trying both missing cases in memory, to be sure each passes as shipped.
+        #679 (story-310)    verifier: Bash: Read the table of what a damaged decision costs
+        #679 (story-310)    verifier: Bash failed: no such option: --strict
+        #681 (story-309)    suite: ...................................................... [ 37%]
+        inspection (level-five)    inspector: Read orchestration/outbox.py
+        #681 (story-309)  still going, 12 minutes since: running the suite (Estimated run time: 82 minutes; …)
+        #679 (story-310)  its run has ended: completed
+
+    The command is l5-watch [<brief-key> | --story <number-or-id>] [--inspections] [--events]. --inspections follows inspections alone, and --events leaves out what agents and suites print. Ctrl-C ends it.
+
+    How a run is known to be going. A run holds its story's lock (story_coordinator.RUN_LOCK_TEMPLATE, in the common git directory) for as long as its process lives. That lock is what says a run is going, and not the status on disk: a killed run still says running, and a run waiting in place for a usage limit says paused while its process lives. exclusive_lock gains a look that answers held, free or cannot say and keeps nothing. A story with no lock file, or whose lock cannot be read, is taken at the status its run recorded. l5-watch, l5-status, the list l5-run shows and plan_approval.session_open, which today looks by taking the planning lock and giving it straight back, all ask that one look. A look holds the lock for an instant, so taking a lock tries again for a short bounded time before it says something else holds it, and two looks at once do not read each other as a holder.
+
+    What is followed, and what a look costs. The runs are the run locks in the common git directory that are held, each run's folder found by run_status.find_run_folder and its name composed by brief_key.story_name. The inspections are the working trees whose inspection lock is held. run_status.in_flight is asked only about a story somebody named that is not running. Measured on this repository on 2026-12-10, that listing takes about a second and 49 git commands. A sketch that asked git where the locks are once took 5 ms a look, and one that asked for each lock file took over 4 seconds. So a look starts no git command unless something has appeared that it had not seen; a working tree that appears shows in the common git directory's own listing of them.
+
+    What is read for a run. Its events.log, its own log (harness_config.run_log_path), its tree's inspection log, which the run's own inspection writes to, and the copy of what its suite prints. A run's log is large, 728 MB for story-310 with single records of 3 MB, so it is joined near its end and read onward from there in pieces of a bounded size. The locks are looked at before the logs are read, so a run found to have ended has already written everything and nothing it wrote last is missed. Each inspection a run makes writes about 350 lines into the run's log at once naming the files it did not read, which its events.log line already counts, so l5-watch shows them as one line.
+
+    While the suite runs. run_clean_clone takes the suite's output when the suite ends. It now reads both streams as they come, keeps them as it does today, and appends what it reads to one file in the run's directory, each run of the suite opened by a line saying when it began. A copy that cannot be made costs the copy and nothing else. This covers the whole-suite runs, the fresh-clone check's and the revert check's; the nominated test and the census take seconds. Tried in a throwaway clone while planning, 375 of the 377 tests in the modules nearest it passed. The other two stand in for the way the suite's process is started, and list each place that reads a command's error output.
+
+    The agent's output as it comes. agent_runner.run_agent writes the log through a buffer that reaches the file only when it fills, 128 KB under Python 3.14 and 8 KB under 3.10. In seven minutes of story-310's verifier one batch reached the log, 22 records together, the oldest 248 seconds late. Each line is now handed to the file as it is read.
+
+    How a running inspection is found, and told from the last. l5-inspect holds a lock in the git directory of the working tree it inspects, beside where l5-plan keeps the planning lock, for as long as its process lives. Every inspection of a tree appends to one log, so l5-inspect writes a line there as it begins, with the time and its scopes, and one as it ends, with what it found and filed. What follows the last beginning is this inspection's, and a lock let go with no ending written is one whose process died. A run's own inspection belongs to the run and takes no such lock. Both kinds use the same findings file and log of the tree they work in, so l5-inspect is refused in a tree where a run is working, which is a tree standing on the branch of a story whose run is going, and l5-run is refused where an l5-inspect is going. Each takes its own lock before looking at the other's, so two started together cannot both go on in one tree.
+
+    Where Claude Code's output is made readable. One module turns a line of the log into the lines a person reads, and it alone knows the format. l5-watch is handed it. #568 moves it into the Claude Code adapter, and the watcher then asks the adapter for it. The design document's planned account of that stays as it is written.
+
+    Naming a story, #484. The steps from what was typed to a story, and the refusals of a key given together with --story and of a --story value that is neither a number nor an id, become one function in story_lookup, used by l5-run, l5-status, l5-plan --resume and l5-watch. The refusals exit 1, as l5-run's do, because 2 from l5-run already means the run escalated.
+
+    A run whose process has died, #502. l5-status shows it, in the listing and in the one-story view, as stopped because its process has gone, and the list l5-run shows offers it, where choosing it resumes it as naming it does. l5-reconcile maps each stage the listing shows to a column, so it learns the new one and goes on expecting that card in progress.
+
+    Consequence answers. A second implementation was found in these places and is avoided: further copies of the steps that name a story, a second way of looking at a lock, and reconcile's own reading of the status a run records while it runs, which l5-status now needs too and shares. l5-watch finds run folders, names stories and reads the last events through the functions l5-status uses. In the test machinery the process that holds a lock from outside, the builders of stories in flight and the planted run folders already exist and are reused. Another path that has to move in step: the run's own inspection and l5-inspect, which share files; l5-status, the list, l5-reconcile and l5-watch, which all say whether a run is going; and the fresh-clone check and the revert check, which both run the whole suite. The second time through: the suite's copy and the logs only grow, across retries and resumes, so what is new is always what comes after the last place read; a run that ends and starts again while it is watched is followed again, and a second inspection in the same log starts at its own beginning line. Whether the validation can fail: each absence is asked beside a case where the thing is there, a lock nothing holds beside one a process does, a line half written beside the same line finished, a dead run beside a live one, and a copy that could not be made beside one that was. Something missing or unreadable: a log that is missing, or cannot be read for a moment, is tried at the next look; a lock that cannot be read falls back to the recorded status; a run whose state cannot be read is followed and said to have ended without saying how; each is said on the terminal and costs only itself. Statements that become untrue were searched for in orchestration/, scripts/, prompts/, schemas/, workflows/, hooks/, templates/, tests/, plugin/, both architecture documents, the standards and README.md, and stand in the files under scope.modify.
+  workflow: story-workflow
+
+tasks:
+  - Give exclusive_lock the look, have taking a lock try again briefly, put plan_approval.session_open through the look, and give the coordinator the one reading of which stories' runs are going, as "How a run is known to be going" says.
+  - Write each line of an agent's output to the run's log as it is read, as "The agent's output as it comes" says.
+  - Copy what a whole-suite run prints into the run's directory as it prints it, as "While the suite runs" says.
+  - Have l5-inspect hold its lock, write its beginning and ending lines, and refuse in a working tree another l5-inspect or a run is working in, and have l5-run refuse in one an l5-inspect is going in, as "How a running inspection is found, and told from the last" says.
+  - Write the one module that turns Claude Code's log into readable lines.
+  - Write l5-watch, a thin script, and the module under orchestration/ behind it, as the paragraphs on what is followed and what is read say.
+  - Tell a run whose process has died from one still going in l5-status, the list l5-run shows and l5-reconcile.
+  - Make the steps that name a story one function in story_lookup and use it in l5-run, l5-status, l5-plan --resume and l5-watch.
+  - Correct the statements this makes untrue in README.md, the schemas' descriptions and the modules' and scripts' own accounts of themselves.
+  - Tester - write the new behaviour's tests, and adapt the existing ones likely_file_changes names, each of which goes on asserting the behaviour it asserts today except where a criterion below changes it.
+  - Documenter - bring ARCHITECTURE.md in line. It gains a section on l5-watch and the component entries of what is added and changed. The sections that say what this makes untrue are "One run of a story at a time", "The status lists every story in flight wherever its work lives", "A developer names a story by its brief", "A check that re-runs the suite announces itself before it starts", "Every long step announces itself, and the convention has one home", "The coordinator runs the suite once per pass, before the verifier judges", "The Inspector writes story briefs", the scripts paragraph, the l5-reconcile subsection and the run directory anatomy.
+
+acceptance_criteria:
+  - With no arguments l5-watch follows every run whose process is alive and every inspection l5-inspect is making, in any working tree of the repository and from whichever of them it is started in. One that starts after it began is followed from then on, in a working tree created since included.
+  - Every line about a run starts with the story's name as every other command names it, and every line about an inspection says so and names its working tree. A line an agent wrote also says which stage's agent, and a line the suite printed says it is the suite's.
+  - For a run it prints each event the run records, whole, once and in order, and what its stages' agents, its own inspection's agent and its suite write, as each is written. A stage that starts while it watches is followed with nothing asked of the person watching.
+  - Joining something already under way prints the last few of a run's events and the last few lines of whichever of its logs was written last, then only what is written from then on. It reads no log from its beginning to get there, and never shows an earlier inspection's output as the one now running.
+  - No line is printed before it is complete in its file, and none is lost or printed twice, the last lines a run writes as it ends included.
+  - When a run ends, l5-watch prints what it had left to print, says how the run ended, by the status it recorded or because its process has gone without recording one, and stops following it. An inspection that ends is said with what it found, or as having ended without finishing. A story whose run starts again is followed again.
+  - When something followed has shown nothing new for a stated time, a line says that it is still going, what it last said it was doing and how long ago, and says so again at a stated interval while the silence lasts. This holds in a stage, in a suite that prints nothing until it ends, and while a run waits in place for a usage limit to reset.
+  - With nothing running l5-watch says so and goes on watching, at the start and whenever the last thing it followed has ended.
+  - Given a brief key, or --story and a number or id, l5-watch follows that story's run alone and ends successfully when the run ends, however it ended. Where that story is not running it follows nothing and refuses, saying what l5-status calls the story and naming what is running now.
+  - --inspections follows inspections alone, and --events leaves out what agents and suites print and keeps everything else. --inspections together with a story is a usage error.
+  - An interrupt ends l5-watch with the interrupted status the harness already uses, and an output nobody reads any more ends it quietly, neither with a traceback. Each line is handed on as it is printed, to a terminal, a pipe or a file alike.
+  - l5-watch writes nothing, in any working tree or git directory, and holds no file open between one look and the next. No run, inspection or planning session is refused, and no look is misled, because something was looking at a lock.
+  - A look starts no git command unless a run, an inspection or a working tree has appeared that it had not seen, however many stories the repository has run, and it reads only what has been added to each log, in pieces of a bounded size, a record longer than a piece included.
+  - What l5-watch cannot read is said once and costs only itself.
+  - One module knows the format Claude Code writes its log in. Handed another renderer and a log in another format, l5-watch follows it unchanged.
+  - An agent's words are printed in full. Each tool it uses is one line naming the tool and what it was used on; a use that failed or was refused is one line saying why; a turn's end is one line with how long it took and what it cost; a usage limit or a request being retried is one line. No raw record, no file's contents and no successful tool output is printed. A sub-agent's lines say they are a sub-agent's. A line of the log that is not one of Claude Code's records is printed as it stands.
+  - No record stops the watch, whether malformed, of a kind never seen, missing any field or holding any character, and no control character or escape sequence an agent, a suite or an event wrote reaches the terminal.
+  - The list of files an inspection did not read, which the harness writes into the run's log one per line, is one line in l5-watch.
+  - Each line an agent prints is in the run's log by the time the harness has read it. The log holds what it held before, and one that cannot be written still stops the run, naming it.
+  - While a whole-suite run is going, everything it prints on either stream is in one file in the run's directory as it prints it, each run of the suite opened by a line saying when it began. What the check decides, its record, the output file beside it and the order of the two streams there are what they were, whatever happens to the copy, and an interrupted run still ends its suite.
+  - An inspection l5-inspect makes, a dry run included, is known to be running for exactly as long as its process lives, however it ends.
+  - l5-inspect is refused before anything is invoked or filed in a working tree where another l5-inspect is going or a story's run is working, and l5-run is refused, before it creates or changes anything, where it would work in a tree an l5-inspect is going in. Each says which it met and what to do. Inspections in different working trees go side by side as before. A mark that cannot be made for any other reason is said once and the inspection goes on.
+  - A run recorded as running whose lock no process holds is shown by l5-status, in the listing and the one-story view, as one whose process has gone, and is offered in the list l5-run shows, where choosing it resumes it as naming it does. A run whose process is alive is shown as it was and is not offered. One with no lock file, or whose lock cannot be read, is shown as recorded. l5-reconcile expects a dead run's item where it did, and the highlight of a row a day old is as it was.
+  - l5-run, l5-status, l5-plan --resume and l5-watch turn what was typed to name a story into a story through one function, and refuse the same malformed input in the same words, each under its own name, with exit status 1. What each does with its other arguments is as it was, l5-status's -d and l5-run's list included.
+  - README.md describes l5-watch in its script table, its account of observability and its examples for macOS, Linux and Windows, and no longer lists a watcher as work to come. No statement in scope still says that the list reads no run lock, that a dead run is listed as running, that nothing reads the run's log, that nothing shows a suite's output while it runs, or that a lock held elsewhere is reported at the first try.
+  - All of it works on macOS, Linux and Windows, with nothing outside the platform layer asking which system it is on.
+
+technical_plan:
+  likely_file_changes:
+    - file: scripts/l5-watch
+      stage: implementer
+      reason: the new command, a thin entry point that parses its arguments and hands over, executable as its siblings are
+    - file: orchestration/watch.py
+      stage: implementer
+      reason: what is running, what is read for each, the readable lines in order and the line that says something is still going
+    - file: orchestration/claude_log.py
+      stage: implementer
+      reason: the one module that knows Claude Code's log format
+    - file: orchestration/exclusive_lock.py
+      stage: implementer
+      reason: the look on each system, taking a lock that tries again briefly, and the module's account of both
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: the reading of which runs are going, the suite's copy, the refusal beside an l5-inspect, and the comments on the run lock and on the list that reads none
+    - file: orchestration/agent_runner.py
+      stage: implementer
+      reason: each line reaches the run's log as it is read
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: the inspection lock and the lines an inspection begins and ends with
+    - file: scripts/l5-inspect
+      stage: implementer
+      reason: holds the lock around the inspection and refuses in a tree in use, and its header says so
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: a run whose process has gone, in the listing and the one-story view, and the module's account of what it reads
+    - file: orchestration/story_picker.py
+      stage: implementer
+      reason: offers a run whose process has gone
+    - file: orchestration/reconcile.py
+      stage: implementer
+      reason: the new stage is in progress, and its reading of the running status is shared
+    - file: orchestration/story_lookup.py
+      stage: implementer
+      reason: the one function that turns what was typed into a story or a refusal
+    - file: scripts/l5-run
+      stage: implementer
+      reason: names its story through the shared function
+    - file: scripts/l5-status
+      stage: implementer
+      reason: names its story through the shared function, and its header says what a dead run is shown as
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: --resume names its story through the shared function
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: session_open through the one look, and its accounts of the planning lock
+    - file: orchestration/brief_key.py
+      stage: implementer
+      reason: the sentences naming which commands take and print a story's name
+    - file: orchestration/brief_fetch.py
+      stage: implementer
+      reason: the sentences naming which commands find a story by its key
+    - file: schemas/story.schema.json
+      stage: implementer
+      reason: the sentences in brief_key and brief_label naming which commands find and name a story
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: the sentences in runs_dir, logs_dir and filed_query_timeout_seconds naming which commands read them
+    - file: schemas/fetched-brief.schema.json
+      stage: implementer
+      reason: the sentence naming which commands find a story by its canonical key
+    - file: README.md
+      stage: implementer
+      reason: the script table, Observability, the examples and the roadmap
+    - file: tests/test_l5_watch_follows_everything_running.py
+      stage: tester
+      reason: what is followed, joined, dropped, said while quiet, named, narrowed, refused and never disturbed
+    - file: tests/test_an_agents_log_reads_as_lines_a_person_reads.py
+      stage: tester
+      reason: what each kind of record becomes, and the records that stop nothing
+    - file: tests/test_a_runs_logs_are_written_as_the_work_happens.py
+      stage: tester
+      reason: an agent's line in the log once it is read, and the suite's copy beside a record that is what it was
+    - file: tests/test_a_run_whose_process_has_gone_is_told_from_one_still_going.py
+      stage: tester
+      reason: the listing, the one-story view, the list and l5-reconcile over dead, live and unreadable
+    - file: tests/test_every_command_that_names_a_story_refuses_alike.py
+      stage: tester
+      reason: the same malformed input put to each command
+    - file: tests/test_one_inspection_works_in_a_tree_at_a_time.py
+      stage: tester
+      reason: the inspection lock, its lines in the log and the refusals both ways
+    - file: tests/test_a_lock_is_held_exclusively_on_each_system.py
+      stage: tester
+      reason: the look on each system, and taking a lock something is only looking at
+    - file: tests/test_a_story_is_not_run_twice_at_once.py
+      stage: tester
+      reason: its account of when a held lock is reported, and its scan that one module takes locks, which the look joins
+    - file: tests/test_a_command_that_cannot_start_is_named_in_its_reason.py
+      stage: tester
+      reason: stands in for the way the suite's process is started
+    - file: tests/test_a_report_of_what_git_said_leads_with_its_reason.py
+      stage: tester
+      reason: lists each place that reads a command's error output, and the suite's reading gains one
+    - file: tests/test_no_target_stack_in_harness_source.py
+      stage: tester
+      reason: lists each entry point's first line, and a sketch of the new one turned it red
+    - file: tests/test_planner_injection.py
+      stage: tester
+      reason: lists the entry points that find their target through the shared lookup
+    - file: tests/test_l5_run_offers_a_list_when_naming_no_story.py
+      stage: tester
+      reason: says the list reads no run lock and leaves every run recorded as running out
+    - file: tests/test_a_story_is_found_by_its_brief.py
+      stage: tester
+      reason: the refusals the commands now share
+    - file: tests/test_l5_status_cli.py
+      stage: tester
+      reason: the exit status of a malformed story name
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: the section on l5-watch, the component entries, and the sections the documenter's task names
+
+scope:
+  modify:
+    - scripts/l5-watch
+    - scripts/l5-inspect
+    - scripts/l5-run
+    - scripts/l5-status
+    - scripts/l5-plan
+    - orchestration/watch.py
+    - orchestration/claude_log.py
+    - orchestration/exclusive_lock.py
+    - orchestration/story_coordinator.py
+    - orchestration/agent_runner.py
+    - orchestration/inspection.py
+    - orchestration/run_status.py
+    - orchestration/story_picker.py
+    - orchestration/reconcile.py
+    - orchestration/story_lookup.py
+    - orchestration/plan_approval.py
+    - orchestration/brief_key.py
+    - orchestration/brief_fetch.py
+    - schemas/story.schema.json
+    - schemas/harness-config.schema.json
+    - schemas/fetched-brief.schema.json
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - .harness/docs/model-accounts.md (a design not yet built; its renderer and watcher belong to the runtime adapters #568 builds, and this story builds the watcher and no adapter, so a planned section reworded or marked built here would claim something that does not exist)
+    - .harness/config.yaml and templates/config.yaml (no setting is added, and a run resumed on this branch reads its configuration with the installed harness, which refuses a setting it does not know)
+    - what events.log, execution-history.json, state.json and the cross-run logs hold and how they are written (l5-status, a resume and the board read them as they are, and #697 is planned on them staying so)
+    - what the fresh-clone check and the revert check decide, and the record and the output file each writes (a verdict, a resume and the published pass rest on them, so showing the suite's output as it comes may change neither)
+    - what a run prints on its own terminal as it goes (#697 gives that its shape and waits on this story)
+    - prompts/ (agents keep finding a run through l5-status, because a command that never ends is no use to one)
+    - .harness/standards/areas.md (the list of areas is a person's to edit, and l5-watch falls under observability as it is written)
+
+verification_requirements:
+  - Confirm by test, over real working trees and runs held by real processes, everything followed at once, something that starts later, a run that ends in each way it can and one whose process dies, each beside the same arrangement without it.
+  - Confirm by test that nothing is refused or misread because something was looking at a lock, with the look caught in the act, on the system running the suite and for Windows through its stand-in.
+  - Confirm by test that the suite's result, record and output file are the same with the copy made, refused and failing partway.
+  - Run the renderer over a real agent log, this story's own run's among them, and confirm that what it prints is readable, says which stage spoke and holds no raw record. That run was started by the harness as it was before this story, so it makes no copy of its suite's output and its log arrives late.
+  - Confirm each adapted test still fails where the behaviour it asserts breaks.
+
+constraints:
+  - exclusive_lock stays the one module that takes or looks at a lock, and run_clean_clone the one path that builds a clone and runs the suite in it, with the streams it records read there as they are today.
+  - The story coordinator reads no log l5-watch reads, and nothing a run decides rests on the suite's copy or on an inspection's lines.
+  - The locks are looked at before the logs are read.
+  - A record ends at a line feed and nowhere else. str.splitlines also cuts at characters JSON may carry as they are.
+  - A log is opened for reading, read and closed in one look, because on Windows a run cannot replace a file another process holds open.
+  - Every time, size and interval is a named constant, and no message, comment or document types its number.
+  - Nothing new is configured and no schema gains a field; the schemas change only in the sentences likely_file_changes names.
+  - l5-watch asks a tracker only to resolve a brief key somebody typed, and never reaches a remote otherwise.
+  - The watch is driven in tests one look at a time, with a clock and a wait the test supplies, and no test waits on the machine.
+  - Where a test needs a process holding a lock, a story in flight or a planted run folder, it uses the builder the suite already has.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-10 09:01:24
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 522
+brief_label: #522

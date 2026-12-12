@@ -986,12 +986,11 @@ def test_a_finding_naming_an_undefined_workflow_is_dropped_and_named(tmp_path):
 def test_no_filed_path_carries_a_line_number(tmp_path):
     """Read off the entry the queue holds, for a finding that cited a line.
 
-    The reason is mechanical: the reference sync command writes one searchable
-    marker per path a payload carries and the query command searches for the
-    marker of a bare path, so a path filed with a line number is invisible to
-    every scoped query that follows. The control is the same finding's body,
-    which does carry the line — the citation is not lost, it is where a reader
-    looks for it.
+    The reason is mechanical: an adapter's sync job writes one marker per path
+    a payload carries and its query job looks for the marker of a bare path,
+    so a path filed with a line number is invisible to every scoped query that
+    follows. The control is the same finding's body, which does carry the line
+    — the citation is not lost, it is where a reader looks for it.
     """
     cited = brief(paths=[f"{SOURCE_FILE}:12", f"{SOURCE_FILE}:12:7",
                          OTHER_SOURCE_FILE],
@@ -1197,21 +1196,30 @@ def test_the_same_searches_report_a_module_that_hashes_and_a_second_queue_call()
 # --------------------------------------------------------------------------
 
 
-def test_the_query_is_asked_about_the_scopes_paths_and_its_answer_is_injected(
+def test_the_query_is_asked_about_the_scopes_paths_and_its_answer_is_handed_over(
         tmp_path):
-    """Asked before the invocation, and injected into the prompt as data.
+    """Asked before the invocation, and handed to it as data, in a file the
+    prompt names.
 
     The question is observed at the command — the fake writes what it read on
-    stdin — and the answer is observed in the rendered prompt, so neither is
-    inferred from the call.
+    stdin — and the answer is observed by the invocation, which reads the file
+    its prompt names while it runs, so neither is inferred from the call.
     """
     transcript = tmp_path / "the-question"
     item = {"key": "zzz-already-filed-1",
             "title": "something a tracker already carries",
             "summary": "reported once before", "paths": [SOURCE_FILE]}
-    found = inspecting(tmp_path, act=writes(brief()), config=configuration(
-        **{filed_query.COMMAND_KEY: recording_query(tmp_path, transcript,
-                                                    item)}))
+    listed = []
+
+    def reads_the_list_and_writes(artifact: Path, index: int) -> None:
+        path = inspection.already_filed_list(artifact)
+        listed.append((path, path.read_text(encoding="utf-8")))
+        writes(brief())(artifact, index)
+
+    found = inspecting(
+        tmp_path, act=reads_the_list_and_writes, config=configuration(
+            **{filed_query.COMMAND_KEY: recording_query(tmp_path, transcript,
+                                                        item)}))
 
     # The inspection commits its own record into the target, so the tracked
     # set *afterwards* carries a file that did not exist when the question was
@@ -1234,9 +1242,10 @@ def test_the_query_is_asked_about_the_scopes_paths_and_its_answer_is_injected(
             inspection.blocked_prefixes(found.harness))
         if path not in recorded
     ]
-    prompt = found.prompt(0)
-    assert item["key"] in prompt
-    assert item["title"] in prompt
+    ((path, text),) = listed
+    assert str(path) in found.prompt(0)
+    assert item["key"] in text
+    assert item["title"] in text
     assert found.report.dedupe[0].ran is True
     assert found.report.dedupe[0].known == 1
 
@@ -1440,9 +1449,9 @@ def test_a_pending_entry_is_dropped_as_queued_rather_than_as_already_filed(
         tmp_path):
     """Two states, two reasons, driven side by side so the two can be compared.
 
-    A pending entry is written down here and seen by no tracker, so it is not
-    the evidence a landed one is: reporting it as filed would claim the harness
-    filed something nothing external has seen. It is dropped, the report does
+    A pending entry is written down here and not known to have landed on a
+    tracker, so it is not the evidence a landed one is: reporting it as filed
+    would claim a filing that has not landed. It is dropped, the report does
     not count it as newly filed, and the reason differs from the one the same
     finding produces when its entry has landed.
     """
@@ -2175,16 +2184,19 @@ def script_attributes(source: str, module: str) -> set[str]:
 
 def test_the_script_holds_no_decision_of_its_own(tmp_path):
     """Every judgement about scope, dedupe, bounds, identity and filing is the
-    module's: the script names the refusal, the inspection and the module's
+    module's: the script names the refusal, the inspection, the module's
     reading of whether a floor is no floor — decided from the declared range,
-    so the script holds no literal for it — and nothing else.
+    so the script holds no literal for it — the lock it holds for the tree it
+    inspects, and the two lines it marks the tree's log with, and nothing
+    else.
 
     The control is a planted script naming another entry point, which the same
     scan reports.
     """
     source = (SCRIPTS / "l5-inspect").read_text(encoding="utf-8")
     assert script_attributes(source, "inspection") == {
-        "bounds", "inspect", "no_floor"}
+        "bounds", "inspect", "no_floor", "take_inspection_lock",
+        "mark_beginning", "mark_ending"}
 
     planted = ("import inspection\n\n\n"
                "def main():\n"
@@ -2588,31 +2600,57 @@ def planted_root(tmp_path: Path, name: str, source: str) -> Path:
     return root
 
 
-#: Every source in the harness that may reach this module, held as a declared
-#: set for the reason `MODULES_THAT_MAY_NAME_THE_QUEUE` is: the set is checked
-#: in both directions, so an importer added without an entry here fails, and an
-#: entry naming a source that no longer imports it fails too.
+#: Every source in the harness that may make an inspection through this module,
+#: held as a declared set for the reason `MODULES_THAT_MAY_NAME_THE_QUEUE` is:
+#: the set is checked in both directions, so an importer added without an entry
+#: here or in the set below fails, and an entry naming a source that no longer
+#: imports it fails too. The sources that reach it for anything else are in the
+#: set below.
 #:
 #: Broad mode is a terminal command a developer asked for, and its entry point
 #: is one of them. The other is the run integration story-100 added: a
 #: completed run inspects what its story changed, so exactly one module inside
-#: `orchestration/` reaches this one, and it is the module whose whole subject
-#: is that. The suite reaches it too and is not scanned here, because a test
-#: importing the module under test is what a test does.
+#: `orchestration/` makes an inspection, and it is the module whose whole
+#: subject is that. The suite reaches this module too and is not scanned here,
+#: because a test importing the module under test is what a test does.
 MAY_IMPORT_THE_INSPECTION = {
     str(Path("scripts") / "l5-inspect"),
     str(Path("orchestration") / "story_inspection.py"),
 }
 
+#: The sources that reach this module for something other than making an
+#: inspection, each with what for. That none of them makes one is what the test
+#: below holds each of them to.
+MAY_ASK_WHETHER_ONE_IS_GOING = {
+    str(Path("orchestration") / "story_coordinator.py"):
+        "a run is refused in a working tree an l5-inspect is going in, and its "
+        "run lock's file is given the time it was taken, through the function "
+        "the inspection lock uses",
+    str(Path("orchestration") / "watch.py"):
+        "l5-watch finds the inspections going, and reads where each began and "
+        "ended in its tree's log",
+}
+
+#: What makes an inspection, by the name each is called by.
+MAKES_AN_INSPECTION = {
+    inspection.inspect.__name__, inspection.inspect_scope.__name__}
+
 
 def test_the_inspection_module_is_reached_from_the_two_callers_and_nowhere_else():
     """Nothing else in a run, a resume or a sweep invokes an inspection."""
     found = sources_importing("inspection", REPO_ROOT)
-    assert found == MAY_IMPORT_THE_INSPECTION
+    assert found == MAY_IMPORT_THE_INSPECTION | MAY_ASK_WHETHER_ONE_IS_GOING.keys()
     # Held shut from both sides: every declared importer is a source that
     # exists, so the set cannot be widened by naming a file nobody wrote.
-    for relative in MAY_IMPORT_THE_INSPECTION:
+    for relative in found:
         assert (REPO_ROOT / relative).is_file(), relative
+    # And an importer that only asks names nothing that makes one, while the
+    # two callers do, so the same reading is seen finding what it looks for.
+    for relative in found:
+        names = script_attributes(
+            (REPO_ROOT / relative).read_text(encoding="utf-8"), "inspection")
+        makes_one = bool(names & MAKES_AN_INSPECTION)
+        assert makes_one == (relative in MAY_IMPORT_THE_INSPECTION), relative
 
 
 def test_the_import_scan_reports_a_second_caller_when_there_is_one(tmp_path):

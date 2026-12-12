@@ -31,13 +31,13 @@ What this module holds the producers to, in the story's own terms:
     a record git ignores is told so by git rather than inferred; and a
     record that was written and whose commit failed is reported as before;
   * the segment files decide whether a record was written and the text
-    `_say` swallowed is only the cause: the append prints after it projects,
-    so a raise on the print leaves a record on disk that is committed, and
-    is not reported as missing;
+    `_say` swallowed is only the cause: the append hands its entry to the
+    run's short account after it projects, so a raise there leaves a record
+    on disk that is committed, and is not reported as missing;
   * the pre-stage inspection, which commits no record of its own, names a
     record it could not write in one events.log note, so the line missing
     from the corpus is said on the path every real run takes — and the
-    segment files decide there too: where the append raised on its print
+    segment files decide there too: where the append raised on its hand-off
     after projecting the record, the history holds the record and no note
     names it as missing.
 
@@ -56,7 +56,6 @@ asked of the same runs those modules read.
 from __future__ import annotations
 
 import ast
-import builtins
 import contextlib
 import json
 import os
@@ -390,49 +389,52 @@ def test_a_pre_stage_record_that_cannot_be_written_is_named_in_events_log(
 
 
 class RaisingOnItsOwnLine(Suggesting):
-    """The pre-stage fake whose invocation leaves `builtins.print` raising a
-    broken pipe on the one message carrying the inspection's own summary —
-    the line naming its "finding(s)" — and passing every other message
-    through untouched.
+    """The pre-stage fake whose invocation leaves the append's last step — the
+    hand-off of the entry it has written to the run's short account — raising
+    a broken pipe on the one entry carrying the inspection's own summary, the
+    line naming its "finding(s)", and handing every other entry on untouched.
 
     The append that records the inspection projects the record into the
-    history and then prints, so the raise lands after the segment file is on
-    disk: `_say` swallows it and hands back the print's text with the record
-    held. Left in place after the invocation returns, because the append
-    runs after it; the runner below puts the real print back.
+    history and only then hands the entry on, so the raise lands after the
+    segment file is on disk: `_say` swallows it and hands back its text with
+    the record held. That hand-off is guarded and raises nothing itself; it is
+    made to raise here because it is the step after the projection, standing
+    for any failure an append meets once its record is projected. Left in
+    place after the invocation returns, because the append runs after it; the
+    runner below puts the real hand-off back.
     """
 
     def __init__(self, *args, **keywords):
         super().__init__(*args, **keywords)
-        #: The print that was there before, so it can be put back.
-        self.real_print = None
+        #: The hand-off that was there before, so it can be put back.
+        self.real_hand_off = None
         #: The message the replacement raised on, or None if it never did.
         self.raised_on: str | None = None
 
     def __call__(self, prompt, **keywords):
         result = super().__call__(prompt, **keywords)
-        self.real_print = builtins.print
+        self.real_hand_off = story_coordinator._shown_on_the_terminal
         fake = self
 
-        def breaking(*args, **print_keywords):
-            message = " ".join(str(one) for one in args)
+        def breaking(entry):
+            message = str(entry.get("message", ""))
             if fake.raised_on is None and "finding(s)" in message:
                 fake.raised_on = message
                 raise BrokenPipeError(PIPE_SAID)
-            return fake.real_print(*args, **print_keywords)
+            return fake.real_hand_off(entry)
 
-        builtins.print = breaking
+        story_coordinator._shown_on_the_terminal = breaking
         return result
 
     def restore(self) -> None:
-        if self.real_print is not None:
-            builtins.print = self.real_print
+        if self.real_hand_off is not None:
+            story_coordinator._shown_on_the_terminal = self.real_hand_off
 
 
 class RestoringThePrint(PreStageRunner):
-    """The stage runner that puts the real print back when the judging stage
-    is entered — after the inspection's append, whose print is the one the
-    case is about, so what the inspection did is what it did."""
+    """The stage runner that puts the real hand-off back when the judging
+    stage is entered — after the inspection's append, whose hand-off is the
+    one the case is about, so what the inspection did is what it did."""
 
     def __init__(self, *args, inspector: RaisingOnItsOwnLine, **keywords):
         super().__init__(*args, **keywords)
@@ -441,7 +443,7 @@ class RestoringThePrint(PreStageRunner):
     def __call__(self, prompt, *, stage, cwd=None, **keywords):
         if stage == PRE_STAGE_JUDGING:
             assert self.inspector.raised_on is not None, \
-                "the inspection's print never raised"
+                "the inspection's hand-off never raised"
             self.inspector.restore()
         return super().__call__(prompt, stage=stage, cwd=cwd, **keywords)
 
@@ -450,7 +452,7 @@ def test_a_pre_stage_append_that_raised_after_projecting_writes_no_note(
         tmp_path, pre_stage_harness):
     """The segment files decide on the pre-stage path as they do in
     `commit_record`, and the swallowed text is only the cause: the append
-    projected the record and then raised on its print, so the history holds
+    projected the record and then raised on its hand-off, so the history holds
     the one inspection record, the inspection's line is in events.log, the
     run exits 0 and completes, and no "NOT written" note names a record the
     history holds. The control is the broken-history case above, whose note
@@ -475,7 +477,7 @@ def test_a_pre_stage_append_that_raised_after_projecting_writes_no_note(
     assert run.code == 0
     assert run.state["status"] == "completed"
     assert run.inspector.invocations, "the inspection was never attempted"
-    assert run.inspector.raised_on is not None, "the print never raised"
+    assert run.inspector.raised_on is not None, "the hand-off never raised"
     assert "1 finding(s)" in inspection_line(run)
     assert "1 finding(s)" in run.inspector.raised_on, run.inspector.raised_on
     assert len(run.history_records) == 1, run.history_records
@@ -946,8 +948,9 @@ def test_a_swallowed_write_problem_is_the_cause_where_no_segment_file_holds_the_
     handed the text `_say` swallowed with no segment file on disk,
     `commit_record` reports not written with that text as the cause; handed
     the same text beside a segment file, it stages and commits the record
-    it found — the append projects the record before it prints, so a raise
-    after the projection leaves a record that is there to commit."""
+    it found — the append projects the record before it hands the entry on,
+    so a raise after the projection leaves a record that is there to
+    commit."""
     run_dir = tmp_path / STORY_ID
     run_dir.mkdir()
     config = harness_config.load_config(target)
@@ -978,16 +981,18 @@ def test_a_swallowed_write_problem_is_the_cause_where_no_segment_file_holds_the_
     assert not staged(target)
 
 
-#: What the print at the end of the append raises in the driven case below:
-#: a reader gone away, which is what a run whose output is piped meets.
+#: What the step at the end of the append raises in the driven cases: a
+#: reader gone away, which is what a run whose output is piped meets.
 PIPE_SAID = "[Errno 32] Broken pipe"
 
 
 def test_a_raise_after_the_projection_leaves_a_record_that_is_committed(
         target, tmp_path, history_of, monkeypatch):
     """The driven case: on a writable history the append projects the
-    record and then raises on its print, so `_say` returns the print's text
-    while the segment file is on disk. The commit stages what it finds —
+    record and then raises on its last step — the hand-off to the run's short
+    account, guarded and raising nothing itself, made to raise here as the
+    step after the projection — so `_say` returns the raise's text while the
+    segment file is on disk. The commit stages what it finds —
     committed, with no NOT-committed note and nothing left in the target's
     tree — rather than reading the swallowed text as a record never made,
     which staged nothing and left the history dirty for the next run's
@@ -1001,7 +1006,7 @@ def test_a_raise_after_the_projection_leaves_a_record_that_is_committed(
         raise BrokenPipeError(PIPE_SAID)
 
     with monkeypatch.context() as patched:
-        patched.setattr(builtins, "print", broken)
+        patched.setattr(story_coordinator, "_shown_on_the_terminal", broken)
         problem = story_inspection._say_inspection(
             run_dir, "the record line", findings=0, filed=0, dropped=0,
             scope_files=0, invocations=0, dedupe_ran=False,

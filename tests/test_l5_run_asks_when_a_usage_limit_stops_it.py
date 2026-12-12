@@ -31,7 +31,6 @@ The control for "the question was shown on the terminal" is the same run with
 no terminal, which shows no question, reads nothing and stops at once.
 """
 import functools
-import io
 import json
 import os
 import subprocess
@@ -147,12 +146,9 @@ class Setting:
                             "--porcelain")
 
 
-class AConsoleStream(io.StringIO):
-    """A standard stream at a Windows console: a terminal, never read, since
-    the console is read through `msvcrt`."""
-
-    def isatty(self) -> bool:
-        return True
+#: A standard stream at a Windows console: the suite's stream that is a
+#: terminal, never read here, since the console is read through `msvcrt`.
+AConsoleStream = conftest.ATerminalStream
 
 
 def test_l5_run_hands_its_question_to_the_run_and_on_windows_it_reads_the_console(

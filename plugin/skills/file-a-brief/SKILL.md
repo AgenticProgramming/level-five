@@ -186,12 +186,17 @@ from what the system does instead.
    rather than the prose to decide whether anything was filed, and then say
    which of these happened:
 
-   - filed, with the key it was filed under;
-   - already filed — a tracker reported it;
+   - filed, with the key it was filed under, which is the local queue's: the
+     tracker gives the brief a key of its own when it is sent;
+   - already filed — a tracker reported it, and the report names that item by
+     the tracker's key and title;
    - already filed by this harness — this harness's own record holds it
-     landed, so this harness filed it and a provider named what it holds;
+     landed, so this harness filed it and a provider named what it holds,
+     which the report names by the tracker's key;
    - already queued — this harness holds it written down, waiting or being
-     sent by a sweep, and no tracker has seen it yet;
+     sent by a sweep, under the queue's key the report names, and the report
+     also names the item an earlier attempt already made on the tracker, where
+     one did;
    - malformed, naming the field that failed;
    - the brief shape, or the list of kinds it is held to, could not be read,
      naming the file — the brief itself was not judged;
@@ -205,8 +210,18 @@ from what the system does instead.
      `blocked_by` entry and why, and correct it with the developer;
    - dropped by the queue, which is an item that was lost and never a key.
 
+   Every one of these reports names the brief. Pass that name on, and use it
+   wherever the brief is named afterwards, such as in a plan's entry for the
+   gap the brief carries: its title and the key the report gives for it, the
+   tracker's own where there is one, and otherwise the queue's, said to be the
+   queue's. A brief that was refused or lost is held nowhere, so it has its
+   title alone and no key.
+
    If the entry point says dedupe did not run, say so: the brief was filed
-   anyway, and it may duplicate something already filed elsewhere.
+   anyway, and it may duplicate something already filed elsewhere. If it says
+   dedupe ran in part, say which of the brief's paths it names as not checked
+   and why: the paths it did check are settled, and a brief like this one may
+   already be filed against one it did not.
 
    If the entry point says the tracker reports items filed under a kind the
    list of kinds neither declares nor records as replaced, pass that line on

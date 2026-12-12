@@ -11,10 +11,10 @@ looking one up:
     end and not its beginning; a short refusal is carried whole, which is the
     control showing the first case's missing beginning is the bound at work
     rather than words that never arrived.
-  * **a job held past its bound answers as a command stopped at it.** The
-    fake is told to sleep far past the job's bound at the job's first call,
-    and the job comes back stopped at its bound rather than with an exit
-    status.
+  * **a job held past its bound at its first call answers as a command
+    stopped at it.** The fake is told to sleep far past the job's bound at
+    the job's first call, and the job comes back stopped at its bound rather
+    than with an exit status.
   * **an absent gh fails the job.** The command named in gh's place names a
     program that does not exist, and the job fails, saying so, rather than
     answering as though GitHub had been reached.

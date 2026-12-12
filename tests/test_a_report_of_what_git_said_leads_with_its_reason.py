@@ -396,6 +396,12 @@ NOT_GIT = {
     ("orchestration/story_coordinator.py", "run_clean_clone", "result.stderr"):
         "the suite's output in the clean-clone check, kept whole as the run's "
         "evidence: the command is the target's test command, not git",
+    # story-313: the suite's streams are read as they come, so a run can be
+    # watched while its suite goes.
+    ("orchestration/story_coordinator.py", "_run_suite", "process.stderr"):
+        "the suite's error output as the suite prints it, kept whole for the "
+        "check and copied to the run's directory: the command is the target's "
+        "test command, not git",
     ("orchestration/story_coordinator.py", "_take_census", "result.stderr"):
         "the census command's output, whose tail says why a census failed: "
         "the command is the target's census command, not git",
@@ -406,7 +412,7 @@ NOT_GIT = {
         "the outbox's filing command's error output, whose tail says why a "
         "filing was refused or deferred: the command is the target's tracker "
         "command, not git",
-    ("orchestration/filed_query.py", "run_bounded", "run.stderr"):
+    ("orchestration/filed_query.py", "_run", "run.stderr"):
         "the filed query's error output, whose tail a non-zero exit carries: "
         "the command is the target's tracker command, not git",
     ("orchestration/item_update.py", "invoke", "run.stderr"):

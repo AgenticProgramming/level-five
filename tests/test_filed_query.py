@@ -122,7 +122,7 @@ Every absence asserted here carries a demonstration that it can fail:
     read back field by field, so an empty tuple is a fact about what the
     command said rather than about a reader that finds nothing;
   * "the excess was not truncated silently" sits beside the same answer's
-    `excluded`, which must name the bound and the count;
+    `unchecked`, whose reason for each path must name the bound and the count;
   * "the backgrounded child is gone, and wrote nothing" sits beside the same
     child spawned by a command that exits normally, which is seen still in the
     process table once its leader has answered — the predicate the kill case
@@ -850,21 +850,35 @@ def test_a_command_printing_prose_beside_its_document_is_not_parsed_anyway(
 # --------------------------------------------------------------------------
 
 
-def test_more_items_than_the_cap_loses_the_excess_and_says_so(tmp_path):
-    """The cap keeps the command's own order and names what it dropped."""
+def test_more_items_than_the_cap_about_one_path_names_the_path_and_what_was_not_read(
+        tmp_path):
+    """The cap keeps the command's own order, and what it left out is said.
+
+    This command answers the same for any question, so asking about each path
+    alone finds no fewer items: each path is named as not checked in full,
+    with the cap and how many items were not read. What is asked again where
+    fewer paths have fewer items is `tests/
+    test_the_already_filed_check_covers_any_scope_and_backlog.py`'s subject.
+    The control is the same answer under a cap it fits, which is whole.
+    """
     cap = 2
     reported = [{"key": f"K-{n}", "title": f"the {n}th thing filed"}
                 for n in range(cap + 3)]
-    answer = asked(answering(tmp_path / "fake", *reported), tmp_path,
-                   **{MAX_ITEMS_KEY: str(cap)})
+    command = answering(tmp_path / "fake", *reported)
+    answer = asked(command, tmp_path, **{MAX_ITEMS_KEY: str(cap)})
 
     assert answer.answered is True
     assert [item.key for item in answer.items] == \
         [one["key"] for one in reported[:cap]]
-    stated = " ".join(answer.excluded)
-    assert MAX_ITEMS_KEY in stated, stated
-    assert str(cap) in stated, stated
-    assert str(len(reported) - cap) in stated, stated
+    assert [one.path for one in answer.unchecked] == list(ASKED)
+    for one in answer.unchecked:
+        assert MAX_ITEMS_KEY in one.reason, one
+        assert str(cap) in one.reason, one
+        assert str(len(reported) - cap) in one.reason, one
+
+    whole = asked(command, tmp_path, **{MAX_ITEMS_KEY: str(len(reported))})
+    assert [item.key for item in whole.items] == [one["key"] for one in reported]
+    assert whole.unchecked == ()
 
 
 def test_a_text_field_past_the_per_field_bound_is_shortened_and_says_so(
@@ -1548,6 +1562,7 @@ def test_this_repository_reaches_its_tracker_through_the_adapter_alone():
 
 from conftest import (  # noqa: E402 - the fake tracker's names, from their one home
     BATCHED_SEARCH_CALL,
+    BOARD_FIELDS_CALL,
     DEPENDENCY_ADD_CALL,
     DEPENDENCY_READ_CALL,
     GRAPHQL_CALL,
@@ -1772,7 +1787,9 @@ def board_items(ledger: Path) -> list[dict]:
 
 def project_calls(ledger: Path, command: str | None = None) -> list[dict]:
     """Every board call the fake was made, optionally by name: the project
-    subcommands under their own names and the item read under `GRAPHQL_CALL`."""
+    subcommands under their own names, the read of one item's field values
+    under `GRAPHQL_CALL`, and each read of the board's fields or items under
+    the name the fake gives it."""
     return [call for call in ledger_state(ledger)["calls"]
             if command is None or call["command"] == command]
 
@@ -1881,8 +1898,9 @@ def test_the_query_job_finds_what_the_sync_job_filed(tmp_path):
 
 
 def test_the_query_job_answers_nothing_known_when_its_search_fails(tmp_path):
-    """A search that failed makes the whole answer unreliable, so the query
-    job fails and the harness reads that as nothing known.
+    """A search refused before the job had answered for any path leaves it
+    nothing to answer, so the query job fails and the harness reads that as
+    nothing known.
 
     The fake cannot answer at all — its ledger variable names a directory, so
     every `gh issue list` it is asked fails before it reads anything — and
@@ -1913,14 +1931,14 @@ def test_the_query_job_answers_nothing_known_when_its_search_fails(tmp_path):
 PROJECT_SUBCOMMANDS = sorted(set(re.findall(
     r'\["project", "([a-z-]+)"', inspect.getsource(github_tracker))))
 # Refused when empty: the sweep over every call made after the issue exists
-# would then hold only the item read and claim every call quietly.
+# would then hold only the paged reads and claim every call quietly.
 assert PROJECT_SUBCOMMANDS, "the GitHub adapter invokes no project subcommand"
 
-#: Every board call the adapter makes, under the names the ledger records them
-#: by. The project subcommands answer to their own names and the item read —
-#: how the adapter asks for one item's own field values, which is not a
-#: project subcommand — answers to the fake's.
-BOARD_CALLS = tuple(PROJECT_SUBCOMMANDS) + (GRAPHQL_CALL,)
+#: Every board call a filing makes, under the names the ledger records them
+#: by. The project subcommands answer to their own names; the read of the
+#: fields the board holds and the read of one item's own field values, neither
+#: of which is a project subcommand, answer to the fake's.
+BOARD_CALLS = tuple(PROJECT_SUBCOMMANDS) + (BOARD_FIELDS_CALL, GRAPHQL_CALL)
 
 
 def project_subcommand(name: str) -> str:
@@ -1933,10 +1951,9 @@ def project_subcommand(name: str) -> str:
     return name
 
 
-#: The board calls tests here name one at a time: the read of the project, the
-#: read of its fields, the add of an item and the write of one field's value.
+#: The project subcommands tests here name one at a time: the read of the
+#: project, the add of an item and the write of one field's value.
 PROJECT_VIEW_CALL = project_subcommand("view")
-FIELD_LIST_CALL = project_subcommand("field-list")
 ITEM_ADD_CALL = project_subcommand("item-add")
 ITEM_EDIT_CALL = project_subcommand("item-edit")
 
@@ -2024,7 +2041,8 @@ def test_every_failure_after_the_issue_exists_is_transient(
     """The issue is the record and the board is a view of it.
 
     Each board call the sync job makes is failed in turn — the project
-    subcommands and the read of the item's own field values alike — and each
+    subcommands, the read of the board's fields and the read of the item's own
+    field values alike — and each
     must answer with the transport's transient code rather than 0 or 1: a zero
     would report an entry as landed with the board call lost, and any other
     non-zero would fail the entry terminally and lose it. The issue is filed either way, which is what
@@ -3138,7 +3156,7 @@ def test_the_project_the_fields_and_the_item_are_read_once_per_filing(
     assert result.returncode == 0, result.stderr
 
     assert len(project_calls(ledger, ITEM_EDIT_CALL)) == 1 + len(CLASSIFICATION)
-    for subcommand in (PROJECT_VIEW_CALL, FIELD_LIST_CALL, GRAPHQL_CALL):
+    for subcommand in (PROJECT_VIEW_CALL, BOARD_FIELDS_CALL, GRAPHQL_CALL):
         assert len(project_calls(ledger, subcommand)) == 1, \
             (subcommand, project_calls(ledger, subcommand))
 
@@ -3311,13 +3329,14 @@ def test_a_status_option_configured_in_another_case_still_resolves_to_nothing(
         the_column_a_filing_lands_in(copy)
 
 
-#: The three lookups that match a configured field name against the board's,
-#: by the names the adapter gives them: the read of this item's current value,
-#: the resolution of a field's id, and the resolution of an option's id.
+#: The lookups that match a configured field name against the board's, by the
+#: names the adapter gives them: the read of this item's current value, and the
+#: finding of the field a value is written to, whose id, type and options every
+#: writer and check then reads.
 #: Written here rather than derived from the adapter, because the claim is
-#: about these three in particular — a list read out of the adapter would grow
-#: with a fourth lookup and go on passing whatever that fourth one did.
-FIELD_NAME_LOOKUPS = ("board_value", "field_id_for", "option_id_for")
+#: about these in particular — a list read out of the adapter would grow with
+#: another lookup and go on passing whatever that one did.
+FIELD_NAME_LOOKUPS = ("board_value", "field_named")
 # Each is a lookup the adapter's job carries, so one renamed there fails while
 # this module is collected rather than being a name nothing is ever recorded
 # under.
@@ -3327,17 +3346,17 @@ assert all(callable(getattr(github_tracker._Job, name, None))
 
 def test_every_field_name_lookup_takes_its_answer_from_the_one_rule(
         monkeypatch, tmp_path):
-    """Why the three lookups cannot come to disagree.
+    """Why the lookups cannot come to disagree.
 
     What the filings above assert is that the lookups agree today. This
     asserts why: the adapter's one rule of sameness is replaced by a recorder
     that answers as the rule does and notes which lookup asked, and the same
     entry is filed twice — the first filing resolving the fields it writes,
-    the second reading back what it wrote — and every one of the three is
-    among those that asked. Then the rule is replaced by one that matches
-    nothing, and a filing resolves no Status field and is answered
-    transiently, naming the field: the lookups take their answer from the
-    rule rather than consulting it beside a rule of their own.
+    the second reading back what it wrote — and each of them is among those
+    that asked. Then the rule is replaced by one that matches nothing, and a
+    filing resolves no Status field and is answered transiently, naming the
+    field: the lookups take their answer from the rule rather than consulting
+    it beside a rule of their own.
     """
     environment, ledger = stub_tracker(tmp_path)
     rule = github_tracker.same_field_name

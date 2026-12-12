@@ -71,6 +71,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from collections.abc import Callable, Iterable
@@ -89,10 +90,14 @@ import git_remote
 import git_words
 import harness_config
 import held_answers
+import inspection
 import item_update
 import launching
+import local_time
 import outbox_sweep
+import process_tree
 import requester
+import run_display
 import story_inspection
 import schema_validator
 import story_parser
@@ -1716,10 +1721,11 @@ CROSS_RUN_HISTORY_SCHEMA = "cross-run-history"
 #: the enum that named its kind rather than repeated on every line.
 HISTORY_EVENT_PROPERTY = "event"
 
-#: How a record's timestamp is written, matching what append_event stamps an
-#: events.log line and an execution-history entry with. It is what a retention
-#: bound is compared against.
-HISTORY_TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
+#: How a record's timestamp is written: another name for the form
+#: `local_time.FORMAT` declares, which append_event stamps an events.log line
+#: and an execution-history entry with. It is what a retention bound is
+#: compared against.
+HISTORY_TIMESTAMP_FORMAT = local_time.FORMAT
 
 #: The configured retention bound. Absent keeps everything, so pruning is
 #: opt-in.
@@ -1872,9 +1878,16 @@ COMPLETED_EXECUTION_STATUS = "completed"
 #: running is resumed too once its process has died — the run lock tells a run
 #: still going from a dead one, refusing a second run while the first holds
 #: it — and its resume meets the same clean-tree check, leaving out only the
-#: harness's record directories. It is not offered from the list, which reads
-#: no lock; telling the two apart there is other work.
+#: harness's record directories. The list offers it as well, under the state
+#: `run_status` gives a run whose process has gone, which that module tells
+#: from a run still going by looking at the same lock.
 CONTINUED_RUN_STATUSES = ("escalated", "paused")
+
+#: The status a run records while it runs, read from the one place that
+#: declares it, the default of the run state's own status. A run whose process
+#: was killed still says it, so on its own it is not evidence that a run is
+#: going; `run_is_going` is.
+RUNNING_STATUS = RunState.status
 
 #: The fixed operation names for the checks and the inspection. A stage's
 #: operation is its own name, so it is not spelled here.
@@ -2005,11 +2018,10 @@ def _observation(record: object) -> tuple[float, str, float] | None:
     stamp = record.get("timestamp")
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
         return None
-    if not isinstance(operation, str) or not isinstance(stamp, str):
+    if not isinstance(operation, str):
         return None
-    try:
-        when = time.mktime(time.strptime(stamp, HISTORY_TIMESTAMP_FORMAT))
-    except (TypeError, ValueError, OverflowError):
+    when = local_time.read(stamp)
+    if when is None:
         return None
     return when, operation, float(seconds)
 
@@ -2203,6 +2215,66 @@ def _stage_clock_stopped() -> None:
     """
     global _running_stage
     _running_stage = None
+
+
+#: Which pass the stage the loop is in belongs to, as the fields a start
+#: entry carries — `pass_kind`, `pass_number` and `pass_allowance` — or empty
+#: in the run's first pass. Set at the head of each stage iteration from the
+#: run's state by `set_pass_in_force`, so a resumed process labels its steps
+#: as the process that started the pass did, and emptied when the loop ends.
+#: Read by the start entries of the stage, of the fresh-clone run before the
+#: verifier and of the inspection, and by nothing that routes.
+_pass_in_force: dict = {}
+
+
+def pass_fields(
+    run_dir: Path, stages: list[dict], state: "RunState", stage: dict,
+    attempt: int, max_retries: int,
+) -> dict:
+    """Which pass a step of `stage` belongs to now, read off the state.
+
+    The innermost pass in force names it: a stage running again in place
+    after a mechanical failure, by its count and the re-runs its stage
+    allows; else a correction or repair pass whose record is live for this
+    attempt, by that kind's count and allowance; else a retry, by the retry
+    count and `max_retries`. Empty in the run's first pass. A record that
+    cannot be read names no pass rather than stopping the run.
+    """
+    if state.self_route_count:
+        return {"pass_kind": run_display.PASS_AGAIN,
+                "pass_number": state.self_route_count,
+                "pass_allowance": self_route_allowance(stage)}
+    kinds = (
+        (run_display.PASS_REPAIR, repair_pass_declaration(stages),
+         state.repair_pass_count),
+        (run_display.PASS_CORRECTION, correction_pass_declaration(stages),
+         state.correction_pass_count),
+    )
+    for kind, declaration, count in kinds:
+        try:
+            live = _live_pass_record(
+                run_dir, declaration.get("result"), count, state, attempt)
+        except Exception:  # noqa: BLE001 - a label may not stop the run
+            live = None
+        if live is not None:
+            return {"pass_kind": kind, "pass_number": count,
+                    "pass_allowance": pass_budget(declaration)}
+    if state.retry_count:
+        return {"pass_kind": run_display.PASS_RETRY,
+                "pass_number": state.retry_count,
+                "pass_allowance": max_retries}
+    return {}
+
+
+def set_pass_in_force(fields: dict) -> None:
+    """Hold which pass the stage now running belongs to, for its start entries."""
+    global _pass_in_force
+    _pass_in_force = dict(fields)
+
+
+def pass_in_force() -> dict:
+    """The pass fields `set_pass_in_force` holds, for an entry starting a step."""
+    return dict(_pass_in_force)
 
 
 def estimate_nesting() -> str:
@@ -2416,6 +2488,16 @@ def whole_story_totals(
     return WholeStoryTotals(straight_through, sent_back)
 
 
+def sent_back_percentage(rate: float) -> int:
+    """The share of stories sent back, as the percentage a person is shown.
+
+    Rounded to the nearest five percent because the history behind it does
+    not support a finer one. The one rounding of the share, so the whole-story
+    line and the header of the run's short account state the same figure.
+    """
+    return 5 * round(rate * 100 / 5)
+
+
 def whole_story_run_time(
     straight_through: float, sent_back: float, rate: float
 ) -> str:
@@ -2426,14 +2508,14 @@ def whole_story_run_time(
     describe, and without the share a reader cannot tell which of the two to
     expect. Nothing in a run waits for another run's suite, so the figures are
     what the runs measured and the line carries no clause about waiting.
-    The rate is rounded to the nearest five percent because the history behind
-    it does not support a finer one, and the two figures to whole minutes.
-    This is the one spelling of the form; it is not `estimated_run_time`,
-    which says what one operation takes, and it does not disturb it.
+    The rate is rounded by `sent_back_percentage`, and the two figures to
+    whole minutes. This is the one spelling of the form; it is not
+    `estimated_run_time`, which says what one operation takes, and it does
+    not disturb it.
     """
     straight_minutes = max(1, round(straight_through / 60))
     sent_minutes = max(1, round(sent_back / 60))
-    share = 5 * round(rate * 100 / 5)
+    share = sent_back_percentage(rate)
     unit = "minute" if straight_minutes == 1 else "minutes"
     return (
         f"Estimated: {straight_minutes} {unit}, or {sent_minutes} if it is "
@@ -2441,9 +2523,39 @@ def whole_story_run_time(
     )
 
 
+class WholeStoryLine(str):
+    """The whole-story line, carrying beside it the figures it states.
+
+    It is the line, so everything that reads the line reads it as before; the
+    figures are what the entry announcing it carries as fields, so the run's
+    short account composes its header from them rather than from the words,
+    and nothing reads the whole-story derivation a second time to get them.
+    """
+
+    straight_through: float
+    sent_back: float
+    rate: float
+
+    def __new__(cls, line: str, straight_through: float, sent_back: float,
+                rate: float) -> "WholeStoryLine":
+        made = super().__new__(cls, line)
+        made.straight_through = straight_through
+        made.sent_back = sent_back
+        made.rate = rate
+        return made
+
+    def fields(self) -> dict:
+        """The entry's fields carrying the figures, for `append_event`."""
+        return {
+            "estimate_seconds": self.straight_through,
+            "sent_back_seconds": self.sent_back,
+            "sent_back_share": self.rate,
+        }
+
+
 def whole_story_estimate(
     reading: "HistoryReading", stage_names: Iterable[str]
-) -> str | None:
+) -> WholeStoryLine | None:
     """The whole-story line this run announces, or None where it announces
     none.
 
@@ -2453,7 +2565,9 @@ def whole_story_estimate(
     minute counted once, as `whole_story_totals` says. Where either group holds
     fewer than `WHOLE_STORY_ESTIMATE_MINIMUM` stories there is nothing to say
     and None is what a target with thin history gets, the way a step with too
-    few observations announces what it announced before this existed.
+    few observations announces what it announced before this existed. The
+    line carries the two figures and the share it states, as a
+    `WholeStoryLine`.
     """
     totals = whole_story_totals(
         history_duration_records(reading),
@@ -2464,10 +2578,12 @@ def whole_story_estimate(
             or len(totals.sent_back) < WHOLE_STORY_ESTIMATE_MINIMUM):
         return None
     counted = len(totals.straight_through) + len(totals.sent_back)
-    return whole_story_run_time(
-        float(statistics.median(totals.straight_through)),
-        float(statistics.median(totals.sent_back)),
-        len(totals.sent_back) / counted,
+    straight_through = float(statistics.median(totals.straight_through))
+    sent_back = float(statistics.median(totals.sent_back))
+    rate = len(totals.sent_back) / counted
+    return WholeStoryLine(
+        whole_story_run_time(straight_through, sent_back, rate),
+        straight_through, sent_back, rate,
     )
 
 
@@ -2627,13 +2743,8 @@ def _record_is_older(record: object, cutoff: float) -> bool:
     could not be read would be the silent repair the prune exists to refuse.
     """
     stamp = record.get("timestamp") if isinstance(record, dict) else None
-    if not isinstance(stamp, str):
-        return False
-    try:
-        when = time.mktime(time.strptime(stamp, HISTORY_TIMESTAMP_FORMAT))
-    except (TypeError, ValueError, OverflowError):
-        return False
-    return when < cutoff
+    when = local_time.read(stamp)
+    return when is not None and when < cutoff
 
 
 @dataclass(frozen=True)
@@ -2795,9 +2906,14 @@ def _report_history_past_bound(run_dir: Path) -> None:
     bound; nothing otherwise, so a deployment leaving the bound unset appends
     no event here. Called by each terminal path before the commit it leaves —
     completion and escalation, and not a pause, which is not an end.
+
+    The note asks the developer to run a command, so it is said whole on the
+    terminal too, through the run's problem line on standard output, where the
+    note's echo said it before the run's short account took the echo's place.
     """
     sentence = _history_past_bound_report()
     if sentence:
+        run_display.problem(sentence, file=sys.stdout)
         # A note, which is append_event's default kind: one kind is spelled
         # in one function, and `note` is already run_story's to spell.
         append_event(run_dir, sentence)
@@ -2935,6 +3051,17 @@ def append_event(
     finding_as_written: dict | None = None,
     requested_by: str | None = None,
     requested_by_source: str | None = None,
+    estimate_seconds: float | None = None,
+    sent_back_seconds: float | None = None,
+    sent_back_share: float | None = None,
+    pass_kind: str | None = None,
+    pass_number: int | None = None,
+    pass_allowance: int | None = None,
+    to_fix: int | None = None,
+    fresh_clone: bool | None = None,
+    regression: bool | None = None,
+    queued: int | None = None,
+    failed_write: bool | None = None,
 ) -> None:
     """Append one event in both renderings, from one call.
 
@@ -2960,8 +3087,15 @@ def append_event(
     execution-history.json is rewritten whole through a temporary replaced into
     place, so a reader finds either rendering as it was or with the new entry
     and never half of either; a failure is raised naming the file.
+
+    The terminal is not a copy of either. Once both writes are made, the
+    entry is handed to `run_display`, whose one classification decides from
+    the entry's kind and fields whether the run's short account shows it and
+    what its line says; most entries show nothing there, and every entry is in
+    events.log whatever the terminal showed. The hand-off cannot raise, so
+    nothing the terminal does changes, stops or fails the run.
     """
-    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    stamp = local_time.written()
     _append_text(run_dir / "events.log", f"[{stamp}] {message}\n")
 
     history = load_history(run_dir)
@@ -3003,11 +3137,12 @@ def append_event(
         "cost_usd": cost_usd,
         "scope_files": scope_files,
         "invocations": invocations,
-        # Whether that inspection's filed query answered. Written on every
-        # inspection entry including one where it did, rather than only where it
-        # did not, because a boolean has a false to say and absence would then
-        # mean either that or an entry written before this field existed — the
-        # treatment `discarded_session_block` already gets one log over. The
+        # Whether that inspection's filed query checked every path of every
+        # scope it covered. Written on every inspection entry including one
+        # where it did, rather than only where it did not, because a boolean
+        # has a false to say and absence would then mean either that or an
+        # entry written before this field existed — the treatment
+        # `discarded_session_block` already gets one log over. The
         # `is not None` filter below is what lets a false through.
         "dedupe_ran": dedupe_ran,
         # Whether that inspection was made at all — whether an invocation
@@ -3092,13 +3227,50 @@ def append_event(
         # Attribution only, read by nothing that routes.
         "requested_by": requested_by,
         "requested_by_source": requested_by_source,
+        # What the run's short account shows, carried by the code that
+        # already puts the same figure or verdict into the message, so the
+        # terminal reads its numbers off fields rather than off words. Each is
+        # omitted when absent on the terms every field above is, is declared
+        # by no cross-run log, and is read by nothing that routes: an estimate
+        # and the whole-story figures stay reports. The estimate a start line
+        # announces; the whole-story estimate's figure for a story sent back
+        # and the share of stories that are; which pass a step or a going
+        # back belongs to, its number and the allowance; how many findings or
+        # blocking issues a going back carries to fix; that a suite run is the
+        # fresh-clone run before the verifier; whether a census found a
+        # regression; how many queued briefs a sweep will try to file; and that
+        # a stop was made because the run could not write.
+        "estimate_seconds": estimate_seconds,
+        "sent_back_seconds": sent_back_seconds,
+        "sent_back_share": sent_back_share,
+        "pass_kind": pass_kind,
+        "pass_number": pass_number,
+        "pass_allowance": pass_allowance,
+        "to_fix": to_fix,
+        "fresh_clone": fresh_clone,
+        "regression": regression,
+        "queued": queued,
+        "failed_write": failed_write,
     }
     entry.update({key: value for key, value in optional.items() if value is not None})
     history.append(entry)
     _write_text(_history_path(run_dir), json.dumps(history, indent=2) + "\n")
     _append_history_records(run_dir, entry, history)
 
-    print(f"[{stamp}] {message}")
+    _shown_on_the_terminal(entry)
+
+
+def _shown_on_the_terminal(entry: dict) -> None:
+    """Hand an entry both renderings now hold to the run's short account.
+
+    Guarded whole, though `run_display.show` raises nothing itself: the
+    terminal is a report, and a failure there may not reach the run's write
+    path, where an error is a stop.
+    """
+    try:
+        run_display.show(dict(entry))
+    except Exception:  # noqa: BLE001 - the terminal is a report, never the run
+        pass
 
 
 def _git(target_root: Path, *args: str) -> subprocess.CompletedProcess:
@@ -5625,6 +5797,151 @@ def suite_output_file(artifact: str) -> str:
     return f"{stem}-output.txt"
 
 
+#: The file in the run's directory that the whole-suite runs' output is copied
+#: to as it is printed, one after another in the one file. It is what
+#: `l5-watch` reads to show a suite while it runs, and nothing the run decides
+#: reads it: the record a check writes, and the output file beside that
+#: record, hold what the suite said.
+SUITE_COPY = "suite-output.log"
+
+#: The line each run of the suite opens its part of `SUITE_COPY` with.
+SUITE_BEGAN = "===== the suite began at {when} ====="
+
+
+class SuiteCopy:
+    """A suite's output copied to a file as the suite prints it.
+
+    Each piece is handed straight to the file as it is read, with no buffer
+    between, and a lock keeps a piece of one stream from landing inside a
+    piece of the other. What a run before this one left half a line of is
+    ended first, so the opening line is always a line of its own, and so is
+    whatever this one leaves.
+
+    A copy that cannot be made, or that fails partway, costs the copy and
+    nothing else: every failure here ends the copying and is raised to nobody.
+    A `path` of None copies nothing.
+    """
+
+    def __init__(self, path: Path | None):
+        self._path = path
+        self._file = None
+        self._writing = threading.Lock()
+        self._mid_line = False
+
+    def begin(self) -> None:
+        """Open the copy and write the line saying when this run began."""
+        if self._path is None:
+            return
+        opening = SUITE_BEGAN.format(when=local_time.written())
+        try:
+            self._file = open(self._path, "ab+", buffering=0)
+            size = self._file.seek(0, 2)
+            if size:
+                self._file.seek(size - 1)
+                self._mid_line = self._file.read(1) != b"\n"
+        except (OSError, ValueError):
+            self._give_up()
+        self._end_the_line()
+        self.add(f"{opening}\n".encode("utf-8"))
+
+    def add(self, piece: bytes) -> None:
+        """Copy one piece of what the suite printed."""
+        with self._writing:
+            if self._file is None or not piece:
+                return
+            try:
+                remaining = memoryview(piece)
+                while remaining:
+                    remaining = remaining[self._file.write(remaining):]
+            except (OSError, ValueError):
+                self._give_up()
+                return
+            self._mid_line = not piece.endswith(b"\n")
+
+    def end(self) -> None:
+        """End the copy, and the line the suite left unfinished where it did."""
+        self._end_the_line()
+        with self._writing:
+            self._give_up()
+
+    def _end_the_line(self) -> None:
+        if self._mid_line:
+            self.add(b"\n")
+
+    def _give_up(self) -> None:
+        held, self._file = self._file, None
+        if held is not None:
+            try:
+                held.close()
+            except OSError:
+                pass
+
+
+#: The most of a suite's output read at once. A read answers with what is
+#: there, so this bounds a piece and delays nothing.
+SUITE_PIECE_BYTES = 64 * 1024
+
+#: How long an interrupted suite is given to end by itself before it is
+#: killed, which is what `subprocess.run` gives a command an interrupt reaches.
+#: An interrupt at a terminal reaches the suite as well.
+SUITE_INTERRUPT_GRACE_SECONDS = 0.25
+
+
+def _run_suite(
+    argv: list[str], cwd: Path, copy_path: Path | None
+) -> subprocess.CompletedProcess:
+    """Run a suite's command to its end, copying what it prints as it prints it.
+
+    Both streams are read as they come, each kept whole and each handed to
+    the copy at `copy_path` a piece at a time. What comes back is what
+    `subprocess.run` gives for a command whose output was captured as text:
+    the exit status and each stream whole, read as UTF-8 with a byte that is
+    not replaced and every line ending a line feed. A command that cannot be
+    started raises the `OSError` the system gave, with nothing copied.
+
+    Anything that ends the wait early, an interrupt above all, ends the suite
+    before it goes on.
+    """
+    process = subprocess.Popen(
+        argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+    )
+    copy = SuiteCopy(copy_path)
+    streams = (process.stdout, process.stderr)
+    kept: tuple[list[bytes], list[bytes]] = ([], [])
+
+    def read(stream, into: list[bytes]) -> None:
+        while piece := stream.read(SUITE_PIECE_BYTES):
+            into.append(piece)
+            copy.add(piece)
+
+    readers = [
+        threading.Thread(target=read, args=pair, daemon=True)
+        for pair in zip(streams, kept)
+    ]
+    try:
+        copy.begin()
+        for reader in readers:
+            reader.start()
+        for reader in readers:
+            reader.join()
+        returncode = process.wait()
+    except BaseException as ending:
+        if isinstance(ending, KeyboardInterrupt):
+            try:
+                process.wait(timeout=SUITE_INTERRUPT_GRACE_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+        process.kill()
+        process.wait()
+        copy.end()
+        raise
+    for stream in streams:
+        stream.close()
+    copy.end()
+    stdout, stderr = (process_tree.decoded(b"".join(pieces)) for pieces in kept)
+    return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
+
+
 @dataclass(frozen=True)
 class Restoration:
     """Which of the restored-or-removed halves each path fell to.
@@ -5990,6 +6307,10 @@ def run_clean_clone(
     caller names it, because the caller is the one that knows which result
     artifact this run is recorded under and the name is derived from that. It
     defaults to writing nothing, so a caller that names none records none.
+    Beside it, in `SUITE_COPY`, what the command prints is copied as it prints
+    it, so a run can be watched while its suite goes; a caller that names no
+    `output_path` has no copy made either. What is recorded, written to
+    `output_path` and returned is the same whatever becomes of the copy.
 
     `scope` is what the caller narrowed the configured command by, recorded on
     the result and interpreted nowhere: the harness neither parses nor
@@ -6029,13 +6350,10 @@ def run_clean_clone(
         # On Windows a runner named by a relative path is found from the
         # clone, as macOS and Linux find it; the command recorded is the one
         # configured.
-        result = subprocess.run(
+        result = _run_suite(
             launching.started_from([runner, *argv[1:]], clone),
-            cwd=clone,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+            clone,
+            output_path.parent / SUITE_COPY if output_path else None,
         )
     except OSError as error:
         # The clone was built; what could not be started is the configured
@@ -6086,9 +6404,13 @@ def _announcement(message: str, cost: str, *, estimate: float | None = None) -> 
     """One line saying a long step has started and what the wait is worth.
 
     This is the single home of the announcement convention as it holds for a
-    run. Every long step inside a run says so *before* it starts, and says
-    what the wait is worth beside it, so a reader watching a console does not
-    read a wait as a fault — which is the one reading a silence always admits.
+    run. Every long step inside a run says so in events.log *before* it
+    starts, and says what the wait is worth beside it, so a reader following
+    the run's events — in l5-watch, in l5-status or in the log itself — does
+    not read a wait as a fault, which is the one reading a silence always
+    admits. The run's terminal shows its own short account instead, composed
+    by `run_display` from the entry's fields: a start line for the fresh-clone
+    run and the inspection, and a line saying a long step is still running.
     The lines composed here are the suite runs the coordinator makes — the
     fresh-clone run before a verification, and the revert check's whole-suite
     run and the nomination selector it may make instead — the
@@ -6175,6 +6497,7 @@ def _suite_rerun_started(
     cost: str = "this takes as long as a suite run",
     operation: str | None = None,
     opening: str | None = None,
+    fresh_clone: bool = False,
 ) -> None:
     """Announce a check that is about to re-run the configured test command.
 
@@ -6183,6 +6506,12 @@ def _suite_rerun_started(
     one whole-suite run of a pass rather than a re-run, so it opens
     `FRESH_CLONE_OPENING` and continues only with the estimate or the cost
     clause. Every other caller's wording is unchanged.
+
+    `fresh_clone` marks that run on its entry, with the pass it belongs to,
+    because it is a step of the run's short account of its own: the revert
+    check's and the census's re-runs happen inside their stage, whose own line
+    stays open, and the terminal shows nothing of them. Every entry carries the
+    estimate its line announces, where one is held.
 
     `operation` names the timed operation the check is, when it is one, and is
     what the estimate is read under: a check with enough history announces the
@@ -6195,16 +6524,20 @@ def _suite_rerun_started(
     comes on top of the stages.
 
     Every stage says it has started before it works. A check that re-runs the
-    whole suite said nothing at all, so the console sat silent for the length
-    of a suite run with the previous line still on screen, which reads as a
-    hang. This is the general rule rather than one missing event: a check that
-    re-runs the configured test command says so before doing so.
+    whole suite once said nothing at all, so the console sat silent for the
+    length of a suite run with the previous line still on screen, which reads
+    as a hang. This is the general rule rather than one missing event: a check
+    that re-runs the configured test command says so in events.log before
+    doing so. On the run's terminal a check inside a stage shows nothing of its
+    own — its stage's start line is still the open step, and a long wait there
+    is said by the line saying that step is still running.
 
     It is an event rather than a bare print because `append_event` is the
     coordinator's one write path — a second output path, however correct, is
     drift waiting to happen — and because an event is what makes the wait
-    visible in `l5-status` and in the run's structured history rather than only
-    on the console of whoever started the run.
+    visible in `l5-status`, in l5-watch and in the run's structured history;
+    the terminal of whoever started the run shows it only where it is the
+    fresh-clone run, as a step of its own.
 
     No stage name and no artifact name is written here. Both come from the
     declaration the caller already read, and `phrase` says what is being re-run
@@ -6230,6 +6563,9 @@ def _suite_rerun_started(
         kind="suite-rerun-started",
         stage=stage_name,
         artifacts=[artifact],
+        estimate_seconds=duration_estimate(operation),
+        fresh_clone=True if fresh_clone else None,
+        **(pass_in_force() if fresh_clone else {}),
     )
 
 
@@ -6290,7 +6626,10 @@ def inspection_started(run_dir: Path, story_id: str, scope_files: int,
     story and the size of the scope, so a reader knows what is being inspected
     and roughly how much of it, and renders through the shared composer with
     the kind spelled as a literal here, on the terms `_suite_rerun_started`
-    states.
+    states. The entry carries the estimate its line announces and the pass
+    the inspection belongs to, which the run's short account shows on the
+    inspection's start line; the account shows the second invocation of one
+    inspection as the same step.
 
     `retrying` says this is the second invocation for one inspection, made
     because the first produced no findings artifact. It is a wording of this
@@ -6318,6 +6657,8 @@ def inspection_started(run_dir: Path, story_id: str, scope_files: int,
             estimate=duration_estimate(INSPECTION_OPERATION),
         ),
         kind="inspection-started",
+        estimate_seconds=duration_estimate(INSPECTION_OPERATION),
+        **pass_in_force(),
     )
 
 
@@ -6341,7 +6682,8 @@ def outbox_sweep_started(run_dir: Path, attempts: int) -> None:
 
     Public because `orchestration/outbox_sweep.py` calls it. Nothing about the
     count it carries is read by either call site: it says how much there is to
-    drain and decides nothing.
+    drain and decides nothing. The entry carries it as `queued` too, which the
+    run's short account shows.
     """
     append_event(
         run_dir,
@@ -6350,6 +6692,7 @@ def outbox_sweep_started(run_dir: Path, attempts: int) -> None:
             OUTBOX_SWEEP_COST,
         ),
         kind="outbox-sweep-started",
+        queued=attempts,
     )
 
 
@@ -6543,6 +6886,7 @@ def clean_clone_check(
         "",
         opening=FRESH_CLONE_OPENING,
         operation=CLEAN_CLONE_OPERATION,
+        fresh_clone=True,
     )
     # Timed from here — after the announcement, around the work the
     # announcement precedes — so the figure is the check's own.
@@ -9246,8 +9590,9 @@ def _suite_census_completed(
     run_dir: Path, stage_name: str, artifact: str, census: CensusResult
 ) -> None:
     """The census's completion event: the census had no completion kind of its own, this one carries the
-    verdict in its message and the census's own duration beside the operation
-    name, and it decides nothing.
+    verdict in its message and in `regression`, which the run's short account
+    shows, and the census's own duration beside the operation name, and it
+    decides nothing.
     """
     verdict = "no regression" if census.permitted else "a regression"
     append_event(
@@ -9256,6 +9601,7 @@ def _suite_census_completed(
         kind="suite-census-completed",
         stage=stage_name,
         artifacts=[artifact],
+        regression=not census.permitted,
         **_timing(SUITE_CENSUS_OPERATION, census.duration_seconds),
     )
 
@@ -9858,6 +10204,19 @@ SELF_ROUTE_BUDGET_KEY = "max_self_routes"
 BOOKKEEPING_SELF_ROUTE_BUDGET_KEY = "max_bookkeeping_self_routes"
 
 
+def self_route_allowance(stage: dict) -> int:
+    """Every re-run in place `stage` allows, whichever budget a cause spends.
+
+    The failure budget and the bookkeeping budget together, an absent one
+    counting none. It is what a run's short account counts a stage's re-runs
+    against, on the line that sends the stage back and on the stage's next
+    start line alike, and it decides nothing: each cause is still stopped by
+    its own budget in `self_route`.
+    """
+    return (stage.get(SELF_ROUTE_BUDGET_KEY, 0)
+            + (stage.get(BOOKKEEPING_SELF_ROUTE_BUDGET_KEY) or 0))
+
+
 def self_route_result_file(
     stage_name: str, attempt: int, try_number: int | str
 ) -> str:
@@ -10262,6 +10621,12 @@ def self_route(
         # recording it keeps the route reconstructable from the history alone.
         retry_stage=name,
         retry_reason=reason,
+        # The run's short account counts every re-run in place against every
+        # re-run the stage allows, whichever budget a cause spent, so its
+        # going-back line and the stage's next start line say one thing.
+        pass_kind=run_display.PASS_AGAIN,
+        pass_number=state.self_route_count,
+        pass_allowance=self_route_allowance(stage),
     )
     save_state(run_dir, state)
     return SelfRouteDecision(True, reason)
@@ -11092,6 +11457,10 @@ def _correction_pass_routed(
         kind="correction-pass-routed",
         stage=stage_name,
         retry_stage=destination,
+        pass_kind=run_display.PASS_CORRECTION,
+        pass_number=number,
+        pass_allowance=budget,
+        to_fix=len(findings),
     )
 
 
@@ -11503,6 +11872,10 @@ def _repair_pass_routed(
         kind="repair-pass-routed",
         stage=stage_name,
         retry_stage=destination,
+        pass_kind=run_display.PASS_REPAIR,
+        pass_number=number,
+        pass_allowance=budget,
+        to_fix=len(findings),
     )
 
 
@@ -13706,15 +14079,17 @@ def check_story_code_repairs(
                     _make_directory(destination.parent)
                     _copy_into_run(source, destination)
                 except OSError as error:
-                    append_event(
-                        run_dir,
+                    lost = (
                         f"the repair's own version of {path}, resting on this "
                         f"story's own code for {fix.get('finding')}, could not "
                         f"be kept at {harness_config.relative_text(destination, run_dir)} in the "
                         f"run directory before the file was put back to "
-                        f"checkpoint {checkpoint}: {error}",
-                        stage=stage_name,
+                        f"checkpoint {checkpoint}: {error}"
                     )
+                    # A loss, so said whole on the terminal as well as in
+                    # events.log: the run's short account shows no note.
+                    run_display.problem(lost, file=sys.stdout)
+                    append_event(run_dir, lost, stage=stage_name)
         problem = _restore_paths(target_root, checkpoint, list(files))
         fix["outcome"] = "undone"
         if problem:
@@ -14675,9 +15050,10 @@ def resume_command(story_id: str) -> str:
 def login_continuation(story_id: str) -> str:
     """What a login pause tells a developer to do, worded once.
 
-    Every text a login pause writes — the console line, the events.log line and
-    the pause commit — carries this, so they cannot come to disagree about
-    how the run is continued.
+    Every text a login pause writes — the events.log line, which the run's
+    terminal prints whole, the pause commit and the next step the run's
+    summary names — carries this, so they cannot come to disagree about how
+    the run is continued.
     """
     return (
         f"log in again, or replace the token runs are given, then run "
@@ -16906,9 +17282,9 @@ def pause_wait_seconds(
     return until + RESTART_MARGIN_SECONDS if until <= bound else None
 
 
-def _clock_time(epoch: float) -> str:
-    """An epoch second as the local date and time an events.log line carries."""
-    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(epoch))
+#: An epoch second as the local date and time an events.log line carries:
+#: another name for `local_time.written`.
+_clock_time = local_time.written
 
 
 def _capacity_choice(
@@ -16936,7 +17312,7 @@ def _capacity_choice(
             stage=stage_name,
         )
     except Exception as problem:  # noqa: BLE001 - a record may not undo a choice
-        print(
+        run_display.problem(
             f"the capacity-pause choice to {choice} is acted on, but it could "
             f"not be recorded in events.log: {problem}",
             file=sys.stderr,
@@ -17025,14 +17401,14 @@ def _commit_pause_records(
             f"{undo}",
         )
         if changed and not sha:
-            print(
+            run_display.problem(
                 f"what the pause of {state.story_id} wrote after its pause "
                 f"commit could not be committed on {state.branch}",
                 file=sys.stderr,
             )
             _record_a_pause_record_not_committed(run_dir, state)
     except Exception as problem:  # noqa: BLE001 - recording may not stop a pause
-        print(
+        run_display.problem(
             f"what the pause of {state.story_id} wrote after its pause commit "
             f"could not be committed on {state.branch}: {problem}",
             file=sys.stderr,
@@ -17049,7 +17425,7 @@ def _record_a_pause_record_not_committed(run_dir: Path, state: RunState) -> None
     try:
         save_state(run_dir, state)
     except Exception as problem:  # noqa: BLE001 - recording may not stop a pause
-        print(
+        run_display.problem(
             f"that the pause of {state.story_id} could not commit what it "
             f"left could not be saved in state.json: {problem}",
             file=sys.stderr,
@@ -17255,7 +17631,7 @@ def _capacity_paused(
     and `append_event` stays the single write path for events.
     """
     when = (
-        time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(capacity.reset_at))
+        local_time.written(capacity.reset_at)
         if capacity.reset_at is not None
         else "no known time"
     )
@@ -17903,10 +18279,11 @@ def announce_item_status(
     Nothing here raises, nothing here refuses, and nothing here prints. The
     caller decides where a result is reported, which differs between the two
     call sites: a run's start reports into its own events.log, and a run's
-    completion reports on stderr and appends nothing at all, because after the
-    push the tree stays as the push left it: a line written then would be an
-    uncommitted change in a tracked run directory that no commit of the run
-    takes up.
+    completion says a status not sent on stderr and appends nothing at all,
+    because after the push the tree stays as the push left it: a line written
+    then would be an uncommitted change in a tracked run directory that no
+    commit of the run takes up. Both tell the run's short account what became
+    of the status, for the summary l5-run prints last.
 
     `status` is a token composed into the question and read by nothing here:
     the harness knows the moments and their order, and what one means in a
@@ -18641,10 +19018,13 @@ def _escalates_a_completion_it_cannot_record(complete):
             code = _escalate(
                 run_dir, state, reason,
                 target_root=target_root, harness_root=kwargs.get("harness_root"),
+                failed_write=True if on_a_failed_write else None,
             )
             if put_back:
-                print(f"l5-run: {put_back}", file=sys.stderr)
-            print(f"l5-run: {_what_the_state_file_records(run_dir)}.", file=sys.stderr)
+                run_display.problem(f"l5-run: {put_back}", file=sys.stderr)
+            run_display.problem(
+                f"l5-run: {_what_the_state_file_records(run_dir)}.",
+                file=sys.stderr)
             return code
         finally:
             _drop_state_before_completion(run_dir, target_root, state.story_id)
@@ -18805,7 +19185,7 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # the completion entry so that entry stays the last thing the history
     # says, and appends nothing at all for a run whose account was derived.
     if account.problem:
-        print(
+        run_display.problem(
             f"the account of this run's findings could not be derived: "
             f"{account.problem}",
             file=sys.stderr,
@@ -18980,8 +19360,10 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
         run_dir, state, target_root, report, branch_report, remote
     )
     # The suite-pass publish, the push's sibling and on the item status's
-    # terms: only after a push that landed, said on stderr alone, refusing
-    # nothing and changing no exit status, with nothing retrying it. It writes
+    # terms: only after a push that landed, said in the summary l5-run prints
+    # last where it was published and on stderr alone where it was not,
+    # refusing nothing and changing no exit status, with nothing retrying it.
+    # It writes
     # to no file, because after the push the tree must stay as the push left
     # it. Where the clean-clone record shows the configured test command ran
     # unnarrowed, exited zero and tested exactly the files the pushed tip holds
@@ -19017,19 +19399,21 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # the run leaves; a push that did not land, or could not be attempted at
     # all, appends its account and commits it, again only where the run
     # directory is tracked. The suite-pass publish just above writes to no
-    # file either, and says what it did on stderr. A line the sweep appended
+    # file either: what it did is a clause of the summary, and a pass not
+    # published is said on stderr. A line the sweep appended
     # would leave events.log and execution-history.json changed after the
     # push, so in a target that tracks its run directory the developer's tree
     # would no longer be the tip the remote holds, carrying an uncommitted
     # change nobody asked for and no later commit of this run would take up.
     # So the sweep writes to no file, and what it noted — a configuration
-    # that moved under the run, an entry left waiting and why — is said on the
-    # terminal, beside the ready-to-merge line, where the developer finishing
-    # the story reads it.
+    # that moved under the run, an entry left waiting and why — is said whole
+    # on stderr through the run's problem line, above the summary, where the
+    # developer finishing the story reads it.
     outbox_sweep.sweep(target_root, config or {}, harness_root,
                        notes_to=sys.stderr)
     # The run's completion moment, beside that sweep and reported the way it
-    # is reported: on stderr, appending nothing to events.log, to
+    # is reported: a status that was sent as a clause of the summary, and one
+    # withheld or not sent on stderr, appending nothing to events.log, to
     # execution-history.json or to any other file, for the sweep's reason —
     # after the push the tree stays as the push left it — and because a run
     # that finished is finished whether or not its tracker heard, so a status
@@ -19056,7 +19440,8 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     named = brief_key.story_name_of(state.story_id, story)
     if push is None or not push.may_announce:
         if item_status_would_be_sent(story, config or {}):
-            print(
+            run_display.board_told(False, status=item_update.READY_TO_MERGE)
+            run_display.problem(
                 f"item status {item_update.READY_TO_MERGE} was withheld for "
                 f"{named}: {_withheld_because(push, state.branch)}. "
                 f"{board_hears_through_reconcile(config or {}, state.branch)}",
@@ -19066,14 +19451,17 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     moved = announce_item_status(
         story, config or {}, target_root, item_update.READY_TO_MERGE
     )
+    # A status that was sent is a clause of the summary l5-run prints last; one
+    # that was not is said whole, on stderr, as it always was.
     if moved is not None:
-        print(
-            f"item status {item_update.READY_TO_MERGE} sent for {named}"
-            if moved.published
-            else f"item status {item_update.READY_TO_MERGE} was not sent for "
-            f"{named}: {moved.reason}",
-            file=sys.stderr,
-        )
+        run_display.board_told(moved.published,
+                               status=item_update.READY_TO_MERGE)
+        if not moved.published:
+            run_display.problem(
+                f"item status {item_update.READY_TO_MERGE} was not sent for "
+                f"{named}: {moved.reason}",
+                file=sys.stderr,
+            )
     return 0
 
 
@@ -19101,9 +19489,12 @@ def _publish_suite_pass(
     tip holds outside the record directories, and either the job — the
     adapter's, in this process, or the configured command — is run through
     `item_update.invoke`, the one invocation the item job runs through too, or
-    one line says why nothing was published. Every outcome is one line on stderr: nothing here writes to
-    a file, retries, refuses or changes the run's exit status, and a failure
-    anywhere in it is that one line rather than a raise.
+    one line says why nothing was published. A pass that was published is
+    said as a clause of the summary l5-run prints last; every other outcome is
+    one line on stderr, through the run's problem line, and the summary says
+    no pass was published. Nothing here writes to a file, retries, refuses or
+    changes the run's exit status, and a failure anywhere in it is that one
+    line rather than a raise.
     """
     named = story_named(run_dir, state.story_id)
     try:
@@ -19116,9 +19507,10 @@ def _publish_suite_pass(
             if command is None and not problem:
                 return
         if problem:
-            print(f"no suite pass was published for {named}: the "
-                  f"configuration it runs under was refused: {problem}",
-                  file=sys.stderr)
+            run_display.suite_pass_published(False)
+            run_display.problem(f"no suite pass was published for {named}: the "
+                                f"configuration it runs under was refused: "
+                                f"{problem}", file=sys.stderr)
             return
         artifact = clean_clone_artifact(stages)
         landed = push is not None and push.landed
@@ -19129,8 +19521,9 @@ def _publish_suite_pass(
             commit=push.standing.local_tip if landed else "",
         )
         if decision.question is None:
-            print(f"no suite pass was published for {named}: "
-                  f"{decision.reason}", file=sys.stderr)
+            run_display.suite_pass_published(False)
+            run_display.problem(f"no suite pass was published for {named}: "
+                                f"{decision.reason}", file=sys.stderr)
             return
         # A configured command is handed over as the command line it is, so
         # a command-configured target's pass runs exactly as before.
@@ -19138,17 +19531,17 @@ def _publish_suite_pass(
             command = command.command
         answer = item_update.invoke(command, timeout, decision.question,
                                     target_root)
-        question = decision.question
-        if answer.published:
-            print(f"published the suite pass for {named} on "
-                  f"{question['commit'][:12]} at {question['remote']}, naming "
-                  f"tree {question['tree']}", file=sys.stderr)
-        else:
-            print(f"no suite pass was published for {named}: "
-                  f"{answer.reason}", file=sys.stderr)
+        # A pass that was published is a clause of the summary l5-run prints
+        # last; one that was not is said whole, on stderr, as it always was.
+        run_display.suite_pass_published(answer.published)
+        if not answer.published:
+            run_display.problem(f"no suite pass was published for {named}: "
+                                f"{answer.reason}", file=sys.stderr)
     except Exception as problem:  # noqa: BLE001 - a publish may not fail a completion
-        print(f"no suite pass was published for {named}: {problem}",
-              file=sys.stderr)
+        run_display.suite_pass_published(False)
+        run_display.problem(
+            f"no suite pass was published for {named}: {problem}",
+            file=sys.stderr)
 
 
 def _withheld_because(push: BranchPush | None, branch: str) -> str:
@@ -19192,10 +19585,12 @@ def _report_push(
     withholds the status too.
 
     Where no remote resolves, nothing is spawned and nothing is written: the
-    terminal says the branch exists only in this clone, which the completion
-    report already says. Where the push landed, the terminal says so and
-    nothing is written to any file, so the tip the remote holds is the tip the
-    run leaves. Where it did not land, one account is composed once and used
+    terminal says, on the run's problem line, that the branch exists only in
+    this clone, which the completion report already says. Where the push
+    landed, nothing is printed and nothing is written to any file, so the tip
+    the remote holds is the tip the run leaves: the summary l5-run prints last
+    says it was pushed and names the tip, from what this hands `run_display`.
+    Where it did not land, one account is composed once and used
     three times, identically: printed, appended to events.log as a note — a
     kind that routes to no cross-run history log — and written into the
     report's branch section with every other section byte for byte as it was.
@@ -19260,18 +19655,17 @@ def _report_push(
         _commit_completion_records(run_dir, state, target_root)
         return push
     if not push.remote:
-        print(
+        run_display.pushed(landed=False)
+        run_display.problem(
             f"{state.branch} exists only in this clone: no remote is configured "
             f"for it, so it was not pushed",
             file=sys.stderr,
         )
         return push
     if push.landed:
-        print(
-            f"pushed {state.branch} to {push.remote}, which now holds its tip "
-            f"{push.standing.local_tip[:12]}",
-            file=sys.stderr,
-        )
+        # Said as a clause of the summary l5-run prints last, with the tip.
+        run_display.pushed(landed=True, remote=push.remote,
+                           tip=push.standing.local_tip[:12])
         return push
     try:
         account = push_account(push, target_root)
@@ -19293,17 +19687,20 @@ def _record_push_account(
 ) -> None:
     """Use the one account of a push that did not land, identically, three times.
 
-    Printed on the terminal, appended to events.log as a note — a kind that
-    routes to no cross-run history log — and written into the completion
-    report in place of the branch section `branch_report` was, every other
-    section byte for byte as it was. Each write is guarded on its own and a
-    write that fails is said on the terminal, so nothing here raises.
+    Printed whole on the terminal through the run's problem line, appended to
+    events.log as a note — a kind that routes to no cross-run history log, and
+    that the terminal does not show a second time — and written into the
+    completion report in place of the branch section `branch_report` was,
+    every other section byte for byte as it was. The summary l5-run prints
+    last says the branch was not pushed. Each write is guarded on its own and
+    a write that fails is said on the terminal, so nothing here raises.
     """
-    print(account, file=sys.stderr)
+    run_display.pushed(landed=False, remote=remote)
+    run_display.problem(account, file=sys.stderr)
     try:
         append_event(run_dir, account)
     except Exception as problem:  # noqa: BLE001 - reporting may not fail a completion
-        print(
+        run_display.problem(
             f"the account above could not be appended to events.log: {problem}",
             file=sys.stderr,
         )
@@ -19316,7 +19713,7 @@ def _record_push_account(
             )
         )
     except Exception as problem:  # noqa: BLE001 - reporting may not fail a completion
-        print(
+        run_display.problem(
             f"the completion report's branch section could not be rewritten "
             f"with the account above: {problem}",
             file=sys.stderr,
@@ -19408,7 +19805,7 @@ def _commit_completion_records(
             f"uncommitted.\n",
         )
         if changed and not sha:
-            print(
+            run_display.problem(
                 f"the records {story_named(run_dir, state.story_id)}'s run wrote "
                 f"after its completion "
                 f"commit could not be committed on {state.branch}, so the run "
@@ -19416,7 +19813,7 @@ def _commit_completion_records(
                 file=sys.stderr,
             )
     except Exception as problem:  # noqa: BLE001 - recording may not fail a completion
-        print(
+        run_display.problem(
             f"the records {story_named(run_dir, state.story_id)}'s run wrote "
             f"after its completion "
             f"commit could not be committed on {state.branch}: {problem}",
@@ -19461,7 +19858,7 @@ def _commit_push_record(
         if not changed:
             return
         if not sha:
-            print(
+            run_display.problem(
                 f"the account above could not be committed on {state.branch}, "
                 f"so the run directory is left with it uncommitted",
                 file=sys.stderr,
@@ -19469,7 +19866,7 @@ def _commit_push_record(
             return
         command = push_command(push.remote, state.branch)
         if unconfirmed:
-            print(
+            run_display.problem(
                 f"the account above was committed on {state.branch} as "
                 f"{sha[:12]} ({subject}), a commit made after the push, which "
                 f"{push.remote} does not hold; {command} sends it",
@@ -19480,14 +19877,14 @@ def _commit_push_record(
             "" if push.standing is not None and push.standing.diverged
             else f"; {command} sends it with the rest"
         )
-        print(
+        run_display.problem(
             f"the account above was committed on {state.branch} as "
             f"{sha[:12]} ({subject}), which {push.remote} does not hold "
             f"either{sends}",
             file=sys.stderr,
         )
     except Exception as problem:  # noqa: BLE001 - recording may not fail a completion
-        print(
+        run_display.problem(
             f"the account above could not be committed on {state.branch}: "
             f"{problem}",
             file=sys.stderr,
@@ -19497,15 +19894,18 @@ def _commit_push_record(
 def _report_moved_item_command(
     run_dir: Path, config: dict, target_root: Path
 ) -> None:
-    """Say in the run's events.log where the item job's configuration moved.
+    """Say in the run's events.log, and on its terminal, where the item job's
+    configuration moved.
 
     A run holds the configuration it loaded before the run directory existed,
     so a story whose own work moves the item-update command or the tracker
     block sends its ready-to-merge status the way the tree no longer says. The line is
     appended with the other end-of-run notes, before the completion commit, so
-    a target that tracks its run directory commits it with everything else; a
-    reader meeting "was not sent" on the terminal learns from it whether the
-    command is broken or merely the one the tree has moved on from.
+    a target that tracks its run directory commits it with everything else,
+    and said whole through the run's problem line on standard output, where
+    the note's echo said it before the run's short account took the echo's
+    place: a reader meeting "was not sent" learns there whether the command is
+    broken or merely the one the tree has moved on from.
 
     Nothing routes on it: the status that was sent is the status that was sent,
     the run's exit code is unchanged, and a completion may not fail on a report
@@ -19513,7 +19913,9 @@ def _report_moved_item_command(
     """
     try:
         for moved in tracker.moved(config, target_root, tracker.ITEM):
-            append_event(run_dir, moved.describe())
+            said = moved.describe()
+            run_display.problem(said, file=sys.stdout)
+            append_event(run_dir, said)
     except Exception:  # noqa: BLE001 - noticing may not become a failure
         pass
 
@@ -19526,16 +19928,92 @@ def _report_moved_item_command(
 # resolves the same file. A second l5-run of a story whose lock another process
 # holds is refused before it reads anything about the run's recorded state;
 # once that process has exited, however it exited, the lock is free. The lock
-# is the harness's one exclusive lock taken without waiting, the one the
-# planning lock is also taken through.
+# is taken, and looked at, through the harness's one exclusive lock, which the
+# planning lock and the inspection lock also go through.
+#
+# That lock is also what says whether a run is going, to every command that
+# says so: `l5-status`, the list `l5-run` shows, `l5-watch` and `l5-inspect`.
+# The status on disk does not say it — a killed run still records itself as
+# running, and a run waiting in place for a usage limit records itself as
+# paused while its process lives — so it is asked only where a look at the
+# lock cannot say.
 # --------------------------------------------------------------------------
 
 #: The run lock's file name in the repository's common git directory.
 RUN_LOCK_TEMPLATE = "l5-run-{story_id}.lock"
 
 
+def look_at_runs(common: Path) -> dict[str, exclusive_lock.Look]:
+    """What a look at each story's run lock answers, by story id.
+
+    `common` is the repository's common git directory, as
+    `worktrees.common_git_dir` names it. The stories are the ones whose run
+    lock has a file there, which is every story this harness has run in this
+    repository whether or not it is running now. Nothing is kept, nothing is
+    written and git is not asked. A directory that cannot be listed raises the
+    `OSError` the system gave.
+    """
+    before, after = RUN_LOCK_TEMPLATE.split("{story_id}")
+    return {
+        story_id: look_at_run(common, story_id)
+        for story_id in sorted(
+            path.name[len(before):-len(after)]
+            for path in common.iterdir()
+            if path.name.startswith(before) and path.name.endswith(after)
+        )
+    }
+
+
+def look_at_run(common: Path, story_id: str) -> exclusive_lock.Look:
+    """What a look at one story's run lock answers; see `look_at_runs`."""
+    return exclusive_lock.look(
+        common / RUN_LOCK_TEMPLATE.format(story_id=story_id),
+        f"the run lock for {story_id}",
+    )
+
+
+def run_is_going(look: exclusive_lock.Look, recorded: str) -> bool:
+    """Whether a run is going, from a look at its lock and the status it recorded.
+
+    The lock decides wherever the look could say. Where it could not — the
+    lock has no file, or could not be read — the run is taken at `recorded`,
+    the status its own state holds.
+    """
+    if look.answer == exclusive_lock.CANNOT_SAY:
+        return recorded == RUNNING_STATUS
+    return look.answer == exclusive_lock.HELD
+
+
+def run_working_in(tree: Path, config: dict) -> str:
+    """The story whose run is working in `tree`, or "" where none is.
+
+    A run works in the tree standing on its story's branch, so this is the
+    story whose run lock a process holds and whose branch `tree` stands on.
+    Only a lock a look finds held counts: `l5-inspect` is refused on this
+    answer, and it is refused only for what can be established.
+    """
+    branch = worktrees.standing_branch(tree)
+    common, _ = worktrees.common_git_dir(tree)
+    if not branch or common is None:
+        return ""
+    try:
+        looks = look_at_runs(common)
+    except OSError:
+        return ""
+    for story_id, look in looks.items():
+        if (look.answer == exclusive_lock.HELD
+                and story_branch(config, story_id) == branch):
+            return story_id
+    return ""
+
+
 def take_run_lock(target_root: Path, story_id: str) -> exclusive_lock.ExclusiveLock:
-    """Take the run lock for `story_id` without waiting for it."""
+    """Take the run lock for `story_id` without waiting for its holder.
+
+    Its file is given the time it was taken, which is when this run's process
+    began as far as anything watching can tell: `l5-watch` takes nothing an
+    inspection log held before then for this run's.
+    """
     name = f"the run lock for {story_id}"
     common, problems = worktrees.common_git_dir(target_root)
     if common is None:
@@ -19544,7 +20022,8 @@ def take_run_lock(target_root: Path, story_id: str) -> exclusive_lock.ExclusiveL
             problem=f"{name} could not be located: "
             f"{'; '.join(problems) or 'git named no common directory'}",
         )
-    return exclusive_lock.take(common / RUN_LOCK_TEMPLATE.format(story_id=story_id), name)
+    path = common / RUN_LOCK_TEMPLATE.format(story_id=story_id)
+    return inspection.dated_when_taken(exclusive_lock.take(path, name), path)
 
 
 def _refuse_run_still_going(story_id: str, problem: str) -> int:
@@ -19553,6 +20032,26 @@ def _refuse_run_still_going(story_id: str, problem: str) -> int:
         f"A run of {story_id} is still going in another process:",
         [problem],
         "Let it finish, or stop it, then run the story again.",
+    )
+
+
+def refuse_beside_an_inspection(named: str, tree: Path) -> int | None:
+    """Refuse a run that would work in a tree an `l5-inspect` is going in.
+
+    None where none is. The two would write one findings file and one
+    inspection log, and each could take or lose the other's findings. The run
+    has taken its own lock before this looks at the inspection's, and
+    `l5-inspect` takes its own before it looks at the run's, so of two started
+    together in one tree at least one sees the other.
+    """
+    if not inspection.inspection_going(tree):
+        return None
+    return refuse(
+        f"An l5-inspect is going in the working tree a run of {named} would "
+        f"work in:",
+        [f"it is inspecting {tree}"],
+        "Let it finish, or stop it, then run the story again. Nothing was "
+        "created or changed and no agent was invoked.",
     )
 
 
@@ -19672,7 +20171,7 @@ class StopRecording:
         except Exception as error:  # noqa: BLE001 - reported, never raised
             self.defect = True
             self.failures.append(f"{part} could not be recorded: {error}")
-            print(
+            run_display.problem(
                 f"l5: recording the {self.stop} met a defect in the harness at "
                 f"{part}; its traceback follows:",
                 file=sys.stderr,
@@ -19687,14 +20186,15 @@ class StopRecording:
         if not self.failures:
             return
         for failure in self.failures:
-            print(f"l5: {self.stop} not fully recorded: {failure}", file=sys.stderr)
+            run_display.problem(
+                f"l5: {self.stop} not fully recorded: {failure}", file=sys.stderr)
         try:
             append_event(
                 run_dir,
                 f"{self.stop} not fully recorded: " + "; ".join(self.failures),
             )
         except Exception as error:  # noqa: BLE001 - the terminal is the last place left
-            print(
+            run_display.problem(
                 f"l5: and events.log could not be written either: {error}",
                 file=sys.stderr,
             )
@@ -19750,9 +20250,10 @@ def _stop_on_failed_write(error: OSError) -> int:
     state = _live_run.get("state")
     target_root = _live_run.get("target_root")
     harness_root = _live_run.get("harness_root")
-    print(f"l5-run: {reason}", file=sys.stderr)
+    run_display.stopped_writing()
+    run_display.problem(f"l5-run: {reason}", file=sys.stderr)
     if state is None or run_dir is None:
-        print(
+        run_display.problem(
             "l5-run: the run had no state to record the stop on, so nothing "
             "but this terminal records it; "
             + (_what_the_state_file_records(run_dir) if run_dir else "no run directory exists")
@@ -19761,11 +20262,14 @@ def _stop_on_failed_write(error: OSError) -> int:
         )
         return 2
     state.stopped_on_failed_write = True
+    # Marked on the escalated entry, so the run's short account says the run
+    # stopped because it could not write, from a field rather than the words.
     code = _escalate(
-        run_dir, state, reason, target_root=target_root, harness_root=harness_root
+        run_dir, state, reason, target_root=target_root,
+        harness_root=harness_root, failed_write=True,
     )
     recorded = _what_the_state_file_records(run_dir)
-    print(f"l5-run: {recorded}.", file=sys.stderr)
+    run_display.problem(f"l5-run: {recorded}.", file=sys.stderr)
     return code
 
 
@@ -19779,6 +20283,10 @@ def _stops_when_it_cannot_write(run):
     @functools.wraps(run)
     def run_and_stop(*args, **kwargs):
         _live_run.clear()
+        # The run's short account starts from nothing for every run, so a run
+        # refused before it starts shows nothing of an earlier run in this
+        # process, and its watch on a long step stops however the run ends.
+        run_display.forget()
         try:
             return run(*args, **kwargs)
         except OSError as error:
@@ -19787,6 +20295,7 @@ def _stops_when_it_cannot_write(run):
             return _stop_on_failed_write(error)
         finally:
             _live_run.clear()
+            run_display.stop_watching()
 
     return run_and_stop
 
@@ -20040,6 +20549,16 @@ def run_story(
     # terminal commits — is against the tree the run works in.
     invoked_root = target_root
     run_root = resolve_run_root(invoked_root, config, invoked_branch)
+
+    # Pre-flight: an l5-inspect going in that tree writes the same findings
+    # file and the same inspection log this run's own inspection would. Only a
+    # tree that already stands can hold one. This run's lock was taken by the
+    # wrapper above, before this looks at the inspection's.
+    if not run_root.create:
+        beside = refuse_beside_an_inspection(
+            brief_key.story_name_of(story_id, reading.parsed), run_root.path)
+        if beside is not None:
+            return beside
 
     # Pre-flight: a list of brief kinds the configuration names has to load
     # before any agent is told the kinds or held to them, and nothing falls
@@ -20727,6 +21246,29 @@ def run_story(
         duration_estimates(history_duration_records(history_read),
                            stage_names))
 
+    # Nothing below refuses: the run starts. The run's short account is handed
+    # what its header says — the story named as every line names it, its title,
+    # the workflow, the branch, the folder the run works in and where its
+    # events.log is — and its record of the last run is emptied. It prints
+    # nothing yet: the header is printed once the start or the resume below
+    # is recorded, so a run refused above printed no header and gets no
+    # summary. It is told too whether the target configures the suite-pass job
+    # and whether the run would send the board a status, so the summary of a
+    # run that ends any other way says no suite pass was published, and says
+    # which status, if any, this invocation sent the board.
+    run_display.begin_run(
+        story_id=story_id,
+        story=story_shown,
+        title=story_title(reading.parsed),
+        workflow=workflow_name,
+        branch=state.branch if state else story_branch(config, story_id),
+        folder=target_root,
+        run_dir=run_dir,
+        publishes_suite_pass=tracker.configured(config, tracker.PASS),
+        tells_board=item_status_would_be_sent(reading.parsed, config),
+    )
+    set_pass_in_force({})
+
     # Set by the resume branches below: whether a continuation re-enters the
     # stage it stopped in, which keeps that stage's self-route counts. Which
     # stage a re-entry's resume record is due to is not held here but on the
@@ -21058,11 +21600,12 @@ def run_story(
         )
         _register_live_run(state=state)
         save_state(run_dir, state)
-        # The first line on the console and the first line of events.log both
-        # say which definition is executing as well as which story, because two
-        # definitions differing in their stage list make implementer-then-
-        # documenter ambiguous between a correct refactor and a story that
-        # skipped its tester. The name is already resolved, so this says what
+        # The first line of events.log says which definition is executing as
+        # well as which story, and this entry is what prints the header of the
+        # run's short account, which names both too, because two definitions
+        # differing in their stage list make implementer-then-documenter
+        # ambiguous between a correct refactor and a story that skipped its
+        # tester. The name is already resolved, so this says what
         # the run already knows. The title comes from the reading this run
         # already made, for the reason the id does: a number is not what a
         # developer recognises, and an afternoon that planned several stories
@@ -21120,7 +21663,8 @@ def run_story(
     if fresh_run:
         whole_story = whole_story_estimate(history_read, stage_names)
         if whole_story is not None:
-            append_event(run_dir, whole_story, kind="whole-story-estimated")
+            append_event(run_dir, whole_story, kind="whole-story-estimated",
+                         **whole_story.fields())
 
     # The opportunistic sweep, below every refusing pre-flight and above the
     # first stage invocation. Every check above this point refuses — the
@@ -21177,6 +21721,18 @@ def run_story(
                 f"{story_shown}: {moved.reason}",
                 kind="note",
             )
+            # The terminal shows no note. What became of the status is a
+            # clause of the summary l5-run prints last, and a status that was
+            # not sent is said whole on standard output too, where the note's
+            # echo said it before the run's short account replaced the echo.
+            run_display.board_told(moved.published,
+                                   status=item_update.IN_PROGRESS)
+            if not moved.published:
+                run_display.problem(
+                    f"item status {item_update.IN_PROGRESS} was not sent for "
+                    f"{story_shown}: {moved.reason}",
+                    file=sys.stdout,
+                )
 
     # A branch that already existed was cut from the base as it stood then, and
     # the base has moved since or it has not. Say so once, as a note: what to
@@ -21357,6 +21913,11 @@ def run_story(
         _stage_clock_stopped()
 
         attempt = state.retry_count + 1
+        # Which pass this iteration's steps belong to — the fresh-clone run,
+        # the inspection and the stage — read off the state as it stands now,
+        # so a resumed process labels them as the one that began the pass did.
+        set_pass_in_force(pass_fields(
+            run_dir, stages, state, stage, attempt, rules["max_retries"]))
 
         # The one whole-suite run a pass makes: the configured test command in
         # a fresh clone with the story committed, made before the verifier's
@@ -21672,14 +22233,19 @@ def run_story(
         # are classified by, and no estimate where that cannot be read. The
         # line records that this stage's clock is running with that estimate,
         # so an announcement inside the stage says its time is part of it.
+        # The entry carries the same estimate, and the pass the stage belongs
+        # to, for the start line of the run's short account.
         if rerun is None:
             stage_started_at = time.monotonic()
+            first_pass = first_completion_in_run(run_dir, name)
             append_event(
                 run_dir,
                 _stage_started_line(name, duration_estimate(
-                    name, first_pass=first_completion_in_run(run_dir, name))),
+                    name, first_pass=first_pass)),
                 kind="stage-started",
                 stage=name,
+                estimate_seconds=duration_estimate(name, first_pass=first_pass),
+                **pass_in_force(),
             )
 
         if rerun is None:
@@ -22153,8 +22719,9 @@ def run_story(
                 )
                 # A login stop never waits in place, whatever bound the target
                 # configures: nothing about a lapsed login clears by waiting, and
-                # its console line — the login pause's own event, which
-                # `append_event` prints — has already said how to continue.
+                # its terminal line — the login pause's own event, which the
+                # run's short account prints whole — has already said how to
+                # continue, and the summary l5-run prints last says it again.
                 if result.login is not None:
                     return PAUSE_EXIT_CODE
                 if not capacity_wait(
@@ -22442,8 +23009,9 @@ def run_story(
             # declared scope is granted above as any other finding is; what
             # is added is the announcement, one per extension, in the form
             # the grant lines take and through the same writer, so
-            # events.log, execution-history.json and the console stay
-            # renderings of one write. Where the grant lifted a reasoned
+            # events.log and execution-history.json stay renderings of one
+            # write; the run's terminal shows no grant, which events.log
+            # keeps. Where the grant lifted a reasoned
             # do_not_modify entry the line names the entry the verifier judged
             # and its reading, on the existing kind: the clause is what makes
             # the act greppable, so the history contract is unchanged.
@@ -23317,12 +23885,15 @@ def run_story(
                 # verdict whose corrections go back returns to one anyway, by
                 # way of the stage that makes them, and its repairs wait.
                 if rolled_back and not corrections:
+                    # A going back of its own kind, so the run's short account
+                    # shows it from the kind rather than from these words.
                     append_event(
                         run_dir,
                         "the roll-back after this passing verdict moved the "
                         "branch, so the tree its fresh-clone run tested is not "
                         "the tree as it stands; returning to a verification, "
                         "which runs the suite on the rolled-back tree",
+                        kind="returned-to-verification",
                         stage=name,
                     )
                     continue
@@ -23736,6 +24307,13 @@ def run_story(
                     ),
                     retry_category=target,
                     retry_stage=destination,
+                    # What the run's short account says of the going back:
+                    # the retry, its number and the allowance, and how many
+                    # blocking issues it carries to fix.
+                    pass_kind=run_display.PASS_RETRY,
+                    pass_number=state.retry_count,
+                    pass_allowance=rules["max_retries"],
+                    to_fix=len(verdict.get("blocking_issues") or []),
                 )
                 _stage_clock_stopped()
                 # The retry carries every fix this verdict named, each part
@@ -23792,6 +24370,10 @@ def run_story(
             _stage_clock_stopped()
 
         index += 1
+
+    # Past the loop no stage's pass is in force: what follows — the
+    # completion, and an inspection made after it — belongs to no pass.
+    set_pass_in_force({})
 
     # The loop can end on a re-run's first iteration, on the last stage, and
     # a run that completes carries no record of a check that could not run.

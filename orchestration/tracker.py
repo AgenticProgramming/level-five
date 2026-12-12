@@ -27,6 +27,11 @@ kind — are refused in the words `adapters` gives. Entry points that may refuse
 ask `problems` before any work; the paths that never refuse ask `carrier`,
 take a problem as their reason and do nothing.
 
+An adapter's job is also handed what is declared of the values a brief's
+parts may hold (`Declared`): the target's own list of kinds, whose file the
+configuration names, and the values the harness declares for the other parts.
+A command is handed only the question, and asks for nothing more.
+
 Whichever way a job is carried out, it answers as a command answers: an exit
 status, what it printed on stdout and stderr, and whether it was stopped at
 its bound. Each caller keeps its own reading of that answer, so what each job
@@ -46,7 +51,7 @@ full opens with `CUT_MARK`, since words may have come before it.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import adapters
@@ -100,6 +105,15 @@ UTF8_WIDEST_CHARACTER_BYTES = 4
 #: those characters to be one of UTF-8's widest, so a tail written wholly in
 #: them is still read whole.
 ERROR_READ_BYTES = ERROR_TAIL_LENGTH * UTF8_WIDEST_CHARACTER_BYTES
+
+#: The most characters of an item's text the dedupe answer carries: its
+#: opening, and the rest of the text is never read there. Both adapters cut
+#: an item's summary to it as they compose the item, and the harness cuts a
+#: configured command's to it as it reads the answer, so it is declared here,
+#: where both sides can reach it. Measured on 2026-12-10, it held the first
+#: two paragraphs of three quarters of this repository's open and rejected
+#: briefs. A fetch of one brief answers its body whole and is not held to it.
+ITEM_SUMMARY_LENGTH = 1500
 
 #: What opens a text `tail` cut, so a reader sees that words came before it.
 CUT_MARK = "…"
@@ -222,12 +236,75 @@ class Command:
                            stdout_limit=stdout_limit, stderr_limit=stderr_limit)
 
 
+#: The schema a brief is held to, which declares each part it may carry.
+BRIEF_SCHEMA = "story-brief"
+
+#: The parts of a brief whose values are not written out in that schema: its
+#: kind, filled in from a list of kinds, and its workflow, named as one of
+#: the definitions the harness holds.
+KIND_PART = "category"
+WORKFLOW_PART = "workflow"
+
+
+@dataclass(frozen=True)
+class Declared:
+    """What is declared of the values the parts of a brief may hold.
+
+    `config` is the configuration naming the target's list of kinds and
+    `target_root` the folder its path is read from; with neither, the list is
+    the harness's own. Each answer is read afresh from where it is declared,
+    when a job asks for it, so a job that asks for none reads nothing. The
+    modules that read them are imported inside each body, so no import cycle
+    forms around this one.
+    """
+
+    config: dict = field(default_factory=dict)
+    target_root: str | None = None
+
+    def _kinds_file(self) -> Path:
+        return harness_config.brief_categories_file(
+            Path(self.target_root or "."), self.config)
+
+    def kinds(self):
+        """The target's list of kinds as `story_brief.kind_list` reads it, or
+        None where it cannot be read."""
+        import story_brief
+
+        return story_brief.kind_list(kinds_file=self._kinds_file())
+
+    def values(self, part: str) -> tuple[tuple, str]:
+        """Every value a brief's `part` may hold, in declared order, and "".
+
+        Where what declares them cannot be read, none and why; and for a part
+        the harness holds no list for, such as the area, none and "".
+
+        A kind is one the target's list declares, never a name one of them
+        replaced, since a new brief names a current kind. The other parts are
+        read without that list, so one that cannot be read hides none of them.
+        """
+        import schema_validator
+
+        if part == WORKFLOW_PART:
+            return harness_config.workflow_names(schema_validator.HARNESS_ROOT), ""
+        shape, unreadable = schema_validator.load_schema_or_reason(
+            BRIEF_SCHEMA, None, self._kinds_file() if part == KIND_PART else None)
+        if shape is None:
+            return (), unreadable
+        return tuple(shape["properties"].get(part, {}).get("enum") or ()), ""
+
+
 @dataclass(frozen=True)
 class AdapterJob:
-    """A job carried out in this process by a shipped adapter."""
+    """A job carried out in this process by a shipped adapter.
+
+    `config` is the configuration the adapter was chosen from, which names the
+    target's list of kinds; the adapter's runner is handed what it declares,
+    read against the folder the job runs in (`Declared`).
+    """
 
     chosen: adapters.Chosen
     job: str
+    config: dict = field(default_factory=dict)
 
     def describe(self) -> str:
         return f"the {self.chosen.adapter.name} adapter's {self.job} job"
@@ -238,7 +315,8 @@ class AdapterJob:
         try:
             return runner(self.job, question, self.chosen.settings,
                           timeout=timeout, cwd=cwd, env=env,
-                          stdout_limit=stdout_limit, stderr_limit=stderr_limit)
+                          stdout_limit=stdout_limit, stderr_limit=stderr_limit,
+                          declared=Declared(self.config, cwd))
         except Exception as error:  # noqa: BLE001 - a job answers; it never raises
             return Outcome(1, stderr=(
                 f"{self.describe()} failed: {type(error).__name__}: {error}"
@@ -313,7 +391,7 @@ def carrier(config: dict, job: str):
     if choice.problems:
         return None, "; ".join(choice.problems)
     if choice.chosen is not None:
-        return AdapterJob(choice.chosen, job), ""
+        return AdapterJob(choice.chosen, job, config), ""
     command = choice.commands.get(job)
     if command:
         return Command(command), ""
