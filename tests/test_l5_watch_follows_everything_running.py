@@ -48,7 +48,9 @@ working trees, with each run and each inspection held by a process of its own:
     in, carries no control character, and is handed on as it is printed.
 
 How it is driven. `Watched` makes one look at a time, with a clock the test
-moves, and keeps what was printed. A test has something happen in the middle of
+moves, and keeps what was printed, each line read past the date and time it
+opens with (`past_the_time`), which fails a line opening with none. A test has
+something happen in the middle of
 a look as a lock is looked at (`as_the_watch_looks_at`), or as a line is
 printed (`Watched.held_up_at`), by when the look has read everything it will.
 `l5-watch`'s own entry is driven with the wait between looks replaced by what a
@@ -83,6 +85,7 @@ import exclusive_lock
 import git_process
 import harness_config
 import inspection
+import local_time
 import plan_approval
 import run_status
 import story_coordinator
@@ -180,9 +183,10 @@ class Run:
         self.process = holding(holders, "run", self.root, self.story_id)
 
     def event(self, said: str, when: float = NOW) -> str:
-        """Record an event, and answer it as it is printed."""
+        """Record an event, and answer what is printed after the time and the
+        name it opens with."""
         append(self.events, f"[{stamp(when)}] {said}\n")
-        return f"[{stamp(when)}] {said}"
+        return said
 
     def is_in(self, stage: str) -> None:
         """Have its history say whose turn it is, as a run's does, for a
@@ -207,8 +211,23 @@ class Run:
         return about(self.name, lines)
 
 
+def past_the_time(line: str) -> str:
+    """`line` read past the date and time it opens with: one in brackets that
+    the declared form reads, and a space; or, on a further line of an event,
+    blank space as wide, with what follows standing where it would stand after
+    a time. Fails on a line opening with neither."""
+    opening, closed, rest = line.partition("] ")
+    if closed and opening[:1] == "[" and local_time.read(opening[1:]) is not None:
+        return rest
+    wide = len(f"[{stamp(NOW)}] ")
+    assert line[:wide].isspace() and line[wide:wide + 1].strip(), (
+        f"no date and time opens {line!r}")
+    return line[wide:]
+
+
 def about(name: str, lines: list[str]) -> list[str]:
-    """What the lines opening with `name` go on to say, in order."""
+    """What the lines opening with `name`, past their time, go on to say, in
+    order."""
     return [line[len(name):].strip() for line in lines if line.startswith(f"{name} ")]
 
 
@@ -220,7 +239,8 @@ def inspector_under(name: str, lines: list[str]) -> list[str]:
 
 
 class Watched:
-    """`l5-watch` over one repository, a look at a time, by the test's clock."""
+    """`l5-watch` over one repository, a look at a time, by the test's clock.
+    What it prints is kept read past the time each line opens with."""
 
     def __init__(self, root: Path, **options):
         self.now = NOW
@@ -230,6 +250,7 @@ class Watched:
                                  clock=lambda: self.now, **options)
 
     def _print(self, line: str) -> None:
+        line = past_the_time(line)
         self.printed.append(line)
         for held in [held for held in self._held_up if held[0] in line]:
             self._held_up.remove(held)
@@ -345,7 +366,7 @@ def test_a_run_is_followed_from_before_it_has_made_its_tree(
 
     said = about(name_of(STORY), lines)
     assert tree.name in said[0]
-    assert said[1:] == [f"[{stamp(NOW)}] workflow started",
+    assert said[1:] == ["workflow started",
                         "inspector: The first its inspection says."]
     assert watched.look() == []
     assert process.process.poll() is None
@@ -438,9 +459,9 @@ def test_a_folder_an_earlier_run_left_in_another_tree_is_left_for_the_runs_own(
     assert line.startswith(STORY) and line.endswith(repository.name)
 
     run_dir = a_story_with_a_run(repository, STORY, *BRIEFS[STORY], status=RUNNING)
-    recorded = [f"[{stamp(NOW)}] event number {number}"
-                for number in range(watch.JOINED_EVENTS * 3)]
-    append(run_dir / run_status.EVENTS_LOG, "".join(f"{one}\n" for one in recorded))
+    recorded = [f"event number {number}" for number in range(watch.JOINED_EVENTS * 3)]
+    append(run_dir / run_status.EVENTS_LOG,
+           "".join(f"[{stamp(NOW)}] {one}\n" for one in recorded))
 
     said = about(name_of(STORY), watched.look())
     assert the_tree_of(repository, STORY).name in said[0]
@@ -530,7 +551,7 @@ def test_everything_a_run_writes_is_printed_once_in_order_saying_whose_it_is(
 
 
 def in_its_events(run: Run) -> tuple[Path, str, str]:
-    return run.events, f"[{stamp(NOW)}] a café event\n", f"[{stamp(NOW)}] a café event"
+    return run.events, f"[{stamp(NOW)}] a café event\n", "a café event"
 
 
 def in_its_agents_log(run: Run) -> tuple[Path, str, str]:
@@ -743,7 +764,7 @@ def test_joining_a_run_prints_its_last_events_and_the_end_of_the_log_written_las
 
     speaker = logs[last][3]
     assert said[1:] == [
-        *[f"[{stamp(NOW - 60)}] event number {number}"
+        *[f"event number {number}"
           for number in range(events - watch.JOINED_EVENTS, events)],
         *[f"{speaker}: {speaker} line {number}"
           for number in range(records - watch.JOINED_LINES, records)]]
@@ -785,8 +806,7 @@ def test_a_log_that_could_not_be_read_as_it_was_joined_is_joined_near_its_end_la
 #: The other files of a run, each with a line of it as it is written and as it
 #: is printed, and how many of its last ones joining it prints.
 OTHER_FILES = {
-    "events": (f"[{stamp(NOW)}] {{}}\n".format, f"[{stamp(NOW)}] {{}}".format,
-               watch.JOINED_EVENTS),
+    "events": (f"[{stamp(NOW)}] {{}}\n".format, "{}".format, watch.JOINED_EVENTS),
     "suite": ("{}\n".format, "suite: {}".format, watch.JOINED_LINES),
     "inspected": (words, "inspector: {}".format, watch.JOINED_LINES),
 }
@@ -1517,12 +1537,12 @@ def test_a_fresh_run_in_a_tree_made_again_where_one_stood_is_shown_from_its_firs
     read_to = {path: path.stat().st_size for path in (run.events, run.log)}
 
     run.process.killed()
-    recorded = [f"[{stamp(NOW)}] event number {number}" for number in range(5)]
+    recorded = [f"event number {number}" for number in range(5)]
     spoken = [f"line {number} of the fresh run's" for number in range(5)]
 
     def the_fresh_run_begins() -> None:
         fresh = Run(holders, repository, STORY)
-        append(fresh.events, "".join(f"{one}\n" for one in recorded))
+        append(fresh.events, "".join(f"[{stamp(NOW)}] {one}\n" for one in recorded))
         append(fresh.log, turn("implementer") + "".join(map(words, spoken)))
         for path, size in read_to.items():
             assert path.stat().st_size > size, f"the new {path.name} is shorter"
@@ -1892,7 +1912,7 @@ def test_nothing_a_run_writes_as_it_ends_is_lost(repository, holders, monkeypatc
     said = run.said(watched.look())
 
     assert len(said) == 3 and COMPLETED in said[-1]
-    assert {f"[{stamp(NOW)}] story completed", "verifier: The last words."} == set(said[:2])
+    assert {"story completed", "verifier: The last words."} == set(said[:2])
 
 
 def test_nothing_is_lost_of_a_run_that_starts_the_instant_after_it_was_looked_at(
@@ -2184,13 +2204,13 @@ def test_a_fresh_run_whose_tree_is_made_again_as_a_line_is_printed_is_shown_once
     watched = Watched(repository)
     watched.look()
     append(run.log, words("The last it says."))
-    recorded = [f"[{stamp(NOW)}] event number {number}" for number in range(5)]
+    recorded = [f"event number {number}" for number in range(5)]
 
     def a_fresh_run_begins() -> None:
         run.process.killed()
         git(repository, "worktree", "remove", "--force", str(run.tree))
         fresh = Run(holders, repository, STORY)
-        append(fresh.events, "".join(f"{one}\n" for one in recorded))
+        append(fresh.events, "".join(f"[{stamp(NOW)}] {one}\n" for one in recorded))
 
     watched.held_up_at("The last it says.", a_fresh_run_begins)
     lines = watched.look() + watched.look() + watched.look()
@@ -2334,7 +2354,8 @@ def test_how_long_an_inspection_joined_part_way_was_silent_already_is_counted(
 class Entered:
     """`l5-watch` entered as its script enters it, with each wait between one
     look and the next replaced by the next of `steps`. One that goes on
-    watching with no step left fails, rather than watching for good."""
+    watching with no step left fails, rather than watching for good. What it
+    prints is kept read past the time each line opens with."""
 
     def __init__(self, monkeypatch, capsys, root: Path, *named, steps=(), **options):
         follow, left = watch.follow, list(steps)
@@ -2349,7 +2370,8 @@ class Entered:
             self.status = watch.main(conftest.HARNESS_ROOT, root, *named, **options)
         self.unused = len(left)
         said = capsys.readouterr()
-        self.out, self.err = said.out.split("\n")[:-1], said.err
+        self.out = [past_the_time(line) for line in said.out.split("\n")[:-1]]
+        self.err = said.err
 
 
 def interrupt() -> None:
@@ -2381,7 +2403,7 @@ def test_a_story_named_is_followed_alone_until_its_run_ends_however_it_ends(
     assert watched.err == ""
     assert all(line.startswith(f"{run.name} ") for line in watched.out), watched.out
     said = run.said(watched.out)
-    assert f"[{stamp(NOW)}] said while it was watched" in said
+    assert "said while it was watched" in said
     assert "ended" in said[-1]
 
 
@@ -2600,7 +2622,7 @@ def test_each_line_reaches_a_pipe_as_it_is_printed(repository, holders):
     look_again(started)
     arrived = []
     while (line := started.process.stdout.readline().strip()) not in ("looked", ""):
-        arrived.append(line)
+        arrived.append(past_the_time(line))
 
     assert run.said(arrived) == [recorded]
     assert started.process.poll() is None
@@ -2903,7 +2925,7 @@ def test_a_run_that_starts_while_git_cannot_be_started_is_followed_by_its_number
     run_dir = a_story_with_a_run(repository, STORY, *BRIEFS[STORY], status=RUNNING)
     append(run_dir / run_status.EVENTS_LOG, f"[{stamp(NOW)}] workflow started\n")
     said = about(name_of(STORY), watched.look())
-    assert said[-1] == f"[{stamp(NOW)}] workflow started"
+    assert said[-1] == "workflow started"
 
 
 def test_a_disk_that_drops_out_for_two_looks_has_nothing_printed_over_again(
@@ -3000,8 +3022,7 @@ def its_tree_is_made(root: Path, story_id: str) -> tuple[Path, list[str]]:
     append(inspection.findings_paths(the_tree_of(root, story_id), config_of(root))[1],
            turn("inspector:" + story_inspection.ORIGIN.format(story_id=story_id))
            + words("The first its inspection says."))
-    return run_dir, [f"[{stamp(NOW)}] workflow started",
-                     "inspector: The first its inspection says."]
+    return run_dir, ["workflow started", "inspector: The first its inspection says."]
 
 
 @pytest.mark.parametrize("meets_it", [
@@ -3110,7 +3131,8 @@ def test_a_log_in_another_format_is_followed_by_handing_in_another_renderer(
     def reached(*arguments):
         raise AssertionError("Claude Code's renderer was reached")
 
-    monkeypatch.setattr(claude_log.Renderer, "lines", reached)
+    for reading in ("lines", "timed_lines"):
+        monkeypatch.setattr(claude_log.Renderer, reading, reached)
     made_for: list[Path] = []
 
     class Other:
@@ -3119,9 +3141,9 @@ def test_a_log_in_another_format_is_followed_by_handing_in_another_renderer(
         def __init__(self, tree: Path):
             made_for.append(tree)
 
-        def lines(self, written: str) -> list[str]:
+        def timed_lines(self, written: str) -> tuple[list[str], float | None]:
             kind, _, said = written.partition("|")
-            return [said.upper()] if kind == "say" else []
+            return ([said.upper()] if kind == "say" else []), None
 
     run = Run(holders, repository, STORY)
     elsewhere = twice.another_working_tree(repository)

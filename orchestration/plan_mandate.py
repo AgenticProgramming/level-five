@@ -38,7 +38,6 @@ answer rather than giving this module a second way of writing a declared log.
 """
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, TextIO, TypeVar
@@ -47,6 +46,7 @@ import git_process
 import git_words
 import harness_config
 import launching
+import local_time
 import plan_run_offer
 import requester
 import story_coordinator
@@ -70,9 +70,11 @@ RUN_RECORDED_BY = "l5-run"
 #: which log it reaches.
 CONFERRED_EVENT = "mandate-conferred"
 
-#: The same form events.log and execution-history.json use, so a timestamp in
-#: the block and a timestamp in the log are one form rather than two.
-TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
+#: The form the block's timestamp is written in: another name for the one
+#: `local_time.FORMAT` declares, which events.log and execution-history.json
+#: are written in too, so a timestamp in the block and a timestamp in the log
+#: are one form rather than two.
+TIMESTAMP_FORMAT = local_time.FORMAT
 
 #: Whatever a menu's caller has its answers name.
 T = TypeVar("T")
@@ -270,9 +272,7 @@ def confer(
     """
     story_id = path.stem
     text = path.read_text(encoding="utf-8")
-    conferred_at = time.strftime(
-        TIMESTAMP_FORMAT, time.localtime(now if now is not None else time.time())
-    )
+    conferred_at = local_time.written(now)
     discarded = False
     if carries_a_mandate(text):
         if not discarding:

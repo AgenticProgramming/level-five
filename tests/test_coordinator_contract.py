@@ -24,6 +24,7 @@ import dataclasses
 import json
 import re
 import shutil
+import string
 import subprocess
 import typing
 from datetime import datetime
@@ -32,6 +33,7 @@ from pathlib import Path
 import pytest
 
 import harness_config
+import local_time
 import story_coordinator
 from agent_runner import AgentResult
 from conftest import first_retry_route
@@ -110,12 +112,15 @@ FAIL = {"status": "failed",
 # --------------------------------------------------------------------------
 
 
-#: `events.log`'s frozen line format: `[%Y-%m-%d %H:%M:%S] <message>`. The
-#: message class is deliberately narrow at its first character — a separator
-#: inserted between the bracket and the prose ("] :: started") is exactly the
-#: drift a `.*` tail would wave through.
-LOG_LINE = re.compile(
-    r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] ([A-Za-z0-9][^\n]*)$")
+#: `events.log`'s frozen line format: `[<timestamp>] <message>`. The brackets,
+#: the one space after them and the message class are the line's frozen
+#: structure, and are spelled here. The timestamp's form is not: it is a value
+#: `local_time.FORMAT` declares, so `log_format_problems` reads it from there,
+#: and what this pattern takes for the timestamp is whatever stands in the
+#: brackets. The message class is deliberately narrow at its first character —
+#: a separator inserted between the bracket and the prose ("] :: started") is
+#: exactly the drift a `.*` tail would wave through.
+LOG_LINE = re.compile(r"^\[([^\]\n]*)\] ([A-Za-z0-9][^\n]*)$")
 
 #: Beyond the stage outputs the workflow declares, what a completed run must
 #: leave behind. This is a *required subset*: a run directory carrying more
@@ -204,17 +209,29 @@ def state_contract_problems(state: dict) -> list[str]:
 
 
 def log_format_problems(lines: list[str]) -> list[str]:
-    """Violations of `events.log`'s frozen line format, one string each."""
+    """Violations of `events.log`'s frozen line format, one string each.
+
+    The timestamp is held to the form `local_time.FORMAT` declares, read from
+    there: it must be a text that form reads, and the very text the form
+    writes for the moment it names, so a field cut short or written without
+    its padding is a violation even where a lenient reading would take it.
+    """
+    form = local_time.FORMAT
     problems = []
     for line in lines:
         match = LOG_LINE.match(line)
         if match is None:
             problems.append(f"line does not match [stamp] message: {line!r}")
             continue
+        stamp = match.group(1)
         try:
-            datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S")
+            named = datetime.strptime(stamp, form)
         except ValueError:
-            problems.append(f"timestamp is not %Y-%m-%d %H:%M:%S: {line!r}")
+            problems.append(f"timestamp is not in the declared form {form}: {line!r}")
+            continue
+        if named.strftime(form) != stamp:
+            problems.append(
+                f"timestamp is not as the declared form {form} writes it: {line!r}")
     return problems
 
 
@@ -691,19 +708,69 @@ def test_every_events_log_line_matches_the_frozen_format(shape, request):
     assert log_format_problems(lines) == []
 
 
-@pytest.mark.parametrize("line", [
-    "2026-01-01 00:00:00 implementer stage started",     # no bracketing
-    "[2026-01-01 00:00:00]implementer stage started",    # no separator
-    "[2026-01-01 00:00:00]  implementer stage started",  # two spaces
-    "[2026-01-01 00:00:00] :: implementer stage started",  # a separator added
-    "[2026-01-01T00:00:00] implementer stage started",   # a changed timestamp
-    "[2026-01-01 00:00] implementer stage started",      # no seconds
-    "[01/01/2026 00:00:00] implementer stage started",   # a reordered timestamp
-    "[2026-13-45 99:99:99] implementer stage started",   # a shaped non-date
-])
-def test_the_log_format_assertion_fails_on_a_changed_line(line):
+#: A moment of this module's own, with no two of its fields alike, which the
+#: examples below write in the declared form. Its form is never typed here: a
+#: changed declaration changes what every example is built from, and each
+#: example is broken by what it does to that text, so it stays broken whatever
+#: form is declared.
+LOGGED_AT = datetime(2026, 12, 11, 13, 42, 58)
+MESSAGE = "implementer stage started"
+
+
+def _last_field_dropped(stamp: str) -> str:
+    """`stamp` without its last run of digits, and without the character
+    before that run where it is neither a letter nor a digit."""
+    kept = stamp.rstrip(string.digits)
+    return kept[:-1] if kept and not kept[-1].isalnum() else kept
+
+
+def _fields_reordered(stamp: str) -> str:
+    """`stamp` with its runs of digits in the opposite order, what stands
+    between them left where it is."""
+    runs = re.findall(r"\d+|\D+", stamp)
+    fields = [run for run in runs if run.isdigit()][::-1]
+    return "".join(fields.pop(0) if run.isdigit() else run for run in runs)
+
+
+def _separators_changed(stamp: str) -> str:
+    """`stamp` with every character that is not a digit replaced by one it
+    does not hold."""
+    other = next(one for one in "T/_.|" if one not in stamp)
+    return re.sub(r"\D", other, stamp)
+
+
+#: How a line is broken, each as what it makes of the stamp the declared form
+#: writes. Those that break the frozen structure around the stamp come first,
+#: then those that break the stamp itself.
+BROKEN_LINES = {
+    "no bracketing": lambda stamp: f"{stamp} {MESSAGE}",
+    "no separator": lambda stamp: f"[{stamp}]{MESSAGE}",
+    "two spaces": lambda stamp: f"[{stamp}]  {MESSAGE}",
+    "a separator added": lambda stamp: f"[{stamp}] :: {MESSAGE}",
+    "a zone added to the timestamp": lambda stamp: f"[{stamp} UTC] {MESSAGE}",
+    "the timestamp's last field dropped":
+        lambda stamp: f"[{_last_field_dropped(stamp)}] {MESSAGE}",
+    "the timestamp's fields reordered":
+        lambda stamp: f"[{_fields_reordered(stamp)}] {MESSAGE}",
+    "the timestamp's separators changed":
+        lambda stamp: f"[{_separators_changed(stamp)}] {MESSAGE}",
+    "a shaped non-date": lambda stamp: f"[{re.sub(r'[0-9]', '9', stamp)}] {MESSAGE}",
+}
+
+
+@pytest.mark.parametrize("broken", BROKEN_LINES)
+def test_the_log_format_assertion_fails_on_a_changed_line(broken):
     """Non-vacuity: the pattern catches the bracketing, the separator and the
-    timestamp format, which is what "frozen" has to mean to be worth stating."""
+    timestamp format, which is what "frozen" has to mean to be worth stating.
+    The line each example is made from, the declared form's own text in
+    brackets before the message, is no violation, so each fails for what it
+    changed and not for its moment."""
+    stamp = LOGGED_AT.strftime(local_time.FORMAT)
+    whole = f"[{stamp}] {MESSAGE}"
+    line = BROKEN_LINES[broken](stamp)
+    assert log_format_problems([whole]) == []
+    assert line != whole, "the example changed nothing"
+
     assert log_format_problems([line]), line
 
 

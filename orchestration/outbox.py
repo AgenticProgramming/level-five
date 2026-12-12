@@ -108,6 +108,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import atomic_write
+import local_time
 import schema_validator
 
 #: Where the queue lives beneath a target repository. A constant rather than a
@@ -231,9 +232,11 @@ PARTIAL_SUFFIX = ".partial"
 #: What the queue is read by.
 ENTRY_SUFFIX = ".json"
 
-#: The same form events.log, execution-history.json and the mandate block use,
-#: so a timestamp on an entry and a timestamp in a log are one form.
-TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
+#: The form an entry's timestamps are written in: another name for the one
+#: `local_time.FORMAT` declares, which events.log, execution-history.json and
+#: the mandate block are written in too, so a timestamp on an entry and a
+#: timestamp in a log are one form.
+TIMESTAMP_FORMAT = local_time.FORMAT
 
 #: What a drop says. Composed in one place so the reasons a drop can have
 #: cannot disagree about what a drop looks like.
@@ -374,9 +377,7 @@ def identity_key(identity) -> str:
 
 
 def _now(now: float | None = None) -> str:
-    return time.strftime(
-        TIMESTAMP_FORMAT, time.localtime(now if now is not None else time.time())
-    )
+    return local_time.written(now)
 
 
 # --------------------------------------------------------------------------

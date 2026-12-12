@@ -185,7 +185,6 @@ from __future__ import annotations
 
 import json
 import re
-import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -196,6 +195,7 @@ import filed_query
 import git_process
 import git_words
 import harness_config
+import local_time
 import outbox
 import schema_validator
 import story_brief
@@ -1331,16 +1331,18 @@ class Mark:
 _MARK_READ = re.compile(
     re.escape(INSPECTION_MARK)
     .replace(re.escape("{act}"), f"(?P<act>{BEGAN}|{ENDED})")
-    .replace(re.escape("{when}"),
-             r"(?P<when>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
+    .replace(re.escape("{when}"), "(?P<when>.+?)")
     .replace(re.escape("{said}"), "(?P<said>.*)")
 )
 
 
 def read_mark(line: str) -> Mark | None:
-    """The mark `line` is, or None where it is not one."""
+    """The mark `line` is, or None where it is not one. A mark's time is one
+    `local_time` reads, which is how `_mark` writes it."""
     found = _MARK_READ.fullmatch(line.strip())
-    return Mark(**found.groupdict()) if found else None
+    if found is None or local_time.read(found["when"]) is None:
+        return None
+    return Mark(**found.groupdict())
 
 
 def mark_beginning(target_root: Path, config: dict, arguments=()) -> str:
@@ -1371,7 +1373,7 @@ def mark_ending(target_root: Path, config: dict, report: Report) -> str:
 def _mark(target_root: Path, config: dict, act: str, said: str) -> str:
     _, path = findings_paths(target_root, config)
     line = INSPECTION_MARK.format(
-        act=act, when=time.strftime("%Y-%m-%d %H:%M:%S"),
+        act=act, when=local_time.written(),
         said=" ".join(said.split()))
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -2496,9 +2498,7 @@ def record(target_root: Path, config: dict, report: Report) -> Recorded:
         findings, filed, dropped = counts(report)
         entry = {
             "event": INSPECTION_EVENT,
-            "timestamp": time.strftime(
-                story_coordinator.HISTORY_TIMESTAMP_FORMAT
-            ),
+            "timestamp": local_time.written(),
             "mode": MODE_BROAD,
             "findings": findings,
             "filed": filed,

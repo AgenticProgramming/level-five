@@ -151,9 +151,14 @@ VIOLATIONS = {
         ("test_a_completed_run_ends_completed",
          "test_the_coordinator_writes_no_status_outside_the_pinned_set"),
     ),
+    # story-319 moved the form into `local_time`, so the mutation is repointed
+    # at the line that now writes the stamp through it. It writes a zone after
+    # the stamp the declared form gives, so the stamp is no longer one the form
+    # reads, whatever form is declared, where the mutation before relied on the
+    # form holding a space. The expected failure is the one it was.
     "a changed timestamp format in the events.log line": (
-        [('stamp = time.strftime("%Y-%m-%d %H:%M:%S")',
-          'stamp = time.strftime("%Y-%m-%dT%H:%M:%S")')],
+        [("stamp = local_time.written()",
+          'stamp = local_time.written() + " UTC"')],
         ("test_every_events_log_line_matches_the_frozen_format",),
     ),
     # story-024 moved the summary's composition out of `_escalate` into the
