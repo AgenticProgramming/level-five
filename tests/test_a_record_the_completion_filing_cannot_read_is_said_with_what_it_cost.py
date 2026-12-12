@@ -653,7 +653,9 @@ def fully_written(directory: Path) -> dict[str, Path]:
             story_inspection.fix_part(FOUND["paths"][0],
                                       story_inspection.PART_REPAIR)]}],
         own_acted_on=[{"slug": OWN_ACTED_ON_KEY}],
-        held=[HELD["slug"]])
+        held=[HELD["slug"]],
+        settled_at=[{"slug": SLUG, story_inspection.SETTLED_ENTRY_FIELD: 0,
+                     story_inspection.SETTLED_ATTEMPT_FIELD: FIRST + 1}])
     story_inspection.write_findings(directory, ARTIFACT, FIRST, STORY_ID,
                                     ran=True, findings=[FOUND, OTHER_FOUND])
     story_inspection.write_held(

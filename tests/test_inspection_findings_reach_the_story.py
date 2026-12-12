@@ -2359,8 +2359,7 @@ def test_a_repairable_finding_naming_the_slug_is_acting_on_the_finding(
     assert recorded["acted_on_slugs"] == [OWN_FINDING["slug"]]
     assert [one["slug"] for one in recorded[story_inspection.NOT_STARTED]] == \
         [OWN_FINDING["slug"]]
-    assert story_inspection.acted_on_slugs(run.run_dir, FINDINGS_ARTIFACT,
-                                           1) == ()
+    assert conftest.repaired_slugs(run.run_dir, FINDINGS_ARTIFACT) == ()
     assert routed_markers(run) == [OWN_FINDING["body"]]
     assert filings_of(filings, OWN_FINDING) == 1
 
@@ -2809,16 +2808,24 @@ def test_the_accounting_offers_no_way_to_stop_a_run():
     # `followed`, the findings an earlier stretch's inspection routed, is gone
     # since #704: the accounting reads where every finding of the run stands
     # from the one reading, so nothing hands it what an earlier stretch did.
+    # #704's `again` says the coordinator is asking about the same verdict a
+    # second time, so the note naming its answers is not written twice: an
+    # input to what is said, and no way to stop anything. Its
+    # `first_of_attempt` says whether the verdict is its attempt's first, which
+    # decides whether an `already_fixed` can be used: an input to the rule, and
+    # no way to stop anything either.
     assert list(parameters) == [
         "run_dir", "target_root", "config", "harness_root", "story_id",
         "artifact", "attempt", "verdict", "refused_slugs", "abandoned",
-        "rejected", "refused_files", "decided", "postponed", "own_findings"]
+        "rejected", "refused_files", "decided", "postponed", "own_findings",
+        "again", "first_of_attempt"]
     # No stage list, because it inspects nothing, and no runner, because it
     # invokes nothing — the two the post-story sibling has that this does not.
     assert set(sibling) - set(parameters) == {"stages", "runner"}
     assert set(parameters) - set(sibling) == {
         "artifact", "attempt", "verdict", "refused_slugs", "abandoned",
-        "rejected", "refused_files", "decided", "postponed", "own_findings"}
+        "rejected", "refused_files", "decided", "postponed", "own_findings",
+        "again", "first_of_attempt"}
 
 
 @pytest.mark.parametrize("text", ["", "not json", "[1, 2]"],

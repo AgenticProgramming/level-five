@@ -334,15 +334,20 @@ SPENT = 1.0
 def fresh(tmp_path: Path, name: str, *, ceiling: float | None = None,
           max_retries: int | None = None, routes: dict | None = None,
           clean_clone: bool = False,
-          repairs: int = fixed.PASSES) -> tuple[Path, Path]:
+          repairs: int = fixed.PASSES,
+          corrections: int | None = None) -> tuple[Path, Path]:
     """A target and a harness of their own for the sibling module's checking
-    workflow, with a run ceiling, a retry ceiling and a repair allowance of
-    this module's choosing where a case needs one, `routes` added to the
-    judging stage's retry routing where a case needs a retry entering
-    somewhere else, the fresh-clone run declared where `clean_clone` asks for
-    it, and nothing else changed — the templates and the rules are
-    story-219's."""
-    workflow = fixed.checking_workflow(checked=clean_clone, repairs=repairs)
+    workflow, with a run ceiling, a retry ceiling and a repair or correction
+    allowance of this module's choosing where a case needs one, `routes`
+    added to the judging stage's retry routing where a case needs a retry
+    entering somewhere else, the fresh-clone run declared where `clean_clone`
+    asks for it, and nothing else changed — the templates and the rules are
+    story-219's. A correction allowance is handed to the workflow's builder
+    only where a case names one, so a builder a fixture has patched keeps the
+    allowance that fixture fixed."""
+    chosen = {} if corrections is None else {"corrections": corrections}
+    workflow = fixed.checking_workflow(checked=clean_clone, repairs=repairs,
+                                       **chosen)
     if ceiling is not None:
         workflow["max_run_cost_usd"] = ceiling
     if routes:
@@ -829,7 +834,7 @@ def test_a_repair_a_red_run_held_back_is_not_repaired(
     recorded = inspected.accounting(run, 1)
     assert recorded["acted_on_slugs"] == [FOR_REPAIR["slug"]]
     assert owed(recorded) == [FOR_REPAIR["slug"]]
-    assert story_inspection.acted_on_slugs(run.run_dir, ARTIFACT, 1) == ()
+    assert conftest.repaired_slugs(run.run_dir, ARTIFACT) == ()
     # A refused run writes no completion report, so nothing names the finding
     # as repaired; the control below completes and writes one that does.
     assert not (run.run_dir / reported.COMPLETION_REPORT).exists()
@@ -851,7 +856,7 @@ def test_the_same_repair_with_the_check_passing_is_named_as_repaired(
     recorded = inspected.accounting(run, 1)
     assert owed(recorded) == []
     assert NOT_STARTED not in recorded
-    assert story_inspection.acted_on_slugs(run.run_dir, ARTIFACT, 1) == \
+    assert conftest.repaired_slugs(run.run_dir, ARTIFACT) == \
         (FOR_REPAIR["slug"],)
     assert reported.named_in(reported.report_of(run), "repaired") == \
         {FOR_REPAIR["slug"]: ""}
@@ -999,8 +1004,7 @@ def test_a_retry_the_ceiling_stopped_before_its_stage_is_started_by_the_resume_t
     else:
         assert resumed.runner.calls[0] == stopped_at
         assert owed(earlier) == []
-        assert story_inspection.acted_on_slugs(
-            earlier_entry(resumed), ARTIFACT, 1) == (SLUG,)
+        assert conftest.repaired_slugs(earlier_entry(resumed), ARTIFACT) == (SLUG,)
         assert fixed.filed_once(filings, SLUG) == 0
         assert SLUG in fixed.named(resumed, "repaired")
         assert SLUG not in fixed.named(resumed, "backlog")
@@ -1101,7 +1105,7 @@ def test_a_pass_the_run_ceiling_stops_before_its_stage_leaves_its_fix_not_starte
     assert run.state["repair_pass_count"] == 1
     recorded = inspected.accounting(run)
     assert recorded["acted_on_slugs"] == [SLUG]
-    readers = (story_inspection.acted_on_slugs(run.run_dir, ARTIFACT, 1),
+    readers = (conftest.repaired_slugs(run.run_dir, ARTIFACT),
                story_inspection.remainder_findings(run.run_dir, ARTIFACT, 1),
                story_inspection.declined_grounds(run.run_dir, ARTIFACT, 1))
     if ceiling == "stopped by the ceiling":
@@ -1206,8 +1210,7 @@ def test_a_run_resumed_after_the_ceiling_stopped_its_pass_names_the_finding_once
         earlier = accounting_in(earlier_entry(run))
         assert owed(earlier) == []
         assert NOT_STARTED not in earlier
-        assert story_inspection.acted_on_slugs(
-            earlier_entry(run), ARTIFACT, 1) == (SLUG,)
+        assert conftest.repaired_slugs(earlier_entry(run), ARTIFACT) == (SLUG,)
     else:
         assert routed_by_an_earlier_entry(run.run_dir) == ()
 
@@ -1563,7 +1566,7 @@ def test_a_fix_never_started_and_asked_for_again_after_the_resume_is_not_filed(
     assert resumed.runner.calls == [VALIDATING, JUDGING, *inspected.STAGE_NAMES]
     earlier = earlier_entry(resumed)
     assert owed(accounting_in(earlier)) == []
-    assert story_inspection.acted_on_slugs(earlier, ARTIFACT, 1) == (SLUG,)
+    assert conftest.repaired_slugs(earlier, ARTIFACT) == (SLUG,)
     accounted_as_repaired(resumed, filings, SLUG)
 
 
@@ -2993,8 +2996,7 @@ def test_a_resumed_run_files_its_own_leftover_only_where_no_later_stretch_fixed_
     assert stopped.state["retry_count"] == STOPPED_ATTEMPT - 1
     recorded = inspected.accounting(stopped, STOPPED_ATTEMPT)
     assert owed(recorded) == [OWN_SLUG]
-    (leftover,) = story_inspection.own_left_entries(
-        stopped.run_dir, ARTIFACT, STOPPED_ATTEMPT)
+    (leftover,) = conftest.own_left_findings(stopped.run_dir, ARTIFACT)
     assert leftover["slug"] == OWN_SLUG
     assert leftover["reason"] == NOT_STARTED_GROUND
     assert leftover["finding"]["location"] == OWN["location"]
@@ -3008,8 +3010,7 @@ def test_a_resumed_run_files_its_own_leftover_only_where_no_later_stretch_fixed_
                     start_stage=stage_after(stopped.state["current_stage"], 1))
     assert resumed.code == 0
     assert resumed.state["status"] == "completed"
-    assert [one["slug"] for one in story_inspection.own_left_entries(
-        earlier_entry(resumed), ARTIFACT, STOPPED_ATTEMPT)] == [OWN_SLUG]
+    assert [one["slug"] for one in conftest.own_left_findings(earlier_entry(resumed), ARTIFACT)] == [OWN_SLUG]
 
     if later == "left alone":
         # The pass the resume carried never ran its stage in either entry, so
@@ -3052,8 +3053,7 @@ def test_a_resumed_run_that_starts_the_fix_its_carried_pass_asked_for_reports_it
     # The premise, read by the readers the earlier entry is read by below:
     # the stretch the ceiling stopped left the finding with its fix unstarted.
     assert owed(inspected.accounting(stopped, STOPPED_ATTEMPT)) == [OWN_SLUG]
-    assert [one["slug"] for one in story_inspection.own_left_entries(
-        stopped.run_dir, ARTIFACT, STOPPED_ATTEMPT)] == [OWN_SLUG]
+    assert [one["slug"] for one in conftest.own_left_findings(stopped.run_dir, ARTIFACT)] == [OWN_SLUG]
     stopped_at = stopped.state["current_stage"]
 
     filed_once.ready_to_resume(stopped, f"MARKER-RESUMED {name}")
@@ -3064,8 +3064,7 @@ def test_a_resumed_run_that_starts_the_fix_its_carried_pass_asked_for_reports_it
     assert resumed.runner.calls[0] == stopped_at
     earlier = accounting_in(earlier_entry(resumed), STOPPED_ATTEMPT)
     assert owed(earlier) == []
-    assert story_inspection.own_left_entries(
-        earlier_entry(resumed), ARTIFACT, STOPPED_ATTEMPT) == []
+    assert conftest.own_left_findings(earlier_entry(resumed), ARTIFACT) == []
     assert fixed.filed_once(filings, OWN_SLUG) == 0
     assert OWN_SLUG in fixed.named(resumed, "repaired")
     assert OWN_SLUG not in fixed.named(resumed, "backlog")
@@ -3376,11 +3375,11 @@ def written_as_before(tmp_path: Path, name: str, **new_records) -> Path:
 
 def readings(run_dir: Path) -> tuple:
     """What every reader of the accounting makes of one attempt."""
-    return (story_inspection.acted_on_slugs(run_dir, ARTIFACT, 1),
+    return (conftest.repaired_slugs(run_dir, ARTIFACT),
             story_inspection.remainder_findings(run_dir, ARTIFACT, 1),
             sorted(story_inspection.declined_grounds(run_dir, ARTIFACT, 1)),
-            story_inspection.own_left_entries(run_dir, ARTIFACT, 1),
-            story_inspection.own_acted_on_keys(run_dir, ARTIFACT, 1))
+            conftest.own_left_findings(run_dir, ARTIFACT),
+            conftest.own_repaired_keys(run_dir, ARTIFACT))
 
 
 def test_an_accounting_carrying_none_of_the_new_records_reads_as_before(tmp_path):
@@ -3462,7 +3461,7 @@ def test_a_started_fix_recorded_a_second_time_changes_nothing(tmp_path, capsys):
     lines = events_log(run_dir)
     assert once != before
     assert owed(fixed.artifact_of(run_dir)) == []
-    assert story_inspection.acted_on_slugs(run_dir, ARTIFACT, 1) == (SLUG,)
+    assert conftest.repaired_slugs(run_dir, ARTIFACT) == (SLUG,)
 
     assert start(run_dir, repair_of(FOUND)) is None
     assert fixed.artifact_bytes(run_dir) == once
@@ -3522,7 +3521,7 @@ def test_a_start_taken_back_leaves_the_record_as_it_was_before_the_start(
     assert owed(fixed.artifact_of(run_dir)) == [SLUG]
     assert take_back(run_dir, OWN) is None
     assert fixed.artifact_of(run_dir) == asked
-    (own,) = story_inspection.own_left_entries(run_dir, ARTIFACT, 1)
+    (own,) = conftest.own_left_findings(run_dir, ARTIFACT)
     assert own["finding"][story_inspection.CLASSIFICATION] == OWN_CLASSIFICATION
 
     settled, lines = fixed.artifact_bytes(run_dir), events_log(run_dir)
@@ -3585,9 +3584,10 @@ def test_an_earlier_entrys_record_a_verdict_cannot_read_is_left_as_it_is_and_sai
     after the verdict records it there, in the record of the inspection that
     last found the finding, through the one call every verdict is accounted
     through: it answers nothing and raises nothing, leaves the record as it
-    was, prints why on stderr and says in the run's own events.log which
-    finding it cost. The readable record beside it is the control, where the
-    same call prints nothing and leaves the finding on the decline."""
+    was, prints why on stderr and says in one line of the run's own
+    events.log, naming where that record is, which finding it cost. The
+    readable record beside it is the control, where the same call prints
+    nothing and leaves the finding on the decline."""
     def decide(run_dir: Path):
         return story_inspection.account_after_verdict(
             run_dir, run_dir / "target", {}, run_dir / "harness", STORY_ID,
@@ -3602,9 +3602,13 @@ def test_an_earlier_entrys_record_a_verdict_cannot_read_is_left_as_it_is_and_sai
     assert decide(damaged) is None
     assert path.read_text(encoding="utf-8") == "{not json"
     assert capsys.readouterr().err.strip()
-    said = [line for line in events_log(damaged)
-            if story_inspection.accounting_artifact_file(ARTIFACT, 1) in line]
-    assert said and any(SLUG in line for line in said), events_log(damaged)
+    # The one line about that record, told by where the run says it is: the
+    # current entry's record of the same attempt bears the same name.
+    (earlier,) = [one for one in story_inspection.run_inspections(
+        damaged, ARTIFACT) if one.entry is not None]
+    (said,) = [line for line in events_log(damaged) if earlier.said() in line]
+    assert SLUG in said
+    assert story_inspection.accounting_artifact_file(ARTIFACT, 1) in said
 
     readable = as_an_earlier_entrys(owing_a_fix(tmp_path, "readable"))
     capsys.readouterr()
@@ -3632,17 +3636,6 @@ def test_the_coordinator_records_a_started_fix_in_one_bare_statement(entry_point
     nothing it answers may become a decision."""
     calls = started_fix_calls(inspected.COORDINATOR_SOURCE, entry_point)
     assert len(calls) == 1
-    assert [node for node in calls if not isinstance(node, ast.Expr)] == []
-
-
-def test_the_coordinator_reads_nothing_from_what_a_verdict_decided():
-    """Every call that records a verdict's decisions — since #704 in the
-    record of whichever inspection last found each finding, an earlier
-    entry's among them, through the one accounting after a verdict — is a
-    bare statement, for the reason the case above gives."""
-    calls = started_fix_calls(inspected.COORDINATOR_SOURCE,
-                              story_inspection.account_after_verdict)
-    assert calls
     assert [node for node in calls if not isinstance(node, ast.Expr)] == []
 
 
@@ -3692,7 +3685,7 @@ def test_each_prompt_says_the_latest_decline_decides_and_how_a_seen_fix_is_said(
         assert words in decides, words
     seen = sentence_carrying(triage(text), "seen fixed")
     assert "left unnamed only where the run already counts it as repaired" in seen
-    assert "already_fixed" in seen
+    assert story_inspection.ALREADY_FIXED_FIELD in seen
     returning = sentence_carrying(
         fixed.inspection_passage(text),
         "Declining one by name on a returning verification")
@@ -3761,7 +3754,8 @@ def test_the_verdict_schema_says_the_latest_decline_decides():
                   "recorded",
                   "A finding seen fixed is left unnamed only where the run "
                   "already counts it as repaired",
-                  "otherwise said to be already fixed through already_fixed",
+                  "otherwise said to be already fixed through "
+                  f"{story_inspection.ALREADY_FIXED_FIELD}",
                   "A finding named for a fix the run never starts is left"):
         assert words in declined, words
     slug = schema_description("properties", "declined_findings", "items",

@@ -2595,7 +2595,12 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "of findings the run still holds is, how to answer each, that one part "
         "of a fix asked for leaves the others owed and that the verifier's own "
         "slugs differ from every slug the run holds. A fixture prompt would "
-        "say nothing about what either verifier is told",
+        "say nothing about what either verifier is told. The one target it "
+        "gives kinds of brief of its own holds the list the kinds module "
+        "builds — the harness's own less one kind and plus one — and every "
+        "kind it files under is read off that list rather than typed, so a "
+        "change to the harness's list changes which kinds it uses and not "
+        "what it asserts",
     "test_forced_adaptation_declaration.py":
         "its plan-time half runs against a fixture workflow and fixture roots "
         "it builds, where the restricted stage and its prefix are inputs. What "

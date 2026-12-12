@@ -206,7 +206,6 @@ COST_UNFILED = story_inspection.COST_UNFILED
 COST_BESIDE = story_inspection.COST_BESIDE
 COST_WORDLESS = story_inspection.COST_WORDLESS
 COST_SUGGESTION = story_inspection.COST_SUGGESTION
-COST_NOTHING_DECIDED = story_inspection.COST_NOTHING_DECIDED
 COST_NOTHING = story_inspection.COST_NOTHING
 COST_FILED_ELSEWHERE = story_inspection.COST_FILED_ELSEWHERE
 cost_said = costs.cost_said
@@ -745,7 +744,7 @@ SITUATIONS = {
         OTHER_SLUG, COST_UNFILED),
     "a finding no verdict accounted": Situation(
         never_accounted, FINDINGS_KIND, costs.at(FINDINGS_RECORD),
-        ROUTED_LIST, OTHER_SLUG, COST_NOTHING_DECIDED),
+        ROUTED_LIST, OTHER_SLUG, COST_UNFILED),
     "a finding beside the change": Situation(
         holding_beside, HELD_KIND, costs.at(HELD_RECORD), BESIDE_LIST,
         PLANTED_BESIDE["slug"], COST_BESIDE),
@@ -759,9 +758,9 @@ SITUATIONS = {
 }
 
 #: The costs that take the entry's finding out of what is filed. Since #704 a
-#: routed finding no verdict accounted is sent on from a record that holds it
-#: whole, so one nothing was decided about is among them.
-NOT_FILED = (COST_UNFILED, COST_BESIDE, COST_NOTHING_DECIDED)
+#: routed finding no verdict accounted is sent on, so one whose entry is left
+#: out could not be filed, as one a verdict left could not.
+NOT_FILED = (COST_UNFILED, COST_BESIDE)
 
 
 @pytest.mark.parametrize("situation", list(SITUATIONS))
@@ -1042,13 +1041,14 @@ def test_a_finding_nothing_was_decided_about_left_out_and_filed_from_another_ent
     The filing files that finding once, from the earlier entry's record, as
     the readable run does. Its line names the current entry's findings
     record, once on stderr and once in events.log, and says of the entry
-    left out that it was filed from another entry's record — and not that
-    nothing was decided about it and it is not filed.
+    left out that it was filed from another entry's record — and not that it
+    could not be filed.
 
     The controls: the readable run, which files the finding once and names
     the record in no line; and the same run whose earlier entry left the
     other finding, where nothing files the entry left out and the same
-    clause says nothing was decided about it.
+    clause says it could not be filed, since no verdict reached it and its
+    text is not at hand (#704).
     """
     filing = ([OTHER_FOUND], costs.DECLINING_OTHER)
     readable = unaccounted_beside_an_earlier_entry(tmp_path, "readable",
@@ -1081,11 +1081,11 @@ def test_a_finding_nothing_was_decided_about_left_out_and_filed_from_another_ent
     assert filed == 1
     for clause in clauses:
         assert cost_said(clause, OTHER_SLUG) == COST_FILED_ELSEWHERE
-        assert COST_NOTHING_DECIDED not in clause
+        assert COST_UNFILED not in clause
     filed, clauses = said["left by no entry"]
     assert filed == 0
     for clause in clauses:
-        assert cost_said(clause, OTHER_SLUG) == COST_NOTHING_DECIDED
+        assert cost_said(clause, OTHER_SLUG) == COST_UNFILED
 
 
 # --------------------------------------------------------------------------
@@ -1589,6 +1589,13 @@ def planted_as_inspected(monkeypatch, *plants):
         yield planted
 
 
+#: What the completion line adds where one finding the run would send on
+#: could not be filed for want of its text.
+UNFILED_FOR_WANT_OF_TEXT = (
+    "; 1 of the findings left could not be filed, because their findings "
+    "record could not be read or left their entry out")
+
+
 def what_the_run_did(run) -> dict:
     """Everything a run did with the findings beside a left-out one, by
     where it went: what the judging stage was handed on each entry, but for
@@ -1619,16 +1626,19 @@ def test_across_a_whole_run_the_findings_beside_a_left_out_one_go_exactly_where_
 
     Every finding beside the left-out entries is handed to the judging
     stage, accounted, filed, counted on the completion line, reported and
-    kept exactly as in the run whose records never held them: the judging
+    kept exactly as in the run whose records never held them — the
+    completion line saying beside those counts, since #704, that one finding
+    could not be filed for want of its text, the left-out routed one, which
+    the run would send on: the judging
     stage is handed the very record that run was handed, finding for
     finding. Beside those findings, on every entry of the judging stage —
     the first, and the verification the correction pass returns to — it is
     handed the coordinator's statement naming the entry left out and what
     failed. The first verdict names the findings record and its left-out
     entry in events.log, and the filing's line names the entry left out of
-    each record with what it cost — the routed one nothing was decided
-    about, the one beside the change not filed, and each suggestion not
-    read.
+    each record with what it cost — the routed one, which no verdict reached,
+    could not be filed, the one beside the change not filed, and each
+    suggestion not read.
 
     The control is the run whose records never held the damaged entries,
     which names neither record in any line and is handed no statement on
@@ -1662,7 +1672,30 @@ def test_across_a_whole_run_the_findings_beside_a_left_out_one_go_exactly_where_
             run = costs.whole_run(tmp_path, f"whole-{costs.slugged(label)}")
         capsys.readouterr()
         assert planted, label
-        assert what_the_run_did(run) == did, label
+        done = what_the_run_did(run)
+        # Since #704 the left-out routed finding, which no verdict reached, is
+        # one the run would send on: where it keeps its slug, the report and
+        # the judgement log name it as one that could not be filed, on the
+        # ground no verdict reached it, and the completion line counts it.
+        # Everything else is the control's, exactly.
+        planted = PLANTED_ROUTED["slug"]
+        kept_planted = done["kept"].pop(planted, None)
+        reported_planted = [section for section, named in done["reported"].items()
+                            if isinstance(named, dict)
+                            and named.pop(planted, None) is not None]
+        completion = done.pop("completion")
+        assert done == {name: value for name, value in did.items()
+                        if name != "completion"}, label
+        assert [line.replace(UNFILED_FOR_WANT_OF_TEXT, "")
+                for line in completion] == did["completion"], label
+        assert all(UNFILED_FOR_WANT_OF_TEXT in line for line in completion) \
+            is (kept_planted is not None), label
+        if kept_planted is not None:
+            assert kept_planted[judgements.JUDGEMENT] == \
+                story_inspection.LEFT_TO_BE_FILED, label
+            assert kept_planted[judgements.JUDGEMENT_WORDS] == \
+                story_inspection.NO_VERDICT_GROUND, label
+            assert reported_planted, label
 
         findings = story_inspection.read_findings(run.run_dir, ARTIFACT, FIRST)
         held = story_inspection.read_held(run.run_dir, ARTIFACT, FIRST)
@@ -1679,7 +1712,7 @@ def test_across_a_whole_run_the_findings_beside_a_left_out_one_go_exactly_where_
         assert routed_left.named in note and routed_left.problem in note, label
         assert costs.names_record(line, HELD_RECORD), label
         assert cost_said(costs.clause_naming(line, FINDINGS_RECORD),
-                         routed_left.named) == COST_NOTHING_DECIDED, label
+                         routed_left.named) == COST_UNFILED, label
         held_clause = costs.clause_naming(line, HELD_RECORD)
         for one in held.left_out:
             assert cost_said(held_clause, one.named) == (

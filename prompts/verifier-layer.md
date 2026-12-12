@@ -695,7 +695,8 @@ silent. On a returning verification, naming a finding in an entry counts even
 where an earlier verdict left it, so one passed over or declined before is
 acted on once you name it now; every part of its fix an earlier verdict asked
 for and nobody made — one the coordinator refused, one a spent allowance or a
-wait kept from being made, one whose stage a resume or a retry entered past —
+wait kept from being made, one whose stage a resume or a retry entered past,
+a repair the coordinator put back —
 stays owed until an entry asks for that very part again and its stage starts
 it, and a finding you leave unnamed keeps what was decided before. Declining
 one by name on a returning verification decides it as well, one an earlier

@@ -116,6 +116,7 @@ from typing import Callable, NamedTuple
 import pytest
 
 import atomic_write
+import conftest
 import schema_validator
 import story_coordinator
 import story_inspection
@@ -186,7 +187,9 @@ SPENT = "MARKER-ENTRY-SPENT the correction allowance was already spent"
 #: those left, the left entries of routed findings and of the checking
 #: stage's own, the fixes not started, and the checking stage's own findings
 #: acted on — as the record's writer and readers name them. Every other list
-#: the schema declares is derived from the left entries.
+#: the schema declares is derived from the left entries, or says only where
+#: the verdict that settled a finding stood, and an entry of it costs no
+#: finding.
 ROUTED_LIST, ACTED_LIST, LEFT_LIST = ("routed_slugs", "acted_on_slugs",
                                       "remainder_slugs")
 DECLINED_LIST, OWN_LEFT_LIST = "declined", "own_left"
@@ -494,7 +497,8 @@ def every_field_written(directory: Path) -> dict:
     about it could not be read — one of the values the module declares for
     it — under both lists of left entries, beside fixes not started of both
     kinds and a finding of the checking stage's own acted on, each carrying
-    its words."""
+    its words, and where a verdict that settled the acted-on finding
+    stood."""
     directory.mkdir(parents=True, exist_ok=True)
 
     def everything(key: str) -> dict:
@@ -524,7 +528,10 @@ def every_field_written(directory: Path) -> dict:
                       FINDING_PART: OWN_ACTED,
                       story_inspection.OWED_FIELD: OWED}],
         own_acted_on=[{SLUG_PART: OWN_ACTED_KEY, FINDING_PART: OWN_ACTED}],
-        held=[HELD_KEY])
+        held=[HELD_KEY],
+        settled_at=[{SLUG_PART: ACTED["slug"],
+                     story_inspection.SETTLED_ENTRY_FIELD: 0,
+                     story_inspection.SETTLED_ATTEMPT_FIELD: FIRST + 1}])
     return json.loads((directory / DECISIONS_RECORD).read_text(encoding="utf-8"))
 
 
@@ -839,27 +846,36 @@ def test_every_damage_read_off_the_schema_is_left_out_and_named_and_the_record_s
 
 
 def readers_say(directory: Path) -> dict:
-    """What each reader of the first attempt's decisions record answers, by
-    finding — the readers the filing at completion, the completion report,
-    the judgement log and the coordinator read the record through."""
+    """What the harness reads of the first attempt's decisions record, by
+    finding: where each finding stands, as the one reading every reader of
+    the run's findings takes it from answers it — the filing at completion,
+    the completion report, the judgement log, the accounting after a verdict
+    and what the verifier is handed (#704) — beside the routed slugs the
+    coordinator reads to word its events and the remainder and grounds the
+    completion line counts."""
+    stands = story_inspection.where_findings_stand(directory, ARTIFACT)
+
+    def standing(*states, own: bool = False) -> set:
+        return {slug for slug, stand in stands.items()
+                if (stand.kind == story_inspection.OWN) is own
+                and stand.state in states}
+
     return {
         "routed": set(story_inspection.routed_slugs(directory, ARTIFACT, FIRST)),
-        "acted on": set(story_inspection.acted_on_slugs(directory, ARTIFACT,
-                                                        FIRST)),
-        "own acted on": set(story_inspection.own_acted_on_keys(
-            directory, ARTIFACT, FIRST)),
-        "dropped": set(story_inspection.dropped_slugs(directory, ARTIFACT,
-                                                      FIRST)),
-        "abandoned": set(story_inspection.abandoned_slugs(directory, ARTIFACT,
-                                                          FIRST)),
-        "never started": set(story_inspection.fixes_never_started(
-            directory, ARTIFACT, FIRST)),
+        "acted on": standing(story_inspection.REPAIRED),
+        "own acted on": standing(story_inspection.REPAIRED, own=True),
+        "dropped": standing(story_inspection.DROPPED),
+        "abandoned": {slug for slug, stand in stands.items()
+                      if stand.state == story_inspection.LEFT
+                      and isinstance(stand.entry, dict)
+                      and stand.entry.get("abandoned")},
+        "never started": (standing(story_inspection.ASKED)
+                          | standing(story_inspection.ASKED, own=True)),
         "left": {one["slug"] for one in story_inspection.remainder_findings(
             directory, ARTIFACT, FIRST)},
         "grounds": story_inspection.declined_grounds(directory, ARTIFACT, FIRST),
         "own left": {one[SLUG_PART]: one for one in
-                     story_inspection.own_left_entries(directory, ARTIFACT,
-                                                       FIRST)},
+                     conftest.own_left_findings(directory, ARTIFACT)},
     }
 
 
@@ -1376,6 +1392,42 @@ SITUATIONS = {
 }
 
 
+#: What the filing at completion files from each situation's directory
+#: whole: of each finding named, the ground its brief closes with, or
+#: `NOT_FILED`. Each names a finding the whole directory files, so a filing
+#: that could not run at all fails there; where the situation's finding is
+#: one the whole directory files, it is that finding, and where an entry
+#: costs no finding, the finding beside it the record leaves with a reason.
+FILED_WHOLE = {
+    "a finding the filing files": {
+        ACTED["slug"]: NOT_FILED, DECLINED["slug"]: DECLINE_REASON},
+    "an entry that costs no finding": {DECLINED["slug"]: DECLINE_REASON},
+    "a finding of its own whose words do not read": {
+        OWN_LEFT_KEY: DECLINE_REASON},
+    "a finding whose text is not at hand": {
+        ACTED["slug"]: NOT_FILED, DECLINED["slug"]: DECLINE_REASON},
+    "a finding a later attempt's record decides": {
+        DECLINED["slug"]: DECLINE_REASON},
+    "a finding named only to be left on an attempt before the last": {
+        NAMED_ONLY_SLUG: DECLINE_REASON},
+    "a finding a later entry repaired": {
+        DECLINED["slug"]: NOT_FILED, OWN_LEFT_KEY: DECLINE_REASON},
+    "a finding filed from another entry's record": {
+        DECLINED["slug"]: DECLINE_REASON},
+    "a finding an earlier record dropped and a later one declined": {
+        DECLINED["slug"]: DECLINE_REASON},
+    "a finding of its own an earlier record dropped and a later one declined": {
+        OWN_LEFT_KEY: DECLINE_REASON, DECLINED["slug"]: DECLINE_REASON},
+}
+
+#: The situations whose finding one slug names for both readers: the words
+#: its brief is filed in are the inspection's, never the checking stage's.
+IN_THE_INSPECTIONS_WORDS = {
+    "a finding of its own an earlier record dropped and a later one declined":
+        DECLINED["body"],
+}
+
+
 @pytest.mark.parametrize("situation", list(SITUATIONS))
 def test_the_filing_names_once_each_damaged_decisions_entry_with_what_it_cost(
         tmp_path, capsys, situation):
@@ -1394,23 +1446,39 @@ def test_the_filing_names_once_each_damaged_decisions_entry_with_what_it_cost(
     all. The finding is filed, closing with what the situation says, or not
     filed, as the cost says.
 
-    A drop costs the entry nothing whichever reader raised the copy the entry
-    is about: one an inspection routed, or one the checking stage raised
-    itself, where an earlier entry's inspection routed the defect under the
-    same slug and that entry's verdict dropped it.
+    One slug is one finding of the run whichever reader raised the copy an
+    entry is about — one an inspection routed, or one the checking stage
+    raised itself under the slug an earlier entry's inspection routed — so a
+    later decline by name of a finding an earlier record dropped has it
+    filed once, in the inspection's words, closing with that decline's
+    reason, or with the damaged-decision ground where that decline's entry is
+    the damaged one (#704).
 
     The control is the whole directory, which the filing says nothing naming
-    the decisions record of.
+    the decisions record of, and from which it files each finding as
+    `FILED_WHOLE` says — so the absence of a line is the absence of damage
+    and not of a filing that could not run.
     """
     case = SITUATIONS[situation]
 
     whole = case.build(tmp_path, "whole")
     record = case.locate(whole).relative_to(whole).as_posix()
     capsys.readouterr()
-    costs.file_at_completion(whole, costs.completion_place(tmp_path,
-                                                           "whole-filing"))
+    whole_place = costs.completion_place(tmp_path, "whole-filing")
+    costs.file_at_completion(whole, whole_place)
     assert costs.lines_naming(printed(capsys) + every_path.events_log(whole),
                               record) == []
+    filed_whole = closings(whole_place.target)
+    expected = FILED_WHOLE[situation]
+    assert any(ground is not NOT_FILED for ground in expected.values())
+    for key, ground in expected.items():
+        if ground is NOT_FILED:
+            assert key not in filed_whole, (key, filed_whole)
+        else:
+            assert ground in filed_whole[key], (key, filed_whole)
+    if situation in IN_THE_INSPECTIONS_WORDS:
+        body = costs.briefs_in(whole_place.target)[case.key]["body"]
+        assert body.startswith(IN_THE_INSPECTIONS_WORDS[situation]), body
 
     damaged = case.build(tmp_path, "damaged")
     path = case.locate(damaged)

@@ -647,6 +647,17 @@ def accounting_lines(run_dir: Path) -> list[str]:
         encoding="utf-8").splitlines() if "accounting for the findings" in line]
 
 
+def owed_of(run_dir: Path, slug: str = "") -> list:
+    """What the accounting records as still owed of a finding's fix the run
+    has not started: the parts its entry among the fixes not started holds,
+    which a later verdict leaving the finding carries onto its left entry
+    (#704)."""
+    recorded = json.loads(accounting_bytes(run_dir))
+    return next((one[story_inspection.OWED_FIELD]
+                 for one in recorded.get(story_inspection.NOT_STARTED) or ()
+                 if one["slug"] == (slug or SLUG)), [])
+
+
 def refusing(*halves: dict, verifier_declined: list | None = None):
     """The verdict the coordinator hands the accounting for `halves`, each
     refused, beside the routed slugs it names — through the coordinator's own
@@ -714,6 +725,8 @@ def test_the_amendment_moves_the_slug_with_the_refusal_as_its_reason(accounted):
     refusal = story_coordinator.refusal_reason(
         inspected_check(REFUSED_ON_RETURN).refused[0])
     assert handed["declined_findings"][-1]["reason"] == refusal
+    owed = owed_of(accounted)
+    assert owed
 
     account(accounted, handed, refused_slugs=named)
     recorded = json.loads(accounting_bytes(accounted))
@@ -725,17 +738,18 @@ def test_the_amendment_moves_the_slug_with_the_refusal_as_its_reason(accounted):
     (entry,) = recorded["declined"]
     # `abandoned` false: what moved this slug was a refused scope extension
     # and not a spent pass allowance, and story-213's marker is what tells the
-    # two apart on an entry the amendment wrote. `owed` (#704's, in place of
-    # story-221's `refused_files`) is empty because this call names the
-    # refused slug alone and no file a bound refused of it, and
-    # `decision_rejected` is false because no
+    # two apart on an entry the amendment wrote. What is owed (#704's, in
+    # place of story-221's `refused_files`) is what the first verdict asked
+    # for and no stage started, carried onto the left entry, since this call
+    # names no file a bound refused of the finding; and `decision_rejected`
+    # is false because no
     # decision was rejected. Compared field by field, every other field held
     # to saying nothing, so a marker a later story writes on every entry —
     # story-238's drop as wrong, restatement and what could not be read — is
     # held to what it says rather than the entry's field list being pinned.
     expected = {"slug": SLUG, "reason_given": True, "reason": refusal,
                 "dropped": False, "abandoned": False,
-                "owed": [], "decision_rejected": False}
+                story_inspection.OWED_FIELD: owed, "decision_rejected": False}
     assert as_far_as(entry, expected) == (expected, {})
     assert recorded["declined_with_reason"] == 1
     assert recorded["declined_without_reason"] == 0
@@ -760,6 +774,8 @@ def test_the_amendment_records_the_slug_declined_without_a_reason_where_none_is_
     """A verdict naming the refused slug in no declined entry: the slug still
     moves, recorded as declined without a reason, and the event says the
     verdict records none."""
+    owed = owed_of(accounted)
+    assert owed
     account(accounted, repairing(), refused_slugs=(SLUG,))
     recorded = json.loads(accounting_bytes(accounted))
     assert recorded["remainder_slugs"] == [SLUG]
@@ -767,11 +783,11 @@ def test_the_amendment_records_the_slug_declined_without_a_reason_where_none_is_
     # `dropped` false: a slug moved here by a refused scope extension is
     # left for the backlog and never dropped, whatever else the verdict said.
     # `abandoned` false for the reason above it: no allowance was spent here.
-    # `owed` and `decision_rejected` empty and false for the reason the test
-    # above gives, and compared field by field for the reason it gives too.
+    # What is owed and `decision_rejected` for the reason the test above
+    # gives, and compared field by field for the reason it gives too.
     # No reason was recorded, so the entry carries no reason field.
     expected = {"slug": SLUG, "reason_given": False, "dropped": False,
-                "abandoned": False, "owed": [],
+                "abandoned": False, story_inspection.OWED_FIELD: owed,
                 "decision_rejected": False}
     assert as_far_as(entry, expected) == (expected, {})
     assert "reason" not in entry
@@ -956,9 +972,11 @@ def test_the_amendment_keeps_a_slug_the_first_verdict_left_beside_the_moved_one(
     # reason the amendment case above gives.
     first_expected = {"slug": OTHER_SLUG, "reason_given": True,
                       "reason": verifier_reason, "dropped": False,
-                      "abandoned": False, "owed": [],
+                      "abandoned": False, story_inspection.OWED_FIELD: [],
                       "decision_rejected": False}
     assert as_far_as(first_entry, first_expected) == (first_expected, {})
+    owed = owed_of(run_dir)
+    assert owed
 
     handed, named = refusing(REFUSED_ON_RETURN)
     refusal = handed["declined_findings"][-1]["reason"]
@@ -971,7 +989,7 @@ def test_the_amendment_keeps_a_slug_the_first_verdict_left_beside_the_moved_one(
     assert declined[OTHER_SLUG] == first_entry
     moved_expected = {"slug": SLUG, "reason_given": True,
                       "reason": refusal, "dropped": False,
-                      "abandoned": False, "owed": [],
+                      "abandoned": False, story_inspection.OWED_FIELD: owed,
                       "decision_rejected": False}
     assert as_far_as(declined[SLUG], moved_expected) == (moved_expected, {})
     assert amended["declined_with_reason"] == 2

@@ -42,8 +42,9 @@ control run that differs from it in the one thing the case is about:
     not worth filing — is fixed once a later check of the attempt names it in
     an entry the coordinator accepts;
   * **a part of a fix the run refused** stays owed until a later check makes
-    that very part, while a decision refused for naming no source owes
-    nothing and is fixed by any later naming;
+    that very part, and since #704 so does each part a decision refused for
+    naming no source kept from being made, rather than any later naming
+    counting it as fixed;
   * **the checking stage's own findings** — one the run leaves is filed once
     at completion, through the one filing call, as a brief built from the
     classification the checking stage gave it, and named in the report by
@@ -59,9 +60,11 @@ control run that differs from it in the one thing the case is about:
   * **the rule itself**, driven as a function: written once and applied alike
     to a routed finding and to one of the checking stage's own, both writers
     of a left entry recording the same fields for the same situation, a
-    later check that changes nothing writing nothing, and every move a later
-    check makes reported in an accounting event naming the finding, the
-    direction and the cause;
+    later check that changes nothing writing nothing, an answer that a
+    finding is already fixed which the first asking of a verdict could not
+    use still refused where the same verdict is asked about again and used
+    by a later check, and every move a later check makes reported in an
+    accounting event naming the finding, the direction and the cause;
   * **what this harness ships** — both verifier prompts, each as its stage is
     given it, the verdict, correction-pass and self-route schemas, the two
     shipped workflows' budgets, each with a reason beside it, and the testing
@@ -78,7 +81,10 @@ history that shows the same reading can see the thing it says is absent:
     beside the run that leaves one, where the same readers find it;
   * "a later check that changes nothing writes nothing" beside the same call
     with a verdict that moves a finding, which rewrites the artifact and says
-    so.
+    so;
+  * "nothing recorded as unreadable" of an already fixed a later check said
+    beside the same verdict asked about a second time, where the same
+    reading finds the answer recorded as unreadable.
 
 Nothing here reaches a model: the sibling module's guard on
 `agent_runner.run_agent` is installed for every test, and every stage runs
@@ -988,9 +994,16 @@ def test_a_refused_part_stays_owed_until_a_later_verification_makes_it(
         frozen_target, tmp_path, filings, second):
     """The first verdict's fix spans two files and a bound refuses one of
     them, which leaves the finding with that file owed. Only the run whose
-    later verification makes that very file in an accepted entry brings it
-    back; naming the finding for the other file again, or for the refused
-    file in an entry refused again, leaves it with the file still owed."""
+    later verification makes that very file in an accepted entry counts it
+    repaired; naming the finding for the other file again, or for the
+    refused file in an entry refused again, leaves that file still owed, and
+    the finding is filed once, its brief naming the repair still to be made.
+
+    Since #704 naming it for the other file is a verdict asking for another
+    part of its fix, so it moves the finding back to acted on, its move
+    saying the refused part stays owed, and that part is still owed when the
+    run completes. The entry refused again leaves the finding where the first
+    refusal left it, on that refusal's reason, and moves nothing."""
     name = f"refused-{second}".replace(" ", "-")
     target, harness = frozen_target(name)
     run = drive(target, harness, tmp_path,
@@ -1007,15 +1020,23 @@ def test_a_refused_part_stays_owed_until_a_later_verification_makes_it(
         assert bounds.FROZEN_FILE in back
         assert filed_once(filings, SLUG) == 0
         assert SLUG in named(run, "repaired")
+        return
+    if second == "makes only the other part":
+        (back,) = later_moves(run)
+        assert SLUG in back and "moved from left to acted on" in back
+        assert bounds.FROZEN_FILE in back
     else:
-        # Since #704 what is owed is recorded as parts, each a file and the
-        # kind of fix asked for in it, and the brief names the part.
-        assert owed_parts(run, SLUG) == [refused_repair(bounds.FROZEN_FILE)]
-        assert filed_once(filings, SLUG) == 1
-        assert SLUG in named(run, "backlog")
-        assert SLUG not in named(run, "repaired")
-        assert still_to_be_made([refused_repair(bounds.FROZEN_FILE)]) in \
-            routed_brief(run, SLUG)["body"]
+        entry = left_entry(run, SLUG)
+        assert entry["reason"] in {one["message"] for one in refusals}
+        assert later_moves(run) == []
+    # Since #704 what is owed is recorded as parts, each a file and the kind
+    # of fix asked for in it, and the brief names the part.
+    assert owed_parts(run, SLUG) == [refused_repair(bounds.FROZEN_FILE)]
+    assert filed_once(filings, SLUG) == 1
+    assert SLUG in named(run, "backlog")
+    assert SLUG not in named(run, "repaired")
+    assert still_to_be_made([refused_repair(bounds.FROZEN_FILE)]) in \
+        routed_brief(run, SLUG)["body"]
 
 
 #: What the verification after a decision refused for naming no source asks
@@ -1038,8 +1059,9 @@ def test_a_decision_refused_for_naming_no_source_owes_every_part_it_kept_from_be
     file only and made there, it is still owed the other, so it is filed
     once, not named as repaired, and its brief names the part still to be
     made. Asked for again in both and made — the control — it is named as
-    repaired and nothing is filed; asked for in neither, it is filed owing
-    both."""
+    repaired and nothing is filed, its move back to acted on said; asked for
+    in neither, it is filed owing both, its left entry recording that the
+    refusal gave a reason."""
     verdicts = [decided.the_verdict(decided.SOURCELESS["absent"]),
                 *AFTER_A_SOURCELESS_DECISION[later], PASS]
     run = run_of(tmp_path, f"sourceless-{later}".replace(" ", "-"), verdicts)
@@ -1049,10 +1071,14 @@ def test_a_decision_refused_for_naming_no_source_owes_every_part_it_kept_from_be
                   key=lambda one: one["path"])
     if later == "every part":
         assert accounting(run)["acted_on_slugs"] == [SLUG]
+        (back,) = later_moves(run)
+        assert SLUG in back and "moved from left to acted on" in back
         assert owed_parts(run, SLUG) == []
         assert filed_once(filings, SLUG) == 0
         assert SLUG in named(run, "repaired")
         return
+    if later == "nothing":
+        assert left_entry(run, SLUG)["reason_given"] is True
     still = (both if later == "nothing"
              else [refused_repair(decided.SIBLING_HALF["path"])])
     assert owed_parts(run, SLUG) == still
@@ -1625,6 +1651,80 @@ def test_a_later_verdict_that_changes_nothing_writes_nothing(tmp_path):
     assert "named in an entry the coordinator accepted" in moved
 
 
+#: What the verifier says to show the routed finding is no longer there.
+ALREADY_FIXED_WORDS = "MARKER-ALREADY-FIXED the line the finding quotes is gone"
+
+
+def said_already_fixed() -> dict:
+    """A verdict declining the routed finding with the verifier's answer that
+    it is already fixed."""
+    return verdict(decline=[{
+        "slug": SLUG, "reason": DECLINE_REASON,
+        story_inspection.ALREADY_FIXED_FIELD: ALREADY_FIXED_WORDS}])
+
+
+def inspection_dir(tmp_path: Path, name: str) -> Path:
+    """A run directory whose attempt's inspection routed the finding, with
+    the held record every inspection that was made writes beside its findings
+    record, empty here — so the run knows the inspection, and that the
+    finding is that attempt's own, before any verdict has been accounted."""
+    run_dir = accounting_dir(tmp_path, name, FOUND)
+    story_inspection.write_held(run_dir, inspected.FINDINGS_ARTIFACT, 1,
+                                STORY_ID)
+    return run_dir
+
+
+def where_it_stands(run_dir: Path):
+    """Where the routed finding stands, through the run's one reading."""
+    return story_inspection.where_findings_stand(
+        run_dir, inspected.FINDINGS_ARTIFACT)[SLUG]
+
+
+def test_an_already_fixed_the_first_asking_refused_stays_refused_only_on_the_same_verdict(
+        tmp_path):
+    """The attempt's first verdict says the finding its inspection has just
+    routed is already fixed, and the accounting refuses the answer: the
+    finding stands left, its entry recording the answer as one that could
+    not be read. The coordinator's word on which verdict is the first is not
+    given, so the accounting tells the first from the decisions record's
+    absence.
+
+    Asked about the same verdict a second time, as the coordinator asks on
+    meeting a spent allowance, and again without that word, the accounting
+    still refuses it, though the record the first asking wrote is now there.
+    Its control is the same verdict accounted again as a later verdict of
+    the attempt, one a pass returned to, which judges a tree a stage has
+    changed since the inspection read it: the answer is used and the finding
+    stands already fixed, with the verifier's words and nothing recorded as
+    unreadable. Before the refusal was confined to the second asking, that
+    later verdict was refused too, because the first asking's entry already
+    recorded the answer as unreadable. The whole-run case
+    test_already_fixed_refused_on_the_first_verdict_is_used_when_a_later_verdict_says_it,
+    in tests/test_everything_a_run_found_is_fixed_dropped_or_filed_once.py,
+    drives the same order through a run."""
+    unusable = story_inspection.ALREADY_FIXED_FIELD
+
+    asked_again = inspection_dir(tmp_path, "asked-again")
+    assert where_it_stands(asked_again).state == story_inspection.FOUND
+    account(asked_again, said_already_fixed())
+    refused = where_it_stands(asked_again)
+    assert refused.state == story_inspection.LEFT, refused
+    assert unusable in refused.entry["unreadable"], refused.entry
+    account(asked_again, said_already_fixed(), again=True)
+    still = where_it_stands(asked_again)
+    assert still.state == story_inspection.LEFT, still
+    assert unusable in still.entry["unreadable"], still.entry
+
+    later = inspection_dir(tmp_path, "a-later-verdict")
+    account(later, said_already_fixed())
+    assert unusable in where_it_stands(later).entry["unreadable"]
+    account(later, said_already_fixed(), first_of_attempt=False)
+    used = where_it_stands(later)
+    assert used.state == story_inspection.ALREADY_FIXED, used
+    assert used.entry[unusable] == ALREADY_FIXED_WORDS
+    assert unusable not in (used.entry.get("unreadable") or ()), used.entry
+
+
 #: Each cause a verdict can leave a finding on, as the facts the coordinator
 #: hands the accounting and the verdict it hands them beside.
 CAUSES = {
@@ -1645,22 +1745,37 @@ CAUSES = {
 def test_both_writers_record_a_left_finding_alike(tmp_path, cause):
     """A finding left on the first verdict of an attempt and the same finding
     left by the same cause on a later verdict, after the first acted on it,
-    carry the same entry field for field — the files owed and whether a
-    decision was rejected included, explicitly on both. The later path's
-    move is said in an event naming the cause."""
+    carry the same entry field for field — whether a decision was rejected
+    included, explicitly on both — but for what is owed of the fix: the later
+    one owes, beside every part the first owes, each part the verdict that
+    acted on it asked for and no stage started, which leaving it does not
+    settle (#704). The later path's move is said in an event naming the
+    cause."""
     leaving, facts = CAUSES[cause]
     first = accounting_dir(tmp_path, "left-first", FOUND)
     account(first, leaving, **facts)
     later = accounting_dir(tmp_path, "left-later", FOUND)
     account(later, verdict(repair=[repair_of(FOUND)]))
     assert artifact_of(later)["acted_on_slugs"] == [SLUG]
+    (unstarted,) = artifact_of(later)[story_inspection.NOT_STARTED]
+    asked = unstarted[story_inspection.OWED_FIELD]
+    assert asked
     account(later, leaving, **facts)
 
     (written_first,) = artifact_of(first)["declined"]
     (written_later,) = artifact_of(later)["declined"]
-    assert written_first == written_later
-    # `owed` is #704's, in place of story-221's `refused_files`: every part of
-    # the fix nobody made, each a file and the kind of fix asked for in it.
+
+    def apart_from_owed(entry: dict) -> dict:
+        return {name: value for name, value in entry.items()
+                if name != story_inspection.OWED_FIELD}
+
+    assert apart_from_owed(written_first) == apart_from_owed(written_later)
+    assert written_later[story_inspection.OWED_FIELD] == \
+        story_inspection.sorted_parts(
+            [*written_first[story_inspection.OWED_FIELD], *asked])
+    # What is owed is #704's, in place of story-221's `refused_files`: every
+    # part of the fix nobody made, each a file and the kind of fix asked for
+    # in it.
     for field in (story_inspection.OWED_FIELD, "decision_rejected"):
         assert field in written_first, field
     (moved,) = accounting_lines(later)[1:]
@@ -1686,10 +1801,25 @@ def test_one_rule_decides_a_routed_finding_and_one_of_the_checking_stages_own(
     same entries: acted on under a decision, left by its rejection, still
     left by a repair carrying no decision, back under a corrected decision,
     left again with a file a bound refused owed, and back once that file is
-    made."""
+    made. Each owes the parts its own entries asked for and no stage started
+    (#704), so the routed finding's file and the checking stage's own stand
+    for each other where the two entries are compared."""
     run_dir = accounting_dir(tmp_path, "both-kinds", FOUND)
     own_key = OWN_SLUG
     owns = {"own_findings": {own_key: OWN}}
+    routed_file, own_file = repair_of(FOUND)["path"], OWN["path"]
+    assert routed_file != own_file
+
+    def as_routed(entry):
+        """The checking stage's own entry with its file read as the routed
+        finding's, so the two entries compare part for part."""
+        if entry is None:
+            return None
+        owed = [{**part, "path": routed_file if part["path"] == own_file
+                 else part["path"]}
+                for part in entry[story_inspection.OWED_FIELD]]
+        return {**entry,
+                story_inspection.OWED_FIELD: story_inspection.sorted_parts(owed)}
 
     def both(decision=None, path=None):
         routed, own = repair_of(FOUND, decision), dict(OWN)
@@ -1715,7 +1845,7 @@ def test_one_rule_decides_a_routed_finding_and_one_of_the_checking_stages_own(
     for number, (step, facts, left) in enumerate(steps, start=1):
         account(run_dir, step, **owns, **facts)
         routed, own = entry_of(run_dir, SLUG), entry_of(run_dir, own_key)
-        assert routed == own, (number, routed, own)
+        assert routed == as_routed(own), (number, routed, own)
         assert (routed is not None) is bool(left), (number, routed)
 
 

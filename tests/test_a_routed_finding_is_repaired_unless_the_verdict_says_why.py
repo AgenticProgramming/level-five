@@ -685,9 +685,9 @@ def test_declined_accounting_marks_a_reason_given_or_not_per_left_finding():
     expected = [
         {SLUG: OWN_FINDING["slug"], "reason_given": True,
          REASON: DECLINED_ENTRY[REASON], "dropped": False, "abandoned": False,
-         "owed": [], "decision_rejected": False},
+         story_inspection.OWED_FIELD: [], "decision_rejected": False},
         {SLUG: BOTH_FINDING["slug"], "reason_given": False, "dropped": False,
-         "abandoned": False, "owed": [], "decision_rejected": False},
+         "abandoned": False, story_inspection.OWED_FIELD: [], "decision_rejected": False},
     ]
     assert len(declined) == len(expected)
     for entry, said in zip(declined, expected):
@@ -728,9 +728,9 @@ def test_write_accounting_without_declined_records_every_left_as_silent(
     # nothing on the same terms again.
     expected = [
         {SLUG: OWN_FINDING["slug"], "reason_given": False, "dropped": False,
-         "abandoned": False, "owed": [], "decision_rejected": False},
+         "abandoned": False, story_inspection.OWED_FIELD: [], "decision_rejected": False},
         {SLUG: BOTH_FINDING["slug"], "reason_given": False, "dropped": False,
-         "abandoned": False, "owed": [], "decision_rejected": False},
+         "abandoned": False, story_inspection.OWED_FIELD: [], "decision_rejected": False},
     ]
     assert len(recorded["declined"]) == len(expected)
     for entry, said in zip(recorded["declined"], expected):

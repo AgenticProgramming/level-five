@@ -209,6 +209,20 @@
           "finding": {"type": "object", "description": "The finding as the checking stage wrote it, where its words were at hand, in the form own_left's finding describes: one raised in several entries carries every one of them."}
         }
       }
+    },
+    "settled_at": {
+      "type": "array",
+      "description": "Where in the run the verdict stood that last asked for the fix of a finding this record follows, or said it is already fixed, for each finding a verdict of another attempt, entry or pause than this record's own decided so. Read only to decide whether a same_as answer names a finding repaired before the finding it is about was found: it was, where this verdict belonged to an attempt before the inspection that found that one. A finding no entry here names was asked for or said fixed, where it was, by a verdict of this record's own attempt, which is how a record written before this field existed reads, and so is a finding whose entry fails its shape, which costs no finding. An entry is taken out once a later verdict of another attempt, entry or pause leaves the finding otherwise. Written only where it holds one.",
+      "items": {
+        "type": "object",
+        "description": "Where the verdict that settled one finding stood.",
+        "required": ["slug", "entry", "attempt"],
+        "properties": {
+          "slug": {"type": "string", "description": "The routed slug of the finding."},
+          "entry": {"type": "integer", "description": "The entry of the run that verdict belonged to, counted from 0 in the order the run's entries ran."},
+          "attempt": {"type": "integer", "description": "The attempt of that entry the verdict belonged to."}
+        }
+      }
     }
   }
 }
