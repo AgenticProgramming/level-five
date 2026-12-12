@@ -129,15 +129,16 @@ jobs:
   #
   # The number of shares, and the times the split deals by, come from a
   # measurement rather than an estimate. CI run 46174170517 (2026-11-28) ran
-  # these shares at twelve, under a prototype of this split dealing by the
-  # times recorded under the one-test-at-a-time split it replaced, and the
-  # times that run recorded are what .github/test-durations.json holds. Each
-  # share paid about 3 minutes of fixed start-up and ran its tests in about
-  # half their recorded time on two workers, so a share's wait is about
-  # 3 + 218/N minutes at N shares, and each added share costs about 3
-  # machine-minutes. Sixteen shares wait about 17 minutes for about 268
-  # machine-minutes in all. The largest module that run recorded took 15.2
-  # minutes, so no single module bounds a share below about twenty-nine
+  # these shares at twelve, under a prototype of this split, and found that
+  # each share paid about 3 minutes of fixed start-up and ran its tests in
+  # about half their recorded time on two workers. The times
+  # .github/test-durations.json holds are the merged times of CI run
+  # 48853477927 (2026-12-11), which ran the sixteen shares on every test the
+  # suite then collected. They add up to about 476 minutes, so a share's wait
+  # is about 3 + 238/N minutes at N shares, and each added share costs about
+  # 3 machine-minutes. Sixteen shares wait about 18 minutes for about 286
+  # machine-minutes in all. The largest module that run recorded took 22.4
+  # minutes, so no single module bounds a share below about twenty-one
   # shares.
   #
   # The suite's limit on inconclusive results, MAX_INCONCLUSIVE in
