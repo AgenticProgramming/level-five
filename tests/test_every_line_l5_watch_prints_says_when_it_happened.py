@@ -13,10 +13,10 @@ inspection held by a process of its own:
   * **an agent's line** opens with the moment its record carries, every line
     of one record with the same, as it is read and on joining;
   * **any other line made from what a followed file holds** — what a suite
-    prints, its opening line among it; an agent's record with no time, or one
-    that cannot be read; a line that is not a record; the lines the harness
-    writes there itself — opens with when the file had last been written as of
-    the read that gave it, or with the time of that read where that is
+    prints, its opening line among it; an agent's record with no time, one
+    that cannot be read, or one whose time local time cannot show; a line
+    that is not a record; the lines the harness writes there itself — opens
+    with when the file had last been written as of the read that gave it, or with the time of that read where that is
     earlier, as it is read and on joining. So what piled up while nobody read
     what was printed, or while the file could not be read, is not dated as
     new;
@@ -41,8 +41,9 @@ reads a clock.
 """
 from __future__ import annotations
 
+import errno
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -158,6 +159,41 @@ def test_an_agents_line_opens_with_the_moment_its_record_carries_each_line_of_on
     assert said[-3:] == [(opening(first), "implementer: The first line."),
                          (opening(first), "implementer: The second line."),
                          (opening(second), "implementer: A later word.")]
+
+
+def test_a_record_whose_time_local_time_cannot_show_opens_with_when_its_file_was_last_written(
+        repository, holders, monkeypatch):
+    """A record whose time is a second before 1970, which Windows' local time
+    cannot show, is printed rather than dropped, and its line opens as a line
+    whose record carries no time does: with when the log was last written,
+    half an hour before the watch's clock. Local time is made to refuse a
+    moment before 1970 here as Windows' does, so the case is met on every
+    system, and writes every other moment as the module does. The record's
+    time is composed by arithmetic from 1970 rather than by `written_at`,
+    whose conversion Windows refuses for that moment too."""
+    writes = local_time.written
+
+    def as_windows_writes(moment=None):
+        if moment is not None and moment < 0:
+            raise OSError(errno.EINVAL, "Invalid argument")
+        return writes(moment)
+
+    monkeypatch.setattr(local_time, "written", as_windows_writes)
+    before_1970 = datetime(1970, 1, 1, tzinfo=timezone.utc) - timedelta(seconds=1)
+    with pytest.raises(OSError):
+        local_time.written(before_1970.timestamp())
+    run = Run(holders, repository, STORY)
+    seen = Seen(repository)
+    seen.look()
+    append(run.log, turn("implementer") + words(
+        "Said before 1970.",
+        timestamp=before_1970.isoformat(timespec="milliseconds").replace("+00:00", "Z")))
+    last_written = seen.now - 1800
+    conftest.set_modification_time(run.log, last_written)
+
+    said = under(run.name, seen.look_whole())
+
+    assert said[-1] == (opening(last_written), "implementer: Said before 1970."), said
 
 
 # --------------------------------------------------------------------------

@@ -102,20 +102,22 @@ files it did not read, which is shown as one line.
 
 **Every line opens with when it happened**, in brackets, in the date-and-time
 form `local_time` declares and in local time, and then with the name of what
-it is about. An agent's line takes the moment its record carries, and every
-line made from one record takes the same. An event's line takes the opening
-its line in events.log has, exactly as written there, moved to the front; each
-further line of an event that runs over several carries no time, and is set
-out by blank space as wide as one, so its name stands where the names around
-it stand. Any other line made from what a file holds — what a suite prints, an
-agent's line whose record carries no time, a line the harness wrote there —
-takes the time the file had last been written as the read that gave it began,
-or the time of that read where that is earlier, on joining as when reading
-onward. So what piled up while the lines waited to be read, or while a file
-could not be read, is never dated as new. The watch's own lines — that
-something is followed, where a run works, that something ended or is still
-going, that nothing is running, that something could not be read — take the
-time they are said, by the clock the watch is given.
+it is about. An agent's line takes the moment its record carries, where local
+time can show it, and every line made from one record takes the same. An
+event's line takes the opening its line in events.log has, exactly as written
+there, moved to the front; each further line of an event that runs over
+several carries no time, and is set out by blank space as wide as one, so its
+name stands where the names around it stand. Any other line made from what a
+file holds — what a suite prints, an agent's line whose record carries no
+time or one local time cannot show, as Windows' cannot a moment before 1970
+or after 3000, a line the harness wrote there — takes the time the file had
+last been written as the read that gave it began, or the time of that read
+where that is earlier, on joining as when reading onward. So what piled up
+while the lines waited to be read, or while a file could not be read, is never
+dated as new. The watch's own lines — that something is followed, where a run
+works, that something ended or is still going, that nothing is running, that
+something could not be read — take the time they are said, by the clock the
+watch is given.
 
 **What cannot be read is said once and costs only itself.** A file that is
 missing is one that has not been written yet, and is tried again at the next
@@ -282,6 +284,17 @@ OPENING = "[{when}] "
 _OPENING = _pattern(OPENING, when=".*?")
 
 
+def _showable(moment: float) -> bool:
+    """Whether `moment` can be written in local time, as `_opening` writes it:
+    not where the system's local time cannot show it, as Windows' cannot a
+    moment before 1970 or after 3000."""
+    try:
+        local_time.written(moment)
+    except (OSError, OverflowError, ValueError):
+        return False
+    return True
+
+
 def _opening(moment: float) -> str:
     """The opening of a line given `moment`, in local time."""
     return OPENING.format(when=local_time.written(moment))
@@ -353,10 +366,10 @@ class Log:
     where in the file the line `new_lines` gave last begins.
 
     `when` is the time, in seconds since the epoch, a line the last read or
-    join gave is printed with where it carries none of its own: when the file
-    had last been written as that read began, or the time of the read by
-    `clock` where that is earlier. So what was written before the read is never
-    dated later than the read that found it.
+    join gave is printed with where it carries none of its own that local time
+    can show: when the file had last been written as that read began, or the
+    time of the read by `clock` where that is earlier. So what was written
+    before the read is never dated later than the read that found it.
     """
 
     def __init__(self, path: Path, place: int | None = 0,
@@ -473,9 +486,9 @@ class Said:
     the ones the harness wrote, which is what `set_in` says. `opens` is
     whether something new began here, an agent's turn or a run of the suite.
     `at` is the moment the time the line opens with names: the one its record
-    carries, or, for any other line made from what a file holds, the `when`
-    of the read that gave it. It is None for a line of the watch's own, which
-    is given the time it is said.
+    carries, where local time can show it, or, for any other line made from
+    what a file holds, the `when` of the read that gave it. It is None for a
+    line of the watch's own, which is given the time it is said.
     """
 
     text: str = ""
@@ -578,12 +591,14 @@ class AgentReader(Reader):
 
     def line(self, line: str) -> Iterator[Said]:
         """What one line of the log says, each line of it at the moment its
-        record carries, or at the time of the read where it carries none."""
+        record carries where local time can show it, or at the time of the
+        read where it carries none or one local time cannot show."""
         # A blank line is the one the harness sets its own lines off with.
         if not self._shown or not line.strip():
             return
         said, moment = self._render.timed_lines(line)
-        at = self.log.when if moment is None else moment
+        at = (moment if moment is not None and _showable(moment)
+              else self.log.when)
         for one in said:
             self.speaker = self.speaker or self._who()
             yield Said(f"{self.speaker}: {one}", at=at)
