@@ -1772,7 +1772,10 @@ def note_filed_briefs(run_dir: Path, label: str, report) -> None:
     the pick is the reader's to change. And a brief filed over a terminal
     failure gets one, because the filing overwrote the failed entry's attempts
     and last error — the only record of why filing that identity kept
-    failing — and this line is where the run says so.
+    failing — and this line is where the run says so. That one reports a
+    loss rather than recording what was filed, so it is said whole on the
+    terminal too, through `_problem_note`; the other two are in events.log
+    alone.
     """
     for brief, suggestion in report.unnamed_areas:
         line = f"{label}: no area was named for {brief.slug}"
@@ -1786,7 +1789,7 @@ def note_filed_briefs(run_dir: Path, label: str, report) -> None:
             f"chosen by the Inspector, and may be changed when it is planned",
         )
     for brief in report.refiled_over_failures:
-        _note(
+        _problem_note(
             run_dir,
             f"{label}: {brief.slug} was filed over a terminal failure: the "
             f"local queue held its key {brief.key} failed, and this filing "
@@ -1881,7 +1884,7 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
                 f"what was filed may already be filed",
             )
         elif not one.whole:
-            _note(
+            _problem_note(
                 run_dir,
                 f"{label}: dedupe ran in part for {one.scope}: "
                 f"{one.unchecked_said}; what was filed about a path not "
@@ -1896,9 +1899,10 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
     # that the list of kinds does not account for, with the items filed under
     # it and how to record it. Briefs were asked about under it too, so the
     # same work was not filed again; nothing was held back on its account.
-    # Where no answer reported one, nothing is said.
+    # Where no answer reported one, nothing is said. Each asks the developer
+    # to record the kind, so it is said on the terminal too.
     for said in getattr(report, "unaccounted_said", ()):
-        _note(run_dir, f"{label}: {said}")
+        _problem_note(run_dir, f"{label}: {said}")
     # Beside that note, and on the same terms: a run that holds a filed-query
     # command or a tracker block the tree no longer names launched its dedupe
     # the way this tree no longer says to, so an empty answer means a stale
@@ -1911,7 +1915,7 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
     # and the query's command key; noticing a moved configuration is not
     # reaching the query seam itself.
     for moved in tracker.moved(config, target_root, tracker.QUERY):
-        _note(
+        _problem_note(
             run_dir,
             f"{label}: {moved.describe()}, so the dedupe query answered for a "
             f"tracker the tree no longer points at; what was filed may already "
@@ -4922,10 +4926,11 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
         # names each entry the reading left out of it: those are not
         # accounted as routed, and the findings beside them are split exactly
         # as they would be were the left-out entries not there.
-        _note(run_dir,
-              f"{label}: the attempt's findings record {record_name} left out "
-              f"{'; '.join(one.said for one in findings.left_out)}, and none "
-              f"of those is accounted as routed on attempt {attempt}")
+        _problem_note(
+            run_dir,
+            f"{label}: the attempt's findings record {record_name} left out "
+            f"{'; '.join(one.said for one in findings.left_out)}, and none "
+            f"of those is accounted as routed on attempt {attempt}")
 
     # The findings of earlier attempts and stretches named only to be left that
     # still stand and that this verdict names or declines: each is decided
@@ -8841,7 +8846,7 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
             f"alone",
         )
     elif answer is not None and not answer.whole:
-        _note(
+        _problem_note(
             run_dir,
             f"{label}: the tracker's half of the already-filed check ran in "
             f"part: {inspection.unchecked_said(answer)}; a brief this filing "
@@ -8849,7 +8854,7 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
         )
     for said in story_brief.unaccounted_report(
             story_brief.unaccounted_kinds(reported, kinds), kinds):
-        _note(run_dir, f"{label}: {said}")
+        _problem_note(run_dir, f"{label}: {said}")
     # The already-filed drops and the verdict's own join the filing's, so the
     # line below counts and names all of them and a reader meets one account
     # of what did not reach the queue. The already-filed drops come first,

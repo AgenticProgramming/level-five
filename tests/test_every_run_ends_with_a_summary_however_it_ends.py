@@ -21,7 +21,16 @@ holds that, and:
     commands share, the completion's own-brief step and the hold on the
     machine's sleep, come before the summary;
   * **a run refused before it starts** prints no header and no summary, and
-    its refusal is printed.
+    its refusal is printed;
+  * **every brief the run filed** is counted: those an inspection filed during
+    the run as well as those the filing at its completion filed;
+  * **the suite pass and the board** — in a target configuring the job that
+    publishes a suite pass and the job that tells the board for a story
+    carrying a brief key, a fresh run that did not complete says no suite pass
+    was published, and says the board was told the in-progress status its
+    start sent, never that the board was not told; where the board's command
+    refused that status, the summary says the board was not told; and a
+    target configuring neither job is told nothing of them.
 
 Each ending is driven through l5-run's own entry, `main`, in this process, with
 the run handed the stand-in runner and the workflow
@@ -37,7 +46,14 @@ header" for a refused run beside the same target with its mandate given back,
 which prints one; "no traceback" from the interrupted l5-run beside a program
 interrupted the same way that catches nothing, whose traceback the same
 reading finds; "no resume command" in a completed run's summary beside every
-other ending's, which carries it.
+other ending's, which carries it; "nothing said of the suite pass or the
+board" in a target configuring neither job beside the same ending in a target
+configuring both, whose summary the same reading finds saying both; "never
+that the board was not told" in a run whose start reached the board beside a
+run whose start the board's command refused, whose summary the same reading
+finds saying it; and "nowhere that the board was told" in that refused run
+beside the run whose start reached the board, whose summary the same reading
+finds saying it.
 
 No model is invoked: every run goes through the stand-in runner.
 """
@@ -46,6 +62,7 @@ from __future__ import annotations
 import contextlib
 import io
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -54,13 +71,23 @@ from pathlib import Path
 import pytest
 
 import agent_runner
+import brief_key
 import conftest
+import harness_config
+import item_update
 import plan_approval
 import run_display
 import story_coordinator
+import story_inspection
+import suite_pass
+import tracker
 from agent_runner import CapacityStop, LoginStop
 from brief_key import STORY_OPTION
+from inspection import POSITIONS
 
+from test_a_brief_follows_its_story import BOARD_TOLD
+from test_a_planned_story_is_published_onto_its_item import exits
+from test_inspection import fixture_command
 from test_l5_run_prints_a_short_account_of_a_run import (  # noqa: F401 - fixtures used by name
     PASS,
     RUN_CEILING,
@@ -69,6 +96,7 @@ from test_l5_run_prints_a_short_account_of_a_run import (  # noqa: F401 - fixtur
     RULES,
     Runner,
     configured_workflow,
+    drive,
     failed,
     harness,
     history_of,
@@ -352,6 +380,153 @@ def test_a_run_refused_before_it_starts_prints_no_header_and_no_summary(
     conftest.commit_setup(target_root, "the mandate given back")
     started = through_l5_run(monkeypatch, target_root, harness, Runner(target_root))
     assert started.account.opens_with_header and started.account.ends_with_summary
+
+
+def test_the_briefs_filed_are_every_one_the_runs_inspections_and_its_completion_filed(
+        target_root, harness, capsys):
+    """A completed run, then what the rest of the run writes before l5-run
+    prints its summary: an inspection's record saying it filed briefs, through
+    the inspection's own writer, and the filing at completion's record saying
+    it filed one more, through the filing's own writer. The summary counts
+    both. A run that filed nothing says it filed none, which every ending's
+    summary above is read for."""
+    driven = drive(target_root, harness, Runner(target_root), capsys)
+    assert driven.code == 0
+    run_dir = run_dir_of(target_root)
+    by_the_inspection, at_completion = 2, 1
+
+    story_coordinator.inspection_started(run_dir, STORY_ID, 3)
+    story_inspection._say_inspection(
+        run_dir, "words the summary does not read", position=POSITIONS[-1],
+        dedupe_ran=True, inspection_made=True, findings=by_the_inspection,
+        filed=by_the_inspection, dropped=0, scope_files=3, invocations=1,
+        duration_seconds=12.0)
+    story_inspection._say(run_dir, "words the summary does not read",
+                          kind=story_inspection.FILED_EVENT,
+                          filed=at_completion, dropped=0)
+    run_display.finish(driven.code)
+    summary = "\n".join(conftest.printed_summary(capsys.readouterr().out))
+
+    assert re.search(rf"\b{by_the_inspection + at_completion} brief", summary), \
+        summary
+
+
+#: What the summary says of a target's suite-pass job where the run published
+#: no suite pass, and of its board job where no status the run sent reached
+#: the board. What it says where a status did reach the board opens with
+#: `BOARD_TOLD`, taken from the module that reads a completed run's summary
+#: for it.
+NOT_PUBLISHED = "suite pass not published"
+NOT_TOLD = "board not told"
+
+#: The brief key the story is given, so a run's start and its completion send
+#: its item a status. This module's own, and resolvable by nothing.
+A_KEY = "xyzzy-an-item-nothing-resolves"
+
+#: Every ending a run can reach without completing, read off the table above.
+NOT_COMPLETED = [ending for ending, (_, outcome) in ENDINGS.items()
+                 if outcome != run_display.COMPLETED]
+
+
+def clauses(summary: list[str]) -> list[str]:
+    """The summary's clauses: each of its lines' parts between commas."""
+    return [part.strip() for line in summary for part in line.split(",")]
+
+
+def told_the_board(summary: list[str], status: str) -> bool:
+    """Whether one of `summary`'s clauses says the board was told `status`."""
+    return any(clause.startswith(BOARD_TOLD) and status in clause
+               for clause in clauses(summary))
+
+
+def configuring_both_jobs(target: Path, commands: Path, *,
+                          item_command: Path | None = None) -> None:
+    """Configure `target` so a fresh run's start would send the board its
+    status and a completion would publish its suite pass and send the board
+    its status again, and commit that.
+
+    Both jobs are given a command that answers and takes no action, unless
+    `item_command` is given, which the board's job is given instead; and the
+    story is given a brief key, written above its mandate, which the artifact
+    keeps last. Read back as the run reads it before anything is driven, so a
+    case cannot pass on a target that configured neither."""
+    answering = conftest.yaml_command(conftest.fake_command(fixture_command(
+        commands, "answers-every-job.sh", "cat >/dev/null\nexit 0\n")))
+    board = (answering if item_command is None
+             else conftest.yaml_command(conftest.fake_command(item_command)))
+    config = target / ".harness" / "config.yaml"
+    config.write_text(config.read_text(encoding="utf-8")
+                      + f"{suite_pass.COMMAND_KEY}: {answering}\n"
+                      + f"{item_update.COMMAND_KEY}: {board}\n",
+                      encoding="utf-8")
+    story = target / ".harness" / "stories" / f"{STORY_ID}.yaml"
+    text = story.read_text(encoding="utf-8")
+    assert conftest.MANDATE_OPENING in text
+    story.write_text(text.replace(
+        conftest.MANDATE_OPENING,
+        f"\n{brief_key.FIELD}: {A_KEY}\n" + conftest.MANDATE_OPENING, 1),
+        encoding="utf-8")
+    conftest.commit_setup(target, "both jobs configured")
+
+    loaded = harness_config.load_config(target)
+    reading = story_coordinator.read_story(story.read_text(encoding="utf-8"))
+    assert tracker.configured(loaded, tracker.PASS)
+    assert story_coordinator.item_status_would_be_sent(reading.parsed, loaded)
+
+
+@pytest.mark.parametrize("ending", NOT_COMPLETED)
+def test_a_run_that_did_not_complete_says_it_published_no_suite_pass_and_what_its_start_told_the_board(
+        monkeypatch, tmp_path, target_template, target_root, harness, ending):
+    """In a target configuring both jobs, however a fresh run ends without
+    completing, its summary says the suite pass was not published, and says
+    the board was told the in-progress status the run's start sent it —
+    never that the board was not told, since that status reached it. The
+    control for "never that the board was not told" is the test below, whose
+    start the board's command refused and whose summary the same reading finds
+    saying it. The control for "nothing said of either" is the same ending in
+    a target configuring neither job, beside this target's summary, which the
+    same reading finds saying both."""
+    neither = tmp_path / "configuring-neither"
+    shutil.copytree(target_template, neither, symlinks=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
+    configuring_both_jobs(target_root, tmp_path / "commands")
+
+    both = ended_as(monkeypatch, target_root, harness, ending).account.summary
+    plain = ended_as(monkeypatch, neither, harness, ending).account.summary
+    both_text, plain_text = "\n".join(both), "\n".join(plain)
+
+    assert NOT_PUBLISHED in both_text, both_text
+    assert told_the_board(both, item_update.IN_PROGRESS), both_text
+    assert NOT_TOLD not in both_text, both_text
+    for said in (NOT_PUBLISHED, BOARD_TOLD, NOT_TOLD):
+        assert said not in plain_text, plain_text
+
+
+#: The ending the refused start is driven to: one that does not complete,
+#: since a completion would send the board a status of its own. The status the
+#: start sends is sent before the endings differ, so one of them shows it.
+REFUSED_ENDING = NOT_COMPLETED[0]
+
+
+def test_a_run_whose_start_the_board_refused_says_the_board_was_not_told(
+        monkeypatch, tmp_path, target_root, harness):
+    """The same target with a board's command that refuses every status it is
+    sent: a fresh run that does not complete says the board was not told, and
+    nowhere that it was told anything, since the status its start sent did not
+    reach the board. The control for "nowhere that it was told" is the test
+    above, whose start the board's command answered and whose summary the same
+    reading finds saying it was told."""
+    configuring_both_jobs(
+        target_root, tmp_path / "commands",
+        item_command=exits(tmp_path / "refuses", 3, "the board refused it"))
+
+    summary = ended_as(monkeypatch, target_root, harness,
+                       REFUSED_ENDING).account.summary
+    text = "\n".join(summary)
+
+    assert NOT_TOLD in text, text
+    assert not any(clause.startswith(BOARD_TOLD) for clause in clauses(summary)), \
+        text
 
 
 # ==========================================================================

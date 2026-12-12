@@ -202,6 +202,10 @@ SHOWN: dict[str, str] = {
     "suite-run-completed": HIDDEN,
 }
 
+# The kinds whose `filed` field counts briefs filed, for the summary: an
+# inspection's own record, and the completion filing's.
+_COUNTS_FILED = ("inspection-completed", "inspection-filed")
+
 #: The names a step that is not a stage is shown under.
 SUITE_STEP = "suite"
 INSPECTION_STEP = "inspection"
@@ -281,7 +285,12 @@ class RunRecord:
     pushed_tip: str = ""
     remote: str = ""
     suite_pass: bool | None = None
-    board: bool | None = None
+    # The last status this invocation sent that reached the board, and a
+    # status sent after it that did not, each as the coordinator named it.
+    board_reached: str = ""
+    board_missed: str = ""
+    publishes_suite_pass: bool = False
+    tells_board: bool = False
     filed: int = 0
     colour: list = field(default_factory=list)
     saved_console_mode: int | None = None
@@ -506,6 +515,8 @@ def begin_run(
     branch: str,
     folder: Path | str,
     run_dir: Path,
+    publishes_suite_pass: bool = False,
+    tells_board: bool = False,
 ) -> None:
     """Start the record of a run that is about to start, emptying the last one's.
 
@@ -514,6 +525,15 @@ def begin_run(
     recorded — just before the first line that follows it, so it can carry
     the whole-story estimate recorded after the start — and a run refused
     before then prints no header and no summary.
+
+    `publishes_suite_pass` and `tells_board` say whether the target
+    configures the suite-pass job and whether the run would send the board a
+    status. A suite pass is published only at a completion, so where the
+    target configures the job, the summary of a run that did not complete
+    says none was. The board is sent a status
+    both as a fresh run starts and at a completion, and `board_told` records
+    each; the summary says the board was not told only where it would be
+    told and no status this invocation sent reached it.
     """
     global _RUN
     with _LOCK:
@@ -529,6 +549,8 @@ def begin_run(
             run_dir=Path(run_dir),
             begun=clock(),
             begun_cost=_cost_total(Path(run_dir)),
+            publishes_suite_pass=publishes_suite_pass,
+            tells_board=tells_board,
             saved_console_mode=terminal_input.console_output_mode(),
         )
 
@@ -576,7 +598,12 @@ def _show(entry: dict) -> None:
         _stopped(kind, entry)
     elif role == END:
         _ended(entry)
-    if kind == "inspection-filed" and isinstance(entry.get("filed"), int):
+    # Every brief this invocation filed: those an inspection made during the
+    # run filed, which its own record counts, and those the completion filing
+    # filed, which its record counts. An inspection made before a stage holds
+    # what it found for that filing and files none, so no brief is counted
+    # twice.
+    if kind in _COUNTS_FILED and isinstance(entry.get("filed"), int):
         _RUN.filed += entry["filed"]
 
 
@@ -646,7 +673,9 @@ def _estimate_words(entry: dict | None) -> str:
     if isinstance(sent_back, (int, float)):
         words += f", or {duration(sent_back)} if sent back"
         if isinstance(share, (int, float)):
-            words += f" (about {5 * round(share * 100 / 5)}% are)"
+            from story_coordinator import sent_back_percentage
+
+            words += f" (about {sent_back_percentage(share)}% are)"
     return words
 
 
@@ -707,7 +736,10 @@ def _result(kind: str, entry: dict) -> None:
                     else "")
             _finish_step(INSPECTION_STEP, PASSED, said, seconds=seconds)
     elif kind == "verification-failed":
-        _finish_step(entry.get("stage") or "verifier", FAILED, "", seconds=seconds)
+        from story_coordinator import VERIFYING_STAGE
+
+        _finish_step(entry.get("stage") or VERIFYING_STAGE, FAILED, "",
+                     seconds=seconds)
         if entry.get("retry_decision") == "retry":
             _going_back(kind, entry)
     else:
@@ -861,10 +893,23 @@ def suite_pass_published(published: bool) -> None:
         _RUN.suite_pass = published
 
 
-def board_told(sent: bool) -> None:
-    """Record whether the board was sent the run's status, for the summary."""
+def board_told(sent: bool, *, status: str) -> None:
+    """Record what became of a status this invocation sent the board.
+
+    `status` is the coordinator's own token for the moment — the in-progress
+    status a fresh run sends as it starts, or the ready-to-merge status a
+    completion sends or withholds — handed in, so this module spells none.
+    `sent` is false for a status withheld or not sent. A status that reached
+    the board is kept as the last one it holds, and drops a status before it
+    that did not, which the board has moved past; one that did not reach it is
+    kept beside the last that did, so the summary can say both.
+    """
     with _LOCK:
-        _RUN.board = sent
+        if sent:
+            _RUN.board_reached = status
+            _RUN.board_missed = ""
+        else:
+            _RUN.board_missed = status
 
 
 # --------------------------------------------------------------------------
@@ -1141,18 +1186,60 @@ def _clauses(out: TextIO) -> list[str]:
     else:
         lines.append(fit(f"branch {branch}: not pushed", out))
     told = []
-    if _RUN.suite_pass is not None:
-        told.append("suite pass published" if _RUN.suite_pass
+    suite_pass = _RUN.suite_pass
+    if (suite_pass is None and _RUN.outcome != COMPLETED
+            and _RUN.publishes_suite_pass):
+        # A suite pass is published only once a run completes, so a run that
+        # ended any other way published none; where the target configures the
+        # job, the summary says so rather than leaving it unsaid.
+        suite_pass = False
+    if suite_pass is not None:
+        told.append("suite pass published" if suite_pass
                     else "suite pass not published")
-    if _RUN.board is not None:
-        told.append("board told" if _RUN.board else "board not told")
+    board = _board_clause()
+    if board:
+        told.append(board)
     told.append(f"{_RUN.filed} brief(s) filed")
-    lines.append(fit(", ".join(told), out))
+    lines.extend(_packed(told, out))
     now = _cost_total(_RUN.run_dir)
     if now is not None and _RUN.begun_cost:
         lines.append(fit(f"the whole run has cost {money(now)}, earlier "
                          f"invocations included", out))
     return lines
+
+
+def _board_clause() -> str:
+    """What the summary says of the board, from the statuses `board_told` kept.
+
+    The board is sent a status as a fresh run starts and again at a
+    completion, so a run that did not complete may still have told it. The
+    clause names the last status this invocation sent that reached the board,
+    and a status sent after it that did not; says the board was not told
+    where no status reached it and one was sent or would be — a resumed run,
+    or a start whose status was not sent; and is empty where the run would
+    tell the board nothing and recorded nothing.
+    """
+    reached, missed = _RUN.board_reached, _RUN.board_missed
+    if reached and missed:
+        return f"board told {reached} but not {missed}"
+    if reached:
+        return f"board told {reached}"
+    if missed or _RUN.tells_board:
+        return "board not told"
+    return ""
+
+
+def _packed(clauses: list[str], out: TextIO) -> list[str]:
+    """`clauses` joined by commas on as few lines as keep each within
+    `LINE_BOUND`, so a long clause moves to a line of its own rather than
+    cutting the ones after it."""
+    lines: list[str] = []
+    for clause in clauses:
+        if lines and len(f"{lines[-1]}, {clause}") <= LINE_BOUND:
+            lines[-1] = f"{lines[-1]}, {clause}"
+        else:
+            lines.append(clause)
+    return [fit(line, out) for line in lines]
 
 
 def _next(out: TextIO) -> list[str]:

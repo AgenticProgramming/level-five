@@ -2240,11 +2240,9 @@ def pass_fields(
     cannot be read names no pass rather than stopping the run.
     """
     if state.self_route_count:
-        allowance = (stage.get(SELF_ROUTE_BUDGET_KEY, 0)
-                     + (stage.get(BOOKKEEPING_SELF_ROUTE_BUDGET_KEY) or 0))
         return {"pass_kind": run_display.PASS_AGAIN,
                 "pass_number": state.self_route_count,
-                "pass_allowance": allowance}
+                "pass_allowance": self_route_allowance(stage)}
     kinds = (
         (run_display.PASS_REPAIR, repair_pass_declaration(stages),
          state.repair_pass_count),
@@ -2489,6 +2487,16 @@ def whole_story_totals(
     return WholeStoryTotals(straight_through, sent_back)
 
 
+def sent_back_percentage(rate: float) -> int:
+    """The share of stories sent back, as the percentage a person is shown.
+
+    Rounded to the nearest five percent because the history behind it does
+    not support a finer one. The one rounding of the share, so the whole-story
+    line and the header of the run's short account state the same figure.
+    """
+    return 5 * round(rate * 100 / 5)
+
+
 def whole_story_run_time(
     straight_through: float, sent_back: float, rate: float
 ) -> str:
@@ -2499,14 +2507,14 @@ def whole_story_run_time(
     describe, and without the share a reader cannot tell which of the two to
     expect. Nothing in a run waits for another run's suite, so the figures are
     what the runs measured and the line carries no clause about waiting.
-    The rate is rounded to the nearest five percent because the history behind
-    it does not support a finer one, and the two figures to whole minutes.
-    This is the one spelling of the form; it is not `estimated_run_time`,
-    which says what one operation takes, and it does not disturb it.
+    The rate is rounded by `sent_back_percentage`, and the two figures to
+    whole minutes. This is the one spelling of the form; it is not
+    `estimated_run_time`, which says what one operation takes, and it does
+    not disturb it.
     """
     straight_minutes = max(1, round(straight_through / 60))
     sent_minutes = max(1, round(sent_back / 60))
-    share = 5 * round(rate * 100 / 5)
+    share = sent_back_percentage(rate)
     unit = "minute" if straight_minutes == 1 else "minutes"
     return (
         f"Estimated: {straight_minutes} {unit}, or {sent_minutes} if it is "
@@ -2902,9 +2910,14 @@ def _report_history_past_bound(run_dir: Path) -> None:
     bound; nothing otherwise, so a deployment leaving the bound unset appends
     no event here. Called by each terminal path before the commit it leaves —
     completion and escalation, and not a pause, which is not an end.
+
+    The note asks the developer to run a command, so it is said whole on the
+    terminal too, through the run's problem line on standard output, where the
+    note's echo said it before the run's short account took the echo's place.
     """
     sentence = _history_past_bound_report()
     if sentence:
+        run_display.problem(sentence, file=sys.stdout)
         # A note, which is append_event's default kind: one kind is spelled
         # in one function, and `note` is already run_story's to spell.
         append_event(run_dir, sentence)
@@ -10081,6 +10094,19 @@ SELF_ROUTE_BUDGET_KEY = "max_self_routes"
 BOOKKEEPING_SELF_ROUTE_BUDGET_KEY = "max_bookkeeping_self_routes"
 
 
+def self_route_allowance(stage: dict) -> int:
+    """Every re-run in place `stage` allows, whichever budget a cause spends.
+
+    The failure budget and the bookkeeping budget together, an absent one
+    counting none. It is what a run's short account counts a stage's re-runs
+    against, on the line that sends the stage back and on the stage's next
+    start line alike, and it decides nothing: each cause is still stopped by
+    its own budget in `self_route`.
+    """
+    return (stage.get(SELF_ROUTE_BUDGET_KEY, 0)
+            + (stage.get(BOOKKEEPING_SELF_ROUTE_BUDGET_KEY) or 0))
+
+
 def self_route_result_file(
     stage_name: str, attempt: int, try_number: int | str
 ) -> str:
@@ -10490,7 +10516,7 @@ def self_route(
         # going-back line and the stage's next start line say one thing.
         pass_kind=run_display.PASS_AGAIN,
         pass_number=state.self_route_count,
-        pass_allowance=budget + (bookkeeping_budget or 0),
+        pass_allowance=self_route_allowance(stage),
     )
     save_state(run_dir, state)
     return SelfRouteDecision(True, reason)
@@ -13856,15 +13882,17 @@ def check_story_code_repairs(
                     _make_directory(destination.parent)
                     _copy_into_run(source, destination)
                 except OSError as error:
-                    append_event(
-                        run_dir,
+                    lost = (
                         f"the repair's own version of {path}, resting on this "
                         f"story's own code for {fix.get('finding')}, could not "
                         f"be kept at {harness_config.relative_text(destination, run_dir)} in the "
                         f"run directory before the file was put back to "
-                        f"checkpoint {checkpoint}: {error}",
-                        stage=stage_name,
+                        f"checkpoint {checkpoint}: {error}"
                     )
+                    # A loss, so said whole on the terminal as well as in
+                    # events.log: the run's short account shows no note.
+                    run_display.problem(lost, file=sys.stdout)
+                    append_event(run_dir, lost, stage=stage_name)
         problem = _restore_paths(target_root, checkpoint, list(files))
         fix["outcome"] = "undone"
         if problem:
@@ -18023,10 +18051,11 @@ def announce_item_status(
     Nothing here raises, nothing here refuses, and nothing here prints. The
     caller decides where a result is reported, which differs between the two
     call sites: a run's start reports into its own events.log, and a run's
-    completion reports on stderr and appends nothing at all, because after the
-    push the tree stays as the push left it: a line written then would be an
-    uncommitted change in a tracked run directory that no commit of the run
-    takes up.
+    completion says a status not sent on stderr and appends nothing at all,
+    because after the push the tree stays as the push left it: a line written
+    then would be an uncommitted change in a tracked run directory that no
+    commit of the run takes up. Both tell the run's short account what became
+    of the status, for the summary l5-run prints last.
 
     `status` is a token composed into the question and read by nothing here:
     the harness knows the moments and their order, and what one means in a
@@ -19151,7 +19180,7 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     named = brief_key.story_name_of(state.story_id, story)
     if push is None or not push.may_announce:
         if item_status_would_be_sent(story, config or {}):
-            run_display.board_told(False)
+            run_display.board_told(False, status=item_update.READY_TO_MERGE)
             run_display.problem(
                 f"item status {item_update.READY_TO_MERGE} was withheld for "
                 f"{named}: {_withheld_because(push, state.branch)}. "
@@ -19165,7 +19194,8 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # A status that was sent is a clause of the summary l5-run prints last; one
     # that was not is said whole, on stderr, as it always was.
     if moved is not None:
-        run_display.board_told(moved.published)
+        run_display.board_told(moved.published,
+                               status=item_update.READY_TO_MERGE)
         if not moved.published:
             run_display.problem(
                 f"item status {item_update.READY_TO_MERGE} was not sent for "
@@ -19604,16 +19634,18 @@ def _commit_push_record(
 def _report_moved_item_command(
     run_dir: Path, config: dict, target_root: Path
 ) -> None:
-    """Say in the run's events.log where the item job's configuration moved.
+    """Say in the run's events.log, and on its terminal, where the item job's
+    configuration moved.
 
     A run holds the configuration it loaded before the run directory existed,
     so a story whose own work moves the item-update command or the tracker
     block sends its ready-to-merge status the way the tree no longer says. The line is
     appended with the other end-of-run notes, before the completion commit, so
-    a target that tracks its run directory commits it with everything else; a
-    reader meeting "was not sent" on the terminal finds it in events.log, which
-    says whether the command is broken or merely the one the tree has moved on
-    from. The terminal does not show the note itself.
+    a target that tracks its run directory commits it with everything else,
+    and said whole through the run's problem line on standard output, where
+    the note's echo said it before the run's short account took the echo's
+    place: a reader meeting "was not sent" learns there whether the command is
+    broken or merely the one the tree has moved on from.
 
     Nothing routes on it: the status that was sent is the status that was sent,
     the run's exit code is unchanged, and a completion may not fail on a report
@@ -19621,7 +19653,9 @@ def _report_moved_item_command(
     """
     try:
         for moved in tracker.moved(config, target_root, tracker.ITEM):
-            append_event(run_dir, moved.describe())
+            said = moved.describe()
+            run_display.problem(said, file=sys.stdout)
+            append_event(run_dir, said)
     except Exception:  # noqa: BLE001 - noticing may not become a failure
         pass
 
@@ -20958,7 +20992,10 @@ def run_story(
     # events.log is — and its record of the last run is emptied. It prints
     # nothing yet: the header is printed once the start or the resume below
     # is recorded, so a run refused above printed no header and gets no
-    # summary.
+    # summary. It is told too whether the target configures the suite-pass job
+    # and whether the run would send the board a status, so the summary of a
+    # run that ends any other way says no suite pass was published, and says
+    # which status, if any, this invocation sent the board.
     run_display.begin_run(
         story_id=story_id,
         story=story_shown,
@@ -20967,6 +21004,8 @@ def run_story(
         branch=state.branch if state else story_branch(config, story_id),
         folder=target_root,
         run_dir=run_dir,
+        publishes_suite_pass=tracker.configured(config, tracker.PASS),
+        tells_board=item_status_would_be_sent(reading.parsed, config),
     )
     set_pass_in_force({})
 
@@ -21422,9 +21461,12 @@ def run_story(
                 f"{story_shown}: {moved.reason}",
                 kind="note",
             )
-            # The terminal shows no note, so a status that was not sent is
-            # said whole there too, on standard output, where the note's echo
-            # said it before the run's short account replaced the echo.
+            # The terminal shows no note. What became of the status is a
+            # clause of the summary l5-run prints last, and a status that was
+            # not sent is said whole on standard output too, where the note's
+            # echo said it before the run's short account replaced the echo.
+            run_display.board_told(moved.published,
+                                   status=item_update.IN_PROGRESS)
             if not moved.published:
                 run_display.problem(
                     f"item status {item_update.IN_PROGRESS} was not sent for "

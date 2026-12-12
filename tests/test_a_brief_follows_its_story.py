@@ -947,9 +947,11 @@ def lines_naming(text: str, token: str) -> list[str]:
     return [line for line in text.splitlines() if token in line]
 
 
-#: What the summary l5-run prints last says where the run's completion sent
-#: the item its status: the clause that took the place of the line the
-#: completion once printed on stderr.
+#: How the summary l5-run prints last opens the clause naming the status the
+#: run sent the item. Followed by the completion's status, it is the clause
+#: that took the place of the line the completion once printed on stderr; a
+#: fresh run's start sends a status too, so "board told" alone does not say the
+#: completion's was sent.
 BOARD_TOLD = "board told"
 
 
@@ -1041,7 +1043,8 @@ def test_a_target_naming_no_command_announces_nothing_and_refuses_nothing(
     the board.
 
     Its control is the target beside it that does name a command, whose run
-    writes a line in its events and whose summary says the board was told.
+    writes a line in its events and whose summary says the board was told the
+    run is ready to merge.
     """
     silent = a_target(tmp_path, "unnamed", names_a_command=False)
 
@@ -1057,7 +1060,8 @@ def test_a_target_naming_no_command_announces_nothing_and_refuses_nothing(
     assert run(named, harness_root) == 0
     spoken = said_with_the_summary(0, capsys)
     assert lines_naming(events(named), item_update.IN_PROGRESS)
-    assert BOARD_TOLD in summary_of(spoken.out)
+    assert (f"{BOARD_TOLD} {item_update.READY_TO_MERGE}"
+            in summary_of(spoken.out))
 
 
 # --------------------------------------------------------------------------
@@ -1163,7 +1167,8 @@ def test_the_run_start_reports_into_the_run_and_the_completion_into_the_summary(
     assert lines_naming(events(target), item_update.IN_PROGRESS)
     assert lines_naming(said.err, item_update.IN_PROGRESS) == []
     assert lines_naming(said.err, item_update.READY_TO_MERGE) == []
-    assert BOARD_TOLD in summary_of(said.out)
+    assert (f"{BOARD_TOLD} {item_update.READY_TO_MERGE}"
+            in summary_of(said.out))
     assert lines_naming(events(target), item_update.READY_TO_MERGE) == []
 
 
@@ -1204,14 +1209,14 @@ def completion_that_appends(tmp_path):
         Path(story_coordinator.__file__),
         [(
             "    if moved is not None:\n"
-            "        run_display.board_told(moved.published)\n",
+            "        run_display.board_told(moved.published,\n",
             "    if moved is not None:\n"
             "        append_event(\n"
             "            run_dir,\n"
             "            f\"item status {item_update.READY_TO_MERGE} noted\",\n"
             "            kind=\"note\",\n"
             "        )\n"
-            "        run_display.board_told(moved.published)\n",
+            "        run_display.board_told(moved.published,\n",
         )],
         name="coordinator_appending_at_the_completion", tmp_path=tmp_path)
 

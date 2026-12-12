@@ -30,9 +30,12 @@ every line. This module holds the account a run prints while it goes:
   * **the bound** — no milestone line is longer than the declared bound, and
     a header line holding a path is printed whole;
   * **problems** — printed whole, on their stream, opening with no symbol,
-    and a problem once said only as an echoed note still reaches the terminal.
+    and a problem once said only as an echoed note still reaches the terminal:
+    the outbox sweep's here, and every other such problem in
+    `tests/test_a_problem_a_run_meets_is_printed_whole_on_its_terminal.py`.
 
-The summary every ending prints is `tests/test_every_run_ends_with_a_summary_however_it_ends.py`'s,
+The summary every ending prints is
+`tests/test_every_run_ends_with_a_summary_however_it_ends.py`'s,
 colour and the stand-ins are
 `tests/test_colour_and_symbols_appear_only_where_they_can_be_shown.py`'s, and
 the line saying a long step is still running is

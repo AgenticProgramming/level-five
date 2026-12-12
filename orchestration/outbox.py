@@ -523,10 +523,11 @@ def _report_drop(message: str, run_dir: Path | None) -> None:
     the run's events.log too when a run directory is given — through the
     coordinator's shared append, so a drop reaches the log in the one-line
     format the log already carries rather than through a second writer of it.
-    The run's terminal does not show that log line a second time. That import is inside the function body for two reasons: the
-    producer story will have a module the coordinator reaches importing this
-    one, and an import at module scope would close that cycle; and a call that
-    never drops anything then pays nothing for the capability.
+    That import is inside the function body for two reasons: the producer
+    story will have a module the coordinator reaches importing this one, and
+    an import at module scope would close that cycle; and a call that never
+    drops anything then pays nothing for the capability. The run's terminal
+    does not show that log line a second time.
 
     Every sink is guarded on its own, so a sink that fails degrades to the
     next one and a failure to report is never a failure to enqueue. Where no

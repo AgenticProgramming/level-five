@@ -879,8 +879,8 @@ def test_a_run_whose_tracker_block_moved_names_it_at_each_site_and_on_the_termin
     configurations — reaches the terminal, on stderr, above the summary that
     says the board was told the run is ready to merge. The run whose block did
     not move names it nowhere, while its summary still says the board was
-    told; the moved run's note on the same stream is the control for its
-    absence there.
+    told the run is ready to merge; the moved run's note on the same stream is
+    the control for its absence there.
     """
     moved = moving_target(tmp_path, "whose-tracker-block-moved",
                           tmp_path / "moved-launched.txt")
@@ -909,8 +909,10 @@ def test_a_run_whose_tracker_block_moved_names_it_at_each_site_and_on_the_termin
              if expected in note]
     assert len(swept) == 1, swept
     assert swept[0] in moved_err, moved_err
-    assert BOARD_TOLD in summary_of(moved_said.out)
+    assert (f"{BOARD_TOLD} {item_update.READY_TO_MERGE}"
+            in summary_of(moved_said.out))
 
     assert [line for line in messages(still) if NOW_LABEL in line] == []
     assert NOW_LABEL not in still_err
-    assert BOARD_TOLD in summary_of(still_said.out)
+    assert (f"{BOARD_TOLD} {item_update.READY_TO_MERGE}"
+            in summary_of(still_said.out))
