@@ -93,6 +93,7 @@ import held_answers
 import inspection
 import item_update
 import launching
+import local_time
 import outbox_sweep
 import process_tree
 import requester
@@ -1720,10 +1721,11 @@ CROSS_RUN_HISTORY_SCHEMA = "cross-run-history"
 #: the enum that named its kind rather than repeated on every line.
 HISTORY_EVENT_PROPERTY = "event"
 
-#: How a record's timestamp is written, matching what append_event stamps an
-#: events.log line and an execution-history entry with. It is what a retention
-#: bound is compared against.
-HISTORY_TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
+#: How a record's timestamp is written: another name for the form
+#: `local_time.FORMAT` declares, which append_event stamps an events.log line
+#: and an execution-history entry with. It is what a retention bound is
+#: compared against.
+HISTORY_TIMESTAMP_FORMAT = local_time.FORMAT
 
 #: The configured retention bound. Absent keeps everything, so pruning is
 #: opt-in.
@@ -2016,11 +2018,10 @@ def _observation(record: object) -> tuple[float, str, float] | None:
     stamp = record.get("timestamp")
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
         return None
-    if not isinstance(operation, str) or not isinstance(stamp, str):
+    if not isinstance(operation, str):
         return None
-    try:
-        when = time.mktime(time.strptime(stamp, HISTORY_TIMESTAMP_FORMAT))
-    except (TypeError, ValueError, OverflowError):
+    when = local_time.read(stamp)
+    if when is None:
         return None
     return when, operation, float(seconds)
 
@@ -2742,13 +2743,8 @@ def _record_is_older(record: object, cutoff: float) -> bool:
     could not be read would be the silent repair the prune exists to refuse.
     """
     stamp = record.get("timestamp") if isinstance(record, dict) else None
-    if not isinstance(stamp, str):
-        return False
-    try:
-        when = time.mktime(time.strptime(stamp, HISTORY_TIMESTAMP_FORMAT))
-    except (TypeError, ValueError, OverflowError):
-        return False
-    return when < cutoff
+    when = local_time.read(stamp)
+    return when is not None and when < cutoff
 
 
 @dataclass(frozen=True)
@@ -3099,7 +3095,7 @@ def append_event(
     events.log whatever the terminal showed. The hand-off cannot raise, so
     nothing the terminal does changes, stops or fails the run.
     """
-    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    stamp = local_time.written()
     _append_text(run_dir / "events.log", f"[{stamp}] {message}\n")
 
     history = load_history(run_dir)
@@ -5829,7 +5825,7 @@ class SuiteCopy:
         """Open the copy and write the line saying when this run began."""
         if self._path is None:
             return
-        opening = SUITE_BEGAN.format(when=time.strftime(HISTORY_TIMESTAMP_FORMAT))
+        opening = SUITE_BEGAN.format(when=local_time.written())
         try:
             self._file = open(self._path, "ab+", buffering=0)
             size = self._file.seek(0, 2)
@@ -17062,9 +17058,9 @@ def pause_wait_seconds(
     return until + RESTART_MARGIN_SECONDS if until <= bound else None
 
 
-def _clock_time(epoch: float) -> str:
-    """An epoch second as the local date and time an events.log line carries."""
-    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(epoch))
+#: An epoch second as the local date and time an events.log line carries:
+#: another name for `local_time.written`.
+_clock_time = local_time.written
 
 
 def _capacity_choice(
@@ -17411,7 +17407,7 @@ def _capacity_paused(
     and `append_event` stays the single write path for events.
     """
     when = (
-        time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(capacity.reset_at))
+        local_time.written(capacity.reset_at)
         if capacity.reset_at is not None
         else "no known time"
     )

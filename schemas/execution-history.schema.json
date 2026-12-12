@@ -14,7 +14,7 @@
       },
       "timestamp": {
         "type": "string",
-        "description": "Wall-clock time the event was appended, in the same YYYY-MM-DD HH:MM:SS form events.log uses."
+        "description": "Wall-clock time the event was appended, in the local date-and-time form orchestration/local_time.py declares, which events.log uses too."
       },
       "event": {
         "type": "string",

@@ -121,6 +121,7 @@ from pathlib import Path
 import brief_key
 import git_process
 import harness_config
+import local_time
 import outbox
 import outbox_sweep
 import plan_approval
@@ -357,16 +358,9 @@ def _since(then: float | None, now: float) -> float | None:
     return now - then
 
 
-def _stamp(text: object) -> float | None:
-    """A history timestamp as seconds since the epoch, or None where it
-    cannot be read."""
-    if not isinstance(text, str):
-        return None
-    try:
-        return time.mktime(
-            time.strptime(text, story_coordinator.HISTORY_TIMESTAMP_FORMAT))
-    except (TypeError, ValueError, OverflowError):
-        return None
+#: A history timestamp as seconds since the epoch, or None where it cannot be
+#: read: another name for `local_time.read`.
+_stamp = local_time.read
 
 
 def _mtime(path: Path | None) -> float | None:

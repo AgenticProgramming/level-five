@@ -1,0 +1,185 @@
+story:
+  id: story-319
+  title: Every line l5-watch prints opens with when it happened, in the date-and-time form the run's events use, and the harness states that form once
+  description: |
+    Someone following a run with l5-watch cannot tell when most of what they read happened. The run's events carry a date and time, but what its agents say and do, what its test suite prints and what the watch says itself carry none. A watch left running for an hour reads as one undated column: there is no telling how long a tool call took, when the agent last did anything, or whether a line is new or forty minutes old. The times exist — every record of what an agent said or did carries one — and the watch drops them.
+
+    This story opens every line the watch prints with the date and time in brackets, in the form and local time the run's events already use: `[2026-12-11 13:42:58] #710 (story-319)    implementer: Reading the plan.` The time comes first, so it stands in one column whatever name follows it. An agent's line takes the time its record carries. An event keeps the time it already has, moved to the front. A line with no time of its own, such as the suite's output, takes the time its file was last written when the watch read it, never a later one. The watch's own lines take the time they are said. The story also makes that date-and-time form something the harness states once: today the event writer, the notes a capacity pause writes, l5-inspect's marks, the outbox and the plan approval each type it out themselves, and after this story they all take it from one small module, writing exactly the text they wrote before.
+
+    It leaves alone what the watch reads, when it reads it and which lines it prints; --events; how a run's end or a quiet spell is worked out; and the refusals the watch gives before it starts watching, which carry no time, as no command's refusal does. Every file the harness writes keeps the same bytes. The reset time a usage-limit line gives stays to the minute, the way the run's own question about a usage limit shows it.
+
+    Planned from the brief filed under 710.
+
+    **Where this is today.** orchestration/watch.py makes every printed line. AgentReader.line and SuiteReader.read turn what a log holds into Said lines; _say and _line print them with the name first; _say_event prints an event's line whole, its bracketed opening after the name. orchestration/claude_log.py's Renderer.lines parses each record and returns its text without the record's `timestamp`. Claude Code writes that field on its assistant and user records, in ISO 8601 UTC ending in Z (`2026-12-11T19:51:46.030Z` in story-315's log). Its other records — a turn's result, a refusal, a background command's end, a usage-limit event, the system records — carry none. agent_runner._refused_at already reads that same field off a refused message, turning the Z into an offset because Python 3.10's datetime.fromisoformat does not read one.
+
+    **The form, stated once.** story_coordinator.HISTORY_TIMESTAMP_FORMAT declares the form, and its comment says it matches what append_event stamps events.log with. It matches only by coincidence: append_event, _clock_time, _capacity_paused and inspection._mark each type their own copy. plan_mandate.TIMESTAMP_FORMAT and outbox.TIMESTAMP_FORMAT declare it again, each saying it is the events' form. SuiteCopy.begin and inspection.record write it through the constant, each with a call of its own, and run_status._stamp, story_coordinator._observation and story_coordinator._record_is_older each parse it back themselves. The story adds orchestration/local_time.py, holding the form, the one way a moment is written in it (in local time) and the one way such a text is read back as a moment, and every one of those places uses it. The module imports nothing from orchestration/, because the outbox, which every other user reaches through its imports, must be able to import it without an import loop. The names already in use — HISTORY_TIMESTAMP_FORMAT, outbox.TIMESTAMP_FORMAT, plan_mandate.TIMESTAMP_FORMAT and _clock_time — stay as other names for the module's own, never with a value or a body of their own, so nothing that reads them changes: tests read the constants, and tests/test_a_usage_limit_offers_to_wait_stop_or_restart.py composes an expected note through _clock_time.
+
+    **A record's time.** The record-time reading in agent_runner._refused_at becomes a function of its own that _refused_at and the renderer both use. claude_log.Renderer gains a second reading that hands back a record's moment together with its lines, or no moment. Renderer.lines stays exactly what it is for every other caller, and is that same reading without the moment, so a record is read once and a tool use counted once. The watch's Renderer protocol asks for the new reading. That keeps true what .harness/docs/model-accounts.md plans for runtime adapters: the watcher never parses a runtime's format itself.
+
+    **The line.** Every line opens with the time in brackets, a space, and then what the line said before: the name, its set-in, its words. The watch spells the bracketed opening once, and that one spelling both reads an event's opening and writes every line's. A problem line opens `[time] l5-watch: …`, and the line saying nothing is running opens with the time too. An event's line takes its own opening from events.log exactly as written and moves it to the front, so its name and words follow with no second time. Each further line of an event that runs over several lines carries no time and is set out by blank space as wide as a time, so its name stands where the names around it stand. Every line still goes out through printable.
+
+    **The time of each line.**
+    - An agent's line: the moment its record carries, in local time; every line from one record shows the same time.
+    - Any other line made from what a followed file holds — the suite's output (its opening line included), a record with no time or an unreadable one, a line that is not a record, the harness's own lines in an agent's log: the time the file had last been written, as of the read that gave the line, or the time of that read where that is earlier. The same rule applies on joining something already going and on reading onward, so output that piled up while the terminal was paused, or while a file could not be read, is never stamped as new.
+    - An event's line: the time it carries.
+    - The watch's own lines (following, working in, ended, still going, nothing running, could not be read): the time they are said, by the clock the watch is given.
+
+    **Texts.** README's Observability paragraph, l5-watch's usage text, watch.py's module docstring and ARCHITECTURE.md's l5-watch section each say every line opens with the story's name; they come to say the time comes first. The schema descriptions in cross-run-history, execution-history and story, and ARCHITECTURE.md's account of the events.log line, spell out the form; they come to name where it is declared. README is the implementer's, because the documenter may change only the architecture documents.
+
+    **Tests.** The existing l5-watch tests read the line after its name. Their helpers are adapted to read past the time first, still checking every word they checked; this is forced by the change, so the implementer does it. In the same module, the test that hands the watch a renderer for another log format gives that renderer the new reading, and makes Claude Code's renderer fail wherever the watch reaches it through the new reading as well as through lines, so the test still proves the handed-in renderer is the one used. tests/test_contract_assertions_bite.py changes append_event's timestamp line by its exact text, to show the events.log format check fails when the format changes; that mutant is re-pointed at the new line, with the same expected failure. The events.log format check in tests/test_coordinator_contract.py holds the timestamp to a typed copy of the declared form, which the testing standard forbids once the event writer takes the form from its declaration. So the tester rewrites it to read the declaration, keeping its typed bracket-and-separator checks (frozen structure, not a declared value), and makes its broken-line examples stay broken whatever form is declared. New tests by the tester cover each line's time, the renderer's reading, the module, and a scan holding the form to one module.
+
+    **Beside #697.** #697's plan (story-318) also edits append_event: it keeps both writes and replaces the terminal print. This story changes only the line that works out the stamp, which that plan leaves, and leaves the write line and the print as they are, so the two touch no line in common. The write line also stays because tests patch it by its exact text.
+
+    **What the change could break, asked before writing tasks.**
+    - A second implementation, of which there are several, all folded. The record-time parse: the renderer reuses the runner's rather than adding a parse of its own. The form: typed or called separately in the places above, one module after this story. The watch's bracketed opening copies the one append_event writes into events.log; that copy is accepted, because the events.log line form is frozen and the format check fails on any change to the writer's opening, and within watch.py one spelling serves both reading and printing. In the validation machinery, the new tests take Watched, Run, about, words and stamp from the modules that already hold them, and age a file through conftest.set_modification_time. Searched: orchestration/, scripts/, hooks/, templates/, prompts/, schemas/ and workflows/ for the system, and tests/ (conftest, the watch module's builders and the status listing's) for the machinery.
+    - Another path doing the same job. l5-run's terminal print of each event, which #697's plan replaces, so it is left alone here; l5-status, which reads event times through run_status and so goes through the one reader after this story; and l5r-watch (#528, open), which runs l5-watch on the server and gets these lines as they are. Looked in the source directories, both architecture documents, README, plugin/ and the open briefs.
+    - Right the second time through. A line's time comes only from its record or from the read that gave it, so a story run again, a file joined again after it could not be read, and a tree made again in the same place all get the same rule.
+    - Validation that can fail. Every expected time is worked out from the test's own input through the declared form — the record's moment, a file's last-write time set into the past, or the clock handed to the watch — so a line stamped from the wrong source fails. A record time with a non-zero offset catches a reading that ignores offsets on every machine, which a Z alone cannot do where the machine's zone is UTC. The clean-clone check runs Python 3.10, where an unread Z fails.
+    - An absent or unreadable value. A record with no readable time takes its file's time. That time comes from the read that gave the line, and a read that cannot get it fails as a read does today: named once, tried again. Nothing about a time stops the watch or the renderer.
+    - Statements made untrue. The texts saying each line opens with the name, HISTORY_TIMESTAMP_FORMAT's comment, the outbox's and plan_mandate's comments, ARCHITECTURE.md's account of the events.log line and the schema descriptions that spell the form out are all in scope. brief_key.py and the story schema's brief_label say every line names a story by its label, which stays true. Looked in the source directories, both architecture documents, README, the schemas and tests/.
+  workflow: story-workflow
+
+tasks:
+  - Add orchestration/local_time.py, holding the form, the one way a moment is written in it in local time and the one way such a text is read back (see "The form, stated once" in the description).
+  - Point every writer and reader of the form at it — in story_coordinator HISTORY_TIMESTAMP_FORMAT, _clock_time, append_event's stamp line, SuiteCopy.begin, _capacity_paused, _observation and _record_is_older; inspection._mark and inspection.record; run_status._stamp; the outbox's constant and _now; plan_mandate's constant and the stamp it writes — keeping the names already in use as other names for the module's own, and leaving append_event's events.log write line and terminal print as they are.
+  - Make _refused_at's reading of a record's own time a function of its own in agent_runner, used by _refused_at and by the renderer (see "A record's time").
+  - Give claude_log.Renderer the reading that hands back a record's moment with its lines, keep lines as it is for every other caller, and say so in the module's docstring.
+  - In watch.py, open every line with its time as "The line" and "The time of each line" describe, have the Renderer protocol ask for the new reading, and update the module docstring and Said's.
+  - Re-point the timestamp mutant in tests/test_contract_assertions_bite.py at the new stamp line; adapt the helpers of tests/test_l5_watch_follows_everything_running.py to read past each line's time, and give the other-format renderer there the new reading (see "Tests").
+  - Update README's Observability paragraph, l5-watch's usage text, the comments on the names kept for the form, and the schema descriptions that spell the form out (see "Texts").
+  - Write the new tests for each line's time, the renderer's reading, the module and the scan holding the form to one module, and rewrite the events.log format check in tests/test_coordinator_contract.py to read the declaration (see "Tests").
+  - Update ARCHITECTURE.md's l5-watch section, its entries for watch.py, claude_log.py, agent_runner.py and the new module, and its account of the events.log line, which comes to name where the form is declared.
+
+acceptance_criteria:
+  - While it watches, every line l5-watch prints opens with a date and time in brackets, in the form the harness declares for its events and in local time, then a space, then the line as it read before this story; the only exceptions are those the next criterion states.
+  - An event's line opens with the time its line in events.log carries, exactly as written there, then the name and the event's words with no second time. Each further line of an event that runs over several lines carries no time, and its name stands where the names on the lines around it stand.
+  - A line made from an agent's record that carries its own time opens with that moment shown in local time, alike for a line read as it was written and for one printed on joining something already going; every line made from one record opens with the same time.
+  - Every other line made from what a followed file holds opens with the time that file had last been written as of the read that gave the line, or the time of that read where that is earlier, on joining as when reading onward.
+  - The watch's own lines open with the time they were said, by the clock the watch is given.
+  - What l5-watch prints before it starts watching — a refusal, a usage error, why nothing can be watched — carries no time.
+  - A record's own time is read as the moment its ISO 8601 text names, honouring a trailing Z and any offset, on every Python the harness supports; a record whose time is absent or is not a readable time has no time of its own, and reading it never raises. The runner's reading of a refused message's time and the renderer's reading of a record's time are one function.
+  - claude_log.Renderer.lines gives, for every line, exactly what it gave before; the reading the watch uses gives those same lines together with the record's own moment, or with none.
+  - The harness's local date-and-time form is declared in one module, which holds the one way a moment is written in it and the one way such a text is read back. No other source file in orchestration/, scripts/ or hooks/ formats or parses a time with that form, whether it spells the form out or names it, and a name kept for the form elsewhere is another name for the module's own. A test holds this and fails on a copy planted either way.
+  - For any moment, events.log, execution-history.json, the cross-run logs, the suite's copy, l5-inspect's marks, an outbox entry and the mandate block hold exactly the text they held before this story.
+  - README's Observability paragraph, l5-watch's usage text, watch.py's module docstring and ARCHITECTURE.md's section on l5-watch say each line opens with the date and time and then the name; the schema descriptions, the comments on the names kept for the form and ARCHITECTURE.md's account of the events.log line say where the form is declared rather than spelling it out.
+  - The existing l5-watch tests still check every word they checked after each line's time, and the one that hands in a renderer for another format still fails wherever Claude Code's renderer is reached; the mutant that changes the event writer's timestamp still turns the events.log format check red; and that check takes the timestamp's form from its declaration, its examples of a broken line staying broken whatever form is declared.
+
+technical_plan:
+  likely_file_changes:
+    - file: orchestration/local_time.py
+      stage: implementer
+      reason: the new module holding the form, the one way a moment is written in it and the one way such a text is read back
+    - file: orchestration/watch.py
+      stage: implementer
+      reason: every line opens with its time; the Renderer protocol asks for the new reading; the module docstring and Said's
+    - file: orchestration/claude_log.py
+      stage: implementer
+      reason: the reading that hands back a record's moment with its lines, and the module's docstring
+    - file: orchestration/agent_runner.py
+      stage: implementer
+      reason: the reading of a record's own time as a function of its own, used by _refused_at and the renderer
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: HISTORY_TIMESTAMP_FORMAT and _clock_time as other names for the module's own, append_event's stamp line, SuiteCopy.begin, _capacity_paused, _observation and _record_is_older
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: _mark and record write the form through the module
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: _stamp reads through the module
+    - file: orchestration/outbox.py
+      stage: implementer
+      reason: TIMESTAMP_FORMAT as another name for the module's own, and _now writes through it
+    - file: orchestration/plan_mandate.py
+      stage: implementer
+      reason: TIMESTAMP_FORMAT as another name for the module's own, and the mandate's stamp written through it
+    - file: scripts/l5-watch
+      stage: implementer
+      reason: the usage text says each line opens with the date and time
+    - file: README.md
+      stage: implementer
+      reason: the Observability paragraph says each line opens with the date and time
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: timestamp descriptions name where the form is declared instead of spelling it out
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: the timestamp description names where the form is declared instead of spelling it out
+    - file: schemas/story.schema.json
+      stage: implementer
+      reason: the mandate's conferred_at description names where the form is declared instead of spelling it out
+    - file: tests/test_l5_watch_follows_everything_running.py
+      stage: implementer
+      reason: its helpers read past each line's time, and its renderer for another format gives the new reading
+      reverting_breaks_the_suite: Every line the watch prints now opens with a time and the watch asks each renderer for the new reading, so without the adaptation the helpers that read a line from its name, and the renderer that offers only lines, fail; reverting the edit reddens the suite.
+    - file: tests/test_contract_assertions_bite.py
+      stage: implementer
+      reason: the timestamp mutant is re-pointed at append_event's new stamp line
+      reverting_breaks_the_suite: The mutant patches append_event's old stamp line by its exact text, which no longer exists once the line writes through the module, so the mutant cannot be built; reverting the edit reddens the suite.
+    - file: tests/test_every_line_l5_watch_prints_says_when_it_happened.py
+      stage: tester
+      reason: each line's time, by the rules the criteria give, with expected times composed from the test's own input through the declaration
+    - file: tests/test_the_date_and_time_form_is_stated_once.py
+      stage: tester
+      reason: the module's writer and reader, and the scan holding the form to one module with a copy planted spelled out and by name
+    - file: tests/test_an_agents_log_reads_as_lines_a_person_reads.py
+      stage: tester
+      reason: the renderer's reading with a record's moment, a Z, a non-zero offset and an unreadable or absent time
+    - file: tests/test_coordinator_contract.py
+      stage: tester
+      reason: the events.log format check reads the timestamp's form from its declaration, its broken-line examples staying broken whatever form is declared
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: the l5-watch section, the entries for watch.py, claude_log.py, agent_runner.py and the new module, and the events.log line naming where its form is declared
+
+scope:
+  modify:
+    - orchestration/local_time.py
+    - orchestration/watch.py
+    - orchestration/claude_log.py
+    - orchestration/agent_runner.py
+    - orchestration/story_coordinator.py
+    - orchestration/inspection.py
+    - orchestration/run_status.py
+    - orchestration/outbox.py
+    - orchestration/plan_mandate.py
+    - scripts/l5-watch
+    - README.md
+    - schemas/cross-run-history.schema.json
+    - schemas/execution-history.schema.json
+    - schemas/story.schema.json
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - .harness/docs/model-accounts.md (a planned design whose runtime-adapter section already says the watcher never parses a runtime's format itself, which this story keeps true; a planned section is kept as written until a story builds it)
+    - tests/history-fixtures/ (copies of files as they stood at earlier stories, which tests validate against as the past; what they say about timestamps records what those files said then)
+    - orchestration/usage_limit_question.py (the reset time its question shows is given to the minute with its zone, a form chosen for the person answering, which must stay readable at a glance there)
+    - orchestration/harness_config.py (the moment a runs folder is named after is written in a form every system's file names accept, with none of the colons the events' form carries, so it must not take that form)
+    - .harness/runs-archive/ (archived runs are evidence of what was written when they ran, not text kept in step with the code)
+
+verification_requirements:
+  - Confirm, from tests that drive the watch a look at a time, that each line opens with the time the criteria give it — records carrying times, a log carrying none, a log joined whose last write is earlier than the watch's clock, an event over several lines, and the watch's own lines — each expected time worked out from the test's own input through the declared form and never typed.
+  - Confirm a record-time test fails where an offset is ignored, and that the clean-clone run, which uses Python 3.10, passed the tests that read a time ending in Z.
+  - Confirm once from the story's diff that the declared form's value is the value each typed copy held, so no written timestamp changes, and that append_event's events.log write line and terminal print are unchanged.
+  - Confirm the scan holding the form to one module reads the form from the module and fails on a copy planted spelled out and on one planted by name.
+
+constraints:
+  - events.log, execution-history.json, the cross-run logs, the suite's copy, l5-inspect's marks, outbox entries and the mandate block are written exactly as before for the same moment, and events.log's line format stays frozen.
+  - append_event's line that writes events.log and its terminal print stay as they are, because tests patch the first by its exact text and #697's plan replaces the second.
+  - l5-watch reads the same files at the same moments, prints the same lines in the same order with the same words after the time, keeps --events as it is, and works out ends and quiet spells as before; what cannot be read is still said once and tried again.
+  - The renderer's new reading never raises, and a line meant as a record that cannot be read still gives UNREADABLE.
+  - Every printed line still goes out through printable.
+  - The usage-limit line's reset time stays to the minute.
+  - orchestration/local_time.py imports nothing from orchestration/, and gives the same text for the same moment and zone on macOS, Linux and Windows, using nothing beyond the standard library's local time.
+  - No test holds the declared form, or a time written in it, to a typed copy; an expected time is composed through the declaration from the test's own input.
+  - Standard library only, Python 3.10 and later.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-11 15:48:45
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 710
+brief_label: #710

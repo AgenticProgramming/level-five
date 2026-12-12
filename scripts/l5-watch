@@ -8,8 +8,10 @@ inspection l5-inspect is making, in any working tree of the repository and from
 whichever of them this is started in, and picks up what starts while it
 watches. For a run it prints each event the run records, what its agents say
 and do, and what its test suite prints, as each is written; for an inspection,
-what its agent says and does. Every line opens with the story's name, as every
-other command names it, or with the working tree being inspected.
+what its agent says and does. Every line opens with the date and time of what
+it says, in brackets, in local time and in the form the run's events use, and
+then with the story's name, as every other command names it, or with the
+working tree being inspected.
 
 Something already going is joined at the last few things it said. When a run
 ends this says how, and when something has shown nothing new for a while it
