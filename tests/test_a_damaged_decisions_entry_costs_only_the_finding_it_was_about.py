@@ -158,7 +158,6 @@ NOT_STARTED = story_inspection.NOT_STARTED
 OWN_ACTED_ON = story_inspection.OWN_ACTED_ON
 
 COST_FILED_UNDECIDED = story_inspection.COST_FILED_UNDECIDED
-COST_NOT_FILED_FROM = story_inspection.COST_NOT_FILED_FROM
 COST_LOST = story_inspection.COST_LOST
 COST_NO_FINDING = story_inspection.COST_NO_FINDING
 COST_NOTHING = story_inspection.COST_NOTHING
@@ -502,13 +501,16 @@ def every_field_written(directory: Path) -> dict:
         return story_inspection._left_entry(
             key, reason=DECLINE_REASON, not_worth_filing=DROP_WORDS,
             abandoned_because=SPENT, refused_files=["docs/refused.md"],
-            decision_rejected=True,
+            owed=OWED, decision_rejected=True,
             wrong_on_the_evidence="MARKER-ENTRY-WRONG the file says otherwise",
             restatement={"title": "MARKER-ENTRY-RESTATED-TITLE a title",
                          "body": "MARKER-ENTRY-RESTATED-BODY a body"},
             unreadable=(*story_inspection.DROP_FIELDS,
-                        story_inspection.RESTATEMENT_FIELD),
-            decision_unread=next(iter(story_inspection.UNREAD_DECISION_GROUNDS)))
+                        story_inspection.RESTATEMENT_FIELD,
+                        *story_inspection.ANSWER_FIELDS),
+            decision_unread=next(iter(story_inspection.UNREAD_DECISION_GROUNDS)),
+            already_fixed="MARKER-ENTRY-ALREADY-FIXED the file no longer says it",
+            same_as="zzz-entry-the-other-finding")
 
     story_inspection.write_accounting(
         directory, ARTIFACT, FIRST, STORY_ID,
@@ -517,11 +519,25 @@ def every_field_written(directory: Path) -> dict:
         + story_inspection.declined_accounting(LEFT[1:], {}),
         filed=0, dropped=0, reason="MARKER-ENTRY-REASON a label",
         own_left=[{**everything(OWN_LEFT_KEY), FINDING_PART: OWN_LEFT}],
-        not_started=[{SLUG_PART: ACTED["slug"]},
+        not_started=[{SLUG_PART: ACTED["slug"], story_inspection.OWED_FIELD: OWED},
                      {SLUG_PART: OWN_ACTED_KEY, OWN_MARKER: True,
-                      FINDING_PART: OWN_ACTED}],
-        own_acted_on=[{SLUG_PART: OWN_ACTED_KEY, FINDING_PART: OWN_ACTED}])
+                      FINDING_PART: OWN_ACTED,
+                      story_inspection.OWED_FIELD: OWED}],
+        own_acted_on=[{SLUG_PART: OWN_ACTED_KEY, FINDING_PART: OWN_ACTED}],
+        held=[HELD_KEY])
     return json.loads((directory / DECISIONS_RECORD).read_text(encoding="utf-8"))
+
+
+#: The part of a fix the entries above owe, and a finding held for being
+#: about another file that a verdict said something of.
+OWED = [story_inspection.fix_part("docs/owed.md", story_inspection.PART_REPAIR)]
+HELD_KEY = "zzz-entry-held-beside-the-change"
+
+#: The fields the decisions schema declares only so a record written before
+#: #704 still reads, and which its writer therefore never writes: a left
+#: entry's `refused_files`, read now as repairs owed in those files.
+READ_ONLY_FROM_OLDER_RECORDS = {"$.declined[].refused_files",
+                                "$.own_left[].refused_files"}
 
 
 def fields_against(value, shape: dict, where: str = "$") -> tuple[set, set]:
@@ -559,7 +575,8 @@ def test_every_record_its_writer_writes_satisfies_the_schema_and_every_field_it_
     record's own, an entry's, and a field declared inside an entry's — is one
     the schema declares, under both lists of left entries alike. The premise
     that every optional field was written is the other half of the same
-    comparison: every field the schema declares is written somewhere.
+    comparison: every field the schema declares is written somewhere, but the
+    ones it declares only so a record written before #704 still reads.
 
     The control for "no field written that the schema does not declare" is a
     copy with a field the schema does not declare planted at each level,
@@ -569,7 +586,8 @@ def test_every_record_its_writer_writes_satisfies_the_schema_and_every_field_it_
     assert schema_validator.validate(record, SHAPE) == []
     written, declared = fields_against(record, SHAPE)
     assert written - declared == set()
-    assert declared - written == set()
+    assert declared - written == READ_ONLY_FROM_OLDER_RECORDS
+    assert READ_ONLY_FROM_OLDER_RECORDS <= declared
 
     planted = json.loads(json.dumps(record))
     coined = "zzz_a_field_no_schema_declares"
@@ -1186,7 +1204,8 @@ def test_a_finding_of_the_checking_stages_own_whose_entry_was_left_out_is_filed_
 
 def recorded_twice(tmp_path: Path, name: str) -> Path:
     """A retried entry: two attempts' records, each as `recorded` writes
-    them. The filing files from the second alone."""
+    them. The second attempt's inspection found every finding again, so its
+    record holds the latest word on each."""
     run_dir = tmp_path / name
     recorded(run_dir, attempt=FIRST)
     recorded(run_dir, attempt=FIRST + 1)
@@ -1315,11 +1334,14 @@ SITUATIONS = {
         with_text_lost, at_the_root(DECISIONS_RECORD),
         entry_replaced(ACTED_LIST, ACTED["slug"]), ACTED["slug"],
         COST_UNFILED, NOT_FILED),
-    "a finding of an attempt the filing files nothing from": Situation(
+    # Since #704 the filing reads every attempt, so an earlier attempt's
+    # damaged entry about a finding a later attempt found again costs it
+    # nothing: the later record holds the word it is filed on.
+    "a finding a later attempt's record decides": Situation(
         recorded_twice,
         at_the_root(story_inspection.accounting_artifact_file(ARTIFACT, FIRST)),
         part_holding(DECLINED_LIST, DECLINED["slug"], OPTIONAL_PART),
-        DECLINED["slug"], COST_NOT_FILED_FROM, DECLINE_REASON, FIRST),
+        DECLINED["slug"], COST_FILED_ELSEWHERE, DECLINE_REASON, FIRST),
     # Since story-309 a finding a verdict named only to be left is filed
     # whichever attempt named it, so of the same attempt its entry costs the
     # finding what an entry of the last attempt's does.
@@ -1336,16 +1358,21 @@ SITUATIONS = {
         left_by_both_entries, in_the_earlier_entry(DECISIONS_RECORD),
         part_holding(DECLINED_LIST, DECLINED["slug"], OPTIONAL_PART),
         DECLINED["slug"], COST_FILED_ELSEWHERE, DECLINE_REASON),
-    "a finding another record of the run counts as dropped": Situation(
+    # Since #704 a drop stands only until a later verdict says something else
+    # of the finding, so a later decline by name, its entry damaged, is the
+    # latest word and one that cannot be read: the earlier drop no longer
+    # covers it, and it is filed as though nothing were decided.
+    "a finding an earlier record dropped and a later one declined": Situation(
         dropped_by_the_earlier_entry, at_the_root(DECISIONS_RECORD),
         part_holding(DECLINED_LIST, DECLINED["slug"], OPTIONAL_PART),
-        DECLINED["slug"], COST_NOTHING, NOT_FILED),
-    "a finding of its own another record of the run counts as dropped": Situation(
-        lambda tmp_path, name: dropped_by_the_earlier_entry(
-            tmp_path, name, OWN_LEFT_KEY),
-        at_the_root(DECISIONS_RECORD),
-        part_holding(OWN_LEFT_LIST, OWN_LEFT_KEY, OPTIONAL_PART), OWN_LEFT_KEY,
-        COST_NOTHING, NOT_FILED),
+        DECLINED["slug"], COST_FILED_UNDECIDED, DAMAGED_GROUND),
+    "a finding of its own an earlier record dropped and a later one declined":
+        Situation(
+            lambda tmp_path, name: dropped_by_the_earlier_entry(
+                tmp_path, name, OWN_LEFT_KEY),
+            at_the_root(DECISIONS_RECORD),
+            part_holding(OWN_LEFT_LIST, OWN_LEFT_KEY, OPTIONAL_PART),
+            OWN_LEFT_KEY, COST_FILED_UNDECIDED, DAMAGED_GROUND),
 }
 
 
@@ -1359,10 +1386,10 @@ def test_the_filing_names_once_each_damaged_decisions_entry_with_what_it_cost(
     writes about what it could not read, the decisions record — the earlier
     entry's by its path from the run directory — and the entry left out with
     what failed, and what that entry cost: the finding it cost filed as
-    though the verifications decided nothing about it; nothing, where a
-    later entry repaired the finding or another record of the run counts it
-    dropped; filed from another entry's record; of an attempt the filing
-    files nothing from; one that could not be filed, its text not at hand; a
+    though the verifications decided nothing about it, a later decline among
+    them where an earlier record dropped it; nothing, where a later entry
+    repaired the finding; filed from another entry's or another attempt's
+    record; one that could not be filed, its text not at hand; a
     finding of the checking stage's own lost with its entry; or no finding at
     all. The finding is filed, closing with what the situation says, or not
     filed, as the cost says.
@@ -1683,7 +1710,11 @@ def test_the_slugs_read_off_an_attempt_carry_every_slug_its_decisions_record_rou
         damage(directory)
     assert story_inspection.findings_slugs(run_dir, ARTIFACT, FIRST) == \
         (SLUG, OTHER_SLUG)
-    assert story_inspection.slugs_routed_before(run_dir, ARTIFACT) == \
+    earlier_inspections = [
+        one for one in story_inspection.run_inspections(run_dir, ARTIFACT)
+        if one.entry is not None]
+    assert tuple(story_inspection.where_findings_stand(
+        run_dir, ARTIFACT, inspections=earlier_inspections)) == \
         (SLUG, OTHER_SLUG)
 
     undecided = tmp_path / "undecided"

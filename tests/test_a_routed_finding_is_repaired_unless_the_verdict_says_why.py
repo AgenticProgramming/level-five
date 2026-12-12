@@ -530,16 +530,18 @@ def test_the_schema_declares_declined_findings_optional_with_slug_and_reason():
 
 def test_the_schemas_description_says_what_the_field_is_and_is_not():
     """Presence-as-signal on its siblings' terms, nothing routes on it, and a
-    routed finding the attempt's verifications left is still filed as a
-    brief. Since story-228 a decline decides the finding it names rather than
-    changing nothing about what is filed, so the description says what is
-    filed of the findings left instead of saying a decline makes no
-    difference to it."""
+    routed finding the verifications left is still filed as a brief. Since
+    story-228 a decline decides the finding it names rather than changing
+    nothing about what is filed, so the description says what is filed of
+    the findings left instead of saying a decline makes no difference to it;
+    since #704 that is every finding the run's verifications left, whichever
+    attempt, entry or pause's inspection found it, and not the attempt's
+    alone."""
     description = VERDICT_SCHEMA["properties"][DECLINED]["description"]
     assert "presence-as-signal" in description
     assert "Nothing routes on it" in description
     assert "brief" in description or "files" in description
-    assert ("files at the run's completion every routed finding the attempt's "
+    assert ("files at the run's completion, once, every finding the run's "
             "verifications left") in description
     assert "without a reason" in description
 
@@ -672,19 +674,20 @@ def test_declined_accounting_marks_a_reason_given_or_not_per_left_finding():
     # finding as one the run files rather than drops. `abandoned` is
     # story-213's, on exactly those terms: a caller that names no abandoned
     # slug records every left finding as one a pass allowance did not refuse.
-    # `refused_files` and `decision_rejected` are story-221's, written on
-    # every entry on the same terms: a caller that names no refusal and no
-    # rejection records that no part of the fix is owed and no decision was
-    # rejected. What story-238 writes on every entry — whether it was dropped
+    # `owed` and `decision_rejected` are written on every entry on the same
+    # terms — `owed` since #704, in place of story-221's `refused_files`: a
+    # caller that names no refusal and no rejection records that no part of
+    # the fix is owed and no decision was rejected. What story-238 writes on
+    # every entry — whether it was dropped
     # as wrong, whether it was restated, what could not be read — says
     # nothing here for the same reason, which the second half of each
     # comparison holds.
     expected = [
         {SLUG: OWN_FINDING["slug"], "reason_given": True,
          REASON: DECLINED_ENTRY[REASON], "dropped": False, "abandoned": False,
-         "refused_files": [], "decision_rejected": False},
+         "owed": [], "decision_rejected": False},
         {SLUG: BOTH_FINDING["slug"], "reason_given": False, "dropped": False,
-         "abandoned": False, "refused_files": [], "decision_rejected": False},
+         "abandoned": False, "owed": [], "decision_rejected": False},
     ]
     assert len(declined) == len(expected)
     for entry, said in zip(declined, expected):
@@ -719,14 +722,15 @@ def test_write_accounting_without_declined_records_every_left_as_silent(
                                            BOTH_FINDING["slug"]]
     # `dropped` and `abandoned` false on every entry, for the reason the test
     # beside this one records: a caller that names no dropped slug and no
-    # abandoned one records every left finding as one the run files. story-221's
-    # `refused_files` and `decision_rejected` are empty and false on the same
-    # terms, and story-238's markers say nothing on the same terms again.
+    # abandoned one records every left finding as one the run files. `owed`
+    # (#704's, in place of story-221's `refused_files`) and `decision_rejected`
+    # are empty and false on the same terms, and story-238's markers say
+    # nothing on the same terms again.
     expected = [
         {SLUG: OWN_FINDING["slug"], "reason_given": False, "dropped": False,
-         "abandoned": False, "refused_files": [], "decision_rejected": False},
+         "abandoned": False, "owed": [], "decision_rejected": False},
         {SLUG: BOTH_FINDING["slug"], "reason_given": False, "dropped": False,
-         "abandoned": False, "refused_files": [], "decision_rejected": False},
+         "abandoned": False, "owed": [], "decision_rejected": False},
     ]
     assert len(recorded["declined"]) == len(expected)
     for entry, said in zip(recorded["declined"], expected):

@@ -25,9 +25,12 @@ module holds the side before it, and where the two meet:
   * **what a record says does not decide it** — a record saying the
     inspection ran, one saying it could not be made, and one nothing can parse
     are each set aside alike;
-  * **what is set aside is kept and read by nothing** — not by the
-    once-per-attempt rule, not by the stage, and not by the filing at
-    completion, even after a second pause or a later escalated resume;
+  * **what is set aside is kept, and read as an inspection the run made** —
+    not by the once-per-attempt rule and not as the record the stage is
+    handed, but, since #704, by the one reading of where every finding of the
+    run stands, so the filing at completion sends on once what only a reading
+    set aside found, after a second pause and after a later escalated resume,
+    which carries what was set aside with the entry it closes;
   * **only where the run stands, and whether a verdict of the attempt is on
     record, decides it** — a pause at a stage the inspection does not precede
     sets nothing aside, with a verdict on record or without one; a self-route
@@ -72,10 +75,6 @@ the violation it exists to catch:
   * "a run paused elsewhere after a verdict and resumed at the inspected stage
     keeps its records" sits beside the identical story with its decisions
     record taken away, which is inspected again there;
-  * "the queue holds no reading a resume set aside" sits beside an
-    uninterrupted story, whose queue holds that same reading;
-  * "the record kept from before the pause is not inside an entry's directory"
-    sits beside the record the escalated resume did carry there;
   * "an earlier attempt's records were not set aside" sits beside the current
     attempt's, which were;
   * "the stage did not run when the set-aside failed" sits beside the next
@@ -509,18 +508,19 @@ def test_what_a_record_says_does_not_decide_whether_it_is_set_aside(story,
 
 
 # --------------------------------------------------------------------------
-# What is set aside is read by nothing
+# What is set aside is kept, and read by the run as any inspection is
 # --------------------------------------------------------------------------
 
 
-def test_the_filing_at_completion_files_nothing_a_resume_set_aside(story):
+def test_the_filing_at_completion_files_what_a_resume_set_aside(story):
     """The run completes on the second reading, and its queue holds that
-    reading's findings and none of the first's.
+    reading's findings and the first's as well: since #704 the inspection a
+    pause set aside is one the run made, and a finding only it found, which
+    no verdict settled, is sent on once like any other. The stage is still
+    handed the new reading, which the cases above hold.
 
-    The control is an uninterrupted story whose only reading is the first: the
-    same reading of the queue finds exactly that reading's findings — so the
-    absence above is the filing declining the kept copy rather than a reader
-    that cannot see the first reading's words.
+    An uninterrupted story whose only reading is the first files exactly that
+    reading's findings, which the same reading of the queue finds.
     """
     subject = story(readings=[FIRST, SECOND],
                     stops={FIRST_ENTRY: logged_out()})
@@ -528,7 +528,7 @@ def test_the_filing_at_completion_files_nothing_a_resume_set_aside(story):
     completed = subject.run()
     assert completed.code == 0
 
-    assert filed(completed, *FIRST, *SECOND) == bodies(SECOND)
+    assert filed(completed, *FIRST, *SECOND) == bodies(FIRST, SECOND)
 
     control = story(name="uninterrupted", readings=[FIRST]).run()
     assert control.code == 0
@@ -539,9 +539,9 @@ def test_a_second_pause_sets_aside_the_reading_the_first_resume_made(story):
     """A pause at the inspected stage, a resume that pauses there again, and a
     resume that completes. Each resume sets the current reading aside without
     overwriting the one kept before it, costs one more inspection, and the
-    stage is handed the newest. The queue holds only the reading the run
-    completed on, which the same reading of it finds — so the absence of the
-    earlier readings is the filing declining them."""
+    stage is handed the newest. Each reading set aside is still one the run
+    made, so the queue holds every reading's findings, which no verdict
+    settled, each once."""
     subject = story(readings=[FIRST, SECOND, THIRD], stops={
         FIRST_ENTRY: logged_out(), FIRST_ENTRY + 1: logged_out()})
 
@@ -556,20 +556,20 @@ def test_a_second_pause_sets_aside_the_reading_the_first_resume_made(story):
     kept = sorted(findings_in(path)[0]["body"]
                   for path in kept_copies(completed, findings_name()))
     assert kept == sorted([FIRST[0]["body"], SECOND[0]["body"]])
-    assert filed(completed, *FIRST, *SECOND, *THIRD) == bodies(THIRD)
+    assert filed(completed, *FIRST, *SECOND, *THIRD) == bodies(
+        FIRST, SECOND, THIRD)
 
 
-def test_an_escalated_resume_after_a_paused_one_reads_nothing_set_aside(story):
+def test_an_escalated_resume_after_a_paused_one_carries_what_was_set_aside(
+        story):
     """A pause, a paused resume that inspects again and then escalates, and an
     escalated resume that opens a new entry and inspects a third time. The
     escalated resume carries the run root's records into the entry's
-    directory, and the record kept from before the pause is not among them:
-    it stays where nothing reads it, and the queue never holds its findings.
-
-    The control for "not inside the entry's directory" is the record the
-    paused resume made, which the same search finds there; the control for
-    the queue is the reading the run completed on, which the same reading of
-    it finds.
+    directory, and since #704 the record kept from before the pause goes with
+    them, so the inspection a pause set aside is read with the entry it
+    belongs to and the next pause numbers its own from the start again. No
+    verdict of the closed entry was reached, so what both of its readings
+    found is sent on once, beside the reading the run completed on.
     """
     subject = story(readings=[FIRST, SECOND, THIRD], stops={
         FIRST_ENTRY: logged_out(),
@@ -586,11 +586,12 @@ def test_an_escalated_resume_after_a_paused_one_reads_nothing_set_aside(story):
     entry = story_coordinator.entry_dir(completed.run_dir, 1)
     [before_the_pause] = kept_holding(completed, findings_name(), [FIRST[0]])
     [carried] = kept_holding(completed, findings_name(), [SECOND[0]])
-    assert not before_the_pause.is_relative_to(entry)
+    assert before_the_pause.is_relative_to(entry)
     assert carried.is_relative_to(entry)
+    assert story_coordinator.set_aside_dir(completed.run_dir, 1).exists() is False
 
-    assert filed(completed, *FIRST) == []
-    assert filed(completed, THIRD[1]) == [THIRD[1]["body"]]
+    assert filed(completed, *FIRST, *SECOND, *THIRD) == bodies(
+        FIRST, SECOND, THIRD)
 
 
 # --------------------------------------------------------------------------

@@ -4833,8 +4833,9 @@ def entry_artifacts(run_dir: Path, stages: list[dict]) -> list[str]:
     verification_iterations: the attempt-numbered prompts, the try-suffixed
     prompts and self-route records those attempts wrote, the retained
     fresh-clone run pairs those verifications wrote, the pre-stage inspection records those attempts
-    wrote, the verification iteration files, and the
-    attempts/ directory. Zeroing the counters puts the next attempt back on
+    wrote, the verification iteration files, the
+    attempts/ directory, and the set-aside directory, whose inspections a
+    pause set aside belong to the entry being closed. Zeroing the counters puts the next attempt back on
     attempt 1 and iteration 1, so these are exactly the names an entry has to
     take with it.
 
@@ -4871,6 +4872,12 @@ def entry_artifacts(run_dir: Path, stages: list[dict]) -> list[str]:
     attempts = attempt_dir(run_dir, 1).parent
     if attempts.is_dir():
         names.append(attempts.name)
+    # And the set-aside directories, so an inspection a pause set aside is
+    # read with the entry it belongs to, and the next pause numbers its own
+    # from one again.
+    aside = set_aside_dir(run_dir, 1).parent
+    if aside.is_dir():
+        names.append(aside.name)
     return sorted(set(names))
 
 
@@ -6951,6 +6958,86 @@ def recorded_by_all_stages(run_dir: Path, stages: list[dict]) -> set[str]:
         for group in ("modified", "created", "deleted"):
             paths.update(changed.get(group, []))
     return paths
+
+
+@dataclass(frozen=True)
+class ChangedOverTheRun:
+    """The files the story has changed over the whole run, and why the
+    branch's half could not be read where it could not.
+
+    `paths` is every file a stage of the run recorded changing, in any attempt
+    of any entry, with every file the story's branch has changed since it was
+    cut. `problem` is empty where git said where the branch was cut and what
+    has changed since, and otherwise says why it could not, when the records
+    decided alone.
+    """
+
+    paths: frozenset = frozenset()
+    problem: str = ""
+
+
+def _record_directories(run_dir: Path) -> list[Path]:
+    """Every directory of the run holding the stages' changed-files records:
+    the run root, each attempt a retry archived, and each entry a resume
+    closed with the attempts it archived, each path named by the function
+    that names it.
+    """
+    directories = [run_dir]
+    entries = [run_dir]
+    entries_root = entry_dir(run_dir, 1).parent
+    if entries_root.is_dir():
+        entries += sorted(path for path in entries_root.iterdir() if path.is_dir())
+        directories += entries[1:]
+    for one in entries:
+        attempts_root = attempt_dir(one, 1).parent
+        if attempts_root.is_dir():
+            directories += sorted(path for path in attempts_root.iterdir()
+                                  if path.is_dir())
+    return directories
+
+
+def changed_over_the_run(
+    run_dir: Path, stages: list[dict], target_root: Path | None = None,
+    base: str | None = None, branch: str = "HEAD",
+) -> ChangedOverTheRun:
+    """The files the story has changed over the whole run: whose a finding is.
+
+    A finding is the story's own where it names a file any stage of the run
+    has recorded changing, in any attempt of any entry, or one the story's
+    branch has changed since it was cut, which takes in what a person
+    committed by hand between a stop and a resume. The first half is
+    `recorded_by_all_stages` asked of each directory holding the stages'
+    records — the run root, `attempt_dir`'s archives and `entry_dir`'s
+    entries — so the records are read one way; the second asks git what has
+    changed between the commit `story_cut_point` names, with the base the run
+    resolved, and the branch.
+
+    `recorded_by_all_stages` stays what it is: what else calls it asks about
+    the attempt now running. Where git cannot say where the branch was cut,
+    or what has changed since, the records decide alone and `problem` says
+    why. Raises nothing.
+    """
+    paths: set[str] = set()
+    for directory in _record_directories(Path(run_dir)):
+        paths |= recorded_by_all_stages(directory, stages)
+    if target_root is None or not base:
+        return ChangedOverTheRun(frozenset(paths), "")
+    try:
+        cut = story_cut_point(target_root, base, branch)
+        if not cut.commit:
+            return ChangedOverTheRun(frozenset(paths), cut.reason)
+        listed = _git(target_root, "diff", "--name-only", "-z",
+                      f"{cut.commit}..{branch}")
+        if listed.returncode != 0:
+            return ChangedOverTheRun(
+                frozenset(paths),
+                f"git could not list what the branch changed since "
+                f"{cut.commit}: {(listed.stderr or '').strip()}")
+        paths |= {one for one in listed.stdout.split("\0") if one}
+    except Exception as error:  # noqa: BLE001 - the records decide alone
+        return ChangedOverTheRun(frozenset(paths), str(error) or
+                                 error.__class__.__name__)
+    return ChangedOverTheRun(frozenset(paths), "")
 
 
 def recorded_by_other_stages(
@@ -10364,15 +10451,17 @@ def note_fixes_to_start(
     carries, one note for each stage that makes any of them, each taken off
     once its stage passes the run ceiling check.
 
-    `fixes` maps a stage to the verdict entries it makes: a pass names every
-    stage that owns a finding it carries, and a retry the one stage it enters.
-    `postponed` are the repairs the pass leaves for the verification it
-    returns to. They get one note naming no stage, so no stage of the pass
-    starts them, and a finding one of them shares with a fix the pass does
-    make is not recorded as started by that fix alone.
+    `fixes` maps a stage to the verdict entries it makes, each marked with
+    the kind of fix it asks for: a pass names every stage that owns a finding
+    it carries, and a retry every stage of it that makes an entry of the
+    failing verdict, as `retry_fixes` answers them. `postponed` are the
+    entries no stage of the pass or retry makes: the repairs a pass leaves
+    for the verification it returns to, and on a retry the entries of a stage
+    before the one it enters. They get one note naming no stage, so no stage
+    starts them, and the parts they ask for stay owed.
     Beside the stage, the attempt and the entries a note carries the entry of
-    the run whose verdict asked for them, so the start is recorded against
-    that entry's accounting wherever a resume has since moved it. The notes
+    the run whose verdict asked for them, so the start is recorded in the
+    record that follows each finding wherever a resume has since moved it. The notes
     replace whatever was noted before: a fix still waiting when the run is
     sent back again was never started, and stays recorded as that unless the
     new notes name its finding too. The finding then counts as started once
@@ -10396,6 +10485,47 @@ def note_fixes_to_start(
     save_state(run_dir, state)
 
 
+def retry_fixes(
+    stage: dict, verdict: dict, routes: dict, stage_names: list[str],
+    destination: str,
+) -> tuple[dict[str, list], list]:
+    """The fixes a failing verdict's retry carries, each entry noted for the
+    stage that makes it, and the entries no stage of the retry makes.
+
+    Each entry is marked with the kind of fix its list of the verdict asks
+    for, as `story_inspection.verdict_entries_with_kind` marks it, so the
+    part of a fix it makes is still known once it has left the verdict. A
+    blocking issue is noted for the stage the retry enters, a repair for the
+    stage its category resolves to, and a correction for the stage the
+    correction_pass declaration names. A stage before the one the retry
+    enters starts nothing, so an entry it would make is among the second
+    answer, and its part stays owed. An entry whose stage cannot be told is
+    noted for the stage the retry enters.
+    """
+    entered = stage_names.index(destination) if destination in stage_names else 0
+    correction = stage.get("correction_pass") or {}
+    fixes: dict[str, list] = {}
+    unmade: list = []
+    for entry in story_inspection.verdict_entries_with_kind(verdict):
+        kind = story_inspection.entry_kind(entry)
+        maker = destination
+        if kind == story_inspection.PART_REPAIR:
+            maker = repair_destination([entry], routes, stage_names).stage or destination
+        elif kind == story_inspection.PART_CORRECTION and correction:
+            try:
+                maker = (correction_destination(correction, [entry], routes).stage
+                         or destination)
+            except Exception:  # noqa: BLE001 - an unknown stage is the retry's
+                maker = destination
+        if maker not in stage_names:
+            maker = destination
+        if stage_names.index(maker) < entered:
+            unmade.append(entry)
+            continue
+        fixes.setdefault(maker, []).append(entry)
+    return fixes, unmade
+
+
 def fixes_to_start(state: RunState) -> list[dict]:
     """The notes of the fixes waiting to start, read off the state.
 
@@ -10410,31 +10540,24 @@ def fixes_to_start(state: RunState) -> list[dict]:
 
 def _accountings_of(
     run_dir: Path, state: RunState, note: dict
-) -> list[tuple[int, int, list]]:
-    """Where the fixes of one note are recorded: the entry, the attempt, and
-    the findings recorded there.
+) -> list[tuple[Path, int, list]]:
+    """Where the fixes of one note are recorded: the directory, the attempt,
+    and the findings recorded there.
 
-    All of them in the accounting of the entry and attempt whose verdict asked
-    for them. And the fix of a finding an earlier entry's inspection routed,
-    which a verdict of a later entry asked for, in the accounting of the entry
-    that routed it as well, because that is where such a finding is followed:
-    the asking entry's own accounting does not hold it.
+    The fix of a finding an inspection of the run found is recorded in the
+    record of the inspection that last found it, which is where the verdict's
+    decisions about it were recorded, and the fix of one the checking stage
+    raised itself in the accounting of the entry and attempt whose verdict
+    asked for it: `story_inspection.records_following` places each, by the
+    rule the accounting decides by.
     """
     artifact = note.get(FIX_ARTIFACT, "")
     entry = note.get(FIX_ENTRY, state.resume_count)
     attempt = note.get(FIX_ATTEMPT, 0)
     findings = note.get(FIX_FINDINGS) or []
-    followed = slugs_followed_in_earlier_entries(run_dir, attempt, artifact)
-    return [(entry, attempt, findings)] + [
-        (routed_in, accounted, [
-            one for one in findings
-            if any(story_inspection.entry_names_key(one, slug)
-                   for slug in slugs)
-        ])
-        for routed_in, accounted, slugs in story_inspection.entries_that_routed(
-            run_dir, artifact, followed)
-        if (routed_in, accounted) != (entry, attempt)
-    ]
+    return story_inspection.records_following(
+        run_dir, artifact, findings,
+        asked_in=_asking_record(run_dir, state, entry), attempt=attempt)
 
 
 def start_noted_fixes(
@@ -10445,11 +10568,13 @@ def start_noted_fixes(
     answering the notes taken. Each is recorded in every accounting
     `_accountings_of` names.
 
-    Every note left is handed over beside them: one of a stage still to come,
-    one of a stage the run entered past, and one of the repairs the pass
-    postponed. A finding any of those names is kept as not started, because a
-    fix whose parts several stages own is started once every one of them is,
-    and a part nobody has started is a part nobody made. Nothing is read or
+    Only the parts of each fix this stage makes are struck off; every other
+    part stays owed, because a fix whose parts several stages own is started
+    once every one of them is, and a part nobody has started is a part nobody
+    made. Every note left is handed over beside them — one of a stage still
+    to come, one of a stage the run entered past, and one of the entries no
+    stage makes — for a fix recorded before parts were, which a finding any
+    of those names keeps as not started. Nothing is read or
     written where no fix is noted for the stage, and nothing recorded here is
     read back to route: the notes answered go back only to
     `take_back_started_fixes`.
@@ -10460,7 +10585,7 @@ def start_noted_fixes(
         return []
     waiting = [note for note in notes if note.get(FIX_STAGE) != stage_name]
     for note in due:
-        for entry, attempt, findings in _accountings_of(run_dir, state, note):
+        for directory, attempt, findings in _accountings_of(run_dir, state, note):
             story_inspection.record_started_fixes(
                 run_dir,
                 artifact=note.get(FIX_ARTIFACT, ""),
@@ -10468,8 +10593,7 @@ def start_noted_fixes(
                 findings=findings,
                 waiting=[finding for later in waiting
                          for finding in later.get(FIX_FINDINGS) or ()],
-                entry=entry,
-                current_entry=state.resume_count,
+                directory=directory,
             )
     state.fix_to_start = waiting
     save_state(run_dir, state)
@@ -10492,21 +10616,20 @@ def take_back_started_fixes(
 
     A retry's start stands. The verification its attempt runs to must answer
     every entry of the guidance that directed the attempt, whichever stage the
-    run was continued at, and the attempt's findings are accounted afresh, so
-    one put back here would be reported by neither attempt.
+    run was continued at, and that verification is handed every part of a fix
+    the run still owes, so what the retry was to make is answered there.
     """
     taken = [note for note in taken if note.get(FIX_PASS_KIND)]
     if not taken:
         return
     for note in taken:
-        for entry, attempt, findings in _accountings_of(run_dir, state, note):
+        for directory, attempt, findings in _accountings_of(run_dir, state, note):
             story_inspection.record_fixes_taken_back(
                 run_dir,
                 artifact=note.get(FIX_ARTIFACT, ""),
                 attempt=attempt,
                 findings=findings,
-                entry=entry,
-                current_entry=state.resume_count,
+                directory=directory,
             )
     state.fix_to_start = [*taken, *fixes_to_start(state)]
     save_state(run_dir, state)
@@ -11473,12 +11596,16 @@ class SendBack:
 
     def fixes_by_stage(self, stage_names: list[str]) -> dict[str, list]:
         """The findings each stage makes, in workflow order: every correction
-        under the stage that makes them, and each repair under its own.
+        under the stage that makes them, and each repair under its own, each
+        marked with the kind of fix it asks for, since a pass record's
+        findings do not say which list of the verdict they came from.
         """
         owned: dict[str | None, list] = {}
-        for finding in self.corrections:
+        for finding in story_inspection.with_kind(
+                self.corrections, story_inspection.PART_CORRECTION):
             owned.setdefault(self.correction_stage, []).append(finding)
-        for finding in self.repairs:
+        for finding in story_inspection.with_kind(
+                self.repairs, story_inspection.PART_REPAIR):
             owned.setdefault(finding.get("stage"), []).append(finding)
         return {name: owned[name] for name in stage_names if name in owned}
 
@@ -11683,7 +11810,9 @@ def send_back(
             run_dir, state, fixes, artifact=inspection_artifact,
             attempt=attempt,
             pass_kind="repair" if going.repairs else "correction",
-            postponed=[one.finding for one in going.waiting],
+            postponed=story_inspection.with_kind(
+                [one.finding for one in going.waiting],
+                story_inspection.PART_REPAIR),
         )
     else:
         save_state(run_dir, state)
@@ -13451,8 +13580,7 @@ def check_story_code_repairs(
         return ""
     names = [one["name"] for one in stages]
     checkpoint = story.get("checkpoint") or ""
-    followed = slugs_followed_in_earlier_entries(
-        run_dir, attempt, inspection_artifact)
+    followed = slugs_the_run_follows(run_dir, inspection_artifact)
     for fix in story.get("fixes") or ():
         if not isinstance(fix, dict) or fix.get("outcome"):
             continue
@@ -13547,11 +13675,12 @@ def check_story_code_repairs(
             for key in _keys_named(finding, (*routed_slugs, *followed)):
                 undone.setdefault(key, refusal_reason(refused))
         # The pass may be one a resume carried, so the accounting is that of
-        # the entry and attempt whose verdict routed it, not of this stage's.
+        # the entry and attempt whose verdict routed it, not of this stage's,
+        # or the record that follows the finding where an inspection found it.
         _account_undone_repairs(
             run_dir, state, inspection_artifact, undone,
             fix.get("findings") or (), entry=pass_record_entry(record),
-            attempt=record.get("attempt"), followed=followed)
+            attempt=record.get("attempt"))
         if problem:
             return (f"the repair resting on this story's own code for "
                     f"{fix.get('finding')} did not stand ({cause}) and could "
@@ -13565,7 +13694,6 @@ def checkpoint_story_code(
     run_dir: Path, target_root: Path, stage_name: str, state: RunState,
     routing: "RepairRouting", stage_names: list[str], base: str,
     inspection_artifact: str | None, attempt: int, routed_slugs=(),
-    followed=(),
 ) -> tuple["RepairRouting", dict | None]:
     """Take the checkpoint a repair pass carrying a decision resting on the
     story's own code is compared against, before any stage of it is entered.
@@ -13574,11 +13702,10 @@ def checkpoint_story_code(
     of the decisions it carries, or None where it carries none — in which case
     nothing is committed and the routing is returned as it was given. Where
     the checkpoint cannot be made, each such decision is refused, saying why,
-    with every finding of its fix, the accounting amended, and the rest of the
-    pass routes: the routing answered then carries the other findings alone,
-    and none where nothing is left. `followed` names those of the routed slugs
-    whose findings are accounted for in an earlier entry's record, as
-    `slugs_followed_in_earlier_entries` answers them.
+    with every finding of its fix, the accounting amended — each finding in
+    the record that follows it — and the rest of the pass routes: the routing
+    answered then carries the other findings alone, and none where nothing is
+    left.
     """
     fixes = story_code_fixes(routing.resolved, routed_slugs)
     if not fixes:
@@ -13608,7 +13735,7 @@ def checkpoint_story_code(
                 undone.setdefault(key, refusal_reason(refused))
     _account_undone_repairs(
         run_dir, state, inspection_artifact, undone, taken,
-        entry=state.resume_count, attempt=attempt, followed=followed)
+        entry=state.resume_count, attempt=attempt)
     remaining = [one for one in routing.resolved
                  if not any(one is gone for gone in taken)]
     if not remaining:
@@ -13735,13 +13862,16 @@ def _keys_named(finding, routed_slugs=()) -> tuple[str, ...]:
 def refusal_facts(
     check: ScopeExtensionCheck, routed_slugs=()
 ) -> tuple[tuple[str, ...], dict[str, list[str]]]:
-    """Every key a refusal left, and the files a bound refused for each.
+    """Every key a refusal left, and the files of each whose repair was
+    refused.
 
-    A refused extension is a bound refusing one file of a fix, so its file is
-    recorded against the finding and stays owed until a later verdict makes
-    that very part. A refused decision takes the fix out of the pass on its
-    own ground and owes no file: a later verdict naming the finding decides it
-    as for any left finding. The kind is read off the refusal's own class.
+    Both refusals refuse the repair of one file of a fix: a refused extension
+    because a bound refused the file, and a refused decision because the
+    decision it rested on named no source or could not stand on the story's
+    own code. Either way the repair of that file is a part of the fix nobody
+    made, so its file is recorded against the finding and the repair in it
+    stays owed until the stage that makes a repair of that very file starts
+    one, whatever a later verdict asks for of the finding's other parts.
     """
     keys: list[str] = []
     files: dict[str, list[str]] = {}
@@ -13749,12 +13879,11 @@ def refusal_facts(
         for key in _keys_named(one.finding, routed_slugs):
             if key not in keys:
                 keys.append(key)
-            if isinstance(one, RefusedExtension):
-                path = one.finding.get("path")
-                if isinstance(path, str) and path:
-                    files.setdefault(key, [])
-                    if path not in files[key]:
-                        files[key].append(path)
+            path = one.finding.get("path")
+            if isinstance(path, str) and path:
+                files.setdefault(key, [])
+                if path not in files[key]:
+                    files[key].append(path)
     return tuple(keys), files
 
 
@@ -13794,19 +13923,16 @@ def own_findings_of(
     of fix it was carried as. One pass may carry the parts of one finding as
     both kinds, so a caller hands the entries of one pass in one list.
 
-    The verdict's own entries are read against `routed_slugs`: the slugs this
-    attempt's inspection routed, with those the run goes on following in an
-    earlier entry's record, whatever brought them here. An entry naming one is
-    the inspection's finding, in the entry that routed it, and is keyed by
-    nothing here. `routed_before` are the ones of an earlier entry by
-    themselves. A carried entry is read against them too, because a pass an
-    earlier entry routed carries entries naming what that entry's inspection
-    routed, so it is never taken for a finding of the checking stage's own,
-    whatever the verdict's entries are read against. A slug in neither is one
-    no inspection's record follows, so a finding raised under it is the
-    checking stage's own even where an inspection once used the slug: on an
-    attempt that was then retried, or in an entry that stopped before its
-    first verdict.
+    The verdict's own entries are read against `routed_slugs`: every slug an
+    inspection of the run has used, a held one included, whatever attempt,
+    entry or pause's inspection found it and whatever brought it here. An
+    entry naming one is that inspection's finding, followed in the record of
+    the inspection that last found it, and is keyed by nothing here.
+    `routed_before` are the slugs the run follows, as `slugs_the_run_follows`
+    answers them, by themselves. A carried entry is read against them too, because a pass
+    carries entries naming what an inspection found, so it is never taken for
+    a finding of the checking stage's own, whatever the verdict's entries are
+    read against.
 
     A finding the verdict names only to leave, in a declined entry, is not
     here: no entry raises it, so the accounting reads it off the verdict
@@ -13844,17 +13970,24 @@ def fixes_live_passes_carry(
     An entry whose fix the run never started, or never started a part of, such
     as one whose stage a resume that carried the pass entered past, is left
     out: read here it would be counted as a fix the verdict leaves made. The
-    entry that asked for the fix records it as not started and goes on holding
-    it, because a later resume may still start it. One the stopped entry left
-    for another reason is among them, because a part of its fix may have been
-    refused or abandoned, its decision rejected or its repair put back while
-    the pass went on; the accounting takes it as that entry left it, from what
-    `story_inspection.own_findings_decided` answers.
+    record that asked for the fix records it as not started and goes on
+    holding it, because a later resume may still start it. One the stopped
+    entry left for another reason is among them, because a part of its fix
+    may have been refused or abandoned, its decision rejected or its repair
+    put back while the pass went on; the accounting takes it as that entry
+    left it, from what `story_inspection.where_findings_stand` answers.
 
     A record the state says exists and that cannot be read raises, as it does
     for every reader of a pass record.
     """
     carried: list[list] = []
+    try:
+        never_started = tuple(
+            slug for slug, stand in story_inspection.where_findings_stand(
+                run_dir, inspection_artifact).items()
+            if stand.state == story_inspection.ASKED)
+    except Exception:  # noqa: BLE001 - reading a record may not become a failure
+        never_started = ()
     for _kind, declaration_of, count_field in reversed(PASS_KINDS):
         live = _live_pass_record(
             run_dir, declaration_of(stages).get("result"),
@@ -13862,11 +13995,6 @@ def fixes_live_passes_carry(
         )
         if live is None:
             continue
-        never_started = story_inspection.fixes_never_started(
-            run_dir, inspection_artifact, live.parsed.get("attempt"),
-            entry=pass_record_entry(live.parsed),
-            current_entry=state.resume_count,
-        )
         carried.append([
             verdict_entry_of(one) for one in live.parsed.get("findings") or []
             if not any(story_inspection.entry_names_key(one, key)
@@ -13875,69 +14003,62 @@ def fixes_live_passes_carry(
     return carried
 
 
-def slugs_followed_in_earlier_entries(
-    run_dir: Path, attempt: int, inspection_artifact: str | None, *, shape=None,
+def slugs_the_run_follows(
+    run_dir: Path, inspection_artifact: str | None, *, shape=None,
 ) -> tuple[str, ...]:
-    """The slugs of the findings an earlier entry's inspection routed that this
-    attempt goes on following in that entry's record.
+    """Every slug an inspection of the run has used, a held one included,
+    as `story_inspection.where_findings_stand` reads them.
 
-    Such a finding belongs to the entry that routed it for the rest of the
-    run, and everything decided of it from here on is recorded there, whatever
-    brought it here: a pass the resume carried, or a verdict of this entry
-    naming its slug. So each reading of a verdict in this entry names it by
-    its slug rather than taking it for a finding the checking stage raised
-    itself. A verdict that says nothing about one decides nothing about it, so
-    nothing here makes a new entry's first verdict a later verdict of the old
-    one.
-
-    One is a slug `story_inspection.slugs_routed_before` answers that no
-    attempt of this entry has routed so far, and that
-    `story_inspection.entries_that_routed` places in an earlier entry's
-    record. A slug this attempt's inspection routed again is this attempt's. A
-    slug only an earlier attempt of this entry routed again, or one no record
-    holds as routed, is followed nowhere, and a finding raised under it is the
-    checking stage's own. Empty for a run never resumed, and then nothing else
-    is read.
+    An entry of a verdict naming one is about that finding, whichever attempt,
+    entry or pause's inspection found it and whatever brought it here — a
+    pass the run carried, or the verdict naming its slug — so each reading of
+    a verdict names it by its slug rather than taking it for a finding the
+    checking stage raised itself. Empty where no inspection is declared, and
+    then nothing is read. Raises nothing.
     """
     if not inspection_artifact:
         return ()
-    before = story_inspection.slugs_routed_before(
-        run_dir, inspection_artifact, shape=shape)
-    if not before:
+    try:
+        return tuple(
+            slug for slug, stand in story_inspection.where_findings_stand(
+                run_dir, inspection_artifact, shape=shape).items()
+            if stand.kind != story_inspection.OWN)
+    except Exception:  # noqa: BLE001 - reading a record may not become a failure
         return ()
-    here = {
-        slug for number in range(1, attempt + 1)
-        for slug in story_inspection.findings_slugs(
-            run_dir, inspection_artifact, number, shape=shape)
-    }
-    return tuple(
-        slug for _entry, _attempt, placed in story_inspection.entries_that_routed(
-            run_dir, inspection_artifact,
-            [slug for slug in before if slug not in here])
-        for slug in placed
-    )
+
+
+def _asking_record(run_dir: Path, state: RunState, entry) -> Path:
+    """Where the decisions records of the entry of the run that asked for a
+    fix are: the run root while that entry runs, and the directory the resume
+    that closed it moved them into once a later entry is running.
+    """
+    if entry is None or entry == state.resume_count:
+        return run_dir
+    return entry_dir(run_dir, int(entry) + 1)
 
 
 def _account_undone_repairs(
     run_dir: Path, state: RunState, inspection_artifact: str | None,
-    undone: dict, findings, *, entry: int, attempt: int, followed=(),
+    undone: dict, findings, *, entry: int, attempt: int,
 ) -> None:
     """Hand the repairs the coordinator undid to the accounting each finding
-    is followed in: the earlier entry's that routed it for a slug in
-    `followed`, whichever entry's verdict asked for the repair, and otherwise
-    that of the entry and attempt whose verdict asked for it. `undone` maps
-    each finding's key to its ground.
+    is followed in: the record of the inspection that last found it, as
+    `story_inspection.records_following` places it, and for a finding of the
+    checking stage's own that of the entry and attempt whose verdict asked
+    for the repair. `undone` maps each finding's key to its ground.
     """
     if not inspection_artifact or not undone:
         return
-    places = [(entry, attempt, [key for key in undone if key not in followed])]
-    places += story_inspection.entries_that_routed(
-        run_dir, inspection_artifact, [key for key in undone if key in followed])
-    for accounted_in, accounted, keys in places:
+    asked_in = _asking_record(run_dir, state, entry)
+    keyed = [{"location": key} for key in undone]
+    for directory, accounted, named in story_inspection.records_following(
+            run_dir, inspection_artifact, keyed, asked_in=asked_in,
+            attempt=attempt):
+        keys = [one["location"] for one in named]
         story_inspection.record_undone_repairs(
             run_dir, artifact=inspection_artifact, attempt=accounted,
             undone={key: undone[key] for key in keys}, findings=findings,
-            entry=accounted_in, current_entry=state.resume_count,
+            directory=directory,
         )
 
 
@@ -13955,6 +14076,10 @@ class Postponement:
     declined: tuple
     unanswered: tuple
     entries: tuple = ()
+    #: For each key left unanswered, every repair of it still waiting: the
+    #: verdict answered none of these, though it may have asked for another
+    #: part of the finding's fix.
+    left: dict = field(default_factory=dict)
 
 
 def postponed_repairs(
@@ -13970,18 +14095,21 @@ def postponed_repairs(
 
     The record read is the live correction pass record, through
     `_live_pass_record` on the terms every reader of one takes: the pass this
-    verification returned from, and only while its counts are the state's. A
-    repair is asked for again where any entry the verdict wrote names its key,
-    and declined where the verdict's declined_findings names it; one neither
-    is unanswered. Whether an entry names a key is
-    `story_inspection.entry_names_key`, the reading the accounting decides by,
-    so a repair of the checking stage's own asked for again in an entry whose
-    location does not spell its slug is still asked for again. `routed_slugs`
-    are the slugs this attempt's inspection routed and those the run goes on
-    following in an earlier entry's record, because a pass a resume carried
-    may have postponed findings of those. Decided by the keys entries name,
-    never by their prose. No live record, or one postponing nothing, postpones
-    nothing.
+    verification returned from, and only while its counts are the state's.
+    Every waiting repair of a finding is kept, one per file. One is asked for
+    again where a repairable entry the verdict wrote names its key and asks
+    for a repair of that same file, or where a blocking issue names its key;
+    a finding whose every waiting repair is asked for again is answered, one
+    the verdict's declined_findings names is declined, and any other is
+    unanswered, `left` holding each of its waiting repairs no entry asked for
+    again — so asking for another part of the fix answers none of them.
+    Whether an entry names a key is `story_inspection.entry_names_key`, the
+    reading the accounting decides by, so a repair of the checking stage's own
+    asked for again in an entry whose location does not spell its slug is
+    still asked for again. `routed_slugs` are every slug the run follows,
+    because a pass a resume carried may have postponed findings an earlier
+    inspection found. Decided by the keys and files entries name, never by
+    their prose. No live record, or one postponing nothing, postpones nothing.
     """
     correction = stage.get("correction_pass") or {}
     record = _live_pass_record(
@@ -13990,21 +14118,40 @@ def postponed_repairs(
     )
     deferred = (record.parsed.get(DEFERRED_REPAIRABLE_FINDINGS) or []) if record else []
     findings: dict[str, dict] = {}
+    waiting: dict[str, list] = {}
     for finding in deferred:
         for key in _keys_named(finding, routed_slugs):
             findings.setdefault(key, finding)
-    entries = story_inspection.verdict_entries(verdict)
+            waiting.setdefault(key, []).append(finding)
+    repairs = [one for one in verdict.get("repairable_findings") or ()
+               if isinstance(one, dict)]
+    blocking = [one for one in verdict.get("blocking_issues") or ()
+                if isinstance(one, dict)]
     declined_named = declined_by_name(verdict)
     asked, declined, unanswered = [], [], []
+    left: dict[str, list] = {}
     for key in findings:
-        if any(story_inspection.entry_names_key(entry, key) for entry in entries):
+        # A waiting repair is answered by an entry asking for a repair of its
+        # own file, or by a blocking issue naming the finding; asking for
+        # another part of the fix leaves it waiting.
+        named_by_blocking = any(story_inspection.entry_names_key(one, key)
+                                for one in blocking)
+        not_answered = [] if named_by_blocking else [
+            one for one in waiting[key]
+            if not any(story_inspection.entry_names_key(repair, key)
+                       and story_inspection.entry_path(repair)
+                       == story_inspection.entry_path(one)
+                       for repair in repairs)]
+        if not not_answered:
             asked.append(key)
         elif key in declined_named:
             declined.append(key)
         else:
             unanswered.append(key)
+            left[key] = not_answered
     return Postponement(findings, tuple(asked), tuple(declined),
-                        tuple(unanswered), entries=tuple(deferred))
+                        tuple(unanswered), entries=tuple(deferred),
+                        left=left)
 
 
 def declined_by_name(verdict: dict) -> set[str]:
@@ -17457,13 +17604,17 @@ def set_aside_dir(run_dir: Path, number: int) -> Path:
     else and numbered only by taking the first unused number.
 
     The one place that directory is named, in `entry_dir`'s shape. It sits
-    beneath the run directory and outside both `resumes/` and `attempts/`,
-    because what is kept here must be read by nothing: the once-per-attempt
-    rule and the filing at completion read the run root and each entry
-    directory, and a later escalated resume carries the run root's
-    counter-keyed names into an entry directory — so a record kept in either
-    place would be read again, and one kept here never is. Nothing in it is
-    deleted.
+    beneath the run directory and outside `attempts/`, because the
+    once-per-attempt rule reads the run root and must not find a record kept
+    here. What is kept here is not read as the attempt's own: an inspection a
+    pause set aside — a directory here holding a held record — is read by
+    `story_inspection.run_inspections` as an inspection of its own, made
+    before the one made in its place, so what it found is among what the run
+    holds; a decisions record kept aside unread, in a directory holding no
+    held record, is read by nothing. A later escalated resume carries the
+    set-aside directories into the entry directory it opens, with the rest of
+    the entry's counter-keyed names, so the next pause numbers its own from
+    one again. Nothing in it is deleted.
     """
     return run_dir / "set-aside" / f"set-aside-{number}"
 
@@ -17551,7 +17702,10 @@ def set_aside_interrupted_inspection(
     resume carries, and whether the decisions record is among them; nothing
     here opens or reads what any record says, so the inspection still
     supplies and never decides. Nothing is deleted: records set aside are kept
-    beneath `set_aside_dir`, which nothing reads. Where neither stage declares
+    beneath `set_aside_dir`, where the one reading of where every finding
+    stands reads them as an inspection made before the one made in its place,
+    so what only the set-aside inspection found is handed to the verifier and
+    accounted for like any other finding. Where neither stage declares
     an inspection, and where the attempt has no records yet, nothing is set
     aside, nothing is kept and nothing is said; otherwise a note says which.
 
@@ -17886,10 +18040,34 @@ def _findings_account_section(account) -> str:
     elif account.inspected:
         if account.repaired:
             # No ground: a finding the run fixed was not declined, so there is
-            # no reason for leaving it to report.
+            # no reason for leaving it to report. One the verifier said is
+            # already fixed carries its words, since that is a judgement the
+            # developer may want to overrule.
+            fixed = [one for one in account.repaired if not one.ground]
+            said = [one for one in account.repaired if one.ground]
+            if fixed:
+                body.append(
+                    "Repaired or corrected within the run: "
+                    + _named_findings(fixed, with_ground=False) + "."
+                )
+            if said:
+                body.append(
+                    "Repaired, said by a verification to be already fixed, "
+                    "with its words beside each, and appended to the story's "
+                    "judgement log as the run completes: "
+                    + _named_findings(said) + "."
+                )
+        # A finding the verifier said is the same problem as another is named
+        # beside that other finding, which is the one accounted for: nothing
+        # is filed for it.
+        if getattr(account, "merged", ()):
             body.append(
-                "Repaired or corrected within the run: "
-                + _named_findings(account.repaired, with_ground=False) + "."
+                "The same problem as another finding, so nothing is filed for "
+                "it and it is accounted for with that finding, with the "
+                "verification's words beside each, and appended to the story's "
+                "judgement log as the run completes: "
+                + "; ".join(f"{one.slug}, beside {one.same_as} ({one.ground})"
+                            for one in account.merged) + "."
             )
         if account.to_the_backlog:
             body.append(
@@ -18035,6 +18213,12 @@ def _named_findings(findings, *, with_ground: bool = True) -> str:
             if set(getattr(one, "unreadable", ()) or ()) & set(
                     story_inspection.DROP_FIELDS):
                 said += "; a drop was asked for and could not be read"
+            # And one filed after an answer saying it is already fixed or the
+            # same as another, which the run could not use.
+            if set(getattr(one, "unreadable", ()) or ()) & set(
+                    story_inspection.ANSWER_FIELDS):
+                said += ("; an answer saying it is already fixed or the same "
+                         "as another could not be used, so it is filed")
             named.append(f"{slug} ({said})")
     return "; ".join(named)
 
@@ -21333,6 +21517,7 @@ def run_story(
         # clears the re-run once it answers, and the verifier's turn — its
         # inspection included — is then taken as on any new verification.
         inspection_findings = None
+        findings_held = None
         declaration = stage.get("inspection") or {}
         declared_inspection = declaration.get("result")
         if declared_inspection and rerun is None:
@@ -21340,6 +21525,22 @@ def run_story(
                 declared_inspection, attempt
             )
             if not record.is_file():
+                # Whose a finding is: the story's own where it names a file
+                # the run has changed in any attempt of any entry, or one the
+                # branch has changed since it was cut. Where git cannot say
+                # where the branch was cut, the records decide alone, and the
+                # run says so.
+                owned = changed_over_the_run(
+                    run_dir, stages, target_root, resolved_base, state.branch)
+                if owned.problem:
+                    append_event(
+                        run_dir,
+                        f"whose each finding of the inspection before {name} "
+                        f"is was decided from the stages' records alone, "
+                        f"because what the branch changed since it was cut "
+                        f"could not be read: {owned.problem}",
+                        stage=name,
+                    )
                 story_inspection.inspect_before_stage(
                     run_dir, target_root, config or {}, harness_root,
                     state.story_id, stages,
@@ -21351,7 +21552,21 @@ def run_story(
                     # none threads None, and the invocation is made exactly as
                     # it was before the key existed.
                     effort=declaration.get("effort"),
+                    owned=owned.paths,
                 )
+            # Every finding the run would send on if it completed now, beside
+            # the attempt's findings record: what an earlier attempt, entry or
+            # pause left, what is still owed of a fix, and what was decided of
+            # a finding this attempt's inspection found again. Composed afresh
+            # on every verification. Raises nothing.
+            findings_held = story_inspection.findings_the_run_holds(
+                run_dir, declared_inspection, attempt,
+                shape=story_inspection.brief_shape(
+                    target_root, config or {}, harness_root),
+                owned=changed_over_the_run(
+                    run_dir, stages, target_root, resolved_base,
+                    state.branch).paths,
+            )
             # Handed through the one reading every reader of the record
             # shares, judged against the brief schema filled from this
             # target's list of kinds, so what the stage reviews is what the
@@ -21512,6 +21727,7 @@ def run_story(
                     clean_clone_result=clean_clone_result,
                     revert_check_result="\n".join(revert_records) or None,
                     inspection_findings=inspection_findings,
+                    findings_the_run_holds=findings_held,
                     resume_record=(
                         _read_resume_record(run_dir, state)
                         if state.resume_record_stage == name
@@ -22527,30 +22743,34 @@ def run_story(
             # Judged against the brief schema filled from this target's own
             # list of kinds, so the slugs are those of the findings the
             # reading kept, which is what the accounting routes.
-            # Beside them, the slugs of the findings an earlier entry's
-            # inspection routed, which this run goes on following in that
-            # entry's record: a pass the resume carried may have brought one's
-            # fix here for this verdict to judge, and the verdict may name one
-            # no pass brought. Named here with the rest, so every reading of
-            # the verdict below follows one by its slug and none takes it for a
-            # finding the checking stage raised itself.
+            # Beside them, every other slug an inspection of the run has used,
+            # a held one included, which the run goes on following in the
+            # record of the inspection that last found it: a pass the run
+            # carried may have brought one's fix here for this verdict to
+            # judge, and the verdict may name one no pass brought, as the list
+            # of what the run still holds hands it every one. Named here with
+            # the rest, so every reading of the verdict below follows one by
+            # its slug and none takes it for a finding the checking stage
+            # raised itself.
             routed_named: tuple = ()
             followed_slugs: tuple = ()
             if declared_inspection:
                 brief_shape = story_inspection.brief_shape(
                     target_root, config or {}, harness_root)
-                followed_slugs = slugs_followed_in_earlier_entries(
-                    run_dir, attempt, declared_inspection, shape=brief_shape)
-                routed_named = (
+                followed_slugs = slugs_the_run_follows(
+                    run_dir, declared_inspection, shape=brief_shape)
+                routed_named = tuple(dict.fromkeys((
                     *story_inspection.findings_slugs(
                         run_dir, declared_inspection, attempt,
                         shape=brief_shape),
                     *followed_slugs,
-                )
+                )))
             # The repairs a correction pass postponed to this verification,
             # read off the live correction pass record, and how the verdict
             # answered each. Every postponed repair must be answered — asked
-            # for again in an entry naming it, or declined by name. One left
+            # for again in an entry asking for a repair of its own file, by a
+            # blocking issue naming its finding, or declined by name; asking
+            # for another part of the finding's fix answers none. One left
             # unanswered sends this verification back once, in place,
             # through self_route under a cause of its own, before any refusal,
             # rejection or accounting is recorded about the verdict, so the
@@ -22570,9 +22790,14 @@ def run_story(
             )
             if postponement.unanswered and verdict.get("status") == "passed":
                 if not sent_back_for_postponed(run_dir, name, state, attempt):
+                    # Each waiting repair left unanswered is named, with the
+                    # file it is a repair of, so a verdict that asked for
+                    # another part of the fix is told the one it left.
                     unanswered = [
-                        f"{key} ({postponement.findings[key].get('location')})"
+                        f"{key} ({one.get('location')})"
                         for key in postponement.unanswered
+                        for one in (postponement.left.get(key)
+                                    or [postponement.findings[key]])
                     ]
                     decision = self_route(
                         run_dir,
@@ -22845,21 +23070,21 @@ def run_story(
             # where a spent repair allowance is met — so the second pair
             # applies the rule to the same facts with the abandonment added
             # rather than to a subset that would undo what the first decided.
-            # Each pair is this attempt's accounting and, for the findings an
-            # earlier entry's inspection routed, the accounting of the entry
-            # that routed them, which this attempt's does not hold. The
+            # The accounting records this attempt's findings in this attempt's
+            # record and every other finding an inspection of the run found in
+            # the record of the inspection that last found it. The
             # checking stage's own findings are taken from the verdict as
             # written, from the repairs the live correction pass postponed
             # and from the findings the live pass records carry, repairs and
             # corrections alike, so one this verdict leaves without naming
             # again is recorded in the words that described it. An entry
-            # naming a slug an earlier entry's inspection routed is that
+            # naming a slug any inspection of the run used is that
             # inspection's finding, and is never taken for one of the checking
             # stage's own. Left out beside it is a carried entry whose fix the
             # run never started, which `fixes_live_passes_carry` does not
-            # answer, because the entry that asked for it goes on holding it.
-            # What a stopped entry recorded of the checking stage's own findings
-            # the accounting reads for itself, so one that entry left for any
+            # answer, because the record that asked for it goes on holding it.
+            # What an earlier attempt or entry recorded of the checking stage's
+            # own findings the accounting reads for itself, so one left for any
             # cause is still left here until a verdict decides otherwise.
             # The accounting applies one rule to every key — the latest verdict
             # to decline a finding by name decides it, as the latest to name it
@@ -22897,13 +23122,7 @@ def run_story(
                     run_dir, target_root, config or {}, harness_root,
                     state.story_id, artifact=declared_inspection,
                     attempt=attempt, verdict=verdict, abandoned=abandoned,
-                    own_findings=own_findings, followed=followed_slugs,
-                    **accounting_facts,
-                )
-                story_inspection.account_for_carried_findings(
-                    run_dir, artifact=declared_inspection,
-                    slugs=followed_slugs, current_entry=state.resume_count,
-                    verdict=verdict, abandoned=abandoned, **accounting_facts,
+                    own_findings=own_findings, **accounting_facts,
                 )
                 routed_slugs = story_inspection.routed_slugs(
                     run_dir, declared_inspection, attempt
@@ -23089,14 +23308,6 @@ def run_story(
                                 attempt=attempt, verdict=verdict,
                                 abandoned=abandoned,
                                 own_findings=own_findings,
-                                followed=followed_slugs,
-                                **accounting_facts,
-                            )
-                            story_inspection.account_for_carried_findings(
-                                run_dir, artifact=declared_inspection,
-                                slugs=followed_slugs,
-                                current_entry=state.resume_count,
-                                verdict=verdict, abandoned=abandoned,
                                 **accounting_facts,
                             )
                 else:
@@ -23147,7 +23358,7 @@ def run_story(
                     routing, story_code_entry = checkpoint_story_code(
                         run_dir, target_root, name, state, routing,
                         stage_names, resolved_base, declared_inspection,
-                        attempt, routed_named, followed=followed_slugs,
+                        attempt, routed_named,
                     )
 
                 if corrections or routing.resolved:
@@ -23421,14 +23632,17 @@ def run_story(
                     retry_stage=destination,
                 )
                 _stage_clock_stopped()
-                # The retry carries every fix this verdict named, recorded as
-                # started in the accounting of the attempt that just ended
-                # once the stage it enters passes the run ceiling check.
+                # The retry carries every fix this verdict named, each part
+                # noted for the stage that makes it, as on a pass, and
+                # recorded as started once that stage passes the run ceiling
+                # check, in the record that follows the finding.
                 if declared_inspection:
+                    fixes, unmade = retry_fixes(
+                        stage, verdict, routes, stage_names, destination)
                     note_fixes_to_start(
-                        run_dir, state,
-                        {destination: story_inspection.verdict_entries(verdict)},
-                        artifact=declared_inspection, attempt=attempt)
+                        run_dir, state, fixes,
+                        artifact=declared_inspection, attempt=attempt,
+                        postponed=unmade)
                 index = stage_names.index(destination)
                 continue
             elif verdict.get("retry_recommended"):

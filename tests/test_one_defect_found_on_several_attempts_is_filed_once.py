@@ -7,43 +7,46 @@ in. story-155 took three attempts and filed thirteen briefs that were six
 defects: a defect re-found on attempt two and three was filed again each time,
 because a brief is filed under the slug, the category and the path set, and
 all three are the Inspector's output on a second reading — rephrased for the
-same reason a title is. This story stops a run filing against itself by filing
-once, at completion, from the final attempt: nothing an inspection finds during
-a run reaches the queue until the run completes.
+same reason a title is. story-156 stopped a run filing against itself by filing
+once, at completion: nothing an inspection finds during a run reaches the queue
+until the run completes. It filed from the final attempt alone, which lost
+whatever an earlier attempt found and the final one did not report; since #704
+every finding of every attempt is sent on once unless the run fixed it, a
+verdict dropped it or the verifier settled it, and two readings of one defect
+under two slugs are one finding because a verdict, handed both, says so.
 
 The subjects, in the order the criteria state them:
 
   * **the criterion itself** — the assertion story-155 would have failed. A
     run of three attempts whose three inspections each report one finding
     about the change under a different slug, a different category and a
-    different path set, and whose three verdicts each decline it, leaves
-    exactly one entry in the queue, and it is the final attempt's. Beside it,
-    a run of one attempt over that same final reading files the same entry,
-    under the same key — which is the story's claim that three attempts file
-    exactly what one attempt over the shipped code would have filed.
+    different path set, and whose later verdicts each say the earlier reading
+    is the same problem as their own, leaves exactly one entry in the queue,
+    and it is the final attempt's. Beside it, the same readings with verdicts
+    saying nothing of the earlier ones file all three; and a run of one
+    attempt over that same final reading files the same entry, under the same
+    key, as the three attempts that said the readings were one.
 
   * **the two instants.** The queue as each judging stage saw it holds nothing
     the run's inspections found, about the change or beside it; the queue as
     the run left it holds the final attempt's held findings and remainder and
-    none of the earlier attempts'.
+    none of the earlier attempts' a verdict said were the same.
 
-  * **what only an earlier attempt found** leaves no entry.
+  * **what only an earlier attempt found** is filed once.
 
   * **a re-found finding** is routed to the verifier again on the retry rather
-    than dropped as already queued — the property story-152 chose and this
-    story reverses on purpose.
+    than dropped as already queued — the property story-152 chose and
+    story-156 reversed on purpose.
 
   * **escalation and resume.** A run that escalates leaves the queue exactly
     as it found it, with its held and accounting artifacts still in the run
     directory; the same run resumed and completed files its own final
     attempt's, once, and the resume moved every earlier artifact under the
-    entry it closed. Since story-198 it files that closed entry's own final
-    attempt too, and says on the completion line how many came from there:
-    what the resume moved aside used to be stranded, so a finding a verifier
-    had looked at and declined before an interruption never reached the
-    backlog. What that entry's *earlier* attempts held is still superseded,
-    which is this module's rule applied within the entry rather than across
-    the run.
+    entry it closed. Since story-198 it files what that closed entry left
+    too, and says on the completion line how many came from earlier
+    inspections: what the resume moved aside used to be stranded, so a
+    finding a verifier had looked at and declined before an interruption
+    never reached the backlog.
 
   * **the one call and the one event.** Everything filed at completion reaches
     the queue through `inspection.file_findings`, and the event that says so
@@ -69,13 +72,11 @@ The subjects, in the order the criteria state them:
 Every absence asserted here carries a demonstration that it can fail:
 
   * "the earlier attempts' findings are not in the queue" sits beside the final
-    attempt's, which the same reading finds there, and beside attempt 1's
-    findings record and accounting, which show the finding was found and
-    recorded before it went unfiled;
+    attempt's, which the same reading finds there, beside attempt 1's
+    findings record and the record saying what it is the same as, and beside
+    the same readings no verdict said were one, each of which is filed;
   * "the queue is empty at every judging" sits beside the queue as the run
     left it, read by the same helper, which is full;
-  * "an attempt-1-only finding leaves no entry and no filing event" sits
-    beside the three-attempt run, where the same readings find one of each;
   * "an escalated run leaves the queue empty and writes no filing event" sits
     beside its own resume, where the same queue and the same events fill;
   * "nothing reaches the queue except through `file_findings`" is shown by
@@ -275,6 +276,48 @@ THREE_ATTEMPTS = [failing_into(RETRY_CATEGORY), failing_into(RETRY_CATEGORY),
 #: The verdicts that spend the whole allowance and escalate.
 TO_THE_CEILING = [failing_into(RETRY_CATEGORY)] * (MAX_RETRIES + 1)
 
+#: What a verification says where a finding an earlier inspection made
+#: reports the same problem as one this attempt's inspection made.
+SAME_REASON = "MARKER-SAME the later reading reports this very defect"
+
+
+def saying_same(verdict: dict, *pairs: tuple[dict, dict]) -> dict:
+    """`verdict` with a declined entry for each (earlier, later) pair saying
+    the earlier reading is the same problem as the later one — which, since
+    #704, is how one defect found on several attempts under several slugs is
+    filed once: the verifier, with both in front of it, says they are one."""
+    return {**verdict, "declined_findings": [
+        *verdict.get("declined_findings", ()),
+        *({"slug": earlier["slug"], "reason": SAME_REASON,
+           story_inspection.SAME_AS_FIELD: later["slug"]}
+          for earlier, later in pairs)]}
+
+
+#: THREE_ATTEMPTS, each later verdict saying the reading before it is the
+#: same problem as the one its own attempt's inspection made.
+THREE_ATTEMPTS_SAID_SAME = [
+    failing_into(RETRY_CATEGORY),
+    saying_same(failing_into(RETRY_CATEGORY), (FIRST, SECOND)),
+    saying_same(PASS, (SECOND, THIRD)),
+]
+
+#: The same, saying it of the held readings beside the change as well.
+BOTH_KINDS_SAID_SAME = [
+    failing_into(RETRY_CATEGORY),
+    saying_same(failing_into(RETRY_CATEGORY), (FIRST, SECOND),
+                (BESIDE_FIRST, BESIDE_SECOND)),
+    saying_same(PASS, (SECOND, THIRD), (BESIDE_SECOND, BESIDE_THIRD)),
+]
+
+#: TO_THE_CEILING, each later verdict saying the same of both kinds.
+TO_THE_CEILING_SAID_SAME = [
+    failing_into(RETRY_CATEGORY),
+    saying_same(failing_into(RETRY_CATEGORY), (FIRST, SECOND),
+                (BESIDE_FIRST, BESIDE_SECOND)),
+    saying_same(failing_into(RETRY_CATEGORY), (SECOND, THIRD),
+                (BESIDE_SECOND, BESIDE_THIRD)),
+]
+
 
 def markers_in(entries: list[dict]) -> list[str]:
     """Which of this module's findings a list of queue entries carries, by
@@ -297,19 +340,31 @@ def keys_of(entries: list[dict]) -> list[str]:
 # ==========================================================================
 
 
-def test_three_attempts_each_declining_a_rephrased_finding_file_it_once(
-        driven, filings):
-    """The assertion story-155 would have failed.
+def same_as_recorded(run: Run, attempt: int, slug: str) -> str:
+    """What the decisions record of the inspection that found `slug` says it
+    is the same as — "" where it says nothing of that."""
+    for entry in accounting(run, attempt).get("declined", ()):
+        if entry.get("slug") == slug:
+            return entry.get(story_inspection.SAME_AS_FIELD, "")
+    return ""
 
-    Three attempts, three readings of one defect under three identities,
-    three verdicts declining it: the queue holds exactly one entry, it is the
-    final attempt's reading, and it got there in one filing call. Attempt 1's
-    and attempt 2's readings were found, routed and recorded — which is the
-    control that says their absence from the queue is the deferral's doing
-    and not a run that never found them.
+
+def test_three_attempts_each_saying_a_rephrased_finding_is_the_same_file_it_once(
+        driven, filings):
+    """The assertion story-155 would have failed, as #704 has it hold.
+
+    Three attempts, three readings of one defect under three identities, and
+    each later verdict, handed the earlier reading beside its own, saying the
+    earlier one is the same problem: the queue holds exactly one entry, it is
+    the final attempt's reading, and it got there in one filing call. Each
+    earlier reading's own decisions record says what it is the same as — the
+    record that follows it — which is why it is not filed. The control is the
+    same three readings with verdicts saying nothing of the earlier ones,
+    below, where each is filed: two inspections' slugs for one defect are one
+    finding only where a verdict says so.
     """
     run = driven(per_attempt=[[FIRST], [SECOND], [THIRD]],
-                 verdicts=THREE_ATTEMPTS)
+                 verdicts=THREE_ATTEMPTS_SAID_SAME)
 
     assert run.code == 0
     assert run.state["status"] == "completed"
@@ -320,11 +375,12 @@ def test_three_attempts_each_declining_a_rephrased_finding_file_it_once(
     assert markers_in(run.queue) == [THIRD["body"]]
     assert entries_carrying(run, FIRST["body"]) == []
     assert entries_carrying(run, SECOND["body"]) == []
-    # Found and recorded on the attempts that found them, then superseded.
+    # Found and recorded on the attempts that found them, and each said to be
+    # the same as the next reading in the record that follows it.
     assert run.findings_record(1)["findings"] == [FIRST]
     assert run.findings_record(2)["findings"] == [SECOND]
-    assert accounting(run, 1)["remainder_slugs"] == [FIRST["slug"]]
-    assert accounting(run, 2)["remainder_slugs"] == [SECOND["slug"]]
+    assert same_as_recorded(run, 1, FIRST["slug"]) == SECOND["slug"]
+    assert same_as_recorded(run, 2, SECOND["slug"]) == THIRD["slug"]
     assert accounting(run, 3)["remainder_slugs"] == [THIRD["slug"]]
     # One filing call, carrying the final reading and nothing else.
     assert filings == [[THIRD["slug"]]]
@@ -332,15 +388,36 @@ def test_three_attempts_each_declining_a_rephrased_finding_file_it_once(
     assert filings_of(filings, SECOND) == 0
 
 
+def test_three_readings_no_verdict_says_are_the_same_are_each_filed(
+        driven, filings):
+    """The control, and #704's choice: where no verdict says two readings are
+    one, each is sent on once — a duplicate a person closes, rather than a
+    problem nobody hears of. #190's rule, that only the final attempt's
+    findings are filed, is gone."""
+    run = driven(per_attempt=[[FIRST], [SECOND], [THIRD]],
+                 verdicts=THREE_ATTEMPTS)
+
+    assert run.code == 0
+    assert run.state["retry_count"] == MAX_RETRIES
+    assert markers_in(run.queue) == sorted(
+        [FIRST["body"], SECOND["body"], THIRD["body"]])
+    assert len(run.queue) == 3
+    assert len(filings) == 1
+    assert sorted(filings[0]) == sorted(
+        one["slug"] for one in (FIRST, SECOND, THIRD))
+    assert same_as_recorded(run, 1, FIRST["slug"]) == ""
+
+
 def test_three_attempts_file_what_one_attempt_over_the_same_reading_files(
         tmp_path, harness):
     """The claim behind the criterion: the final attempt's inspection read the
-    code that shipped, so a run of three attempts files exactly what a run of
-    one attempt over that same reading would have — the same entry under the
+    code that shipped, so a run of three attempts whose verdicts say each
+    earlier reading is the same problem files exactly what a run of one
+    attempt over that same reading would have — the same entry under the
     same key."""
     three = drive(build_target(tmp_path / "three"), harness, tmp_path,
                   per_attempt=[[FIRST], [SECOND], [THIRD]],
-                  verdicts=THREE_ATTEMPTS, name="three-journal")
+                  verdicts=THREE_ATTEMPTS_SAID_SAME, name="three-journal")
     one = drive(build_target(tmp_path / "one"), harness, tmp_path,
                 per_attempt=[[THIRD]], verdicts=[PASS], name="one-journal")
 
@@ -359,43 +436,52 @@ def test_three_attempts_file_what_one_attempt_over_the_same_reading_files(
 
 def test_the_queue_is_empty_at_every_judging_and_holds_the_final_attempts_after(
         driven):
-    """Both kinds of finding on every attempt. Each judging stage saw an empty
-    queue — nothing an inspection found reached it, about the change or beside
-    it — and the run left the final attempt's held finding and remainder in it
-    and none of the earlier attempts'."""
+    """Both kinds of finding on every attempt, and each later verdict saying
+    the earlier readings of both kinds are the same problems as its own
+    attempt's. Each judging stage saw an empty queue — nothing an inspection
+    found reached it, about the change or beside it — and the run left the
+    final attempt's held finding and remainder in it and none of the earlier
+    attempts', each of which a verdict said was the same as a later one."""
     run = driven(per_attempt=[[FIRST, BESIDE_FIRST], [SECOND, BESIDE_SECOND],
                               [THIRD, BESIDE_THIRD]],
-                 verdicts=THREE_ATTEMPTS)
+                 verdicts=BOTH_KINDS_SAID_SAME)
 
     assert run.code == 0
     assert run.runner.queue_at_judging == [[], [], []]
     assert markers_in(run.queue) == sorted([THIRD["body"], BESIDE_THIRD["body"]])
     assert len(run.queue) == 2
-    # Held on the attempts that held them, then superseded.
+    # Held on the attempts that held them, and kept there: what a verdict
+    # said of each is recorded beside it, not over it.
     for attempt, held in ((1, BESIDE_FIRST), (2, BESIDE_SECOND),
                           (3, BESIDE_THIRD)):
         assert held_record(run, attempt)["findings"] == [held]
         assert held_record(run, attempt)["attempt"] == attempt
+    assert same_as_recorded(run, 1, BESIDE_FIRST["slug"]) == \
+        BESIDE_SECOND["slug"]
 
 
-def test_a_finding_only_an_earlier_attempt_found_leaves_no_entry(driven):
-    """Attempt 1 finds it, attempts 2 and 3 find nothing: no entry at
-    completion, and no filing event either, because the final attempt had
-    nothing to file. The control is attempt 1's own record, which shows it was
-    found, routed, declined and recorded as the remainder — and the run above,
-    where the same readings find an entry and an event."""
+def test_a_finding_only_an_earlier_attempt_found_is_filed_once(driven, filings):
+    """Attempt 1 finds one finding about the change and one beside it,
+    attempts 2 and 3 find nothing, and no verdict says anything of either.
+    Since #704 neither is superseded by the later inspections that did not
+    report it: a problem an earlier attempt found and nobody fixed is still a
+    problem, so each is sent on once, at completion, in one filing call, with
+    the attempt it was found on recorded. The later attempts' own records,
+    empty, are the control that says nothing else found them."""
     run = driven(per_attempt=[[FIRST, BESIDE_FIRST], [], []],
                  verdicts=THREE_ATTEMPTS)
 
     assert run.code == 0
     assert run.state["retry_count"] == MAX_RETRIES
-    assert run.queue == []
-    assert filed_events(run) == []
+    assert markers_in(run.queue) == sorted([FIRST["body"],
+                                            BESIDE_FIRST["body"]])
+    assert len(run.queue) == 2
+    assert len(filings) == 1
+    assert sorted(filings[0]) == sorted([FIRST["slug"], BESIDE_FIRST["slug"]])
+    assert len(filed_events(run)) == 1
     assert run.findings_record(1)["findings"] == [FIRST]
     assert held_record(run, 1)["findings"] == [BESIDE_FIRST]
     assert accounting(run, 1)["remainder"] == 1
-    # Attempts 2 and 3 each held nothing, under a record of their own, which
-    # is what supersedes attempt 1's.
     assert held_record(run, 2)["findings"] == []
     assert held_record(run, 3)["findings"] == []
 
@@ -475,7 +561,7 @@ def test_an_escalated_run_leaves_the_queue_as_it_found_it_and_keeps_its_artifact
         for n in (1, 2, 3))
 
 
-def test_a_run_resumed_after_an_escalation_files_its_own_final_attempts_once(
+def test_a_run_resumed_after_an_escalation_files_what_every_entry_left_once(
         target, harness, tmp_path, filings):
     """The control for the absences above, and a criterion in its own right.
 
@@ -485,26 +571,26 @@ def test_a_run_resumed_after_an_escalation_files_its_own_final_attempts_once(
     held artifacts under resumes/resume-1/ beside its findings records and
     accountings, and the resumed entry's attempt 1 wrote its own at the root.
 
-    **And the earlier entry's final reading, which story-198 stopped
-    stranding.** Everything the interrupted entry wrote was moved into that
-    entry's directory and the filing looked only at the current one, so a
-    finding raised before the interruption — including one a verifier had
-    looked at and reasonably declined, which is exactly what is supposed to
-    become a backlog item — reached the backlog from nowhere. Its copy was
-    sitting in the archive with nothing to go and get it. So the queue holds
-    the earlier entry's attempt 3 as well as this entry's attempt 1, and the
-    completion line says how many came from there.
+    **And what the earlier entry left, which story-198 stopped stranding.**
+    Everything the interrupted entry wrote was moved into that entry's
+    directory and the filing looked only at the current one, so a finding
+    raised before the interruption — including one a verifier had looked at
+    and reasonably declined, which is exactly what is supposed to become a
+    backlog item — reached the backlog from nowhere. So the queue holds the
+    earlier entry's attempt 3 as well as this entry's attempt 1, and the
+    completion line says how many came from earlier inspections.
 
-    What it still does not hold is that entry's attempts 1 and 2: an entry
-    contributes its own final attempt and no earlier reading of it, which is
-    the rule of this whole module applied a second time. Their absence is not
-    a claim about a filing that did nothing, because the same reading of the
-    same queue finds attempt 3's two beside them.
+    What it does not hold is that entry's attempts 1 and 2, because a verdict
+    of the escalated entry said each was the same problem as the reading after
+    it — since #704 the only thing that makes two readings one, an earlier
+    attempt being superseded by nothing. Their absence is not a claim about a
+    filing that did nothing, because the same reading of the same queue finds
+    attempt 3's two beside them.
     """
     escalated = drive(target, harness, tmp_path,
                       per_attempt=[[FIRST, BESIDE_FIRST], [SECOND, BESIDE_SECOND],
                                    [THIRD, BESIDE_THIRD]],
-                      verdicts=TO_THE_CEILING, name="escalated-journal")
+                      verdicts=TO_THE_CEILING_SAID_SAME, name="escalated-journal")
     assert escalated.state["status"] == "escalated"
     before = held_files(escalated)
 
@@ -526,8 +612,8 @@ def test_a_run_resumed_after_an_escalation_files_its_own_final_attempts_once(
     assert len(text) == 4
     assert any(fourth["body"] in entry for entry in text)
     assert any(beside_fourth["body"] in entry for entry in text)
-    # The earlier entry's own final attempt, recovered rather than stranded,
-    # and its two superseded readings still left where they were.
+    # The earlier entry's final readings, recovered rather than stranded, and
+    # its two readings a verdict said were the same problems not filed.
     assert markers_in(resumed.queue) == sorted([THIRD["body"],
                                                 BESIDE_THIRD["body"]])
     assert len(filings) == 1
@@ -536,7 +622,7 @@ def test_a_run_resumed_after_an_escalation_files_its_own_final_attempts_once(
          BESIDE_THIRD["slug"], THIRD["slug"]])
     assert len(filed_events(resumed)) == 1
     assert filed_events(resumed)[0]["filed"] == 4
-    assert "from earlier entries of this run: 2" in \
+    assert "from earlier inspections of this run: 2" in \
         filed_events(resumed)[0]["message"], filed_events(resumed)
 
     closed = story_coordinator.entry_dir(resumed.run_dir, 1)
@@ -668,7 +754,7 @@ def test_every_accounting_event_says_held_and_carries_filed_and_dropped_at_zero(
     words. The control is the filing entry itself, which the same two readings
     do match."""
     run = driven(per_attempt=[[FIRST], [SECOND], [THIRD]],
-                 verdicts=THREE_ATTEMPTS)
+                 verdicts=THREE_ATTEMPTS_SAID_SAME)
 
     accounted = events_of_kind(run, story_inspection.ACCOUNTING_EVENT)
     assert len(accounted) == 3
@@ -735,10 +821,10 @@ def test_the_cross_run_log_receives_one_filing_record_per_run_that_filed(
         tmp_path, harness):
     """One record for the three-attempt run, carrying what was filed and
     dropped and conforming to the log's declaration; none for the run whose
-    final attempt had nothing to file, which is the control."""
+    inspections found nothing to file, which is the control."""
     filed = drive(build_target(tmp_path / "filed"), harness, tmp_path,
                   per_attempt=[[FIRST], [SECOND], [THIRD]],
-                  verdicts=THREE_ATTEMPTS, name="filed-journal")
+                  verdicts=THREE_ATTEMPTS_SAID_SAME, name="filed-journal")
     records = filing_records(filed)
     assert len(records) == 1
     assert records[0]["filed"] == 1
@@ -756,7 +842,7 @@ def test_the_cross_run_log_receives_one_filing_record_per_run_that_filed(
         not in subjects
 
     nothing = drive(build_target(tmp_path / "nothing"), harness, tmp_path,
-                    per_attempt=[[FIRST], [], []], verdicts=THREE_ATTEMPTS,
+                    per_attempt=[[], [], []], verdicts=THREE_ATTEMPTS,
                     name="nothing-journal")
     assert nothing.code == 0
     assert filing_records(nothing) == []
@@ -949,15 +1035,14 @@ def test_a_failure_inside_the_completion_filing_changes_no_status_and_no_code(
         story_id=STORY_ID)
 
 
-def test_an_inspection_that_raises_on_a_later_attempt_supersedes_the_earlier_one(
+def test_an_inspection_that_raises_on_a_later_attempt_loses_nothing_the_earlier_one_found(
         driven, monkeypatch):
     """Attempt 1 inspects, routes FIRST and holds BESIDE_FIRST; attempt 2's
     inspection raises before it reads anything. The failed attempt still
-    writes an empty held artifact of its own, so the completion filing finds
-    attempt 2 and not attempt 1 — filing nothing rather than filing attempt
-    1's findings against a tree the retry replaced — and the run completes
-    with a clean tree. Attempt 1's records are the control that says there
-    was something to supersede."""
+    writes an empty held artifact of its own, and since #704 that supersedes
+    nothing: what attempt 1 found and no verdict settled is sent on once at
+    completion, because the next inspection could not be made and so said
+    nothing of it either way. The run completes with a clean tree."""
     original = story_inspection._inspect_before_stage
     calls = []
 
@@ -980,8 +1065,10 @@ def test_an_inspection_that_raises_on_a_later_attempt_supersedes_the_earlier_one
     assert story_inspection.held_findings(
         run.run_dir, FINDINGS_ARTIFACT, 1) == [BESIDE_FIRST]
     assert accounting(run, 1)["remainder_slugs"] == [FIRST["slug"]]
-    assert run.queue == []
-    assert filed_events(run) == []
+    assert markers_in(run.queue) == sorted([FIRST["body"],
+                                            BESIDE_FIRST["body"]])
+    assert len(run.queue) == 2
+    assert len(filed_events(run)) == 1
     assert git(run.tree, "status", "--porcelain").stdout.strip() == ""
 
 

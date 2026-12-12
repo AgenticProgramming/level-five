@@ -54,7 +54,11 @@ its report says. The subjects:
     started rather than reporting it made; and a state file holding the
     single note a run kept before that is read as that note;
   * **a fix with several parts counts as made only once every part its pass
-    carries or postpones is started** — a finding two stages share, as two
+    carries or postpones is started** — since #704 a part is one file and the
+    kind of fix asked for in it, and the promise stops at the stage: a part
+    counts as made once the stage that makes it starts, which is all the run
+    can know of it, and whether the edit that stage made is right is the
+    verification's to judge. A finding two stages share, as two
     code fixes or as a code fix beside a wording fix, is filed once as never
     started where a resume enters past either stage, and is started after all
     where a later resume of the same pass runs the stage the earlier one
@@ -89,19 +93,21 @@ its report says. The subjects:
     fixed, it can still be declined; and declined, a later decline's words
     replace the earlier one's. A finding the checking stage raised again itself
     after a retry, under a slug only the retried attempt's inspection routed,
-    is its own in the resumed entry as in a run never stopped. One carried
-    through an entry that reached no verdict is still reached by a decline, and
-    one whose fix never started is decided by the newer entry whose inspection
-    routed it. And a defect both entries left, the stopped one as its
-    inspection routed it and the resumed one as its checking stage raised it,
-    is sent on once, as the resumed one left it;
-  * **a finding a verdict dropped stays dropped** where the checking stage
-    raises it again itself under the same slug and the run leaves it, whether
-    declined for another reason, dropped again or asked for with no pass left.
-    Nothing is filed for it, and it is named once, in the words of the latest
-    drop, by a resumed run and by one never stopped. The latest drop gives the
-    words whichever of the two raised the copy it dropped, so an older drop of
-    the checking stage's own copy does not replace a newer verdict's;
+    is since #704 that routed finding, in the resumed entry as in a run never
+    stopped, because an entry naming any slug an inspection of the run used
+    is about that finding. One carried through an entry that reached no
+    verdict and found there again by its inspection stands anew, and a later
+    decline reaches it. One whose fix never started is decided by the newer
+    entry whose inspection routed it. And a defect both entries left, the
+    stopped one as its inspection routed it and the resumed one as its
+    checking stage raised it, is sent on once, as the resumed one left it;
+  * **one rule for a drop** (#704's, replacing #679's and #681's) — a drop
+    stands until a later verdict says something else of the finding: found
+    again and said nothing of, it stays dropped and nothing is filed; declined
+    by name without a drop, or asked for with no pass left to make the fix,
+    it is filed once; dropped again, it is named once in the later words, by a
+    resumed run and by one never stopped. The latest drop gives the words
+    whichever of the two raised the copy it dropped;
   * **the completion line counts what the accounting event counted**, a fix
     never started in a clause of its own;
   * **a resumed run recognises the checking stage's own finding** by its key,
@@ -116,8 +122,9 @@ its report says. The subjects:
     stop left it, so one left with a file of its fix refused or its decision
     rejected is still left, and a decline by name decides one fixed, left or
     never begun before the stop, as the same verdicts do in a run nothing
-    stops; what that verdict decided is what a later one goes on from, and a
-    later attempt of the resumed stretch is accounted afresh;
+    stops; what that verdict decided is what a later one goes on from, and
+    since #704 a later attempt of the resumed stretch goes on from it too,
+    rather than being accounted afresh;
   * **the report's clause for a finding left without a classification**, which
     names it as left unfixed with nothing filed and never among the findings a
     verdict judged not worth filing;
@@ -168,9 +175,9 @@ shows the same reading can see the thing it says is absent:
     filed" beside that copy read in the stopped entry's own record, and beside
     a finding the stopped entry's inspection routed and the resumed one left
     alone, whose copy is filed;
-  * "a dropped finding raised again is not filed" beside the same finding
-    declined without being dropped, which the same later decline files, and
-    beside the same finding fixed after the drop, which is named as repaired;
+  * "a dropped finding found again is not filed" beside the same finding
+    declined by name after it, which the same reading finds filed, and beside
+    the same finding fixed after the drop, which is named as repaired;
   * "no pass carries into the resumed entry" beside the runs compared with one
     never stopped, whose same reading finds a pass that does;
   * "no line says a decision could not be recorded" beside the same entry
@@ -286,8 +293,12 @@ LATER_DROP = ("MARKER-LATER-DROP a stray comma in a comment nobody should "
 
 #: A finding the inspection routes under the slug the checking stage gave a
 #: finding of its own: the same defect, read by the other of the two readers.
+#: It names the file the checking stage's copy is about beside the changed
+#: one, because since #704 two findings under one slug are one finding only
+#: where they share a file: one sharing none is numbered apart.
 ROUTED_UNDER_OWN_SLUG = {
     **FOUND,
+    "paths": [*FOUND["paths"], OWN["path"]],
     "slug": OWN_SLUG,
     "title": "zzz: MARKER-ROUTED-UNDER-OWN-SLUG the helper misses a case",
     "body": "MARKER-ROUTED-UNDER-OWN-SLUG: the helper beside the change "
@@ -440,6 +451,18 @@ def earlier_entry(run) -> Path:
     """The directory the resume moved the interrupted entry's records into,
     named by the coordinator's own function."""
     return story_coordinator.entry_dir(run.run_dir, 1)
+
+
+def routed_by_an_earlier_entry(run_dir: Path) -> tuple:
+    """The slugs the run follows as routed by an inspection of an entry a
+    resume closed, read through the one reading of where every finding of the
+    run stands — which since #704 is what every reader asks, in place of a
+    walk of the earlier entries of its own."""
+    return tuple(
+        slug for slug, stand in story_inspection.where_findings_stand(
+            run_dir, ARTIFACT).items()
+        if stand.kind == story_inspection.ROUTED and stand.home is not None
+        and stand.home.entry is not None)
 
 
 def kinds(run) -> list[str]:
@@ -1179,15 +1202,14 @@ def test_a_run_resumed_after_the_ceiling_stopped_its_pass_names_the_finding_once
     assert fixed.named(run, "repaired") == {SLUG: ""}
     assert fixed.named(run, "backlog") == {}
     if ceiling == "stopped by the ceiling":
-        assert story_inspection.slugs_routed_before(run.run_dir, ARTIFACT) == \
-            (SLUG,)
+        assert routed_by_an_earlier_entry(run.run_dir) == (SLUG,)
         earlier = accounting_in(earlier_entry(run))
         assert owed(earlier) == []
         assert NOT_STARTED not in earlier
         assert story_inspection.acted_on_slugs(
             earlier_entry(run), ARTIFACT, 1) == (SLUG,)
     else:
-        assert story_inspection.slugs_routed_before(run.run_dir, ARTIFACT) == ()
+        assert routed_by_an_earlier_entry(run.run_dir) == ()
 
 
 def test_a_run_resumed_past_the_stage_of_the_pass_the_ceiling_stopped_files_it_as_never_started(
@@ -1250,8 +1272,7 @@ def test_a_run_resumed_after_the_ceiling_stopped_a_later_stage_of_its_pass_names
     assert resumed.code == 0
     assert resumed.state["status"] == "completed"
     assert resumed.state["resume_count"] == 1
-    assert story_inspection.slugs_routed_before(resumed.run_dir, ARTIFACT) == \
-        (SLUG,)
+    assert routed_by_an_earlier_entry(resumed.run_dir) == (SLUG,)
     assert records_keying(resumed.run_dir, CARRIED_LOCATION) == []
     assert records_keying(earlier_entry(resumed), CARRIED_LOCATION) == []
     account = "\n\n".join(reported.account_body(reported.report_of(resumed)))
@@ -2102,6 +2123,14 @@ UNBROUGHT_ANSWERS = {
         FILED_ON_THE_DECLINE),
 }
 
+#: The pairs after which the stopped entry's own part of the fix is still
+#: owed: the pass that ended at the resume asked for a wording fix, and the
+#: resumed entry asks only for a repair of the same file. Since #704 those
+#: are two parts of one fix, so making the repair leaves the wording fix
+#: owed, and the finding is filed as never started. The red run's stopped
+#: verdict asked for the repair itself, which the same answer then makes.
+PART_LEFT_OWED = {("its pass ended at the resume", "made")}
+
 
 @pytest.mark.parametrize("answer", sorted(UNBROUGHT_ANSWERS))
 @pytest.mark.parametrize("why", sorted(NOT_BROUGHT))
@@ -2111,17 +2140,23 @@ def test_a_finding_no_pass_brought_into_the_resumed_entry_is_followed_by_its_slu
     started. Nothing carries the fix into the resumed entry, whose own verdict
     names the finding by its slug. It is followed in the record of the entry
     that routed it, as one a carried pass brought in is: asked for and made,
-    it is named once as repaired, by its slug, and that record owes nothing.
-    Declined by name after that, it is filed once with that reason, or, judged
-    not worth filing, filed nowhere and named among the discarded. Declined by
-    name at once, it is filed with that reason rather than as never started,
-    and so it is where the declining entry gives the finding in full: the
-    entry declines it in that record and raises no second finding in this one.
+    it is named once as repaired, by its slug, and that record owes nothing —
+    where the part made is the part the stopped entry asked for. Where it is
+    another part of the same fix, the stopped entry's part is still owed, and
+    the finding is filed once as never started. Declined by name after that,
+    it is filed once with that reason, or, judged not worth filing, filed
+    nowhere and named among the discarded. Declined by name at once, it is
+    filed with that reason rather than as never started, and so it is where
+    the declining entry gives the finding in full: the entry declines it in
+    that record and raises no second finding in this one.
 
     Left alone — the control — that record goes on owing the fix, and the
     finding is filed once as never started."""
     target, harness, stopped, entered = NOT_BROUGHT[why](tmp_path, monkeypatch)
     verdicts, expected = UNBROUGHT_ANSWERS[answer]
+    still_owed = answer == "left alone" or (why, answer) in PART_LEFT_OWED
+    if (why, answer) in PART_LEFT_OWED:
+        expected = filed_on(SLUG, NOT_STARTED_GROUND)
     filed_once.ready_to_resume(stopped, "MARKER-RESUMED unbrought")
     resumed = drive(target, harness, tmp_path, per_attempt=[[]],
                     verdicts=verdicts, name="unbrought-resumed",
@@ -2134,7 +2169,7 @@ def test_a_finding_no_pass_brought_into_the_resumed_entry_is_followed_by_its_slu
     assert not any(one["carries"] for one in resumed.state["pass_carry"])
     assert account_of(resumed, filings) == expected
     assert owed(accounting_in(earlier_entry(resumed))) == (
-        [SLUG] if answer == "left alone" else [])
+        [SLUG] if still_owed else [])
 
 
 @pytest.mark.parametrize("declined", [False, True],
@@ -2321,16 +2356,18 @@ def test_a_finding_of_its_own_a_resume_carried_is_accounted_for_whichever_fix_it
 def test_the_keying_reads_a_carried_entry_by_what_every_stretch_routed():
     """The coordinator's keying of the checking stage's own findings, asked
     about the repair entry the resumed stretches above meet. `routed_before` is
-    the slugs the stretch goes on following in an earlier stretch's record.
-    Carried by a live pass record and read beside them, the entry names one
-    and is keyed by nothing; the control, the same entry read against the
-    resumed stretch's own routed slugs alone, is keyed by its location — which
-    is the misreading the absences above say did not happen.
+    the slugs the run follows — since #704 read off the one reading of where
+    every finding of the run stands, rather than off a walk of the earlier
+    stretches. Carried by a live pass record and read beside them, the entry
+    names one and is keyed by nothing; the control, the same entry read
+    without them, is keyed by its location — which is the misreading the
+    absences above say did not happen.
 
     A verdict's own entry is read against the first argument alone, so the same
     entry from a verdict is keyed by its location where the followed slugs are
-    given only as `routed_before`. A run gives them in both, and the cases
-    whose verdict names a finding no pass brought hold that."""
+    given only as `routed_before`. A run gives every slug an inspection of it
+    used in both, and the cases whose verdict names a finding no pass brought
+    hold that."""
     carried = repair_of(FOUND)
     assert story_coordinator.own_findings_of(
         (), carried=([carried],), routed_before=(SLUG,)) == {}
@@ -2541,15 +2578,17 @@ RAISED_AGAIN = {
 
 
 @pytest.mark.parametrize("raised", sorted(RAISED_AGAIN))
-def test_a_finding_raised_under_a_slug_a_retried_attempt_routed_is_the_checking_stages_own(
+def test_a_finding_raised_under_a_slug_a_retried_attempt_routed_is_that_finding(
         tmp_path, filings, raised):
     """The inspection routed the defect on an attempt the run then retried, and
     read nothing on the next, where the checking stage raised it again itself
-    under the slug its rule gives it. From there it is the checking stage's
-    own, as in a run never stopped, so a verdict about it reaches it: declined
-    by name it is filed once with that reason, asked for again and made first
-    or not, and judged not worth filing it is filed nowhere and named among
-    the discarded.
+    under the slug its rule gives it. Since #704 an entry naming any slug an
+    inspection of the run used is about that finding, so the checking stage's
+    entry is about the routed finding, and is decided in the record of the
+    inspection that routed it, as in a run never stopped: declined by name it
+    is filed once with that reason, asked for again and made first or not,
+    and judged not worth filing it is filed nowhere and named among the
+    discarded.
 
     Left unnamed — the control — it is named once as repaired. The same holds
     whether the retry was the stopped entry's or the resumed one's."""
@@ -2563,14 +2602,15 @@ def test_such_a_finding_asked_for_again_with_no_pass_left_is_left_on_the_spent_a
         tmp_path, filings):
     """The same finding, raised again before the stop, asked for again by the
     resumed entry with the only repair pass the run may take already spent. It
-    is filed once and named in the clause for a spent allowance alone. The
-    case above asking for it again with a pass left is the control, where the
-    run makes the fix and the next verdict decides it."""
+    is filed once and named in the clause for a spent allowance alone, which
+    the record of the inspection that routed it holds. The case above asking
+    for it again with a pass left is the control, where the run makes the fix
+    and the next verdict decides it."""
     carried, account = account_either_way(
         tmp_path, filings, [*RETRIED_THEN_ASKED, ASKING_OWN],
         findings=[ROUTED_UNDER_OWN_SLUG], allowance=1, **BEFORE_THE_STOP)
     assert account == abandoned_on(
-        OWN_SLUG, spent_ground(carried.run_dir, "own_left"))
+        OWN_SLUG, spent_ground(earlier_entry(carried), "declined"))
 
 
 #: The defect `DECLINING_OWN` leaves in the stopped entry, where that entry's
@@ -2625,52 +2665,71 @@ DROPPING_OWN = verdict(
     decline=[{"slug": OWN_SLUG, "reason": DECLINE_REASON,
               "not_worth_filing": DROP_WORDS}])
 
-#: What the run makes of the copy the checking stage then raises itself: the
-#: verdicts after the one asking for its fix, what `account_either_way` is told
-#: beside them, and the account.
+#: What the run makes of the defect once the checking stage names it again and
+#: asks for its fix: the verdicts after the one asking, what
+#: `account_either_way` is told beside them, and the account — None where the
+#: account names a ground the run's own record words, read off it below.
 DROPPED_THEN_RAISED = {
     "declined": (
         [declining(reason=LATER_REASON, slug=OWN_SLUG)], {},
-        {**dropped_with(OWN_SLUG, DROP_WORDS), **BESIDE_IT}),
+        {**filed_on(OWN_SLUG, LATER_REASON), **BESIDE_IT}),
     "judged not worth filing again": (
         [declining(reason=LATER_REASON, dropped=LATER_DROP, slug=OWN_SLUG)], {},
         {**dropped_with(OWN_SLUG, LATER_DROP), **BESIDE_IT}),
-    "no pass left to make its fix": (
-        [], {"allowance": 1},
-        {**dropped_with(OWN_SLUG, DROP_WORDS), **BESIDE_IT}),
+    "no pass left to make its fix": ([], {"allowance": 1}, None),
     "left unnamed": ([PASS], {}, made(SLUG, OWN_SLUG)),
 }
 
 
 @pytest.mark.parametrize("answer", sorted(DROPPED_THEN_RAISED))
-def test_a_finding_a_verdict_dropped_stays_dropped_where_the_checking_stage_raises_it_again(
+def test_a_dropped_finding_a_later_verdict_says_something_else_of_is_decided_by_it(
         tmp_path, filings, answer):
-    """A verdict dropped the defect the inspection routed. On a later attempt
-    the checking stage raises it again itself, under the same slug, and asks
-    for its fix. Where the run leaves that copy, the drop stands: nothing is
-    filed, and the defect is named once, as dropped, in the words of the
-    latest drop. That holds whether the last verdict declines the copy for
-    another reason, drops it again, or asks for a fix no pass is left to make.
-    The completion line counts one finding dropped and none filed, which the
-    account alone would not show: it reads a clause by slug, so a slug named
-    twice there reads as one.
+    """A verdict dropped the defect the inspection routed. The resumed entry's
+    inspection finds it again, which does not undo the drop, and a later
+    verdict of that entry names it under its slug and asks for its fix. Since
+    #704 one rule decides a drop: it stands until a later verdict says
+    something else of the finding. So the latest word decides: declined by
+    name without a drop, the defect is filed once with that reason; dropped
+    again, it is named once as dropped in the later words and nothing is
+    filed; asked for with no pass left to make the fix, it is filed once on
+    the spent allowance. The completion line counts what the account names,
+    which the account alone would not show: it reads a clause by slug, so a
+    slug named twice there reads as one.
 
-    Left unnamed by the last verdict — the control — the fix was made after
-    the drop, and the defect is named once as repaired. The control for
-    "nothing is filed" is the case above whose first verdict declined the
-    defect without dropping it: the same later decline files it."""
+    Left unnamed by the last verdict — the control for the decline — the fix
+    was made after the drop, and the defect is named once as repaired.
+    `test_a_drop_a_later_verdict_says_nothing_of_stands`, below, is the
+    control for the drop: there no later verdict names it."""
     answering, told, expected = DROPPED_THEN_RAISED[answer]
     carried, account = account_either_way(
         tmp_path, filings, [DROPPING_OWN, *RETRIED_THEN_ASKED, *answering],
         findings=[FOUND, ROUTED_UNDER_OWN_SLUG], **AFTER_THE_RESUME, **told)
+    if expected is None:
+        # The decision is recorded with the inspection that last found the
+        # defect: the resumed entry's first.
+        expected = {**abandoned_on(
+            OWN_SLUG, spent_ground(carried.run_dir, "declined")), **BESIDE_IT}
     assert account == expected
     if answer != "left unnamed":
-        # The copy the drop covers was left by the retried attempt, so it is
-        # there to be named a second time.
-        assert [one["slug"] for one in accounting_in(
-            carried.run_dir, attempt=2)["own_left"]] == [OWN_SLUG]
         (filed,) = inspected.filed_events(carried)
-        assert (filed["filed"], filed["dropped"]) == (0, 1), filed["message"]
+        dropped = answer == "judged not worth filing again"
+        assert (filed["filed"], filed["dropped"]) == (
+            (0, 1) if dropped else (1, 0)), filed["message"]
+
+
+def test_a_drop_a_later_verdict_says_nothing_of_stands(tmp_path, filings):
+    """The control for the case above: the resumed entry's inspection finds
+    the dropped defect again and no verdict of that entry names it, so the
+    drop stands — finding it again does not undo it, and neither does a
+    verdict that says nothing of it — and it is named once, as dropped, in the
+    words of the drop, with nothing filed."""
+    carried, account = account_either_way(
+        tmp_path, filings,
+        [DROPPING_OWN, inspected.failing_into(inspected.RETRY_CATEGORY), PASS],
+        findings=[FOUND, ROUTED_UNDER_OWN_SLUG], **AFTER_THE_RESUME)
+    assert account == {**dropped_with(OWN_SLUG, DROP_WORDS), **BESIDE_IT}
+    (filed,) = inspected.filed_events(carried)
+    assert (filed["filed"], filed["dropped"]) == (0, 1), filed["message"]
 
 
 def test_an_older_drop_of_the_checking_stages_own_copy_gives_way_to_a_newer_verdicts_words(
@@ -2741,14 +2800,18 @@ def test_a_fix_never_started_and_then_routed_by_the_next_inspection_is_decided_t
 
 @pytest.mark.parametrize("declined", [True, False],
                          ids=["declined", "left unnamed"])
-def test_an_entry_that_reached_no_verdict_takes_no_finding_from_the_checking_stage(
+def test_an_entry_that_reached_no_verdict_leaves_what_its_inspection_found_to_a_later_verdict(
         tmp_path, filings, declined):
     """The pass that fixes the checking stage's own finding carries into an
-    entry whose inspection routes the same slug and whose checking stage then
-    fails at every try, so that entry decides nothing of anything. The entry
-    after it declines the finding by name, and the decline reaches the finding
-    the first entry recorded: it is filed once with that reason. Left unnamed
-    — the control — it is named once as repaired."""
+    entry whose stage makes the fix, whose inspection then finds the same
+    defect again under the same slug, and whose checking stage fails at every
+    try, so that entry decides nothing of anything. Since #704 a finding found
+    again after it was repaired stands anew, because the new inspection read
+    the tree and found it there. The entry after it declines the finding by
+    name, and the decline reaches it: it is filed once with that reason. Left
+    unnamed — the control — no verdict says anything of it, and it is filed
+    once on the ground that no verification reached a verdict on it, rather
+    than named as repaired."""
     target, harness, stopped = stopped_before_its_first_stage(
         tmp_path, "through", ASKING_OWN, findings=(), key=OWN_SLUG)
     assert inspected.accounting_files(stopped) != []
@@ -2776,8 +2839,9 @@ def test_an_entry_that_reached_no_verdict_takes_no_finding_from_the_checking_sta
     assert resumed.state["status"] == "completed"
     assert resumed.state["resume_count"] == 2
     assert resumed.runner.calls == [JUDGING]
-    assert account_of(resumed, filings) == (
-        filed_on(OWN_SLUG, DECLINE_REASON) if declined else made(OWN_SLUG))
+    assert account_of(resumed, filings) == filed_on(
+        OWN_SLUG, DECLINE_REASON if declined
+        else story_inspection.NO_VERDICT_GROUND)
 
 
 # ==========================================================================
@@ -2872,11 +2936,16 @@ def test_the_completion_line_counts_a_fix_never_started_apart_from_what_the_verd
 #: repairs it, its inspection routes it under that slug and the verdict
 #: repairs it, or — the control — it is left alone. Each is the inspection's
 #: findings and the verdicts of that stretch.
+#: Since #704 a part of a fix is one file and the kind of fix asked for in it,
+#: so the routed copy's repair is asked for in the file the leftover owes, as
+#: the checking stage's own copy asks for it: a repair of another file would
+#: be another part, and leave this one owed.
 LATER_STRETCHES = {
     "raised again by its checking stage": ([[]], [verdict(repair=[OWN]), PASS]),
     "routed by its inspection under that slug": (
         [[ROUTED_UNDER_OWN_SLUG]],
-        [verdict(repair=[repair_of(ROUTED_UNDER_OWN_SLUG)]), PASS]),
+        [verdict(repair=[{**repair_of(ROUTED_UNDER_OWN_SLUG),
+                          "path": OWN["path"]}]), PASS]),
     "left alone": ([[]], [PASS]),
 }
 
@@ -3187,28 +3256,34 @@ def test_a_stop_does_not_change_what_becomes_of_a_finding_the_run_had_dealt_with
     assert fixed.filed_once(filings, OWN_SLUG) == 2 * int(filed)
 
 
-def test_only_the_first_attempt_after_a_resume_looks_at_the_stretch_before(
+def test_a_later_attempt_after_a_resume_still_decides_what_the_stretch_before_left(
         tmp_path, filings):
     """A stretch leaves the finding with its file refused. The resumed stretch
     makes that part of the fix, its verification then fails, and the retry's
-    verdict declines the finding by name. A retry is accounted afresh, so the
-    decline names a finding its attempt does not hold and decides nothing: the
-    finding stays repaired, as it does in the same run without the stop.
+    verdict declines the finding by name. Since #704 a retry is not accounted
+    afresh: every verdict is read over where every finding then stands, so
+    the decline is the latest word on the finding, which is left and filed
+    once with that reason, as it is in the same run without the stop.
 
-    The cases above in which the same decline comes on the first attempt after
-    the resume, whether on its first verdict or a later one, are the control:
-    there it leaves the finding, and the same reading finds the brief and the
-    judgement."""
+    The case above whose refused part is made and then nothing said, which
+    stays repaired, is the control: the same reading finds no brief and no
+    judgement there."""
     stretches = [stopping(ALL_REFUSED), finishing(
         MADE_AFTER_ALL, inspected.failing_into(inspected.RETRY_CATEGORY),
         DECLINING_OWN_LATER)]
+    endings = []
     for name, these in (("whole", without_a_stop(stretches)),
                         ("stopped", stretches)):
         run = run_in(tmp_path, name, these)
         assert run.state["retry_count"] == 1
-        assert ending_of(run, OWN_SLUG) == {
-            "report": {"repaired": ""}, "briefs": [], "judgements": []}, name
-    assert fixed.filed_once(filings, OWN_SLUG) == 0
+        ended = ending_of(run, OWN_SLUG)
+        assert ended["report"] == {"backlog": LATER_REASON}, (name, ended)
+        assert [one[JUDGEMENT] for one in ended["judgements"]] == \
+            [story_inspection.LEFT_TO_BE_FILED], (name, ended)
+        assert len(ended["briefs"]) == 1, (name, ended)
+        endings.append(ended)
+    assert endings[0] == endings[1]
+    assert fixed.filed_once(filings, OWN_SLUG) == 2
 
 
 # ==========================================================================
@@ -3350,13 +3425,20 @@ def owing_a_fix(tmp_path: Path, name: str) -> Path:
 
 
 def start(run_dir: Path, *carried: dict):
+    """Record the start of the repairs `carried`, each marked as the repair
+    it asks for, as the coordinator marks an entry when it leaves the verdict
+    since #704."""
     return story_inspection.record_started_fixes(
-        run_dir, artifact=ARTIFACT, attempt=1, findings=list(carried))
+        run_dir, artifact=ARTIFACT, attempt=1,
+        findings=story_inspection.with_kind(carried, story_inspection.PART_REPAIR))
 
 
 def take_back(run_dir: Path, *refused: dict):
+    """Take back the start of the repairs `refused`, marked as `start`
+    marks them."""
     return story_inspection.record_fixes_taken_back(
-        run_dir, artifact=ARTIFACT, attempt=1, findings=list(refused))
+        run_dir, artifact=ARTIFACT, attempt=1,
+        findings=story_inspection.with_kind(refused, story_inspection.PART_REPAIR))
 
 
 def events_log(run_dir: Path) -> list[str]:
@@ -3499,14 +3581,17 @@ def as_an_earlier_entrys(records: Path) -> Path:
 def test_an_earlier_entrys_record_a_verdict_cannot_read_is_left_as_it_is_and_said(
         tmp_path, capsys):
     """A resumed entry's decision about a finding the earlier entry routed,
-    where that entry's accounting does not parse: the call answers nothing and
-    raises nothing, leaves the record as it was, prints why on stderr and says
-    in the run's own events.log which finding it cost. The readable record
-    beside it is the control, where the same call prints nothing and leaves the
-    finding on the decline."""
+    where that entry's accounting does not parse. Since #704 the accounting
+    after the verdict records it there, in the record of the inspection that
+    last found the finding, through the one call every verdict is accounted
+    through: it answers nothing and raises nothing, leaves the record as it
+    was, prints why on stderr and says in the run's own events.log which
+    finding it cost. The readable record beside it is the control, where the
+    same call prints nothing and leaves the finding on the decline."""
     def decide(run_dir: Path):
-        return story_inspection.account_for_carried_findings(
-            run_dir, artifact=ARTIFACT, slugs=(SLUG,), current_entry=1,
+        return story_inspection.account_after_verdict(
+            run_dir, run_dir / "target", {}, run_dir / "harness", STORY_ID,
+            artifact=ARTIFACT, attempt=1,
             verdict=declining(reason=DECLINE_REASON))
 
     damaged = as_an_earlier_entrys(owing_a_fix(tmp_path, "damaged"))
@@ -3517,8 +3602,9 @@ def test_an_earlier_entrys_record_a_verdict_cannot_read_is_left_as_it_is_and_sai
     assert decide(damaged) is None
     assert path.read_text(encoding="utf-8") == "{not json"
     assert capsys.readouterr().err.strip()
-    (said,) = events_log(damaged)
-    assert SLUG in said
+    said = [line for line in events_log(damaged)
+            if story_inspection.accounting_artifact_file(ARTIFACT, 1) in line]
+    assert said and any(SLUG in line for line in said), events_log(damaged)
 
     readable = as_an_earlier_entrys(owing_a_fix(tmp_path, "readable"))
     capsys.readouterr()
@@ -3549,11 +3635,13 @@ def test_the_coordinator_records_a_started_fix_in_one_bare_statement(entry_point
     assert [node for node in calls if not isinstance(node, ast.Expr)] == []
 
 
-def test_the_coordinator_reads_nothing_from_what_a_carried_finding_became():
-    """Every call that records a verdict's decision in an earlier entry's
-    accounting is a bare statement, for the reason the case above gives."""
+def test_the_coordinator_reads_nothing_from_what_a_verdict_decided():
+    """Every call that records a verdict's decisions — since #704 in the
+    record of whichever inspection last found each finding, an earlier
+    entry's among them, through the one accounting after a verdict — is a
+    bare statement, for the reason the case above gives."""
     calls = started_fix_calls(inspected.COORDINATOR_SOURCE,
-                              story_inspection.account_for_carried_findings)
+                              story_inspection.account_after_verdict)
     assert calls
     assert [node for node in calls if not isinstance(node, ast.Expr)] == []
 
@@ -3586,13 +3674,15 @@ def repairable(text: str) -> str:
 
 
 @pytest.mark.parametrize("name", sorted(shipped_prompt_texts()))
-def test_each_prompt_says_the_latest_decline_decides_and_a_seen_fix_is_left_unnamed(
+def test_each_prompt_says_the_latest_decline_decides_and_how_a_seen_fix_is_said(
         name):
     """A decline on any verification decides the finding, a returning one
     included, so one an earlier verification acted on goes to the backlog or
-    is dropped; naming still beats declining in one verdict; and a finding
-    seen fixed is left unnamed rather than declined, keeping what was
-    decided."""
+    is dropped; naming still beats declining in one verdict; and, since #704,
+    a finding seen fixed is left unnamed only where the run already counts it
+    as repaired, and is otherwise said to be already fixed, which files
+    nothing — where before the verifier had no way to say so, and a finding
+    declined and then fixed in passing was filed."""
     text = shipped_prompt_texts()[name]
     decides = sentence_carrying(
         triage(text), "A decline on any verification decides the finding")
@@ -3601,12 +3691,15 @@ def test_each_prompt_says_the_latest_decline_decides_and_a_seen_fix_is_left_unna
                   "still beats declining it"):
         assert words in decides, words
     seen = sentence_carrying(triage(text), "seen fixed")
-    assert "left unnamed rather than declined" in seen
+    assert "left unnamed only where the run already counts it as repaired" in seen
+    assert "already_fixed" in seen
     returning = sentence_carrying(
         fixed.inspection_passage(text),
         "Declining one by name on a returning verification")
     assert "an earlier verdict acted on" in returning
-    assert "seen fixed unnamed rather than declined" in returning
+    assert "left unnamed only where the run already counts it as repaired" \
+        in returning
+    assert "otherwise said to be already fixed" in returning
 
 
 @pytest.mark.parametrize("name", sorted(shipped_prompt_texts()))
@@ -3656,16 +3749,19 @@ CLASSIFIED_FIELDS = ("correctable_findings", "repairable_findings")
 def test_the_verdict_schema_says_the_latest_decline_decides():
     """The declined findings say a decline on any verification decides, a
     returning one included, and its words replace an earlier verification's;
-    that a finding seen fixed is left unnamed; and that a finding named for a
-    fix the run never starts is left. The slug a decline names may be the
-    verifier's own."""
+    that a finding seen fixed is left unnamed only where the run already
+    counts it as repaired, and is otherwise said to be already fixed (#704);
+    and that a finding named for a fix the run never starts is left. The slug
+    a decline names may be the verifier's own."""
     declined = schema_description("properties", "declined_findings")
     for words in ("decides the finding on any verification of the attempt, a "
                   "returning one included",
                   "the latest verification to decline a finding by name",
                   "this entry's words replace what an earlier verification "
                   "recorded",
-                  "A finding seen fixed is left unnamed rather than declined",
+                  "A finding seen fixed is left unnamed only where the run "
+                  "already counts it as repaired",
+                  "otherwise said to be already fixed through already_fixed",
                   "A finding named for a fix the run never starts is left"):
         assert words in declined, words
     slug = schema_description("properties", "declined_findings", "items",

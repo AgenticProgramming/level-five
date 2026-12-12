@@ -17,7 +17,7 @@ floor or the brief cap would have given to another.
 
 The subjects, in the order the criteria state them:
 
-  * **every kind of brief, every source.** The final attempt's held findings,
+  * **every kind of brief, every source.** An attempt's held findings,
     the remainder its verdict left, what an earlier entry of a resumed run
     left, and the findings the checking stage raised itself that the run
     left — each against a tracker that reports its key, against this

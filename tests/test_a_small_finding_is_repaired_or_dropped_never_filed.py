@@ -168,7 +168,7 @@ DROPPED_SLUGS = "dropped_slugs"
 FIELDS_ADDED_SINCE = ("abandoned_slugs", "abandoned_by_spent_allowance",
                       "dropped_as_wrong_slugs", "dropped_as_wrong_by_verdict",
                       "unreadable_drop_slugs", "declined_with_unreadable_drop")
-ENTRY_FIELDS_ADDED_SINCE = ("abandoned", "refused_files", "decision_rejected",
+ENTRY_FIELDS_ADDED_SINCE = ("abandoned", "owed", "decision_rejected",
                             "dropped_as_wrong", "restated", "unreadable")
 
 #: The module whose text this repository's history is asked about, and the

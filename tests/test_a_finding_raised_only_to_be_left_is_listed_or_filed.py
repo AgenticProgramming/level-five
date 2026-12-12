@@ -499,30 +499,40 @@ def test_a_later_verdict_decides_either_otherwise(tmp_path, filings, where):
     assert fixed.filed_once(filings, GAP_SLUG) == 1
 
 
-def test_one_slug_met_both_ways_across_a_resume_is_decided_by_the_later(
+def test_one_slug_met_both_ways_across_a_resume_is_decided_by_the_latest_word(
         tmp_path, filings):
     """The inspection may route a finding in one stretch of a run under the
-    slug a verdict of the other names only to list. Each order is the other's
-    control: where the naming is the later word the finding is listed and
-    nothing is filed for it, though the stretch that stopped left it to be
-    filed; where the routing is, and its verdict left it, it is filed once and
-    is not listed."""
+    slug a verdict of the other names only to list, about the file the routed
+    finding is about, so the two are one finding. Since #704 one rule decides
+    a drop: it stands until a later verdict says something else of the
+    finding, and finding it again does not undo it. So the finding is listed
+    and nothing is filed for it, whichever order the two came in: where the
+    naming is the later word, though the stretch that stopped left it to be
+    filed; and where the routing is, because the later verdict says nothing
+    of it. The control is the routing stretch's verdict declining it by name
+    without a drop, which has it filed once and not listed."""
     slug = judging.SLUG
-    named = raising(slug, GAP, reason="MARKER-BOTH-WAYS", small=LISTED_WORDS)
+    named = raising(slug, GAP, reason="MARKER-BOTH-WAYS", small=LISTED_WORDS,
+                    paths=FOUND["paths"])
+    declined = {"slug": slug, "reason": "MARKER-DECLINED-AFTER-ALL"}
     listed_last = judging.stopped_and_resumed(
         tmp_path, "routed-then-named", ([[FOUND]], [judging.failing()]),
         ([[THIRD]], [verdict(decline=[named])]))
     routed_last = judging.stopped_and_resumed(
         tmp_path, "named-then-routed",
         ([[THIRD]], [judging.failing(decline=[named])]), ([[FOUND]], [PASS]))
+    declined_last = judging.stopped_and_resumed(
+        tmp_path, "named-then-declined",
+        ([[THIRD]], [judging.failing(decline=[named])]),
+        ([[FOUND]], [verdict(decline=[declined])]))
 
-    assert slug in judging.named(listed_last, "discarded")
-    assert slug not in judging.named(listed_last, "backlog")
-    assert slug not in judging.queued(listed_last)
-
-    assert slug in judging.named(routed_last, "backlog")
-    assert slug not in judging.named(routed_last, "discarded")
-    assert slug in judging.queued(routed_last)
+    for run in (listed_last, routed_last):
+        assert slug in judging.named(run, "discarded")
+        assert slug not in judging.named(run, "backlog")
+        assert slug not in judging.queued(run)
+    assert slug in judging.named(declined_last, "backlog")
+    assert slug not in judging.named(declined_last, "discarded")
+    assert slug in judging.queued(declined_last)
     assert fixed.filed_once(filings, slug) == 1
 
 

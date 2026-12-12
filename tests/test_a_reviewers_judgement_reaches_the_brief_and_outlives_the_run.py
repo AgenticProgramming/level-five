@@ -1772,7 +1772,12 @@ def test_where_two_attempts_drop_one_finding_the_latest_drop_is_counted_named_an
             ([SLUG], [])
         assert SLUG in inspected.accounting(run, 2)["routed_slugs"]
     assert inspected.accounting(again, 2)[DROPPED_AS_WRONG_SLUGS] == [SLUG]
-    assert inspected.accounting(once, 2)[DROPPED_SLUGS] == []
+    # Since #704 the retried attempt's first verdict, saying nothing of the
+    # finding its inspection found again, leaves it on the entry it was left
+    # on before: the earlier drop, carried into the record of the inspection
+    # that found it again, and not a drop of that verdict's own.
+    assert inspected.accounting(once, 2)[DROPPED_SLUGS] == [SLUG]
+    assert inspected.accounting(once, 2)[DROPPED_AS_WRONG_SLUGS] == []
 
     (line,) = inspected.filed_events(again)
     assert f"{inspection.WRONG_ON_THE_EVIDENCE}: 1" in line["message"]
@@ -2068,7 +2073,9 @@ def named_in_line(line: str, phrase: str) -> list[str]:
 def readings_of_the_drops(run_dir: Path, declined: list) -> tuple:
     """The accounting artifact written over `declined`, the first verdict's
     line written over the same entries, and the drops the filing at
-    completion gathers from that artifact."""
+    completion reads from that artifact — since #704 through the one reading
+    of where every finding of the run stands, which the filing, the report
+    and the judgement log all take their drops from."""
     run_dir.mkdir()
     pair = [FOUND, OTHER_FOUND]
     story_inspection.write_accounting(
@@ -2079,8 +2086,7 @@ def readings_of_the_drops(run_dir: Path, declined: list) -> tuple:
     story_inspection._say_split(run_dir, "the accounting under test", 1, pair,
                                 [], pair, declined)
     line = (run_dir / "events.log").read_text(encoding="utf-8").splitlines()[-1]
-    gathered: dict = {}
-    story_inspection._gather_drops(gathered, run_dir, ARTIFACT, 1)
+    gathered = dict(story_inspection._assemble(run_dir, ARTIFACT).dropped_why)
     return recorded, line, gathered
 
 

@@ -758,8 +758,10 @@ SITUATIONS = {
         COST_NOTHING),
 }
 
-#: The costs that take the entry's finding out of what is filed.
-NOT_FILED = (COST_UNFILED, COST_BESIDE)
+#: The costs that take the entry's finding out of what is filed. Since #704 a
+#: routed finding no verdict accounted is sent on from a record that holds it
+#: whole, so one nothing was decided about is among them.
+NOT_FILED = (COST_UNFILED, COST_BESIDE, COST_NOTHING_DECIDED)
 
 
 @pytest.mark.parametrize("situation", list(SITUATIONS))
@@ -1149,9 +1151,8 @@ def test_a_drop_whose_entry_was_left_out_of_an_attempt_not_filed_from_is_still_a
     finding as not worth filing and fails into a retry; the second declines
     another — with the dropped finding's entry in the first attempt's
     findings record damaged once the last verdict is accounted: keeping its
-    slug, and failing the brief schema in the slug itself. The filing files
-    from the last attempt alone, so that record is read only for the drop's
-    words.
+    slug, and failing the brief schema in the slug itself. That record holds
+    nothing left to be filed, so it is read only for the drop's words.
 
     The drop is still a drop: the completion report names it among the
     findings discarded as not worth filing as the readable run does, the
@@ -1518,15 +1519,27 @@ def test_the_judging_stage_is_handed_what_was_left_out_and_what_could_not_be_rea
         tmp_path / "missing", ARTIFACT, FIRST) is None
 
 
+def routed_by_earlier_entries(run_dir: Path) -> tuple:
+    """The slugs routed by an inspection of an entry a resume closed, as the
+    one reading of where every finding of the run stands follows them."""
+    earlier = [one for one in story_inspection.run_inspections(run_dir, ARTIFACT)
+               if one.entry is not None]
+    return tuple(
+        slug for slug, stand in story_inspection.where_findings_stand(
+            run_dir, ARTIFACT, inspections=earlier).items()
+        if stand.kind == story_inspection.ROUTED)
+
+
 def test_the_slugs_read_before_the_accounting_are_those_the_reading_kept_in_every_entry(
         tmp_path):
     """A run directory whose current entry's findings record, and whose
     earlier entry's, hold two findings and an entry between them that the
     reading leaves out though it carries a slug. The slugs read off the
-    current entry, and off every earlier entry of a resumed run, are those
-    of the two findings, in their order. The control is the same records
-    with that entry whole, whose slug both readings then answer among the
-    rest."""
+    current entry, and the slugs the one reading of where every finding of
+    the run stands follows as routed by an earlier entry of a resumed run,
+    are those of the two findings, in their order. The control is the same
+    records with that entry whole, whose slug both readings then answer
+    among the rest."""
     planted = {"left out": KEEPING_THE_SLUG.apply(PLANTED_ROUTED),
                "whole": PLANTED_ROUTED}
     answered: dict = {}
@@ -1539,7 +1552,7 @@ def test_the_slugs_read_before_the_accounting_are_those_the_reading_kept_in_ever
         story_inspection.write_held(earlier, ARTIFACT, FIRST, STORY_ID)
         answered[how] = (
             story_inspection.findings_slugs(run_dir, ARTIFACT, FIRST),
-            story_inspection.slugs_routed_before(run_dir, ARTIFACT))
+            routed_by_earlier_entries(run_dir))
 
     assert answered["left out"] == ((SLUG, OTHER_SLUG),) * 2
     assert answered["whole"] == ((SLUG, PLANTED_ROUTED["slug"], OTHER_SLUG),) * 2

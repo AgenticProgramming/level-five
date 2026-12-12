@@ -725,16 +725,17 @@ def test_the_amendment_moves_the_slug_with_the_refusal_as_its_reason(accounted):
     (entry,) = recorded["declined"]
     # `abandoned` false: what moved this slug was a refused scope extension
     # and not a spent pass allowance, and story-213's marker is what tells the
-    # two apart on an entry the amendment wrote. story-221's `refused_files`
-    # is empty because this call names the refused slug alone and no file a
-    # bound refused of it, and `decision_rejected` is false because no
+    # two apart on an entry the amendment wrote. `owed` (#704's, in place of
+    # story-221's `refused_files`) is empty because this call names the
+    # refused slug alone and no file a bound refused of it, and
+    # `decision_rejected` is false because no
     # decision was rejected. Compared field by field, every other field held
     # to saying nothing, so a marker a later story writes on every entry —
     # story-238's drop as wrong, restatement and what could not be read — is
     # held to what it says rather than the entry's field list being pinned.
     expected = {"slug": SLUG, "reason_given": True, "reason": refusal,
                 "dropped": False, "abandoned": False,
-                "refused_files": [], "decision_rejected": False}
+                "owed": [], "decision_rejected": False}
     assert as_far_as(entry, expected) == (expected, {})
     assert recorded["declined_with_reason"] == 1
     assert recorded["declined_without_reason"] == 0
@@ -766,11 +767,11 @@ def test_the_amendment_records_the_slug_declined_without_a_reason_where_none_is_
     # `dropped` false: a slug moved here by a refused scope extension is
     # left for the backlog and never dropped, whatever else the verdict said.
     # `abandoned` false for the reason above it: no allowance was spent here.
-    # `refused_files` and `decision_rejected` empty and false for the reason
-    # the test above gives, and compared field by field for the reason it
-    # gives too. No reason was recorded, so the entry carries no reason field.
+    # `owed` and `decision_rejected` empty and false for the reason the test
+    # above gives, and compared field by field for the reason it gives too.
+    # No reason was recorded, so the entry carries no reason field.
     expected = {"slug": SLUG, "reason_given": False, "dropped": False,
-                "abandoned": False, "refused_files": [],
+                "abandoned": False, "owed": [],
                 "decision_rejected": False}
     assert as_far_as(entry, expected) == (expected, {})
     assert "reason" not in entry
@@ -955,7 +956,7 @@ def test_the_amendment_keeps_a_slug_the_first_verdict_left_beside_the_moved_one(
     # reason the amendment case above gives.
     first_expected = {"slug": OTHER_SLUG, "reason_given": True,
                       "reason": verifier_reason, "dropped": False,
-                      "abandoned": False, "refused_files": [],
+                      "abandoned": False, "owed": [],
                       "decision_rejected": False}
     assert as_far_as(first_entry, first_expected) == (first_expected, {})
 
@@ -970,7 +971,7 @@ def test_the_amendment_keeps_a_slug_the_first_verdict_left_beside_the_moved_one(
     assert declined[OTHER_SLUG] == first_entry
     moved_expected = {"slug": SLUG, "reason_given": True,
                       "reason": refusal, "dropped": False,
-                      "abandoned": False, "refused_files": [],
+                      "abandoned": False, "owed": [],
                       "decision_rejected": False}
     assert as_far_as(declined[SLUG], moved_expected) == (moved_expected, {})
     assert amended["declined_with_reason"] == 2
