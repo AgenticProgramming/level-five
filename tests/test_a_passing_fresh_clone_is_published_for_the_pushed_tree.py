@@ -23,11 +23,13 @@ What it holds, section by section:
     the root or outside it, and computed without touching the working tree or
     its index;
   * the publish: the configured command is handed the pushed commit exactly
-    once where every condition holds, and not at all — with one line on stderr
-    saying why — where any one of them fails; a command that cannot be
-    launched, fails or runs past its bound changes nothing but that line; no
-    file is written either way; and the command runs through the invocation
-    the item-update command runs through;
+    once where every condition holds, which the summary l5-run prints last
+    says rather than a line on stderr, and not at all — with one line on
+    stderr saying why, and the summary saying no pass was published — where
+    any one of them fails; a command that cannot be launched, fails or runs
+    past its bound changes nothing but that line; no file is written either
+    way; and the command runs through the invocation the item-update command
+    runs through;
   * a completed run: the whole of it, from a real coordinator run whose
     clean-clone check passes to a push into a bare remote, and the command
     handed the commit that remote then holds.
@@ -85,6 +87,7 @@ import conftest
 import harness_config
 import item_update
 import launching
+import run_display
 import schema_validator
 import story_coordinator
 import suite_pass
@@ -720,6 +723,23 @@ def test_the_revert_check_records_none_of_them(target_root, tmp_path, patient):
 # --------------------------------------------------------------------------
 
 
+#: What the summary l5-run prints last says of a suite pass that was
+#: published, and of one that was not: the clause that took the place of the
+#: line the publish once printed on stderr.
+PUBLISHED = "suite pass published"
+NOT_PUBLISHED = "suite pass not published"
+
+
+def told_of_the_suite_pass() -> bool | None:
+    """What the run's summary, as it stands, says of the suite pass."""
+    said = "\n".join(run_display.summary_lines(io.StringIO()))
+    if NOT_PUBLISHED in said:
+        return False
+    if PUBLISHED in said:
+        return True
+    return None
+
+
 @dataclass
 class Scenario:
     """A repository whose push landed, a clean-clone record of exactly the
@@ -742,6 +762,10 @@ class Scenario:
     remote: str = "origin"
     landed: bool = True
     original: dict = field(default_factory=dict)
+    #: What the last publish told the summary l5-run prints last: True where
+    #: it says the pass was published, False where it says none was, None
+    #: where it says nothing of one.
+    told: bool | None = None
 
     def write_record(self, text: str | None = None) -> None:
         write(self.run_dir / ARTIFACT,
@@ -775,7 +799,10 @@ class Scenario:
                 if line.strip()]
 
     def publish(self) -> list[str]:
-        """One publish through the coordinator, and the lines it said."""
+        """One publish through the coordinator, and the lines it said on
+        stderr. What it told the summary l5-run prints last is left in
+        `told`, read afresh for each publish."""
+        run_display.forget()
         said = io.StringIO()
         with contextlib.redirect_stderr(said):
             returned = story_coordinator._publish_suite_pass(
@@ -783,6 +810,7 @@ class Scenario:
                 self.root, self.config, self.stages, self.the_push(),
                 self.remote, self.run_dir)
         assert returned is None
+        self.told = told_of_the_suite_pass()
         return [line for line in said.getvalue().splitlines() if line.strip()]
 
     def push_files(self, files: dict[str, str | None], message: str) -> None:
@@ -835,7 +863,8 @@ def test_a_landed_push_of_exactly_the_tested_files_hands_the_command_that_commit
 
     said = scenario.publish()
 
-    assert len(said) == 1
+    assert said == []
+    assert scenario.told is True
     [question] = scenario.asked()
     assert question["commit"] == scenario.pushed
     assert question["commit"] == git_out(scenario.bare, "rev-parse",
@@ -886,11 +915,14 @@ def test_no_command_configured_invokes_nothing_and_says_nothing(tmp_path):
                        if key != COMMAND_KEY}
 
     assert scenario.publish() == []
+    assert scenario.told is None
     assert scenario.asked() == []
 
-    # The control: the same scenario with the command configured.
+    # The control: the same scenario with the command configured, which says
+    # in the summary that it published.
     scenario.config = configured
-    assert len(scenario.publish()) == 1
+    assert scenario.publish() == []
+    assert scenario.told is True
     assert len(scenario.asked()) == 1
 
 
@@ -958,14 +990,17 @@ REFUSING: dict[str, Callable[[Scenario], None]] = {
 def test_each_condition_on_its_own_publishes_nothing_and_says_so_once(
         tmp_path, case):
     scenario = a_scenario(tmp_path)
-    # The control, on this same scenario: before the one change, it publishes.
-    assert len(scenario.publish()) == 1
+    # The control, on this same scenario: before the one change, it publishes,
+    # which the summary says and stderr does not.
+    assert scenario.publish() == []
+    assert scenario.told is True
     assert len(scenario.asked()) == 1
 
     REFUSING[case](scenario)
     said = scenario.publish()
 
     assert len(said) == 1, said
+    assert scenario.told is False
     assert len(scenario.asked()) == 1, "the command was invoked again"
 
 
@@ -992,7 +1027,7 @@ def test_a_reused_record_is_published_wherever_the_record_it_copies_would_be(
     condition that refuses that one."""
     scenario = a_scenario(tmp_path)
     reused_from = story_coordinator.retained_suite_result_file(ARTIFACT, STAGE, 1, 1)
-    published: dict[tuple[str, bool], tuple[int, int]] = {}
+    published: dict[tuple[str, bool], tuple[int, int, bool | None]] = {}
     for case in ["", *sorted(REFUSING)]:
         for reused in (False, True):
             scenario.reset()
@@ -1003,11 +1038,13 @@ def test_a_reused_record_is_published_wherever_the_record_it_copies_would_be(
                 REFUSING[case](scenario)
             before = len(scenario.asked())
             said = scenario.publish()
-            published[(case, reused)] = (len(scenario.asked()) - before, len(said))
+            published[(case, reused)] = (len(scenario.asked()) - before,
+                                         len(said), scenario.told)
 
-    assert published[("", True)] == published[("", False)] == (1, 1)
+    assert published[("", True)] == published[("", False)] == (1, 0, True)
     for case in sorted(REFUSING):
-        assert published[(case, True)] == published[(case, False)] == (0, 1), case
+        assert published[(case, True)] == published[(case, False)] == \
+            (0, 1, False), case
 
 
 #: What the failing command says on stderr. This module's words, so a line
@@ -1188,6 +1225,8 @@ def test_a_completed_run_hands_the_command_the_commit_its_remote_now_holds(
         tmp_path, publishing_harness, monkeypatch, capsys):
     ran, recorder = a_publishing_run(tmp_path, publishing_harness, monkeypatch,
                                      capsys, "published")
+    run_display.finish(ran.code)
+    summary = "\n".join(conftest.printed_summary(capsys.readouterr().out))
     root = ran.target.root
 
     assert ran.code == 0
@@ -1205,9 +1244,12 @@ def test_a_completed_run_hands_the_command_the_commit_its_remote_now_holds(
     assert suite_pass.fingerprint(
         root, question["tree"], target_root=root,
         config=harness_config.load_config(root)) == record["fingerprint"]
-    # Said once, on stderr, and written nowhere.
-    assert len([line for line in ran.err.splitlines()
-                if question["tree"] in line]) == 1
+    # Said in the summary l5-run prints last — published, beside the commit
+    # the remote holds and the remote — not on stderr, and written nowhere.
+    assert PUBLISHED in summary and NOT_PUBLISHED not in summary
+    assert question["commit"][:12] in summary and question["remote"] in summary
+    assert [line for line in ran.err.splitlines()
+            if question["tree"] in line] == []
     assert tree_bytes(root) == ran.watch.files_after
 
 

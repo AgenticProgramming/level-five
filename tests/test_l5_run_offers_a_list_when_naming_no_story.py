@@ -278,14 +278,11 @@ def test_the_fixture_lists_every_story_under_the_state_it_was_built_for(
 # --------------------------------------------------------------------------
 
 
-class ADrawnTerminal(io.StringIO):
-    """Where the list is drawn: a stream that is a terminal, keeping what was
-    written to it so it can be read afterwards. The keys are read from a real
-    pty; the drawing goes here so that nothing has to drain a pty while the
-    list is still drawing into it."""
-
-    def isatty(self) -> bool:
-        return True
+#: Where the list is drawn: the suite's stream that is a terminal, keeping what
+#: was written to it so it can be read afterwards. The keys are read from a
+#: real pty; the drawing goes here so that nothing has to drain a pty while the
+#: list is still drawing into it.
+ADrawnTerminal = conftest.ATerminalStream
 
 
 @contextlib.contextmanager

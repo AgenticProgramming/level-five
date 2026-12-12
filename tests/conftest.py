@@ -2,6 +2,7 @@ import ast
 import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
@@ -693,6 +694,133 @@ def run_at_a_terminal(command: Sequence[str], *, reply: str | None = None,
         return subprocess.run(
             [command[0], "-c", TERMINAL_STAND_IN, *command[1:]],
             stdin=replies, **options)
+
+
+# --------------------------------------------------------------------------
+# A terminal held in this process, and the short account a run prints.
+#
+# A stream that answers it is a terminal and keeps what was written to it is
+# what a test hands code that behaves differently at a terminal: the story
+# list drawn by l5-run, the console a usage-limit question writes to on
+# Windows, the replies a terminal holds on a system with no pty, and the run's
+# own short account, which draws colour and redraws a line in place only
+# there. One class, here, rather than one per module.
+#
+# The readers below find the parts of the account a run prints — its header
+# between two rules, the lines that follow it, and the summary between the
+# last two rules — by the rule `run_display` draws, read off the module that
+# draws it, so no test types the rule or its length.
+# --------------------------------------------------------------------------
+import run_display  # noqa: E402
+
+
+class ATerminalStream(io.StringIO):
+    """A stream that says it is a terminal and keeps what was written to it.
+
+    Read back with `getvalue`. Given `text`, it holds that text for a reader
+    to its end, after which a read returns nothing — the end of input a pty
+    gives after the replies it was handed. `encoding` is the encoding it says
+    it takes: None, as an in-memory stream says, unless a test names one, such
+    as an encoding that cannot encode a symbol the run's account draws.
+    """
+
+    def __init__(self, text: str = "", *, encoding: str | None = None):
+        super().__init__(text)
+        self._encoding = encoding
+
+    @property
+    def encoding(self):
+        return self._encoding
+
+    def isatty(self) -> bool:
+        return True
+
+
+def _rule_ends(line: str) -> bool:
+    """Whether `line` ends in a rule the run's account draws, the symbol or
+    its stand-in repeated across the line bound. A rule a terminal shares with
+    a prompt printed before it sits at the end of that prompt's line."""
+    stripped = line.rstrip()
+    return any(stripped.endswith(mark * run_display.LINE_BOUND)
+               for mark in run_display.SYMBOLS[run_display.RULE])
+
+
+def _is_a_rule(line: str) -> bool:
+    """Whether `line` is a rule the run's account draws, and nothing else."""
+    return any(line.strip() == mark * run_display.LINE_BOUND
+               for mark in run_display.SYMBOLS[run_display.RULE])
+
+
+@dataclass
+class PrintedAccount:
+    """The parts of the short account a run printed.
+
+    `header` is what the header holds between its two rules; `body` every
+    line after the header's closing rule up to the summary's opening rule, or
+    to the end where no summary was printed; `summary` what the summary holds
+    between its two rules, empty where none was printed; `opens_with_header`
+    whether the header's opening rule is the first line printed; and
+    `ends_with_summary` whether the summary's closing rule is the last.
+    """
+
+    header: list[str]
+    body: list[str]
+    summary: list[str]
+    opens_with_header: bool
+    ends_with_summary: bool
+
+
+def printed_account(text: str) -> PrintedAccount:
+    """The account a run printed in `text`, read by its rules.
+
+    Fails where `text` holds no header set off by two rules, so a test reading
+    the parts never reads them out of output that has none.
+    """
+    lines = text.splitlines()
+    rules = [index for index, line in enumerate(lines) if _rule_ends(line)]
+    assert len(rules) >= 2, f"no header set off by two rules in:\n{text}"
+    summarised = len(rules) >= 4
+    end = rules[-2] if summarised else len(lines)
+    printed = [line for line in lines if line.strip()]
+    return PrintedAccount(
+        header=lines[rules[0] + 1:rules[1]],
+        body=lines[rules[1] + 1:end],
+        summary=lines[rules[-2] + 1:rules[-1]] if summarised else [],
+        opens_with_header=_is_a_rule(printed[0]),
+        ends_with_summary=summarised and _is_a_rule(printed[-1]),
+    )
+
+
+def printed_summary(text: str) -> list[str]:
+    """What the last summary in `text` holds between its two rules.
+
+    Read on its own, for output captured after the run's header was read
+    elsewhere. Fails where `text` holds no two rules.
+    """
+    lines = text.splitlines()
+    rules = [index for index, line in enumerate(lines) if _is_a_rule(line)]
+    assert len(rules) >= 2, f"no summary set off by two rules in:\n{text}"
+    return lines[rules[-2] + 1:rules[-1]]
+
+
+def has_a_header(text: str) -> bool:
+    """Whether `text` holds a run's header at all: two rules or more."""
+    return sum(1 for line in text.splitlines() if _rule_ends(line)) >= 2
+
+
+@pytest.fixture(autouse=True)
+def _a_short_account_of_its_own():
+    """Start every test with the run's short account holding no run, and end it so.
+
+    `run_display` keeps what a summary needs in one record for the process, as
+    the one run a process makes needs it, and a test process makes many runs.
+    Emptied before and after each test, nothing one test's run left — a step
+    still open, a header shown, a watch on a long step — reaches what another
+    test prints.
+    """
+    run_display.forget()
+    yield
+    run_display.forget()
 
 
 # --------------------------------------------------------------------------

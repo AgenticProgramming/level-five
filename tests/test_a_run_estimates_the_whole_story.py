@@ -81,6 +81,7 @@ import conftest
 import schema_validator
 import story_coordinator
 import story_inspection
+import usage_limit_question
 
 import test_cross_run_history as cross
 from test_a_run_announces_what_it_is_waiting_on import history_in, messages_in
@@ -1008,6 +1009,51 @@ def test_a_run_takes_the_line_over_the_stories_of_the_workflow_it_loaded(
     assert no_model.calls == 0
 
     assert lines_of_the_kind(run_dir) == [SEEDED_LINE]
+
+
+def test_a_fresh_run_over_enough_history_states_the_estimate_in_its_header(
+        target_root, harness_root, no_model, capsys):
+    """The figures the line states reach the run's terminal through the
+    entry, not through its words: the entry carries the derivation's two
+    figures and its share as fields, and the header the run opens with states
+    both figures in the form every duration takes. The control is the same
+    run over no history, whose header states neither."""
+    expected = story_coordinator.whole_story_estimate(
+        reading_over(seeded_durations(), seeded_executions()), STAGE_NAMES)
+    assert expected is not None
+    figures = (usage_limit_question.how_long(expected.straight_through),
+               usage_limit_question.how_long(expected.sent_back))
+    seed(target_root, seeded_durations(), seeded_executions())
+    capsys.readouterr()
+
+    code, _runner, run_dir = run(target_root, harness_root)
+
+    assert code == 0
+    header = "\n".join(conftest.printed_account(capsys.readouterr().out).header)
+    [entry] = [entry for entry in history_in(run_dir)
+               if entry["event"] == WHOLE_STORY_KIND]
+    assert {name: entry.get(name) for name in expected.fields()} == \
+        expected.fields()
+    assert all(figure in header for figure in figures), header
+
+
+def test_a_run_over_no_history_states_no_estimate_in_its_header(
+        target_root, harness_root, no_model, capsys):
+    """The control for the test above: the same derivation's figures, and a
+    run over no history at all, whose header — printed all the same — states
+    neither."""
+    expected = story_coordinator.whole_story_estimate(
+        reading_over(seeded_durations(), seeded_executions()), STAGE_NAMES)
+    figures = (usage_limit_question.how_long(expected.straight_through),
+               usage_limit_question.how_long(expected.sent_back))
+    capsys.readouterr()
+
+    code, _runner, _run_dir = run(target_root, harness_root)
+
+    assert code == 0
+    header = "\n".join(conftest.printed_account(capsys.readouterr().out).header)
+    assert header
+    assert not any(figure in header for figure in figures), header
 
 
 def test_a_run_over_no_history_says_no_such_line(

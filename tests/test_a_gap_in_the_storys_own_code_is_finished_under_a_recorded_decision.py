@@ -1348,6 +1348,13 @@ def rolled_back(tmp_path, monkeypatch):
     return run, checked_on_each_verdict(seen)
 
 
+#: The kind the run records its return to a verification under, after a
+#: roll-back moved the branch the verdict's fresh-clone run tested: the word
+#: the run writes for what happened, its own since story-318, where it was a
+#: note before.
+RETURNED = "returned-to-verification"
+
+
 def test_a_rejected_decision_on_the_storys_own_code_returns_the_run_to_a_verification(
         rolled_back, tmp_path, monkeypatch):
     """Each verification is given a fresh-clone run of the tree it judges: the
@@ -1360,9 +1367,9 @@ def test_a_rejected_decision_on_the_storys_own_code_returns_the_run_to_a_verific
     run, checked_texts = rolled_back
     assert checked_texts == [STORY_TEXT, ON_A_STORY_LINE, STORY_TEXT]
     assert in_tree(run) == STORY_TEXT
-    returned = [entry for entry in events(run, "note")
-                if "returning to a verification" in entry["message"]]
+    returned = events(run, RETURNED)
     assert len(returned) == 1
+    assert "returning to a verification" in returned[0]["message"]
 
     seen = clean_clone_snapshots(monkeypatch)
     citing = drive(tmp_path, "citing-rejected",
@@ -1370,8 +1377,7 @@ def test_a_rejected_decision_on_the_storys_own_code_returns_the_run_to_a_verific
                    repairs=[ON_A_STORY_LINE], materialize=materialize_checking)
     assert citing.code == 0
     assert checked_on_each_verdict(seen) == [STORY_TEXT, ON_A_STORY_LINE]
-    assert [entry for entry in events(citing, "note")
-            if "returning to a verification" in entry["message"]] == []
+    assert events(citing, RETURNED) == []
     assert in_tree(citing) == ON_A_STORY_LINE
     assert mid_run_commits(citing) == []
     assert events(citing, ROLLED_BACK) == []
@@ -1390,11 +1396,11 @@ def test_a_roll_back_on_a_verdict_routing_a_correction_pass_returns_through_the_
     is made, then the correction pass that verdict routes, and the
     verification the pass returns to is given a fresh-clone run of the
     rolled-back tree before its turn: the pass is the run's way back to a
-    verification, so no return of its own is noted, no second repair pass is
-    routed, and the run completes only from the verification after the pass,
-    on a passing run of the tree as it stands. The control for "no return
-    noted" is `rolled_back`, whose rejecting verdict routes no pass and whose
-    return the same reading finds noted once."""
+    verification, so no return of its own is recorded, no second repair pass
+    is routed, and the run completes only from the verification after the
+    pass, on a passing run of the tree as it stands. The control for "no
+    return recorded" is `rolled_back`, whose rejecting verdict routes no pass
+    and whose return the same reading finds recorded once."""
     seen = clean_clone_snapshots(monkeypatch)
     run = drive(tmp_path, "rolled-back-through-a-correction",
                 [standing_verdict(), REJECTING_AND_CORRECTING, PASS],
@@ -1416,8 +1422,7 @@ def test_a_roll_back_on_a_verdict_routing_a_correction_pass_returns_through_the_
     # own run, before its turn.
     assert starts[1]["sequence"] < rolled["sequence"] < corrected["sequence"] \
         < runs[2]["sequence"] < starts[2]["sequence"]
-    assert [entry for entry in events(run, "note")
-            if "returning to a verification" in entry["message"]] == []
+    assert events(run, RETURNED) == []
     assert run.state["repair_pass_count"] == 1
     assert run.state["verification_run"]["passed"] is True
     assert run.state["verification_run"]["verification"] == \

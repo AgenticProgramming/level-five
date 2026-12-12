@@ -7,7 +7,8 @@ plan?" omitted its own subject, which is the act the whole mandate mechanism
 rests on. This story gives the messages below the story's title beside its id — the
 approval prompt, the run offer, the skip line each artifact gets when the offer
 is declined or moot, and the fresh run's workflow-started announcement, which is
-both the first line on the console and the first line of `events.log`. Since
+the first line of `events.log` — and, since story-318, the header a run's
+terminal opens with, which names the story and its title too. Since
 story-262 the approval prompt is the short screen above a numbered menu, the
 run offer is that menu's approve-and-run choice rather than a prompt of its
 own, and the skip line is what approving and exiting prints.
@@ -54,7 +55,7 @@ the violation it exists to catch:
     run directory with a second one appended, which the same counter reports as
     two;
   * "the resumed announcement carries no title" sits beside the fresh
-    announcement in that same run's own stream, which does;
+    announcement in that same run's own `events.log`, which does;
   * "the history entry gained no field" sits beside the same subset check over
     that entry with one more key, which reports it;
   * "no call site added by this story names a YAML parser" sits beside the same
@@ -76,6 +77,7 @@ import conftest
 import plan_approval
 import plan_mandate
 import plan_run_offer
+import run_display
 import schema_validator
 import story_coordinator
 
@@ -106,7 +108,6 @@ from test_run_announces_its_workflow import (
     build_target,
     entries_of_kind,
     events_of,
-    first_line,
     git,
     history_of,
     message_of,
@@ -697,16 +698,26 @@ def retitle(target: Path, title: str, tail: str = "") -> None:
 
 
 def announcement(target: Path, harness: Path, capsys) -> str:
-    """Run the story and return the message of its first console line."""
+    """Run the story and return the message of its first line in
+    `events.log`, the announcement this story titles."""
     code = story_coordinator.run_story(STORY_ID, harness, target,
                                        Runner(target, EXECUTED))
     assert code == 0
-    return message_of(first_line(capsys.readouterr().out))
+    return message_of(events_of(target)[0])
+
+
+def header_line_naming_the_story(printed: str) -> str:
+    """The line of the header a run printed that names the story."""
+    account = conftest.printed_account(printed)
+    assert account.opens_with_header, printed
+    [line] = [line for line in account.header if line.startswith(STORY_ID)]
+    return line
 
 
 def test_a_fresh_runs_announcement_names_the_title_after_the_story_id(
         environment, capsys):
-    """The first line on the console and the first line of `events.log`.
+    """The first line of `events.log`, and the header the terminal opens
+    with.
 
     The workflow the run is executing is still named, and the title comes after
     the id rather than instead of it — both, because this story adds to that
@@ -715,12 +726,13 @@ def test_a_fresh_runs_announcement_names_the_title_after_the_story_id(
     target, harness = environment(TITLE, name="fresh")
 
     announced = announcement(target, harness, capsys)
+    named = header_line_naming_the_story(capsys.readouterr().out)
 
     assert EXECUTED["name"] in announced
     assert STORY_ID in announced
     assert TITLE in announced
     assert announced.index(STORY_ID) < announced.index(TITLE)
-    assert message_of(events_of(target)[0]) == announced
+    assert TITLE in named and named.index(STORY_ID) < named.index(TITLE)
 
 
 def test_the_same_story_titled_otherwise_announces_that_title(environment,
@@ -731,9 +743,11 @@ def test_the_same_story_titled_otherwise_announces_that_title(environment,
     target, harness = environment(other, name="fresh-other")
 
     announced = announcement(target, harness, capsys)
+    named = header_line_naming_the_story(capsys.readouterr().out)
 
-    assert other in announced
-    assert TITLE not in announced
+    for line in (announced, named):
+        assert other in line
+        assert TITLE not in line
 
 
 @pytest.mark.parametrize("written, printed", [
@@ -744,18 +758,22 @@ def test_the_announcement_is_one_bounded_line(environment, capsys,
                                               written: str, printed: str):
     """A run's first line stays one line at a conventional terminal width.
 
-    Read off `events.log` as well as the console, because a message carrying a
-    newline would be two lines there and every reader of that file counts
-    lines.
+    Read off `events.log`, because a message carrying a newline would be two
+    lines there and every reader of that file counts lines; and off the
+    header, whose line naming the story is one line within the bound every
+    line of the run's short account keeps to, and never carries the title as
+    it was written.
     """
     target, harness = environment(written, name="bounded")
 
     announced = announcement(target, harness, capsys)
+    named = header_line_naming_the_story(capsys.readouterr().out)
 
     assert printed in announced
     assert written not in announced
     assert "\n" not in announced
-    assert message_of(events_of(target)[0]) == announced
+    assert written not in named
+    assert len(named) <= run_display.LINE_BOUND
 
 
 def test_the_announcement_is_still_one_workflow_started_entry(environment,
@@ -817,9 +835,9 @@ def test_a_resumed_runs_announcement_is_unchanged(environment, capsys):
     """The story extends the fresh run's first line and leaves the resumed
     one alone.
 
-    The control is in the same run's own stream: the fresh announcement above
-    the resumed one carries the title, so the resumed one's silence about it is
-    this branch's rather than a title that was never readable here.
+    The control is in the same run's own `events.log`: the fresh announcement
+    above the resumed one carries the title, so the resumed one's silence about
+    it is this branch's rather than a title that was never readable here.
     """
     target, harness = environment(TITLE, name="resume")
     failing = Runner(target, EXECUTED, verdicts=[FAIL])
@@ -830,10 +848,12 @@ def test_a_resumed_runs_announcement_is_unchanged(environment, capsys):
     # is the smallest one the dialect allows and leaves the title alone.
     retitle(target, TITLE, tail="\n# amended to clear the resume guard\n")
 
+    before = len(events_of(target))
+
     story_coordinator.run_story(STORY_ID, harness, target,
                                 Runner(target, EXECUTED))
 
-    announced = message_of(first_line(capsys.readouterr().out))
+    announced = message_of(events_of(target)[before])
     (resumed,) = entries_of_kind(history_of(target), RESUMED)
     assert resumed["message"] == announced
     assert stage in announced

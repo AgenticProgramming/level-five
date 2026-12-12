@@ -981,11 +981,13 @@ def test_the_announcement_rides_beside_the_grant_that_it_announces(two_stage_run
                 OUTSIDE_CONFINEMENT, NOTES_UNRESTRICTED_EXTENSION[EXTENSION])]
 
 
-def test_the_announcement_is_one_write_rendered_three_ways(
+def test_the_announcement_is_one_write_rendered_twice_and_kept_off_the_terminal(
         declared_target, harness_root, capsys):
-    """Through append_event: the events.log line, the execution-history entry
-    and the console line carry the same message, and the history carries it
-    under the announcement's kind."""
+    """Through append_event: the events.log line and the execution-history
+    entry carry the same message, and the history carries it under the
+    announcement's kind. The run's terminal shows no grant — its short account
+    keeps that kind to events.log — while the same run's terminal does show
+    its steps, which is the control that the terminal was read at all."""
     code, _, run_dir = drive(declared_target, harness_root,
                              [repairing(HELPERS_EXTENSION), PASS])
     assert code == 0
@@ -994,7 +996,9 @@ def test_the_announcement_is_one_write_rendered_three_ways(
     assert entry["message"] == line
     assert entry["event"] == EXTENSION_GRANT
     assert line in events_log(run_dir)
-    assert line in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert line not in printed
+    assert WRITING in "\n".join(conftest.printed_account(printed).body)
 
 
 def test_the_entered_stage_is_told_an_extension_reaches_outside_the_scope(
@@ -1211,8 +1215,9 @@ def test_the_lifted_grant_is_announced_once_naming_the_entry_and_the_reading(
         declared_target, harness_root, capsys):
     """One announcement, on the kind every grant already rides, carrying what
     the plain announcement carries and, after it, the entry the verifier
-    judged and its reading — one write rendered in events.log, in the history
-    and on the console."""
+    judged and its reading — one write rendered in events.log and in the
+    history, and kept off the run's terminal, whose short account shows no
+    grant while it shows the stage the grant is for."""
     code, _, run_dir = drive(declared_target, harness_root,
                              [repairing(FROZEN_LIFTED), PASS])
     assert code == 0
@@ -1228,7 +1233,9 @@ def test_the_lifted_grant_is_announced_once_naming_the_entry_and_the_reading(
     assert JUDGED_READING in message
     assert message == granted_line(DOCUMENTING, FROZEN_LIFTED, lifted=True)
     assert message in events_log(run_dir)
-    assert message in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert message not in printed
+    assert DOCUMENTING in "\n".join(conftest.printed_account(printed).body)
     assert schema_validator.validate(history_of(run_dir), HISTORY_SCHEMA) == []
     assert events_of(run_dir).count(EXTENSION_GRANT) == 1
 
