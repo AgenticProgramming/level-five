@@ -146,20 +146,38 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
+def record_time(record: object) -> float | None:
+    """The epoch second a record of the CLI's stream says it was written, or
+    None where it says none that can be read.
+
+    Read off the record's own `timestamp`, which the CLI writes in ISO 8601 —
+    in UTC ending in Z on the records that carry one. The Z is read as the
+    offset it stands for, because on the oldest interpreter the harness
+    supports `datetime.fromisoformat` reads an offset and not a Z, and any
+    other offset is honoured as written. A record that is not an object, or whose
+    timestamp is absent, is not a text, or is not a time that can be read,
+    has none, and nothing here raises.
+    """
+    stamp = record.get("timestamp") if isinstance(record, dict) else None
+    if not isinstance(stamp, str) or not stamp.strip():
+        return None
+    try:
+        return datetime.fromisoformat(
+            stamp.strip().replace("Z", "+00:00")).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
 def _refused_at(ending: dict, now: float | None) -> float:
     """The epoch second the refused message was written, or `now`.
 
-    Read off the message's own `timestamp`, which the CLI writes in ISO form;
-    where that is absent or unreadable, the moment the caller gives, and the
-    wall clock where it gives none.
+    Read off the message's own `timestamp` through `record_time`; where that
+    is absent or unreadable, the moment the caller gives, and the wall clock
+    where it gives none.
     """
-    stamp = ending.get("timestamp")
-    if isinstance(stamp, str) and stamp.strip():
-        try:
-            return datetime.fromisoformat(
-                stamp.strip().replace("Z", "+00:00")).timestamp()
-        except ValueError:
-            pass
+    written = record_time(ending)
+    if written is not None:
+        return written
     return time.time() if now is None else now
 
 

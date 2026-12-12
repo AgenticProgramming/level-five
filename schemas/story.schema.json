@@ -137,7 +137,7 @@
         },
         "conferred_at": {
           "type": "string",
-          "description": "When the authorizing act was observed, in the YYYY-MM-DD HH:MM:SS form events.log and execution-history.json already use. Read by nothing that routes; it is what makes the record answerable later."
+          "description": "When the authorizing act was observed, in the local date-and-time form orchestration/local_time.py declares, which events.log and execution-history.json use too. Read by nothing that routes; it is what makes the record answerable later."
         },
         "conferred_by": {
           "type": "string",

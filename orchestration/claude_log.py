@@ -37,6 +37,15 @@ A line that is not one of these records, such as something a program wrote to
 the same stream, is given as it stands. One that is meant as a record and
 cannot be read as one — cut short when a process was killed, say — is said to
 be that, and never given raw. No line raises.
+
+`Renderer.timed_lines`, the reading `l5-watch` asks for, gives a line's lines
+together with the moment its record says it was written: the `timestamp`
+Claude Code writes on an agent's words and uses and on how each use ended,
+read by `agent_runner.record_time`, which also reads the time of a refused
+message. A record carrying no time that can be read has no moment, which is
+so of Claude Code's records of every other kind, and neither has a line that
+is not a record or cannot be read as one. `Renderer.lines` is the same reading
+with the moment left off.
 """
 from __future__ import annotations
 
@@ -90,11 +99,24 @@ class Renderer:
         self._said: set[str] = set()
 
     def lines(self, written: str) -> list[str]:
-        """What one line of the log says to a person: no line, one or several."""
+        """What one line of the log says to a person: no line, one or several.
+        It is `timed_lines` without the moment."""
+        return self.timed_lines(written)[0]
+
+    def timed_lines(self, written: str) -> tuple[list[str], float | None]:
+        """What one line of the log says to a person, as `lines` gives it, and
+        the moment the record says it was written, or None.
+
+        The moment is the record's own `timestamp`, read by
+        `agent_runner.record_time`. A line that is not a record, one that
+        cannot be read as one, and a record carrying no time that can be read
+        have none. `lines` is this reading with the moment left off, so either
+        reading of a line reads its record once and counts a tool's use once.
+        """
         if not written.strip():
-            return []
+            return [], None
         if not written.lstrip().startswith("{"):
-            return [written]
+            return [written], None
         try:
             record = json.loads(written)
             kind = record["type"]
@@ -102,8 +124,10 @@ class Renderer:
             said = say(self, record) if say else []
             by_a_sub_agent = record.get("parent_tool_use_id") or record.get("agent_id")
         except Exception:  # noqa: BLE001 - no record stops what is reading the log
-            return [UNREADABLE]
-        return [f"{SUB_AGENT}{line}" for line in said] if by_a_sub_agent else said
+            return [UNREADABLE], None
+        if by_a_sub_agent:
+            said = [f"{SUB_AGENT}{line}" for line in said]
+        return said, agent_runner.record_time(record)
 
     # -- what the agent said and did ---------------------------------------
 

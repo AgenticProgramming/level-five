@@ -2,10 +2,11 @@
 
 `l5-watch` prints, as it happens, what every run of the repository records,
 what its agents say and do and what its test suite prints, and what every
-`l5-inspect` is doing, each line opening with the story or the inspection it
-came from. This module is all of it but the arguments: what is running, what is
-read for each, and the lines in the order they are printed. It writes nothing,
-in any working tree or git directory.
+`l5-inspect` is doing, each line opening with the date and time it happened
+and then the story or the inspection it came from. This module is all of it
+but the arguments: what is running, what is read for each, and the lines in
+the order they are printed. It writes nothing, in any working tree or git
+directory.
 
 **What is running is asked of locks.** A run holds its story's run lock for as
 long as its process lives, and an `l5-inspect` the inspection lock of the tree
@@ -92,11 +93,29 @@ that can be known: what an agent or a suite wrote before anything new began,
 then the run's new events, then what was written after something new began.
 
 **What an agent's log means is not known here.** A renderer is handed in, one
-for each log, and every line that is not the harness's own goes to it. The
-harness's own lines in those logs are the ones that open each agent's turn and
-each run of the suite, the ones an `l5-inspect` marks its beginning and its
-ending with, and the list a run's inspection writes of the files it did not
-read, which is shown as one line.
+for each log, and every line that is not the harness's own goes to it. It
+gives what the line says and the moment the record says it was written, where
+it says one. The harness's own lines in those logs are the ones that open each
+agent's turn and each run of the suite, the ones an `l5-inspect` marks its
+beginning and its ending with, and the list a run's inspection writes of the
+files it did not read, which is shown as one line.
+
+**Every line opens with when it happened**, in brackets, in the date-and-time
+form `local_time` declares and in local time, and then with the name of what
+it is about. An agent's line takes the moment its record carries, and every
+line made from one record takes the same. An event's line takes the opening
+its line in events.log has, exactly as written there, moved to the front; each
+further line of an event that runs over several carries no time, and is set
+out by blank space as wide as one, so its name stands where the names around
+it stand. Any other line made from what a file holds — what a suite prints, an
+agent's line whose record carries no time, a line the harness wrote there —
+takes the time the file had last been written as the read that gave it began,
+or the time of that read where that is earlier, on joining as when reading
+onward. So what piled up while the lines waited to be read, or while a file
+could not be read, is never dated as new. The watch's own lines — that
+something is followed, where a run works, that something ended or is still
+going, that nothing is running, that something could not be read — take the
+time they are said, by the clock the watch is given.
 
 **What cannot be read is said once and costs only itself.** A file that is
 missing is one that has not been written yet, and is tried again at the next
@@ -129,6 +148,7 @@ import claude_log
 import exclusive_lock
 import harness_config
 import inspection
+import local_time
 import plan_approval
 import run_status
 import story_coordinator
@@ -180,8 +200,10 @@ NO_INSPECTION_RUNNING = "no inspection is running here; watching for one that st
 class Renderer(Protocol):
     """What turns the lines of an agent's log into lines a person reads."""
 
-    def lines(self, written: str) -> list[str]:
-        """What one line of the log says, which may be nothing."""
+    def timed_lines(self, written: str) -> tuple[list[str], float | None]:
+        """What one line of the log says, which may be nothing, and the moment
+        it says it was written, in seconds since the epoch, or None where it
+        says none."""
 
 
 #: What makes a renderer for one log, given the tree its agent works in.
@@ -253,6 +275,17 @@ _CONTROLS = re.compile(
 _SURROGATES = re.compile("[\ud800-\udfff]")
 UNKNOWN_CHARACTER = "\ufffd"
 
+#: How every line printed opens: the time it is given, in brackets, as
+#: `append_event` opens each line of events.log. It is spelled here once, and
+#: reads an event's own opening as it writes every other line's.
+OPENING = "[{when}] "
+_OPENING = _pattern(OPENING, when=".*?")
+
+
+def _opening(moment: float) -> str:
+    """The opening of a line given `moment`, in local time."""
+    return OPENING.format(when=local_time.written(moment))
+
 
 def printable(text: str) -> str:
     """`text` as one line a terminal can be sent whatever wrote it.
@@ -318,16 +351,33 @@ class Log:
     whether the last read of what was added to it found no file there, and
     `stood` when it had last been written as that read began. `line_at` is
     where in the file the line `new_lines` gave last begins.
+
+    `when` is the time, in seconds since the epoch, a line the last read or
+    join gave is printed with where it carries none of its own: when the file
+    had last been written as that read began, or the time of the read by
+    `clock` where that is earlier. So what was written before the read is never
+    dated later than the read that found it.
     """
 
-    def __init__(self, path: Path, place: int | None = 0):
+    def __init__(self, path: Path, place: int | None = 0,
+                 clock: Callable[[], float] = time.time):
         self.path = path
         self.place = place
         self.refused = False
         self.missing = False
         self.stood = 0
+        self.when = 0.0
         self.line_at = 0
         self._held: list[bytes] = []
+        self._clock = clock
+
+    def _looked_at(self) -> os.stat_result:
+        """The file as a read of it begins, with `when` set for that read.
+        Raises the `OSError` the system gave, `when` then left as it was."""
+        now = self._clock()
+        stands = self.path.stat()
+        self.when = min(stands.st_mtime_ns / 1e9, now)
+        return stands
 
     @property
     def joined(self) -> bool:
@@ -344,7 +394,7 @@ class Log:
         """
         self.missing = False
         try:
-            stands = self.path.stat()
+            stands = self._looked_at()
             size, self.stood = stands.st_size, stands.st_mtime_ns
             self._taken_back(size)
             while self.place < size:
@@ -390,6 +440,7 @@ class Log:
         none, and is read from its beginning once it is. Raises as
         `new_lines` does, with the file still to be joined."""
         try:
+            self._looked_at()
             lines, place = run_status.last_lines(self.path, count, enough=JOIN_BYTES)
         except FileNotFoundError:
             lines, place = [], 0
@@ -421,11 +472,16 @@ class Said:
     `text` stands after its name: an agent's line and a suite's set in from
     the ones the harness wrote, which is what `set_in` says. `opens` is
     whether something new began here, an agent's turn or a run of the suite.
+    `at` is the moment the time the line opens with names: the one its record
+    carries, or, for any other line made from what a file holds, the `when`
+    of the read that gave it. It is None for a line of the watch's own, which
+    is given the time it is said.
     """
 
     text: str = ""
     set_in: bool = True
     opens: bool = False
+    at: float | None = None
 
 
 #: How an inspection is said to have ended where it wrote no ending, and where
@@ -474,7 +530,7 @@ class SuiteReader(Reader):
             # A blank line says nothing, so it is not one to print.
             text = f"suite: {line}" if self._shown and line.strip() else ""
             if text or opening:
-                yield Said(text, opens=opening is not None)
+                yield Said(text, opens=opening is not None, at=self.log.when)
 
 
 class AgentReader(Reader):
@@ -521,12 +577,16 @@ class AgentReader(Reader):
         yield Said(opens=True)
 
     def line(self, line: str) -> Iterator[Said]:
+        """What one line of the log says, each line of it at the moment its
+        record carries, or at the time of the read where it carries none."""
         # A blank line is the one the harness sets its own lines off with.
         if not self._shown or not line.strip():
             return
-        for said in self._render.lines(line):
+        said, moment = self._render.timed_lines(line)
+        at = self.log.when if moment is None else moment
+        for one in said:
             self.speaker = self.speaker or self._who()
-            yield Said(f"{self.speaker}: {said}")
+            yield Said(f"{self.speaker}: {one}", at=at)
 
     def pause(self, ending: bool = False) -> Iterator[Said]:
         """What is due at the end of a look: the list of unread files, once a
@@ -540,7 +600,7 @@ class AgentReader(Reader):
         yield Said(
             f"the {position} inspection did not read {count} "
             f"file{'' if count == 1 else 's'}, which {self.log.path} names",
-            set_in=False)
+            set_in=False, at=self.log.when)
 
 
 class TreeInspectionReader(AgentReader):
@@ -682,7 +742,7 @@ class InspectionReader(TreeInspectionReader):
                 yield self.ending()
             self.begun, self.ended, self.run_since = True, None, None
             self.beginnings += 1
-            yield Said(beginning(mark), set_in=False, opens=True)
+            yield Said(beginning(mark), set_in=False, opens=True, at=self.log.when)
 
     def ending(self) -> Said:
         """That the inspection being read has ended, with what it said it
@@ -701,7 +761,7 @@ class InspectionReader(TreeInspectionReader):
         yield from super().turn(stage)
         over = stage.partition(":")[2]
         if over:
-            yield Said(f"inspecting {over}", set_in=False)
+            yield Said(f"inspecting {over}", set_in=False, at=self.log.when)
 
 
 def beginning(mark: inspection.Mark) -> str:
@@ -1238,17 +1298,19 @@ class Watch:
         joined near its end."""
         place = None if run.there_before else 0
         run.folder = folder
-        run.events = Log(folder.path / run_status.EVENTS_LOG, place)
+        run.events = Log(folder.path / run_status.EVENTS_LOG, place, self._clock)
         own = Log(harness_config.run_log_path(folder.tree, self._config, run.story_id),
-                  place)
+                  place, self._clock)
         run.inspected = RunInspectionReader(
-            Log(inspection.findings_paths(folder.tree, self._config)[1], place),
+            Log(inspection.findings_paths(folder.tree, self._config)[1], place,
+                self._clock),
             self._renderer(folder.tree), self._shown)
         run.readers = [
             AgentReader(own, self._renderer(folder.tree), self._shown,
                         lambda: self._stage_writing(run.name, folder.path, own)),
             run.inspected,
-            SuiteReader(Log(folder.path / story_coordinator.SUITE_COPY, place),
+            SuiteReader(Log(folder.path / story_coordinator.SUITE_COPY, place,
+                            self._clock),
                         self._shown),
         ]
 
@@ -1421,14 +1483,18 @@ class Watch:
         return f"its run has ended: {state.status}"
 
     def _say_event(self, run: Run, line: str) -> None:
-        """Print one line of a run's events, and keep what it says the run is
+        """Print one line of a run's events, opening with the time it was
+        recorded as events.log has it, and keep what it says the run is
         doing. An event whose words hold a line feed is several lines here,
-        and only the first carries its time."""
-        when, words = _stamped(line)
+        and only the first carries its time: each of the rest opens with
+        blank space as wide as a time, so its name stands where the names
+        around it stand."""
+        when, opening, words = _stamped(line)
         if when is not None:
             run.doing, run.doing_since = words, min(when, self._clock())
         if line.strip():
-            self._say(run, Said(line, set_in=False))
+            self._say(run, Said(words, set_in=False),
+                      opening or " " * len(_opening(self._clock())))
 
     # -- following an inspection ------------------------------------------------
 
@@ -1447,7 +1513,7 @@ class Watch:
         """
         taken = _written(self._locks[tree])
         reader = InspectionReader(
-            Log(inspection.findings_paths(tree, self._config)[1], place),
+            Log(inspection.findings_paths(tree, self._config)[1], place, self._clock),
             self._renderer(tree), self._shown, since=taken)
         one = Inspecting(name=self._inspection_name(tree), tree=tree,
                          lock=self._locks[tree], taken=taken, reader=reader,
@@ -1521,7 +1587,8 @@ class Watch:
             if not reader.log.joined:
                 last = self._join_inspection(one)
                 if reader.began is not None:
-                    last.insert(0, Said(beginning(reader.began), set_in=False))
+                    last.insert(0, Said(beginning(reader.began), set_in=False,
+                                        at=reader.log.when))
                 self._say_joined(one, last)
             for said in self._read(reader, ending=going is False):
                 self._say(one, said)
@@ -1655,23 +1722,37 @@ class Watch:
             self._say(one, said)
         return None
 
-    def _say(self, one: Followed, said: Said) -> None:
-        """Print one line about something followed, its name first."""
-        if not said.text:
+    def _say(self, one: Followed, said: Said, opening: str | None = None) -> None:
+        """Print one line about something followed: its time, then its name,
+        then what it says.
+
+        The time is the moment `said` carries, or now for a line of the
+        watch's own. `opening` is the line's opening where it comes with one,
+        as an event's line does, and is printed as it is, though no words
+        follow the name.
+        """
+        if not said.text and opening is None:
             return
-        self._line(f"{one.name}{'    ' if said.set_in else '  '}{said.text}")
-        one.shown_at, one.quiet_at = self._clock(), None
+        now = self._clock()
+        if opening is None:
+            opening = _opening(now if said.at is None else said.at)
+        self._line(f"{one.name}{'    ' if said.set_in else '  '}{said.text}", opening)
+        one.shown_at, one.quiet_at = now, None
         if isinstance(one, Inspecting):
             one.doing, one.doing_since = said.text, one.shown_at
             one.doing_or_before = False
 
-    def _line(self, line: str) -> None:
-        """Print one line, at the end of the look where one is being made and
-        at once where none is."""
+    def _line(self, line: str, opening: str | None = None) -> None:
+        """Print one line after `opening`, or after the time now where none is
+        given, at the end of the look where one is being made and at once
+        where none is."""
+        if opening is None:
+            opening = _opening(self._clock())
+        line = printable(opening + line)
         if self._kept is None:
-            self._print(printable(line))
+            self._print(line)
         else:
-            self._kept.append(printable(line))
+            self._kept.append(line)
 
     def _problem(self, problem: str) -> None:
         """Say once what could not be read."""
@@ -1691,7 +1772,8 @@ class Watch:
         one.quiet_at = now
         if not one.doing:
             silent = story_coordinator._figure(now - one.shown_at)
-            self._line(f"{one.name}  still going, with nothing to show for {silent}")
+            self._line(f"{one.name}  still going, with nothing to show for {silent}",
+                       _opening(now))
             return
         since = story_coordinator._figure(max(0.0, now - (one.doing_since or now)))
         if one.doing_or_before:
@@ -1699,7 +1781,7 @@ class Watch:
         doing = " ".join(one.doing.split())
         if len(doing) > DOING_CHARS:
             doing = f"{doing[:DOING_CHARS].rstrip()}…"
-        self._line(f"{one.name}  still going, {since} since: {doing}")
+        self._line(f"{one.name}  still going, {since} since: {doing}", _opening(now))
 
     def _say_nothing_is_running(self) -> None:
         """Say that nothing is running when that has just become so."""
@@ -1714,12 +1796,15 @@ class WatchError(Exception):
     """Why nothing can be watched here."""
 
 
-def _stamped(line: str) -> tuple[float | None, str]:
-    """When the event `line` opens was recorded and what it says, or None and
-    the line where it opens none."""
-    stamp, closed, words = line.partition("] ")
-    when = run_status._stamp(stamp[1:]) if closed and stamp[:1] == "[" else None
-    return (when, words) if when is not None else (None, line)
+def _stamped(line: str) -> tuple[float | None, str, str]:
+    """When the event `line` opens was recorded, its opening as written, and
+    what it says; or None, no opening and the whole line where it opens with
+    no time."""
+    opened = _OPENING.match(line)
+    when = local_time.read(opened["when"]) if opened else None
+    if when is None:
+        return None, "", line
+    return when, opened[0], line[opened.end():]
 
 
 def _the_last_events(lines: list[str]) -> list[str]:

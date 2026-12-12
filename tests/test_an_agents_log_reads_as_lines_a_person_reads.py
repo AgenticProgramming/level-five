@@ -20,20 +20,30 @@ implementation, over records in the shape the CLI writes them:
   * **a usage limit reached, and a request sent again,** are one line each;
   * **a sub-agent's** lines say they are a sub-agent's;
   * **a line that is not a record** is given as it stands;
-  * **no record raises**, whatever it lacks or holds, and none is given raw.
+  * **no record raises**, whatever it lacks or holds, and none is given raw;
+  * **the moment a record says it was written** (story-319, brief #710) is
+    given with its lines by the reading `l5-watch` asks for, read from the
+    record's ISO 8601 time whether it ends in a Z or carries an offset, and
+    by the same function the agent runner reads a refused message's time
+    with; a record with no time that can be read has none, and the lines are
+    the ones the reading without the moment gives.
 
 "Says nothing" is an absence, and each sits beside the record that does say
 something for the one difference between them: a tool's answer beside the same
 answer marked as a failure, a limit that was not reached beside one that was.
 
 The names of the fields the CLI uses that the agent runner also reads are
-taken from it. Every record here is this module's own input. Nothing invokes a
-model, sleeps or reads a clock.
+taken from it. Every record here is this module's own input, its times among
+them, written from moments this module chose. Nothing invokes a model, sleeps
+or reads a clock.
 """
 from __future__ import annotations
 
+import calendar
 import json
+import re
 import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -478,3 +488,185 @@ def test_a_record_nested_past_what_can_be_read_stops_nothing():
 
     assert "could not be read" in line
     assert renderer.lines(json.dumps(assistant(words("Going on.")))) == ["Going on."]
+
+
+# --------------------------------------------------------------------------
+# The moment a record says it was written
+# --------------------------------------------------------------------------
+
+
+#: A moment of this module's own, to the thousandth of a second, as Claude
+#: Code writes one: the fields of a time in UTC, and the thousandths after it.
+WRITTEN_AT = calendar.timegm((2026, 12, 11, 19, 51, 46, 0, 0, 0)) + 0.030
+
+
+def written_at(moment: float, offset: timedelta | None = None,
+               timespec: str = "milliseconds") -> str:
+    """`moment` in ISO 8601, as a record's time: in UTC ending in Z, as Claude
+    Code writes it, where no offset is given, and with `offset` where one is."""
+    if offset is None:
+        return datetime.fromtimestamp(moment, timezone.utc).isoformat(
+            timespec=timespec).replace("+00:00", "Z")
+    return datetime.fromtimestamp(moment, timezone(offset)).isoformat(timespec=timespec)
+
+
+def at(moment: float):
+    """`moment` as a reading of one must give it: to the thousandth of a second
+    a record's time is written to, and no looser."""
+    return pytest.approx(moment, abs=1e-3)
+
+
+@pytest.mark.parametrize("offset, timespec, moment", [
+    (None, "milliseconds", WRITTEN_AT),
+    (None, "seconds", int(WRITTEN_AT)),
+    (timedelta(0), "milliseconds", WRITTEN_AT),
+    (timedelta(hours=5, minutes=30), "milliseconds", WRITTEN_AT),
+    (timedelta(hours=-7), "milliseconds", WRITTEN_AT),
+], ids=["in UTC ending in Z", "in UTC ending in Z to the second",
+        "with a zero offset", "with an offset east of UTC", "with an offset west of UTC"])
+def test_the_reading_the_watch_asks_for_gives_the_moment_a_records_time_names(
+        offset, timespec, moment):
+    """The same moment written each way gives the same moment back, with the
+    lines the reading without it gives. The offsets lie on either side of UTC,
+    so no zone a machine is set to makes a reading that ignores the offset come
+    out right for both; and the Z is one the oldest interpreter the harness
+    supports does not read as an offset by itself."""
+    record = json.dumps(assistant(words("Said then."), timestamp=written_at(
+        WRITTEN_AT, offset, timespec)))
+
+    lines, said_at = claude_log.Renderer(TREE).timed_lines(record)
+
+    assert lines == claude_log.Renderer(TREE).lines(record) == ["Said then."]
+    assert said_at == at(moment)
+
+
+def test_every_line_of_a_log_is_given_alike_by_either_reading_and_each_records_moment_with_it():
+    """A log whose lines need the renderer to remember what came before — a
+    use and its failure, a refusal the log records twice, a command left in
+    the background, a sub-agent's words — beside a line that is not a record,
+    one cut short and a blank one. Read by one renderer through the reading
+    without the moment and by another through the one with it, every line
+    gives the same lines; and each record carrying a time gives that moment,
+    each its own, while what is not a record gives none."""
+    records = [
+        assistant(words("Looking first."), uses("Bash", use="use-1", command="false")),
+        answered("Exit code 1\nit failed", use="use-1", failed=True),
+        assistant(uses("Write", use="use-2", file_path="/elsewhere/a.py")),
+        refused("Path is outside the working directories", use="use-2", tool="Write"),
+        answered("Permission to use Write has been denied", use="use-2", failed=True),
+        assistant(uses("Bash", use="use-3", command="sleep 9", description="Wait")),
+        answered("Command running in background with ID: b1", use="use-3"),
+        notified("failed", "Wait failed with exit code 2", use="use-3"),
+        assistant(words("A sub-agent's words."), parent_tool_use_id="use-9"),
+        ended(duration_ms=1_000, total_cost_usd=0.1),
+    ]
+    written = [json.dumps(dict(record, timestamp=written_at(WRITTEN_AT + number)))
+               for number, record in enumerate(records)]
+    others = ["warning: something a program wrote to the same stream",
+              json.dumps(assistant(words(CONTENTS)))[:-4], ""]
+    without, timed = claude_log.Renderer(TREE), claude_log.Renderer(TREE)
+
+    given = [(without.lines(line), timed.timed_lines(line)) for line in written + others]
+
+    for line, (lines, (timed_lines, _)) in zip(written + others, given):
+        assert timed_lines == lines, line
+    assert [moment for _, (_, moment) in given[:len(written)]] == [
+        at(WRITTEN_AT + number) for number in range(len(records))]
+    assert [moment for _, (_, moment) in given[len(written):]] == [None] * len(others)
+    # What this log says, so that the comparison above has lines to compare
+    # and the failures among them are each said once.
+    said_by_either = [line for lines, _ in given for line in lines]
+    assert sum("failed" in line for line in said_by_either) == 2, said_by_either
+    assert sum("refused" in line for line in said_by_either) == 1, said_by_either
+
+
+#: Times a record may carry that name no moment, as text, by what is wrong
+#: with each.
+UNREADABLE_TIMES = {
+    "words": "yesterday",
+    "fields that cannot be": re.sub(r"[0-9]", "9", written_at(WRITTEN_AT)),
+    "a second zone": written_at(WRITTEN_AT) + "Z",
+    "an offset no zone has": written_at(WRITTEN_AT, timedelta(hours=-7))[:-6] + "+25:00",
+}
+
+
+@pytest.mark.parametrize("held", [*ODD, *UNREADABLE_TIMES.values()], ids=[
+    *(f"odd value {number}" for number in range(len(ODD))), *UNREADABLE_TIMES])
+def test_a_record_whose_time_cannot_be_read_has_no_moment_and_says_what_it_would(held):
+    """Each odd thing a field may hold, and each text that is not a time, in
+    the record's time: its lines are the ones the same record with no time
+    gives, it has no moment, and nothing is raised. The control is the record
+    with a time it can read, which has one."""
+    record = assistant(words("Said at some time."))
+
+    lines, said_at = claude_log.Renderer(TREE).timed_lines(
+        json.dumps(dict(record, timestamp=held)))
+
+    assert lines == claude_log.Renderer(TREE).lines(json.dumps(record))
+    assert said_at is None
+    assert claude_log.Renderer(TREE).timed_lines(json.dumps(record))[1] is None
+    assert claude_log.Renderer(TREE).timed_lines(json.dumps(dict(
+        record, timestamp=written_at(WRITTEN_AT))))[1] == at(WRITTEN_AT)
+
+
+@pytest.mark.parametrize("held", [
+    "0001-01-01T00:00:00", "9999-12-31T23:59:59", "0001-01-01T00:00:00+14:00",
+    "9999-12-31T23:59:59-14:00"])
+def test_a_records_time_at_the_edge_of_what_can_be_written_raises_nothing(held):
+    """A time with no zone is read in local time, which a system may be unable
+    to give a moment for so far from now; with or without a zone, the reading
+    gives a moment or none, and never raises."""
+    lines, said_at = claude_log.Renderer(TREE).timed_lines(
+        json.dumps(assistant(words("Said long ago."), timestamp=held)))
+
+    assert lines == ["Said long ago."]
+    assert said_at is None or isinstance(said_at, float)
+    assert agent_runner.record_time({"timestamp": held}) == said_at
+
+
+def capacity_refusal(timestamp: str, resets: float) -> dict:
+    """The message a capacity stop ends an invocation with, written at
+    `timestamp`, naming a limit that resets at `resets`."""
+    return assistant(words("You've hit your limit."), timestamp=timestamp,
+                     error=agent_runner.CAPACITY_FLAGS[0],
+                     **{agent_runner.ERROR_PARAMS: {agent_runner.RATE_LIMIT_INFO: {
+                         agent_runner.RESETS_AT: resets}}})
+
+
+def test_the_runner_and_the_renderer_read_a_records_time_alike():
+    """A refused message written at a moment with an offset: the runner counts
+    a reset as later than the refusal by the moment the time names, and the
+    renderer gives that moment for the same record. The moment the runner is
+    given for now lies an hour after it, so a reset counted from now, or from a
+    time read without its offset, would not be later."""
+    written = written_at(WRITTEN_AT, timedelta(hours=5, minutes=30))
+    renderer = claude_log.Renderer(TREE)
+
+    later = agent_runner.capacity_stop(
+        None, capacity_refusal(written, WRITTEN_AT + 60), now=WRITTEN_AT + 3600)
+    earlier = agent_runner.capacity_stop(
+        None, capacity_refusal(written, WRITTEN_AT - 60), now=WRITTEN_AT + 3600)
+
+    assert later is not None and later.reset_at == WRITTEN_AT + 60
+    assert earlier is not None and earlier.reset_at is None
+    assert renderer.timed_lines(json.dumps(
+        capacity_refusal(written, WRITTEN_AT + 60)))[1] == at(WRITTEN_AT)
+
+
+def test_the_runner_and_the_renderer_read_a_records_time_through_one_function(
+        monkeypatch):
+    """The runner's reading of a record's time is replaced by one that gives
+    every record a moment of this test's own. The renderer gives that moment,
+    and the runner counts a reset from it, though each record's own time names
+    another: so both go through it, and neither reads a time by itself."""
+    given = WRITTEN_AT - 86_400
+    monkeypatch.setattr(agent_runner, "record_time", lambda record: given)
+    written = written_at(WRITTEN_AT)
+
+    _, said_at = claude_log.Renderer(TREE).timed_lines(
+        json.dumps(assistant(words("Said then."), timestamp=written)))
+    stopped = agent_runner.capacity_stop(
+        None, capacity_refusal(written, given + 60), now=WRITTEN_AT + 3600)
+
+    assert said_at == given
+    assert stopped is not None and stopped.reset_at == given + 60
