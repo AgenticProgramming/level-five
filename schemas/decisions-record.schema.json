@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "decisions-record",
-  "description": "The record of what the verifications of one attempt decided about the findings its inspection routed to the story and about the findings the checking stage raised itself: the accounting artifact the coordinator writes as accounting-of-<findings artifact>-N.json, through write_accounting alone. Where the run is stopped and resumed, a verdict of a later entry of the run can also decide a finding this attempt's inspection routed, and that decision is recorded here too, in the copy the resume moved, so this record can hold a decision no verdict of the attempt made. It is coordinator-written and no stage is asked to satisfy it. It is read one entry at a time: the reading refuses the record as a whole only where its text cannot be read, it does not parse, it is not an object, or one of the array-typed fields declared here holds something that is not an array; otherwise each of the record's own fields and each entry of each of its lists is judged on its own against this shape, and one that fails is left out of the record the reading answers and named with what failed. Every field the writer writes is declared here, and no field is required, so a record written before a field existed reads as it did. An entry requires what a reader needs to tell which finding it is about and to act on it: its slug, and for a left entry of the checking stage's own the finding as written as well. Every other field of an entry is typed without being required, so a left entry written before a field existed reads as it did.",
+  "description": "The record of what the run decided about the findings one inspection found and about the findings the checking stage raised itself on that attempt: the accounting artifact the coordinator writes as accounting-of-<findings artifact>-N.json, through write_accounting alone. What a run decides about a finding an inspection made is recorded with that inspection for the rest of the run, or until a later inspection finds the same one again, so a verdict of a later attempt, a later entry or after a pause can decide a finding here, in this record wherever a resume moved it, and this record can hold a decision no verdict of the attempt made; one an inspection a pause set aside found is recorded in the set-aside directory holding that inspection, where this record is made when a verdict first decides something in it. It is coordinator-written and no stage is asked to satisfy it. It is read one entry at a time: the reading refuses the record as a whole only where its text cannot be read, it does not parse, it is not an object, or one of the array-typed fields declared here holds something that is not an array; otherwise each of the record's own fields and each entry of each of its lists is judged on its own against this shape, and one that fails is left out of the record the reading answers and named with what failed. Every field the writer writes is declared here, and no field is required, so a record written before a field existed reads as it did. An entry requires what a reader needs to tell which finding it is about and to act on it: its slug, and for a left entry of the checking stage's own the finding as written as well. Every other field of an entry is typed without being required, so a left entry written before a field existed reads as it did.",
   "type": "object",
   "properties": {
     "story_id": {
@@ -27,7 +27,7 @@
     },
     "acted_on_slugs": {
       "type": "array",
-      "description": "The slugs of the routed findings that a verdict of the attempt, or a verdict of a later entry of a resumed run, named in an entry the coordinator accepted. A fix named here that the run never started is also under not_started, and the record's readers read it as left.",
+      "description": "The slugs of the findings this record follows that a verdict of the run named in an entry the coordinator accepted. A fix named here of which a part was never started is also under not_started, and the record's readers read it as left.",
       "items": {"type": "string"}
     },
     "remainder": {
@@ -54,7 +54,10 @@
           "not_worth_filing": {"type": "string", "description": "The verdict's words judging the finding not worth filing."},
           "abandoned": {"type": "boolean", "description": "Whether a spent pass allowance abandoned the fix the verdict asked for."},
           "abandoned_because": {"type": "string", "description": "The coordinator's words saying which allowance was spent."},
-          "refused_files": {"type": "array", "description": "The files a bound refused for the finding's fix, still owed.", "items": {"type": "string"}},
+          "refused_files": {"type": "array", "description": "Written only by a harness from before parts of a fix were recorded: the files whose repair a bound refused for the finding's fix, read as a repair owed in each of those files. No writer writes it now.", "items": {"type": "string"}},
+          "owed": {"type": "array", "description": "The parts of the finding's fix nobody made, each one file and the kind of fix asked for in it: a repair refused by a bound or for a decision naming no source, a part a spent allowance, a wait or a stage entered past kept from being made, or a part a repair put back. Every part a verdict asked for stays owed until the stage that makes it starts, whatever a later verdict asks for; the brief filed for the finding says which part is still to be made. Empty where nothing is owed.", "items": {"type": "object", "description": "One part of a fix.", "properties": {"path": {"type": "string", "description": "The file, empty where the entry asking for it named none."}, "kind": {"type": "string", "description": "The kind of fix asked for in it: repair, correction or blocking, or empty for a part recorded from a note that named no kind, which settles whatever is owed in its file."}}}},
+          "already_fixed": {"type": "string", "description": "The verifier's words showing the problem is no longer there, where it said the finding is already fixed: no brief is filed for it, it is named among the repaired, and the judgement log keeps it as written with these words. Written only where given."},
+          "same_as": {"type": "string", "description": "The slug of the other finding the verifier said reports the same problem: no brief is filed for this one, what is still owed of its fix is owed of that other, and the completion report names it beside it. Written only where given."},
           "decision_rejected": {"type": "boolean", "description": "Whether a verification rejected the decision the finding's repair rested on."},
           "dropped_as_wrong": {"type": "boolean", "description": "Whether the drop was the drop as wrong on the evidence."},
           "wrong_on_the_evidence": {"type": "string", "description": "The verdict's evidence that the finding is wrong."},
@@ -67,7 +70,7 @@
               "title": {"type": "string", "description": "The restated title, where one was given."}
             }
           },
-          "unreadable": {"type": "array", "description": "The names of the fields of the decline that were present and could not be read.", "items": {"type": "string"}},
+          "unreadable": {"type": "array", "description": "The names of the fields of the decline that were present and could not be read, an already_fixed or same_as answer the run could not use among them: the finding is filed, with a note that the answer could not be read.", "items": {"type": "string"}},
           "decision_unread": {"type": "string", "description": "Which of the two grounds the finding was left on when it was left because what the verifications decided about it could not be read: one of the names story_inspection declares for them, the attempt's whole record of decisions not reading, or an entry of it being damaged. Written only on such an entry, wherever one is built, and carried forward with it by every writer of the record, so the finding is counted on its ground however the record reached its final state. An entry without it was left by a verdict or by a cause the coordinator decided, which is also how an entry written before the field existed is read; a verdict's own reason that repeats a ground's words is still a verdict's reason."}
         }
       }
@@ -144,7 +147,10 @@
           "not_worth_filing": {"type": "string", "description": "The verdict's words judging the finding not worth filing."},
           "abandoned": {"type": "boolean", "description": "Whether a spent pass allowance abandoned the fix the verdict asked for."},
           "abandoned_because": {"type": "string", "description": "The coordinator's words saying which allowance was spent."},
-          "refused_files": {"type": "array", "description": "The files a bound refused for the finding's fix, still owed.", "items": {"type": "string"}},
+          "refused_files": {"type": "array", "description": "Written only by a harness from before parts of a fix were recorded: the files whose repair a bound refused for the finding's fix, read as a repair owed in each of those files. No writer writes it now.", "items": {"type": "string"}},
+          "owed": {"type": "array", "description": "The parts of the finding's fix nobody made, each one file and the kind of fix asked for in it: a repair refused by a bound or for a decision naming no source, a part a spent allowance, a wait or a stage entered past kept from being made, or a part a repair put back. Every part a verdict asked for stays owed until the stage that makes it starts, whatever a later verdict asks for; the brief filed for the finding says which part is still to be made. Empty where nothing is owed.", "items": {"type": "object", "description": "One part of a fix.", "properties": {"path": {"type": "string", "description": "The file, empty where the entry asking for it named none."}, "kind": {"type": "string", "description": "The kind of fix asked for in it: repair, correction or blocking, or empty for a part recorded from a note that named no kind, which settles whatever is owed in its file."}}}},
+          "already_fixed": {"type": "string", "description": "The verifier's words showing the problem is no longer there, where it said the finding is already fixed: no brief is filed for it, it is named among the repaired, and the judgement log keeps it as written with these words. Written only where given."},
+          "same_as": {"type": "string", "description": "The slug of the other finding the verifier said reports the same problem: no brief is filed for this one, what is still owed of its fix is owed of that other, and the completion report names it beside it. Written only where given."},
           "decision_rejected": {"type": "boolean", "description": "Whether a verification rejected the decision the finding's repair rested on."},
           "dropped_as_wrong": {"type": "boolean", "description": "Whether the drop was the drop as wrong on the evidence."},
           "wrong_on_the_evidence": {"type": "string", "description": "The verdict's evidence that the finding is wrong."},
@@ -157,7 +163,7 @@
               "title": {"type": "string", "description": "The restated title, where one was given."}
             }
           },
-          "unreadable": {"type": "array", "description": "The names of the fields of the decline that were present and could not be read.", "items": {"type": "string"}},
+          "unreadable": {"type": "array", "description": "The names of the fields of the decline that were present and could not be read, an already_fixed or same_as answer the run could not use among them: the finding is filed, with a note that the answer could not be read.", "items": {"type": "string"}},
           "decision_unread": {"type": "string", "description": "Marks a finding of the checking stage's own that was left because an entry of the record was damaged and cost it. It is written only there, so it only ever holds the damaged-entry name of the two names story_inspection declares for the grounds, and it is carried forward with the entry by every writer of the record. No line counts by it: the completion line counts the checking stage's own left findings together as left by the run, and an amendment event counts them together among the checking stage's own left. An entry without it was left by a verdict or by a cause the coordinator decided, which is also how an entry written before the field existed is read; a verdict's own reason that repeats a ground's words is still a verdict's reason."}
         }
       }
@@ -173,7 +179,7 @@
     },
     "not_started": {
       "type": "array",
-      "description": "The fixes asked for that the run has not started, or of which it has not started a part. Each was asked for by a verdict of the attempt or, for a finding the attempt's inspection routed, by a verdict of a later entry of a resumed run. One a pass carries is removed once every stage that makes a part of it has passed the run ceiling check, and one a retry carries once the stage the retry enters has. One with a part left to a stage the run entered past, or postponed to a later verification, stays until a later verdict names the finding again, and only what that verdict asks for then has to be started. One whose stage of a pass was refused, so that the run paused, is put back. Written only where it holds one.",
+      "description": "The fixes asked for that the run has not started, or of which it has not started a part. Each was asked for by a verdict of the attempt or, for a finding this record follows, by a verdict of a later attempt or entry of the run. Each part is struck off once the stage that makes it — on a pass or on a retry alike — has passed the run ceiling check, and the entry is removed once nothing is owed. A part left to a stage the run entered past, postponed to a later verification, refused, or kept from being made in any other way stays owed until its stage starts, whatever a later verdict asks for. A part whose stage of a pass was refused, so that the run paused, is put back, and no other. Written only where it holds one.",
       "items": {
         "type": "object",
         "description": "One fix not started.",
@@ -181,9 +187,15 @@
         "properties": {
           "slug": {"type": "string", "description": "The routed slug, or the key of a finding of the checking stage's own."},
           "own": {"type": "boolean", "description": "Whether the finding is one the checking stage raised itself."},
-          "finding": {"type": "object", "description": "The finding as the checking stage wrote it, where it is one of its own and its words were at hand, in the form own_left's finding describes: one raised in several entries carries every one of them."}
+          "finding": {"type": "object", "description": "The finding as the checking stage wrote it, where it is one of its own and its words were at hand, in the form own_left's finding describes: one raised in several entries carries every one of them."},
+          "owed": {"type": "array", "description": "Every part of the fix still owed, each one file and the kind of fix asked for in it, in the shape a left entry's owed holds: what the verdicts asked for, now and before, less each part whose stage has started. The entry is removed once nothing is owed. An entry written before parts existed carries none, and owes the fix whole: it is removed once a stage making a part of it starts and no stage still to come makes another.", "items": {"type": "object", "description": "One part of a fix.", "properties": {"path": {"type": "string", "description": "The file."}, "kind": {"type": "string", "description": "The kind of fix: repair, correction or blocking, or empty for a part recorded from a note that named no kind."}}}}
         }
       }
+    },
+    "held_slugs": {
+      "type": "array",
+      "description": "The findings an inspection held for being about a file the story never changed that a verdict has since said something of. Each is entered among routed_slugs the first time a verdict decides it and followed in the same lists as a routed finding from then on, its words read from the held record; the routed count leaves it out. Written only where it holds one.",
+      "items": {"type": "string"}
     },
     "own_acted_on": {
       "type": "array",
@@ -195,6 +207,20 @@
         "properties": {
           "slug": {"type": "string", "description": "The finding's own key."},
           "finding": {"type": "object", "description": "The finding as the checking stage wrote it, where its words were at hand, in the form own_left's finding describes: one raised in several entries carries every one of them."}
+        }
+      }
+    },
+    "settled_at": {
+      "type": "array",
+      "description": "Where in the run the verdict stood that last asked for the fix of a finding this record follows, or said it is already fixed, for each finding a verdict of another attempt, entry or pause than this record's own decided so. Read only to decide whether a same_as answer names a finding repaired before the finding it is about was found: it was, where this verdict belonged to an attempt before the inspection that found that one. A finding no entry here names was asked for or said fixed, where it was, by a verdict of this record's own attempt, which is how a record written before this field existed reads, and so is a finding whose entry fails its shape, which costs no finding. An entry is taken out once a later verdict of another attempt, entry or pause leaves the finding otherwise. Written only where it holds one.",
+      "items": {
+        "type": "object",
+        "description": "Where the verdict that settled one finding stood.",
+        "required": ["slug", "entry", "attempt"],
+        "properties": {
+          "slug": {"type": "string", "description": "The routed slug of the finding."},
+          "entry": {"type": "integer", "description": "The entry of the run that verdict belonged to, counted from 0 in the order the run's entries ran."},
+          "attempt": {"type": "integer", "description": "The attempt of that entry the verdict belonged to."}
         }
       }
     }

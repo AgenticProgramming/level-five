@@ -1017,20 +1017,20 @@ def test_the_filing_reads_the_earlier_entries_of_the_run(completing):
 
     assert completion.slugs == sorted(one["slug"] for one in (
         THIS_ENTRY_HELD, THIS_ENTRY_LEFT, EARLIER_HELD, EARLIER_LEFT))
-    assert "from earlier entries of this run: 2" in completion.line, \
+    assert "from earlier inspections of this run: 2" in completion.line, \
         completion.line
     assert "4 filed as briefs" in completion.line, completion.line
 
 
-def test_only_each_entrys_own_final_attempt_is_filed(completing):
-    """An entry contributes the attempt whose inspection read the tree it
-    ended on, and no earlier reading of it — the rule the run already applies
-    to its current entry, applied within an archived one.
-
-    The control for that absence is the attempt beside it in the same
-    directory, whose findings the same reading does file.
+def test_every_attempt_of_an_earlier_entry_is_filed_from(completing):
+    """An entry contributes every attempt its inspections read, and not only
+    the one that read the tree it ended on: since #704 nothing an earlier
+    attempt found is superseded by a later inspection that did not report it,
+    because a problem no verdict settled is still a problem. #190's rule, that
+    only the final attempt is filed, is gone, inside an archived entry as
+    across the run.
     """
-    completion = completing("only-the-final-attempt")
+    completion = completing("every-attempt")
     entry_holding(completion.run_dir, 1, held=[THIS_ENTRY_HELD])
     entry_holding(completion.entry(1), 1, held=[SUPERSEDED])
     entry_holding(completion.entry(1), 2, held=[EARLIER_HELD])
@@ -1038,9 +1038,9 @@ def test_only_each_entrys_own_final_attempt_is_filed(completing):
     completion.file()
 
     assert completion.slugs == sorted([THIS_ENTRY_HELD["slug"],
-                                       EARLIER_HELD["slug"]])
-    assert SUPERSEDED["slug"] not in completion.slugs
-    assert "from earlier entries of this run: 1" in completion.line, \
+                                       EARLIER_HELD["slug"],
+                                       SUPERSEDED["slug"]])
+    assert "from earlier inspections of this run: 2" in completion.line, \
         completion.line
 
 
@@ -1066,7 +1066,7 @@ def test_a_defect_found_in_two_entries_is_filed_once_under_this_ones_wording(
 
     assert completion.slugs == [THIS_ENTRY_HELD["slug"]]
     assert completion.titles == [THIS_ENTRY_HELD["title"]]
-    assert "earlier entries" not in completion.line, completion.line
+    assert "earlier inspections" not in completion.line, completion.line
 
 
 def test_two_entries_carrying_two_defects_file_both(completing):
@@ -1081,7 +1081,7 @@ def test_two_entries_carrying_two_defects_file_both(completing):
 
     assert completion.slugs == sorted([THIS_ENTRY_HELD["slug"],
                                        EARLIER_HELD["slug"]])
-    assert "from earlier entries of this run: 1" in completion.line, \
+    assert "from earlier inspections of this run: 1" in completion.line, \
         completion.line
 
 
@@ -1245,7 +1245,7 @@ def test_an_earlier_entrys_finding_this_run_repaired_is_not_filed(completing):
                                        EARLIER_HELD["slug"]])
     assert EARLIER_LEFT["slug"] not in completion.slugs
     # And not counted either: what the line reports is what the recovery added.
-    assert "from earlier entries of this run: 1" in completion.line, \
+    assert "from earlier inspections of this run: 1" in completion.line, \
         completion.line
     assert "2 filed as briefs" in completion.line, completion.line
 
@@ -1268,7 +1268,7 @@ def test_the_same_finding_is_filed_where_this_run_repaired_nothing(
     assert completion.slugs == sorted([THIS_ENTRY_HELD["slug"],
                                        EARLIER_LEFT["slug"],
                                        EARLIER_HELD["slug"]])
-    assert "from earlier entries of this run: 2" in completion.line, \
+    assert "from earlier inspections of this run: 2" in completion.line, \
         completion.line
 
 
@@ -1305,7 +1305,7 @@ def test_a_repair_this_entry_recorded_before_it_was_retried_still_drops_it(
     assert completion.slugs == sorted([THIS_ENTRY_HELD["slug"],
                                        EARLIER_HELD["slug"]])
     assert EARLIER_LEFT["slug"] not in completion.slugs
-    assert "from earlier entries of this run: 1" in completion.line, \
+    assert "from earlier inspections of this run: 1" in completion.line, \
         completion.line
     assert "2 filed as briefs" in completion.line, completion.line
 
@@ -1329,7 +1329,7 @@ def test_the_same_finding_is_filed_where_the_retried_entry_repaired_nothing(
     assert completion.slugs == sorted([THIS_ENTRY_HELD["slug"],
                                        EARLIER_LEFT["slug"],
                                        EARLIER_HELD["slug"]])
-    assert "from earlier entries of this run: 2" in completion.line, \
+    assert "from earlier inspections of this run: 2" in completion.line, \
         completion.line
 
 
@@ -1361,7 +1361,7 @@ def test_a_repair_an_earlier_entry_recorded_before_its_retry_still_drops_it(
     assert completion.slugs == sorted([THIS_ENTRY_HELD["slug"],
                                        EARLIER_HELD["slug"]])
     assert EARLIER_LEFT["slug"] not in completion.slugs
-    assert "from earlier entries of this run: 1" in completion.line, \
+    assert "from earlier inspections of this run: 1" in completion.line, \
         completion.line
 
 
@@ -1382,7 +1382,7 @@ def test_the_same_finding_is_filed_where_the_earlier_entry_repaired_nothing(
     assert completion.slugs == sorted([THIS_ENTRY_HELD["slug"],
                                        EARLIER_LEFT["slug"],
                                        EARLIER_HELD["slug"]])
-    assert "from earlier entries of this run: 2" in completion.line, \
+    assert "from earlier inspections of this run: 2" in completion.line, \
         completion.line
 
 

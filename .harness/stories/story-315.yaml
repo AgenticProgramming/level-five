@@ -1,0 +1,248 @@
+story:
+  id: story-315
+  title: Everything a run found is fixed in full, dropped for a stated reason or filed once: after a retry as before one, with nothing it fixed filed and no half-made fix reported as repaired
+  description: |
+    When a run finishes, it says what became of every problem it found: fixed, dropped for a reason, or filed as a brief for later work. That account can be wrong. A run can file a problem it has already fixed. After a retry it can lose a problem the attempt before found, without a word, or treat a problem in the story's own code as somebody else's. And it can call a problem repaired when only part of its fix was made. One run on 9 December did all but the last: it filed a brief for a defect it had fixed hours earlier, and lost three confirmed problems that a person then found by hand.
+
+    After this story, every problem a run finds ends up fixed in full, dropped for a stated reason, or filed once, however often the run is retried, paused or resumed. The harness follows each problem from the moment it is found until the run ends, and reads where each one stands in a single place. The verifier, the agent that judges the work, is shown every problem the run still holds, the ones an earlier attempt left included, and can now say that a problem is already fixed or that it is the same as another one. Where a fix has several parts, the run remembers each part nobody made, and a problem counts as repaired only once every part is made.
+
+    It leaves alone which files are inspected and how many, how many rounds of fixes a run may take and which fixes wait for the next one, and the rule that nothing is filed until the run completes. A problem in a file the story never changed is still filed at the end, unless the run fixed it.
+
+    This story is planned from the brief filed under 704, which takes in the work of #690 and #702.
+
+    Whole runs driven in planning, on the code as it stands, gave the wrong account for everything that brief describes. They also showed the following in the same account, and the story puts them right with it. A problem the verifier raised itself and left is lost on a retry. A run stopped before any verdict and then resumed loses what its inspection had found about the story's own code. A pause before the first verdict sets a finished inspection aside, and what the one made in its place does not find again is lost. A code fix refused because its decision named no source is called repaired once the wording beside it is asked for again. A problem declined and then fixed in passing is filed, because the verifier has no way to say it is fixed. And one problem found before and after a resume, under another category or with a file more, is filed twice.
+
+    Whose a finding is. A finding is the story's own where it names a file that any stage of the run has recorded changing, in any attempt of any entry, or one the story's branch has changed since it was cut, which takes in what a person committed by hand between a stop and a resume. A function beside recorded_by_all_stages in orchestration/story_coordinator.py reads the first from the stages' changed-files records at the run root, in each attempts/attempt-N and beneath each resumes/resume-K, and the second from the commit story_cut_point names. recorded_by_all_stages stays as it is, because what else calls it (the baseline merge, the reference an open turn is judged against and the choice of files an inspection reads) asks about the attempt now running.
+
+    One reading. orchestration/story_inspection.py gets one reading of where every finding of a run stands. It takes every inspection the run made, newest first, over each attempt of each entry and each inspection a pause set aside, and answers the latest thing their records say of each slug: that an inspection found it, that a verdict asked for its fix, left it or dropped it, or that the stage making its fix started. The filing at completion, the completion report, the judgement log, the accounting after a verdict and what the verifier is handed all take where a finding stands from it. It replaces run_stretches, findings_standing, own_findings_decided, slugs_routed_before, entries_that_routed, account_for_carried_findings, _gather_drops and _raised_and_left there, and slugs_followed_in_earlier_entries in the coordinator, each of which walks some of a run's attempts by a rule of its own. A slug names one finding for the whole run, filed in the words of the newest inspection that found it and whose record still holds them. Slugs name a defect and never a file, so inspections can give one name to different defects. Where an inspection uses a slug the run already has, in an earlier report or in the same one, for a finding that shares no file with the new one, the run numbers the new one's and says so, and each is followed and answered by its own name. Where they share a file they are one finding, whatever the category.
+
+    Where a decision is kept. What a run decides about a finding an inspection made is recorded with that inspection for the rest of the run, or until a later inspection finds the same one again, whether the run then retried or resumed. #679 already has a resume do this. A finding held for being about another file is recorded there too once a verdict says something of it, which is how one the run repaired stops being filed. A finding the verifier raised itself is followed in the record of the attempt whose verdict last dealt with it. One a later inspection finds again goes on from what was decided before, with its drop, its reason and what is still owed of its fix, until a verdict says something of it. One that was repaired, or said to be already fixed, stands anew instead, because the new inspection read the tree and found it there. A verdict that says nothing of a finding settles nothing.
+
+    Every part of a fix. One part is one file and the kind of fix asked for in it. The brief proposed the file alone, but one verdict can ask for the code and the wording of one file to change, at two stages, and making either would then have settled both. Every part a verdict asks for is owed until the stage that makes it starts, whatever a later verdict asks for and whatever kept it from being made: a bound refusing its file, a decision refused for naming no source, a spent allowance, a wait for the next round, a stage a resume or a retry entered past, or a repair put back. The decisions record keeps what is owed as one list, on a left finding and on a fix not started alike, in place of refused_files, and each note of the fixes a stage is to start says which kind each of its entries is. postponed_repairs keeps every waiting repair of a finding, and takes one as asked for again only where an entry asks for a repair of its own file or a blocking issue names the finding. The brief filed for a finding with a part still owed says which part is still to be made.
+
+    What the verifier can say. An entry of declined_findings can now carry already_fixed, the words showing the problem is no longer there, or same_as, the slug of the other finding that reports the same problem. Neither files a brief. already_fixed settles every part of the fix still owed. same_as passes what is owed to the finding it names, which is the one accounted for from then on. Each is a judgement the developer may want to overrule, so the judgement log keeps the finding as written with the verifier's words, as it does for a drop, and the completion report names it: an already fixed finding among the repaired, and a merged one beside the finding it is the same as. An answer the run cannot use leaves the finding to be filed, with a note that the answer could not be read. That is an already_fixed, on an attempt's first verdict, about a finding that attempt's own inspection has just made, because the inspection read the tree the verdict judges. It is also a same_as that names the finding itself, closes a circle, names nothing the run knows, or names a finding repaired before this one was found, because the inspection that found this one read the repaired tree and the problem was still in it. Said of a finding the run already counts as repaired, already_fixed changes nothing.
+
+    What the verifier is handed. Beside the attempt's findings record, every verification is handed each finding the run would send on if it completed now, except the ones that record holds and no verdict has decided. Each is given as written, with who found it, whether the story has changed a file it is about, why it was left and what of its fix is still to be made. So the next attempt's verifier has what the attempt before it left, and the verification a round of fixes returns to is told every part of a fix still missing, where today it is told only of the repairs that waited. The list does not depend on the next inspection, so one that could not be made, or whose record cannot be read, loses nothing. A finding the verdict does not mention keeps what was last decided of it and is filed at the end; the run is not sent back for it. One an earlier verdict dropped is not handed on. Where the attempt's own inspection found again something the run had already decided about, the list says what was decided: left or dropped, with the reason, or counted as repaired. prompts/verifier-layer.md carries the new slot and what to do with it, for both verifier prompts. A finding about a file the story changed is triaged as one routed to the story is, and one about another file is shown so that the verifier can say whether it is already fixed or the same as another. What may send the story back from a verification a round of fixes returned to stays as bounded as it is today: of this list, only a part an earlier verdict asked for and nobody made.
+
+    One problem found by two inspections under two slugs is filed once because the verifier, with both in front of it, says they are one. Where it says nothing, both are filed: a duplicate a person closes, rather than a problem nobody hears of. That is the choice the brief makes, and it replaces #190's rule that only the final attempt's findings are filed.
+
+    One rule for a drop. Today a drop of a finding an inspection routed also covers a copy the verifier later raises for a fix and the run leaves (#679), while a finding a verdict named only to list is undone by any later word on it, an inspection finding it again included (#681). One rule now covers both: a drop stands until a later verdict says something else of the finding. Finding it again does not undo it, and neither does a verdict that says nothing of it. Where an inspection does find a dropped one again, the verifier is shown the earlier drop and the reason given for it, so that saying nothing leaves standing a judgement it has seen. A later verdict that declines it by name without a drop, or asks for a fix the run then does not make, has it filed.
+
+    A pause. A pause before an attempt's first verdict sets that attempt's inspection aside and has it made again, because the pause may have cut it off (#438). It is still made again, and the new record is still the one the stage is handed. What the earlier one had found is now read too, so a finding only it made is shown to the verifier and accounted for like any other.
+
+    A run stopped under the harness as it stands today goes on after this story. A refused_files it recorded is read as repairs owed in those files, a fix it recorded as not started as owed whole, a note of fixes to start that names no kind as settling whatever is owed in the file it names, and a held finding it also recorded the run as fixing as fixed.
+
+    What the change could break, from the planning trace.
+
+    A second implementation of something that exists. Carrying findings past a retry beside what already carries them past a resume would have been another walk over a run's attempts, so one reading replaces them all, and the files changed over the run are read through recorded_by_all_stages, one directory at a time, and through story_cut_point, which already says where the branch was cut. In the test machinery, the runs these cases need are already built by drive, stopped_before_its_first_stage, paused_at_the_first_stage and stopped_after_the_wording_fix in tests/test_what_became_of_a_finding_is_true_on_every_path.py, a red fresh-clone run by failing_the_check_on in tests/test_a_completed_run_says_what_became_of_its_findings.py, a resume by ready_to_resume in tests/test_one_defect_found_on_several_attempts_is_filed_once.py, and verdicts by the builders in tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py; all are reused. Searched: orchestration/, scripts/, hooks/, and the helpers, fixtures and fake runners in tests/conftest.py and in every test module that reads a findings, held or decisions record.
+
+    Another path doing the same job. The inspection made after a completed story, where a workflow declares none before the verifier, files what it finds at once and has nothing to carry. refactor-workflow declares the same inspection and passes and runs the same code, and both verifier prompts take the shared text from one file, so they move together. The records of fixes started, taken back and undone find the record a finding is followed in by the rule a verdict's decisions use, so they move with it. Searched: the source directories, both architecture documents and tests/, and beyond them README.md, plugin/, .github/ and .harness/standards/.
+
+    The second time through. Each verdict is read over where every finding then stands, so a second retry, a resume after a retry and a retry after a resume each go on from the last word. A verdict accounted twice, as it is where the coordinator meets a spent allowance, changes nothing the second time. A start recorded twice changes nothing, and one taken back puts back the parts it struck off and no others. The list for the verifier is composed afresh on every verification.
+
+    Whether the validation can fail. Each fault named above was driven as a whole run on the code as it stands and gave the wrong account, so its case fails there, beside a control the change does not move. A part whose stage a retry enters past, a slug used for different defects and a file only a person changed were found by reading rather than driven. The cases for the verifier's new answers and for the list it is handed have only the absence of both to fail against, and were reasoned through rather than run.
+
+    Absent, unreadable or unwritable values. A changed-files record that cannot be read names no file, as today, and where git cannot say where the branch was cut the records decide alone and the run says so. An earlier inspection's decisions record that is missing is made when a verdict first decides something in it. One that cannot be read is left as it is and said, and its findings are sent on with that as the reason, as the final attempt's are today. One that cannot be written loses what that verdict decided of its findings and no more, and the run says so. Where the list for the verifier cannot be composed, the verifier is told that in its place. None of these changes how a run is routed, its status or its exit code.
+
+    Written statements made untrue. That only the final attempt's findings are filed, and an earlier attempt's are superseded or accounted afresh; that nothing reads what a pause set aside; that a finding about a file beside the change is decided by no verdict and never shown to the verifier; that a decision refused for naming no source owes no file, and any later entry naming a finding acts on it; that an earlier drop covers a later copy, and that finding a listed finding again has it filed; that a finding seen fixed can only be left unnamed; and that a finding leaves the account unfiled only as wrong on the evidence or not worth filing. They stand in the comments and docstrings of orchestration/story_inspection.py and orchestration/story_coordinator.py, the module docstring of the first among them; in prompts/verifier-layer.md and prompts/assist.md; in the descriptions of schemas/verification-result.schema.json, schemas/decisions-record.schema.json, schemas/correction-pass.schema.json and both history schemas; in the usage text of scripts/l5-run; in README.md, under what each step of a run does; in ARCHITECTURE.md, in the sections the documenter's task names; and in the docstrings of the test modules listed below. Searched: the same places as for another path.
+  workflow: story-workflow
+
+tasks:
+  - Implementer. Decide whose a finding is from the files changed over the whole run, as the paragraph "Whose a finding is" states, leaving what recorded_by_all_stages answers and which files an inspection reads as they are.
+  - Implementer. Give orchestration/story_inspection.py the one reading of where a finding stands, have the filing, the completion report, the judgement log and the accounting take it from there, record each decision where "Where a decision is kept" says, read what a pause set aside, apply the one rule for a drop, and remove everything the paragraph "One reading" says it replaces.
+  - Implementer. Keep every part of a fix owed until the stage that makes it starts, in the decisions record, in the notes of fixes to start on a pass and on a retry, and in the repairs that wait, as "Every part of a fix" states.
+  - Implementer. Add the verifier's new answers to the verdict schema, the accounting, the completion line, the completion report and the judgement log, as "What the verifier can say" states, and read a run stopped under today's harness as its paragraph states.
+  - Implementer. Hand every verification what the run still holds, as "What the verifier is handed" states, and say in prompts/verifier-layer.md what the list is, how to answer each finding in it, that asking for one part of a fix leaves the others owed, and what answers a repair that waited.
+  - Implementer. Make true every statement the paragraph "Written statements made untrue" lists outside ARCHITECTURE.md and tests/.
+  - Tester. Add tests/test_everything_a_run_found_is_fixed_dropped_or_filed_once.py, driving whole runs under the fake runner, each beside its control. The runs are these. An inspection on a second attempt finds one problem in a file only the first attempt changed and one in a file no attempt changed. A held finding is repaired by the run, beside one that is not. A finding the first attempt left, which the next inspection does not report, is answered each way the verifier can answer it, and not answered. The next inspection reports it under another slug, category and files, and the verifier says they are the same; it reports one again under its own slug, after that one was left, dropped, half fixed and repaired; and it uses a slug, one an earlier report used and one it has used itself, for a problem in other files altogether. A file only a person changed, in a commit between a stop and a resume, has a problem found in it. A part of a fix is left behind in each way the paragraph "Every part of a fix" lists, with the next verdict asking for another part alone, beside the run that asks for both. The further faults the description names are each driven too, and so are a next inspection that could not be made, each answer that cannot be used, what each verification is handed, and a run resumed from records written before this story. Declare the module in tests/test_baseline_honesty.py where it reads a shipped text.
+  - Tester. Adapt the cases listed below, each of which states a rule this story replaces, reads a function it removes or compares a record it changes, so that each still holds the behaviour it is about.
+  - Documenter. In .harness/docs/ARCHITECTURE.md, make true the entries for prompts/verifier-layer.md, orchestration/story_inspection.py and orchestration/story_coordinator.py under the component overview and the sections "Resuming a run", "A capacity stop or a lapsed login pauses the run rather than ending it", "The coordinator runs the suite once per pass, before the verifier judges", "A stage records every file it touched", "A finding about the story's own change is answered by that story", "Every finding routed to the story is fixed, filed or reported", "One defect found on several attempts of a run is filed once", "An inspection that produced no report is told apart from one that reported nothing", "A finding about the story's own change is repaired unless the verdict says why it was not", "Size is a reason to fix, never a reason to file", "A repair reaches outside the story's scope within declared bounds", "A pass grant ends with the pass, and a malformed verdict stops before any pass is routed", "A completed run says what became of every finding it made", "A finding whose fix an existing source settles is repaired under a recorded decision", "A gap in the story's own code is finished under a recorded decision", "A finding is reported as fixed exactly when a check in its attempt fixed it", "A run's account of what became of each finding holds on every path", "Everything a passing verdict asks for goes back in one pass", "A reviewer's judgement on a finding it leaves reaches the brief and outlives the run", "The filing at a run's completion checks what is already filed, and a later fix outranks an earlier drop", "A record the filing at completion cannot read is said with what it cost", "A damaged finding in a findings or held record costs only itself", "A damaged entry in a decisions record costs only the finding it was about", "The judging stage is told what the run could not use", "A finding whose decision could not be read is counted apart on every line, whatever has written over its record", "A finding raised only to be left is listed or filed" and "Run directory anatomy". Add a section recording this story, planned from the brief filed under 704, with why #190's rule that only the final attempt is filed, #438's that nothing reads what a pause set aside, and the rules #679 and #681 gave a drop are each replaced.
+
+acceptance_criteria:
+  - A finding is routed to the story, by every inspection a run makes, where it names a file any stage of the run has recorded changing, in any attempt of any entry, or one the story's branch has changed since it was cut, and is held for the run's completion where it names none. The files an inspection reads, and the bound on how many, are what they are today.
+  - When a run completes, every finding an inspection of it made, or a verification raised as a correctable, repairable or declined finding, in any attempt of any entry, has ended in one of these ways and in no other: repaired and not filed; dropped, with the words that dropped it; the same problem as another finding, which itself ended in one of these ways; sent on once, to be filed unless the severity floor, the cap or the check for what is already filed drops it by name as today; or named as one nothing can be filed for, with why. The queue, the completion report, the judgement log and the line the run writes at completion agree on which, however the run was retried, paused or resumed on the way.
+  - A finding the run fixed is not filed and is named among the repaired, whether its inspection routed it or held it, and whether the verdict asking for its fix named the inspection's finding or raised one of its own under that slug. Where a later verification declines it by name, it is sent on once with that verification's reason.
+  - What an earlier attempt or entry left is handed to the later verifications of the run, is decided there by what they say of it, and where none says anything is sent on once, closing with why it was last left. That holds for a finding an inspection routed, one it held, one the verifier raised itself and one no verdict was reached on, whose brief says so, and it holds where the next inspection could not be made or its record cannot be read.
+  - Every verification is handed, beside the attempt's findings record, each finding the run would send on if it completed then, except those that record holds and no verdict has decided. Each says who found it, whether the story has changed a file it is about, why it was left and what of its fix is still to be made. A finding that stands repaired or dropped is not among them, unless that attempt's inspection found it again; the verification is then told what was decided of it before and why.
+  - The verifier can say of a finding, in an entry of declined_findings, that it is already fixed or that it is the same problem as another. No brief is filed for either. The completion report names an already fixed finding among the repaired and a merged one beside the finding it is the same as, the line the run writes at completion names each, and the judgement log keeps each as written with the verifier's words.
+  - An answer the run cannot use, in each case the paragraph "What the verifier can say" gives, leaves the finding to be sent on and is recorded as one that could not be read.
+  - A fix counts as made only once every part of it that any verdict asked for has been started by the stage that makes it. A finding with a part never made is sent on once, its brief says which part is still to be made, and it is not named as repaired, though a later verdict asked for another part of it and that part was made. That holds for each thing the paragraph "Every part of a fix" says can keep a part from being made. Where the part is asked for again and made, the finding is named as repaired and nothing is filed.
+  - A change to the code of a file and a change to the wording of the same file, asked for of one finding, are separate parts of its fix: making either leaves the other owed.
+  - A repair that waited is answered only by an entry asking for a repair of its own file, by a blocking issue naming its finding, or by an entry of declined_findings naming it. A returning verification that leaves any of a finding's waiting repairs unanswered is sent back once, as today, and is told each one it left.
+  - What is still owed of a finding said to be the same as another is owed of that other finding.
+  - The latest verdict to say something of a finding decides it, a drop included. A dropped finding stays dropped while later verdicts say nothing of it, and is sent on once where a later verdict declines it by name without a drop or asks for a fix the run then does not make.
+  - Findings the inspections of a run made under one slug, and that share a file, are one finding. It is sent on at most once, in the words of the newest inspection that found it and whose record still holds them, whatever category the others gave it. Where they share no file they are different findings, whether one report holds both or two do: the run gives the later one a name of its own and says so, and each is handed over, answered and sent on by its own name. Found again after a verdict left or dropped it, it goes on from that decision and from what is still owed of its fix until a verdict says something of it; found again after it was repaired or said to be already fixed, it stands anew.
+  - A pause before an attempt's first verdict still has the inspection made again, and the stage is still handed the new record. What the earlier inspection found is among what the run holds.
+  - A record of an earlier attempt or entry that is missing, or cannot be read or written, costs only the findings it is about, and the run says what it cost, as it does for the final attempt's. No failure to read, write or compose any of this changes how a run is routed, its status or its exit code.
+  - A run stopped under the harness as it was before this story goes on under it, each of its records read as the paragraph that begins "A run stopped under the harness" says.
+  - The line a run writes when it completes still opens with what its final attempt's inspection held and what that attempt's verdicts left, and counts beside them what came from earlier inspections of the run.
+  - Both shipped verifier prompts say, in the same words, what the list of findings the run still holds is and that each is to be answered; how to say that one is already fixed or the same as another; that a finding seen fixed is left unnamed only where the run already counts it as repaired; that asking for one part of a fix leaves the others owed; that a repair that waited is answered for its own file; that the list widens nothing a verification a pass returned to may send the story back for; and that a slug of the verifier's own differs from every one the run holds.
+  - schemas/verification-result.schema.json and schemas/decisions-record.schema.json declare every field this story reads or writes, every record its writer writes satisfies its schema, and both history schemas list every value the judgement log can hold.
+  - Every statement the description's paragraph "Written statements made untrue" lists is true of the harness as it now stands. No text under the source directories, in README.md or in the architecture documents says that only the final attempt's findings are filed, or that nothing reads an inspection a pause set aside, except where it records what an earlier story did.
+
+technical_plan:
+  implementation_steps:
+    - Where each finding stands is read before the attempt's own record is written, so the first verdict after a retry or a resume goes on from the word before it. A finding this attempt's inspection routed is left by default on the attempt's first verdict, on the entry it was left on before where it has one; every other one moves only where a verdict says something of it. The line the accounting writes counts a finding so left apart, because this verdict said nothing of it.
+    - An entry of a verdict naming any slug an inspection of the run has used, a held one included, is about that finding. own_findings_of is handed all of them and no longer tells this entry's from an earlier one's.
+    - A reused name is settled where an inspection's report is read, after the check for what is already filed, which goes by the name the Inspector gave, and before the findings are split and recorded, so every record, prompt and line after it carries the settled name, the area suggested for the finding included.
+    - The findings a pass record carries do not say which list of the verdict they came from. Each entry takes its kind when it leaves the verdict, for the notes of fixes to start and for what a carried pass hands the accounting.
+    - On a retry each entry of the failing verdict is noted for the stage that makes it, as on a pass: a blocking issue for the stage the retry enters, a repair for the stage its category resolves to, a correction for the stage the correction_pass declaration names. A stage before the one the retry enters starts nothing, and an entry whose stage cannot be told is noted for the stage the retry enters, as today.
+    - The accounting is asked about one verdict a second time where the coordinator meets a spent allowance while deciding what goes back, so the second asking starts from what the first wrote.
+    - The newest inspection to find a slug can have lost its words while an older one still holds them. test_a_left_finding_another_entrys_record_files_is_said_to_be_filed_from_there_and_not_dropped_or_repaired holds that the finding is then filed from the older record.
+    - A decisions record that could not be read is kept in a set-aside directory too. Only a directory that also holds a held record is an inspection a pause set aside.
+    - A retry copies the stages' changed-files records into attempts/attempt-N, and an escalated resume archives the last attempt's the same way before it moves attempts/ with the entry, so the root, attempts/ and each entry's attempts/ hold them all. attempt_dir, entry_dir and set_aside_dir are the only places those paths are spelled. What the branch has changed is asked through story_cut_point with the base the run resolved, as the check on a decision about the story's own code asks it.
+    - entry_artifacts takes the set-aside directories with the entry being closed, so the next pause numbers its own from one again and an inspection is read with the entry it belongs to.
+    - findings_handed_over is the pattern for composing the list for the verifier: nothing it meets may raise into the run loop, and what went wrong is handed over in place of the list.
+    - A reference in the shared verifier text to something above or below it needs an entry in REFERENCES in tests/test_the_verifier_prompts_state_shared_text_once.py.
+    - Scans in tests/ read the coordinator's source with its docstrings taken out line by line, so a docstring of more than one line closes on a line of its own, as the module's others do.
+  likely_file_changes:
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The one reading and everything taken from it, where a decision is recorded, the parts of a fix, the new answers, the list for the verifier, and its docstrings and comments on all of them.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The files changed over the run, the notes of fixes to start on a pass and on a retry, the repairs that wait, what a resume takes with an entry, the calls into the accounting, the report's section on findings, and its docstrings and comments.
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: The names of the new reasons a finding is not filed for.
+    - file: orchestration/context_assembler.py
+      stage: implementer
+      reason: The new slot.
+    - file: prompts/verifier-layer.md
+      stage: implementer
+      reason: The list of what the run still holds and how to answer it, the changed passages on raising a finding only to leave it, on one seen fixed, on a repair that waited and on the inspection's findings.
+    - file: prompts/assist.md
+      stage: implementer
+      reason: What it says a run's judgement log holds, and which judgements to report.
+    - file: schemas/verification-result.schema.json
+      stage: implementer
+      reason: already_fixed and same_as, and the descriptions of declined_findings, its classification slug and rejected_decisions.
+    - file: schemas/decisions-record.schema.json
+      stage: implementer
+      reason: What is owed, the held findings a verdict decided, and the descriptions of acted_on_slugs, not_started, own_left and the record itself.
+    - file: schemas/correction-pass.schema.json
+      stage: implementer
+      reason: What answers a repair that waited, in the description of deferred_repairable_findings.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: The judgement values, and the descriptions that say the filing reads the final attempt.
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: The same.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: Its usage text says an inspection a pause set aside is read by nothing.
+    - file: README.md
+      stage: implementer
+      reason: What each step of a run does with what its inspections found.
+    - file: tests/test_everything_a_run_found_is_fixed_dropped_or_filed_once.py
+      stage: tester
+      reason: Whole runs holding what this story promises, each beside its control.
+    - file: tests/test_one_defect_found_on_several_attempts_is_filed_once.py
+      stage: tester
+      reason: Its cases hold that the final attempt alone is filed: the three-attempt cases, test_the_queue_is_empty_at_every_judging_and_holds_the_final_attempts_after, test_a_finding_only_an_earlier_attempt_found_leaves_no_entry, test_a_run_resumed_after_an_escalation_files_its_own_final_attempts_once, test_the_cross_run_log_receives_one_filing_record_per_run_that_filed and test_an_inspection_that_raises_on_a_later_attempt_supersedes_the_earlier_one. A rephrased finding is now filed once because a verdict says it is the same, so the verdicts say it.
+    - file: tests/test_what_became_of_a_finding_is_true_on_every_path.py
+      stage: tester
+      reason: test_only_the_first_attempt_after_a_resume_looks_at_the_stretch_before and test_a_finding_a_verdict_dropped_stays_dropped_where_the_checking_stage_raises_it_again hold rules this story replaces; the cases on a slug a retried attempt routed call the finding the verifier's own; test_the_keying_reads_a_carried_entry_by_what_every_stretch_routed, test_the_coordinator_reads_nothing_from_what_a_carried_finding_became and the direct calls that record a start and take one back read what it removes or changes; the cases on the prompts and the verdict schema hold their sentences on a finding seen fixed. Its docstring says where the promise on parts stops.
+    - file: tests/test_a_completed_run_says_what_became_of_its_findings.py
+      stage: tester
+      reason: test_the_account_of_a_resumed_run_leaves_out_the_readings_it_superseded holds that an earlier attempt's findings are left out, and the case beside it names everything the filing is handed.
+    - file: tests/test_an_inspection_that_was_not_made.py
+      stage: tester
+      reason: test_only_each_entrys_own_final_attempt_is_filed holds the replaced rule, and several cases read the completion line's words for what came from earlier entries.
+    - file: tests/test_a_paused_run_is_inspected_again_on_resume.py
+      stage: tester
+      reason: test_the_filing_at_completion_files_nothing_a_resume_set_aside, test_a_second_pause_sets_aside_the_reading_the_first_resume_made, test_an_escalated_resume_after_a_paused_one_reads_nothing_set_aside and its docstring hold that nothing reads what is set aside.
+    - file: tests/test_a_decisions_record_is_never_half_written_and_an_unreadable_one_is_said.py
+      stage: tester
+      reason: test_the_note_at_completion_says_of_each_unreadable_record_only_what_the_filing_did_with_it holds that nothing is filed from an earlier attempt's record.
+    - file: tests/test_a_damaged_decisions_entry_costs_only_the_finding_it_was_about.py
+      stage: tester
+      reason: Its situation of an attempt the filing files nothing from, its reading of slugs_routed_before, and the entry it writes with every field.
+    - file: tests/test_a_damaged_finding_costs_only_itself.py
+      stage: tester
+      reason: Its reading of slugs_routed_before, and the case on a drop of an attempt not filed from, whose words say so.
+    - file: tests/test_a_record_the_completion_filing_cannot_read_is_said_with_what_it_cost.py
+      stage: tester
+      reason: The cases whose words say the filing files from the last attempt alone.
+    - file: tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
+      stage: tester
+      reason: Its readings of refused_files; test_a_finding_whose_decision_was_refused_is_fixed_by_any_later_naming, whose rule is replaced; and its cases on what the prompts say of a later naming and of a repair that waited.
+    - file: tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py
+      stage: tester
+      reason: readings_of_the_drops reads a function this removes, and its cases on what the shipped texts say drops a finding meet the new answers.
+    - file: tests/test_a_finding_raised_only_to_be_left_is_listed_or_filed.py
+      stage: tester
+      reason: test_one_slug_met_both_ways_across_a_resume_is_decided_by_the_later holds that an inspection finding a listed finding again has it filed, which the one rule for a drop replaces.
+    - file: tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py
+      stage: tester
+      reason: It compares a whole left entry, refused_files included.
+    - file: tests/test_a_small_finding_is_repaired_or_dropped_never_filed.py
+      stage: tester
+      reason: The same.
+    - file: tests/test_the_extension_bounds_account_and_walk_agree_with_the_coordinator.py
+      stage: tester
+      reason: The same.
+    - file: tests/test_inspection_findings_reach_the_story.py
+      stage: tester
+      reason: test_the_accounting_offers_no_way_to_stop_a_run lists what the accounting is handed, one of which goes, and test_the_judging_prompt_asks_for_the_slug_and_says_what_an_unnamed_one_becomes holds sentences beside the ones that change.
+    - file: tests/test_a_resume_carries_a_pass_only_while_no_verification_has_judged_it.py
+      stage: tester
+      reason: correction_readers reads the waiting repairs by finding.
+    - file: tests/test_the_verifier_prompts_state_shared_text_once.py
+      stage: tester
+      reason: Its table of references, for any the shared text adds.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: It lists the modules that read a shipped text.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sections the documenter's task names, and the section recording this story.
+
+scope:
+  modify:
+    - orchestration/story_inspection.py
+    - orchestration/story_coordinator.py
+    - orchestration/inspection.py
+    - orchestration/context_assembler.py
+    - prompts/verifier-layer.md
+    - prompts/assist.md
+    - schemas/verification-result.schema.json
+    - schemas/decisions-record.schema.json
+    - schemas/correction-pass.schema.json
+    - schemas/cross-run-history.schema.json
+    - schemas/execution-history.schema.json
+    - scripts/l5-run
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - prompts/inspector.md (which files an inspection reads, how many, and how it names what it finds stay as they are; this story changes what a run does with a finding once it is made)
+    - workflows/ (the stages, the routes, how many rounds of fixes a run may take and what each stage may spend stay as they are)
+    - .harness/config.yaml (the bounds on what one inspection may read, spend and file are this deployment's own and stay as set)
+    - orchestration/outbox.py (the key a brief is filed under stays composed as it is, because every brief already filed was keyed the same way)
+    - schemas/story-brief.schema.json (the shape every brief is held to stays as it is, so one sent on from an earlier attempt is held to what any other is)
+
+verification_requirements:
+  - Confirm by reading that where a finding stands is taken from one reading: that no other function of orchestration/story_inspection.py or orchestration/story_coordinator.py walks a run's attempts or entries to decide it, and that everything the paragraph "One reading" says is replaced is gone.
+  - For each way a part of a fix can be left behind, follow the notes of fixes to start and the decisions record through the round, the pause, the resume or the retry, and confirm the part stays owed until its stage starts.
+  - For each existing case the tester changed, confirm that what it asserted before is a rule the description says is replaced, a function it says is removed or a record it says is changed, and that no other assertion was loosened.
+  - Confirm what the shared verifier text tells the verifier about each answer against what the accounting does with it, the answers that cannot be used included.
+  - Confirm each statement the paragraph "Written statements made untrue" lists against the code, in every place it names.
+
+constraints:
+  - Nothing the accounting, the filing, the report or the list for the verifier meets may stop a run or change its routing, its status or its exit code. The one send-back involved is the existing one for a waiting repair left unanswered.
+  - orchestration/inspection.py changes only in the reasons it names for a finding not being filed; its floor, its cap, its dedupe and its filing call stay as they are.
+  - prompts/verifier-layer.md stays the one place the verifiers' shared text is written; neither verifier template gains a copy of any of it.
+  - The rules this plan states decide, and the tests follow them. Where a case in tests/ holds something a rule here replaces, the case is changed to hold the new rule, whether or not the list of files names it. A case that fails and contradicts no rule stated here has found a fault in the change, and the change is what is corrected.
+  - An adapted case keeps every assertion of a behaviour this story keeps, and still fails where that behaviour breaks.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-12-10 15:52:27
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 704
+brief_label: #704

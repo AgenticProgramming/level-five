@@ -361,7 +361,9 @@ def test_across_a_whole_run_a_record_whose_every_finding_was_left_out_reaches_th
     position, with what failed, each as the run's events.log names it; and
     but for that statement it is handed exactly the record the run whose
     inspection found nothing is handed. The completion report's account
-    names no finding, and says so in its sentence for such an account.
+    names the left-out finding that keeps its slug as one that could not be
+    filed, no verdict having reached it, where the control's names no
+    finding and says so in its sentence for such an account.
 
     The control is the run whose inspection found nothing, handed no
     statement on any entry — the absence the run whose every finding was
@@ -402,5 +404,15 @@ def test_across_a_whole_run_a_record_whose_every_finding_was_left_out_reaches_th
             assert any(named in line for line in noted), named
     assert told == found_nothing
 
+    # Since #704 a routed finding no verdict reached is one the run would
+    # send on, so the left-out entry that keeps its slug is named in the
+    # account as one that could not be filed, on the ground that no
+    # verification reached a verdict on it; the one whose slug failed cannot
+    # be named. The control's account names no finding.
     assert reported.NOTHING_TO_ROUTE in reported.account_section(
-        reported.report_of(run))
+        reported.report_of(control))
+    account = reported.account_section(reported.report_of(run))
+    [kept_slug] = [left.slug for left in reading.left_out if left.slug]
+    assert kept_slug in account
+    assert story_inspection.NO_VERDICT_GROUND in account
+    assert reported.NOTHING_TO_ROUTE not in account

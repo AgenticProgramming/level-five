@@ -1559,11 +1559,13 @@ def test_each_prompt_tells_the_returning_verification_how_to_judge_a_decision(
 def test_each_prompt_says_how_a_decision_on_the_verifiers_own_finding_is_named(
         prompt: Path):
     """A finding the verifier raised itself carries no routed slug, so the
-    repairable paragraph says, once, to give a decided one a slug of its own,
-    and the returning verification is told it may reject by that slug."""
+    repairable paragraph says, once, to give a decided one a slug of its own
+    — since #704 distinct from every slug the run holds, and not only from
+    those routed to this story — and the returning verification is told it
+    may reject by that slug."""
     text = conftest.prompt_as_given(prompt)
     repairable = paragraph_containing(text, REPAIRABLE_PHRASE)
     own = sentence_carrying(repairable, "a slug of your own")
-    assert "distinct from every slug routed to this story" in own
+    assert "distinct from every slug the run holds" in own
     naming = sentence_carrying(repair_slot_paragraph(text), REJECTED)
     assert "the slug of your own" in naming

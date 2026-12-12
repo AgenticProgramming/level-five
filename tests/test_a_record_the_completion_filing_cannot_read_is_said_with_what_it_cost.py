@@ -50,7 +50,7 @@ readable, and holds the story's criteria:
     any;
   * **a drop whose findings record cannot be read or is missing** — still a
     drop and named as one, kept in the judgement log without the finding's
-    own words, which the filing says, on an attempt it does not file from;
+    own words, which the filing says, on an earlier attempt of the run;
   * **a decisions record one of whose lists is not a list** — handled as one
     that does not parse: by a verdict, by the records of started fixes and of
     undone repairs, and by the filing at completion, with the report's
@@ -649,8 +649,13 @@ def fully_written(directory: Path) -> dict[str, Path]:
             unreadable={OTHER_SLUG: (story_inspection.RESTATEMENT_FIELD,)}),
         own_left=[{**story_inspection._left_entry(OWN_KEY, reason=DECLINE_REASON),
                    "finding": fixed.OWN}],
-        not_started=[{"slug": SLUG}],
-        own_acted_on=[{"slug": OWN_ACTED_ON_KEY}])
+        not_started=[{"slug": SLUG, story_inspection.OWED_FIELD: [
+            story_inspection.fix_part(FOUND["paths"][0],
+                                      story_inspection.PART_REPAIR)]}],
+        own_acted_on=[{"slug": OWN_ACTED_ON_KEY}],
+        held=[HELD["slug"]],
+        settled_at=[{"slug": SLUG, story_inspection.SETTLED_ENTRY_FIELD: 0,
+                     story_inspection.SETTLED_ATTEMPT_FIELD: FIRST + 1}])
     story_inspection.write_findings(directory, ARTIFACT, FIRST, STORY_ID,
                                     ran=True, findings=[FOUND, OTHER_FOUND])
     story_inspection.write_held(
@@ -700,8 +705,15 @@ def test_each_kind_of_record_declares_as_lists_exactly_the_fields_its_writer_wri
         entries = [one for one in record[inside] if isinstance(one, dict)]
         assert entries, inside
         for entry in entries:
-            assert lists_in(entry) == set(fields), (inside, entry["slug"])
+            assert lists_in(entry) == set(fields) - READ_FROM_OLDER_RECORDS, \
+                (inside, entry["slug"])
             assert set(entry) - lists_in(entry), (inside, entry["slug"])
+
+
+#: The list a left entry's schema declares only so a record written before
+#: #704 still reads, which the writer therefore never writes: the files a
+#: bound refused, read now as repairs owed in those files.
+READ_FROM_OLDER_RECORDS = {"refused_files"}
 
 
 #: The fields read as lists inside an entry, of the decisions record — its
@@ -735,7 +747,11 @@ def test_a_field_inside_a_decisions_entry_read_as_a_list_holding_anything_else_l
     holds: the record still reads, that entry is left out of it and named by
     its slug, with the list it stood in and a problem naming the field, and
     the finding it was about is read as left on the ground saying what the
-    verifications decided about it could not be read.
+    verifications decided about it could not be read — among the left
+    entries of its reader, which for a fix not started of a routed finding is
+    the record's `declined`. Every other field of the record is read as
+    written, the held findings a verdict decided among them, so the damage
+    costs that finding alone.
 
     The control is the same entry with the field holding a list: the record
     reads holding what was written, and nothing is left out of it — the
@@ -746,6 +762,8 @@ def test_a_field_inside_a_decisions_entry_read_as_a_list_holding_anything_else_l
     record = json.loads(path.read_text(encoding="utf-8"))
     entry = record[inside][0]
     assert isinstance(entry, dict) and entry["slug"], (inside, entry)
+    left_in = "declined" if inside == story_inspection.NOT_STARTED else inside
+    assert record[story_inspection.HELD_SLUGS]
 
     for name, value in NOT_LISTS.items():
         damaged = json.loads(json.dumps(record))
@@ -758,8 +776,10 @@ def test_a_field_inside_a_decisions_entry_read_as_a_list_holding_anything_else_l
             (inside, 1, entry["slug"]), name
         assert field in left.problem, name
         assert entry["slug"] in left.costs + left.own_costs, name
-        answered = {one["slug"]: one for one in reading.record[inside]}
+        answered = {one["slug"]: one for one in reading.record[left_in]}
         assert answered[entry["slug"]]["reason"] == DAMAGED_GROUND, name
+        assert reading.record.get(story_inspection.HELD_SLUGS) == \
+            record[story_inspection.HELD_SLUGS], name
 
     controlled = json.loads(json.dumps(record))
     controlled[inside][0][field] = []
@@ -2060,8 +2080,9 @@ def test_an_abandoned_finding_the_filing_cannot_file_keeps_its_judgement_and_is_
 
 #: A retried run's two attempts: the first drops a routed finding as not worth
 #: filing and fails into a retry; the second routes another and declines it
-#: with a reason. The filing files from the last attempt alone, so the first
-#: attempt's findings record is read only for the drop's finding as written.
+#: with a reason. The filing reads every attempt, and the first attempt's
+#: findings record holds nothing left to be filed: only the drop's finding as
+#: written.
 DROPPED_FIRST = kept.about_the_change(
     "zzz-cost-dropped-on-the-first-attempt",
     "MARKER-COST-FIRST-DROP a stray comma in a comment")
@@ -2081,8 +2102,8 @@ FIRST_FINDINGS_RECORD = story_inspection.findings_artifact_file(ARTIFACT, 1)
 def test_a_drop_whose_findings_record_cannot_be_read_is_still_a_drop_and_the_filing_says_its_record_has_no_words(
         tmp_path, monkeypatch, capsys):
     """The retried run, with the first attempt's findings record — an
-    attempt the filing does not file from — damaged or taken away once the
-    last verdict is accounted.
+    attempt whose one routed finding a verdict dropped — damaged or taken
+    away once the last verdict is accounted.
 
     The drop is still a drop: the completion report names it among the
     findings discarded as not worth filing as the readable run does, the
@@ -2092,7 +2113,7 @@ def test_a_drop_whose_findings_record_cannot_be_read_is_still_a_drop_and_the_fil
     line names the record, saying whether it is missing or what was wrong
     with it, and that the judgement log keeps that drop without the
     finding's own words — and names no finding it could not file, since
-    nothing is filed from that attempt.
+    nothing that attempt's verifications left is to be filed.
 
     The control is the readable run, whose judgement record of the same drop
     carries the finding as written, and which says nothing naming the

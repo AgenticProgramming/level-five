@@ -2586,6 +2586,21 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "shipped documents is controlled against those mirrors, against the "
         "superseded wordings carried here as literals, and against copies "
         "with the violation planted in them",
+    "test_everything_a_run_found_is_fixed_dropped_or_filed_once.py":
+        "every run it drives goes through the sibling modules' built workflow "
+        "and a judging template it writes, with the slot it reads appended. "
+        "The prompts it reads, taken from the module that declares the same "
+        "read, are the subject of the criterion that reads them: that both "
+        "shipped verifier prompts say, in the one shared text, what the list "
+        "of findings the run still holds is, how to answer each, that one part "
+        "of a fix asked for leaves the others owed and that the verifier's own "
+        "slugs differ from every slug the run holds. A fixture prompt would "
+        "say nothing about what either verifier is told. The one target it "
+        "gives kinds of brief of its own holds the list the kinds module "
+        "builds — the harness's own less one kind and plus one — and every "
+        "kind it files under is read off that list rather than typed, so a "
+        "change to the harness's list changes which kinds it uses and not "
+        "what it asserts",
     "test_forced_adaptation_declaration.py":
         "its plan-time half runs against a fixture workflow and fixture roots "
         "it builds, where the restricted stage and its prefix are inputs. What "

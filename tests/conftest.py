@@ -1913,6 +1913,43 @@ def with_file_cap(config: str, cap) -> str:
     return "".join(written)
 
 
+def repaired_slugs(run_dir: Path, artifact: str) -> tuple:
+    """The routed findings a run counts as repaired, as the one reading of
+    where every finding of the run stands answers it: every part of each
+    one's fix asked for was started. `run_dir` may be an earlier entry's
+    directory, read as the run it held."""
+    return tuple(slug for slug, stand in story_inspection.where_findings_stand(
+        run_dir, artifact).items()
+        if stand.kind != story_inspection.OWN
+        and stand.state == story_inspection.REPAIRED)
+
+
+def own_repaired_keys(run_dir: Path, artifact: str) -> tuple:
+    """The findings the checking stage raised itself that a run counts as
+    repaired, read as `repaired_slugs` reads the routed ones."""
+    return tuple(slug for slug, stand in story_inspection.where_findings_stand(
+        run_dir, artifact).items()
+        if stand.kind == story_inspection.OWN
+        and stand.state == story_inspection.REPAIRED)
+
+
+def own_left_findings(run_dir: Path, artifact: str) -> list:
+    """The findings the checking stage raised itself that a run would send on
+    — left, or with a part of its fix never started — each as the entry it is
+    filed with, carrying the finding as written: what the one reading of
+    where every finding of the run stands answers."""
+    stands = story_inspection.where_findings_stand(run_dir, artifact)
+    left: list = []
+    for stand in stands.values():
+        if (stand.kind != story_inspection.OWN
+                or stand.state not in story_inspection.SENT_ON):
+            continue
+        entry = story_inspection._sent_on_entry(stand) or {}
+        left.append({**entry, **({"finding": stand.finding}
+                                 if isinstance(stand.finding, dict) else {})})
+    return left
+
+
 #: The sample target's configuration. It switches the story inspection off
 #: (`INSPECTION_SWITCHED_OFF`), for the reason that line states; a test about
 #: the inspection sets the cap in place of that line, through `with_file_cap`.

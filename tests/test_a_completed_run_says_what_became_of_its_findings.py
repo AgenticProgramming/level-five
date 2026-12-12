@@ -74,9 +74,10 @@ The subjects, in the order the criteria state them:
 
   * **a run that was interrupted and resumed**, whose filing at completion
     reaches back into the entry the interruption closed. The account is derived
-    through the same assembly, so it names that entry's final attempt and the
-    resumed entry's alike, and names neither of the readings the interrupted
-    entry superseded.
+    through the same assembly, so it names every reading of that entry and
+    the resumed entry's alike, and — since #704 — names a reading a verdict
+    said was the same problem as another beside that other, and under no
+    disposition of its own.
 
   * **the two accounting paths**, which record one abandonment identically. A
     spent allowance can be met on the verdict an attempt is first accounted on
@@ -110,9 +111,9 @@ Every absence asserted here is demonstrated to be able to fail:
   * "a verdict the routing refuses leaves the attempt with no accounting, no
     record that the verification passed and no report" sits beside the same
     verdict made routable, where every one of those is written;
-  * "the account of a resumed run names neither reading the interrupted entry
-    superseded" sits beside that entry's final attempt, which the same reading
-    finds in the account and in what the filing was offered.
+  * "the account of a resumed run names a reading said to be the same under no
+    disposition" sits beside that entry's final attempt, which the same
+    reading finds in the account and in what the filing was offered.
 
 Nothing here reaches a model: the sibling module's guard on
 `agent_runner.run_agent` is installed for every test here too, and every run
@@ -974,38 +975,64 @@ def test_the_account_of_a_resumed_run_names_what_the_filing_recovers(
     have looked right on every run that was never interrupted.
 
     What the account names under the backlog is exactly what the one filing call
-    was offered, and that set holds the interrupted entry's final attempt — both
-    the finding routed to the story and the one its inspection made about the
-    file beside the change — beside what the entry after the resume raised.
+    was offered, and since #704 that set holds every reading of the interrupted
+    entry no verdict settled — each attempt's finding routed to the story and
+    the one its inspection made about the file beside the change — beside what
+    the entry after the resume raised.
     """
     run = interrupted_and_resumed
     (offered,) = filings
     report = report_of(run)
     assert sorted(named_in(report, "backlog")) == sorted(offered)
-    assert set(offered) == {INTERRUPTED[2]["slug"], INTERRUPTED_BESIDE["slug"],
+    assert set(offered) == {*(one["slug"] for one in INTERRUPTED),
+                            INTERRUPTED_BESIDE["slug"],
                             AFTER_THE_RESUME["slug"]}
     # Nothing was repaired, discarded or abandoned on either entry, so the
     # backlog is the whole account and the equality above is over all of it.
     assert dispositions(report) == {"backlog"}
 
 
-def test_the_account_of_a_resumed_run_leaves_out_the_readings_it_superseded(
-        interrupted_and_resumed, filings):
-    """The control in the other direction, and the rule it protects: an entry
-    contributes its own final attempt and no earlier reading of it, so what the
-    interrupted entry's first two attempts found is offered to no filing and
-    named under no disposition.
+def test_the_account_of_a_resumed_run_names_a_reading_said_to_be_the_same_beside_the_other(
+        target, harness, tmp_path, filings):
+    """The control in the other direction: since #704 an earlier reading is
+    left out of the filing only where a verdict says it is the same problem
+    as another. The interrupted entry's later verdicts say so of each reading
+    before theirs, so what its first two attempts found is offered to no
+    filing and named under no disposition of the account, and the report
+    names each beside the finding it is the same as.
 
-    Their absence is not a claim about an account that named nothing, because
-    the same readings find that entry's third attempt in both places — which is
-    what the test above asserts of the same run.
+    Their absence from the backlog is not a claim about an account that named
+    nothing, because the same reading finds that entry's third attempt there.
     """
-    run = interrupted_and_resumed
+    said_same = [
+        filed_once.failing_into(filed_once.RETRY_CATEGORY),
+        filed_once.saying_same(filed_once.failing_into(filed_once.RETRY_CATEGORY),
+                               (INTERRUPTED[0], INTERRUPTED[1])),
+        filed_once.saying_same(filed_once.failing_into(filed_once.RETRY_CATEGORY),
+                               (INTERRUPTED[1], INTERRUPTED[2])),
+    ]
+    escalated = filed_once.drive(
+        target, harness, tmp_path,
+        per_attempt=[[INTERRUPTED[0]], [INTERRUPTED[1]],
+                     [INTERRUPTED[2], INTERRUPTED_BESIDE]],
+        verdicts=said_same, name="said-the-same")
+    assert escalated.state["status"] == "escalated"
+    filed_once.ready_to_resume(escalated, "MARKER-RESUMED said the same")
+    run = filed_once.drive(
+        target, harness, tmp_path, per_attempt=[[AFTER_THE_RESUME]],
+        verdicts=[inspected.PASS], name="said-the-same-resumed")
+    assert run.code == 0
+
     report = report_of(run)
     (offered,) = filings
-    for superseded in INTERRUPTED[:2]:
-        assert superseded["slug"] not in offered, superseded["slug"]
-        assert superseded["slug"] not in report, superseded["slug"]
+    assert INTERRUPTED[2]["slug"] in offered
+    assert INTERRUPTED[2]["slug"] in named_in(report, "backlog")
+    for merged, other in ((INTERRUPTED[0], INTERRUPTED[1]),
+                          (INTERRUPTED[1], INTERRUPTED[2])):
+        assert merged["slug"] not in offered, merged["slug"]
+        for clause in CLAUSES:
+            assert merged["slug"] not in named_in(report, clause), merged["slug"]
+        assert f"{merged['slug']}, beside {other['slug']}" in report, report
 
 
 # ==========================================================================

@@ -82,8 +82,10 @@ says which it is doing and why. A paused run simply continues — nothing failed
 attempt was spent, so no counter is reset and nothing is archived, except
 that where it paused at, or resumes at, a stage an inspection precedes
 before that attempt's first verdict, the attempt's inspection records are
-set aside in the run directory, kept and read by nothing, so the inspection
-a pause may have interrupted is made again. A run paused there and resumed
+set aside in the run directory and the inspection a pause may have
+interrupted is made again; the stage is handed the new record, and what the
+set-aside inspection found is still read, so a finding only it made is shown
+to the verifier and accounted for like any other. A run paused there and resumed
 earlier with --stage is therefore inspected again before it next reaches
 that stage. Once a verdict of the attempt is on record the inspection had
 finished before it, so a pause after it sets nothing aside and makes no

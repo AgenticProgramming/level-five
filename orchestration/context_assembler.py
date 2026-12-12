@@ -473,6 +473,7 @@ def build_context(
     clean_clone_result: str | None = None,
     revert_check_result: str | None = None,
     inspection_findings: str | None = None,
+    findings_the_run_holds: str | None = None,
     resume_record: str | None = None,
     stage: str | None = None,
     prompts: dict[str, str] | None = None,
@@ -563,6 +564,19 @@ def build_context(
         # stage it is rendered into triages it on the terms it already triages
         # findings on.
         "inspection_findings": inspection_findings,
+        # Beside the attempt's findings record, every other finding the run
+        # would send on if it completed now, each with who found it, whether
+        # the story changed a file it is about, why it was left and what of
+        # its fix is still to be made — and, where the attempt's own
+        # inspection found again something the run had already decided, what
+        # was decided. The coordinator composes it through
+        # `story_inspection.findings_the_run_holds`, the one reading of where
+        # every finding stands, and passes it in for the reason the findings
+        # record beside it is passed in. Optional and keyword-only, so a call
+        # that omits it renders exactly what it rendered before; where it
+        # could not be composed the stage is handed a statement saying so in
+        # its place. Nothing reads it back to decide anything.
+        "findings_the_run_holds": findings_the_run_holds,
         # The record a resume wrote for the stage it re-entered: that this is
         # a resume, why the earlier entry stopped, where its artifacts are,
         # where the run re-entered, and what carries on. The coordinator

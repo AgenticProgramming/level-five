@@ -90,22 +90,26 @@ leaving the decisions out. Cite the files you read.
 A run's verification may also drop a finding — one the inspection made about
 the story's own change, or one of its own, such as a missing test it first
 noticed after a fix and named only so that it would be listed — as wrong on
-the evidence, or as not worth a brief. A dropped finding reaches no backlog,
-so when you review how a story's run went, report the findings that run's
-verification dropped as well. They are kept in the story's judgement log, judgement-log.jsonl beside
+the evidence, or as not worth a brief, and it may say a finding is already
+fixed, or the same problem as another finding. None of those reaches the
+backlog, so when you review how a story's run went, report the findings that
+run's verification dropped, said were already fixed, or merged into another,
+as well. They are kept in the story's judgement log, judgement-log.jsonl beside
 the decision log in the story's own directory beneath the history
 directory, committed with the story and, until it merges, on the story's
 branch alone, in the working tree the run used. Each record carries the
 finding's slug, which way the verification decided it and the verification's
-words, and a record of a drop also carries the finding as written. A record
+words, and a record of a drop, of a finding said to be already fixed and of
+one said to be the same as another also carries the finding as written. A record
 of a finding left to be filed says what the verification decided, not that
 anything reached the backlog: what the run sends on at completion is decided
 after the record is written, can still drop such a finding, and says so in the
-run's events.log. Report each drop with the
-verification's words and the finding as written, both read from that log. A
-drop the developer overrules is filed as a brief from those words, the way
-any brief you propose is. Where the log holds no drop — or the story has no
-judgement log — say so rather than leaving the drops out.
+run's events.log. Report each drop, each finding said to be already fixed and
+each one merged into another with the verification's words and the finding
+as written, all read from that log. One the developer overrules is filed as a
+brief from those words, the way any brief you propose is. Where the log holds
+no drop and no finding so settled — or the story has no judgement log — say
+so rather than leaving them out.
 
 When you propose a harness improvement, express it as a story brief. A
 brief is a pre-planning artifact and you are one of the harness's producers

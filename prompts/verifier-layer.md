@@ -116,11 +116,11 @@ it. With a `classification` in place of that, on the terms given below for a
 finding you raise yourself, it is filed as a brief at the run's completion.
 With neither, the report names it as one nothing can be filed for. Raise a
 finding this way only where no other entry of the verdict raises it: on a slug
-this attempt already holds, the entry is read as declining that finding and the
-words in its `finding` are not used, except that a finding an earlier verdict
-named this same way takes the latest verdict's words. In the first attempt
-after a resume, a slug the run held before the stop as a finding an earlier
-verdict raised itself counts as one this attempt holds.
+the run already holds — one an inspection of any attempt, entry or pause used,
+or one an earlier verdict of the run raised itself — the entry is read as
+declining that finding and the words in its `finding` are not used, except
+that a finding an earlier verdict named this same way takes the latest
+verdict's words.
 
 Read every test this run wrote or changed — whichever stage wrote it, in
 whichever attempt or pass — for a value copied from where it is declared. What
@@ -273,14 +273,28 @@ earlier verification acted on that you decline now goes to the backlog, or is
 dropped through not_worth_filing or wrong_on_the_evidence, and naming a
 finding in an entry still beats
 declining it in the same verdict. A finding you have seen fixed is left
-unnamed rather than declined, and keeps what was decided before. A finding
-named for a fix the run never starts is left: it counts as repaired only once
-the pass or retry carrying the fix is routed and started, so one whose fix was
-never started is filed as a brief at the run's completion. Nothing routes on
-that array but the one exception the schema names — on the verification a
-correction pass returned to, declining a repair that pass postponed is what
-answers it — and a routed finding no verification of the attempt names in an
-entry is filed as a brief at the run's completion. The two routes for a finding you act on
+unnamed only where the run already counts it as repaired; any other you have
+seen fixed is said to be, in a declined_findings entry naming its slug whose
+already_fixed carries the words showing the problem is no longer there, and
+nothing is filed for it. A finding that reports the same problem as another is
+said to be, in an entry whose same_as names the other finding's slug: nothing
+is filed for it, and whatever of its fix is still owed is owed of the other.
+Neither answer can be used where it cannot be true, and the finding is then
+filed with a note that the answer could not be read: already_fixed on the
+attempt's first verdict about a finding this attempt's own inspection has just
+made, which read the tree you are judging; and same_as naming the finding
+itself, closing a circle, naming nothing the run holds, or naming a finding
+repaired before this one was found. A finding named for a fix the run never
+starts is left: it counts as repaired only once every part of the fix is
+routed and started, so one with a part never started is filed as a brief at
+the run's completion, its brief saying which part. One part is one file and
+the kind of fix asked for in it, a repair of its code or a correction of its
+words, and asking for one part of a fix leaves every other part an earlier
+verdict asked for still owed. Nothing routes on that array but the one exception the schema
+names — on the verification a correction pass returned to, declining a repair
+that pass postponed is one of the answers to it — and a routed finding no
+verification names in an entry is filed as a brief at the run's completion.
+The two routes for a finding you act on
 without failing the run are correctable_findings, for a fix to the words alone,
 and repairable_findings, for a fix that is not — and either is open to a
 finding of your own as much as to a routed one.
@@ -401,8 +415,9 @@ one that touched older code is put back to the checkpoint, its decision
 refused and its finding sent to the backlog. A choice about code that
 predates the story still needs a source that settles it, or is declined.
 Every finding you raise yourself, decided or not, names a slug of your own in
-its location, distinct from every slug routed to this story, as a fix
-spanning files already does. Derive that slug by the rule the Inspector's
+its location, distinct from every slug the run holds — routed to this story,
+held for being about another file, or among the findings the run still holds
+that you are handed — as a fix spanning files already does. Derive that slug by the rule the Inspector's
 slugs follow — it names the defect, and neither the fix nor the file — so a
 later stretch of a resumed run that meets the same defect recognises it, and
 you may decline the finding by that slug on a later verification. It carries
@@ -677,14 +692,18 @@ declining one sends it to the backlog rather than losing it — and the
 accounting records, for each one left, the reason your declined_findings gave
 for its slug or that none was given, so a decline with no entry is recorded as
 silent. On a returning verification, naming a finding in an entry counts even
-where an earlier verdict of this attempt left it, so one passed over or
-declined before is acted on once you name it now; a finding part of whose fix
-the coordinator refused counts only once that very part is made, in an entry
-naming it for each refused file, and a finding you leave unnamed keeps what
-was decided before. Declining one by name on a returning verification decides
-it as well, one an earlier verdict acted on included, so leave a finding you
-have seen fixed unnamed rather than declined; and a finding named for a fix
-the run never starts is left and filed rather than counted as repaired. Every
+where an earlier verdict left it, so one passed over or declined before is
+acted on once you name it now; every part of its fix an earlier verdict asked
+for and nobody made — one the coordinator refused, one a spent allowance or a
+wait kept from being made, one whose stage a resume or a retry entered past,
+a repair the coordinator put back —
+stays owed until an entry asks for that very part again and its stage starts
+it, and a finding you leave unnamed keeps what was decided before. Declining
+one by name on a returning verification decides it as well, one an earlier
+verdict acted on included; a finding you have seen fixed is left unnamed only
+where the run already counts it as repaired, and otherwise said to be already
+fixed; and a finding named for a fix the run never starts is left and filed
+rather than counted as repaired. Every
 brief filed for one of these findings closes with what your verification made
 of it — your reason, or that you recorded none — so your reason is what the
 developer triaging it reads. A left finding your declined_findings dropped is
@@ -695,6 +714,37 @@ in the story's judgement log as well, for the developer to overrule. A drop
 field without words drops nothing. A finding you act on without naming its slug is filed
 too, as a duplicate a person closes rather than a loss:
 {{inspection_findings}}
+
+The findings this run still holds — every finding the run would send on if it
+completed now that the attempt's findings record does not already hand you
+undecided: what an earlier attempt, an earlier entry or a paused inspection
+found and the run left, a finding about a file this story did not change, a
+finding a verification of the run raised itself and left, and one whose fix
+still owes a part nobody made. Each is given as written, with who found it,
+whether this story has changed a file it is about, how it stands, why it was
+left, and under `still_to_be_made` each part of its fix still owed. Where this
+attempt's inspection found again something the run had already decided, the
+finding carries `decided_before`, saying what was decided — left or dropped,
+with the reason, or counted as repaired — and why. Answer each one: name it in
+an entry to act on it, decline it by name with your reason, drop it, or say it
+is already fixed or the same as another, as for any finding. A finding about a
+file this story changed is triaged as one routed to the story is. One about
+another file is not the story's to fix: it is here so you can say whether it
+is already fixed or the same as another finding, and otherwise left to be
+filed. A finding you say nothing of keeps what was last decided of it and is
+filed at the run's completion; the run is not sent back for it. One that two
+inspections found under two slugs is filed once only where you say, by
+same_as, that they are one. On a verification a correction or repair pass
+returned to, this list widens nothing that verification may send the story
+back for: of this list, only a part of a fix an earlier verdict asked for and
+nobody made may send it back. A repair a correction pass postponed is answered
+by an entry asking for a repair of its own file, by a blocking issue naming
+its finding, or by declining that finding by name; asking for another part of
+the fix does not answer it. An object carrying `coordinator_could_not_compose`,
+handed in place of the list, means the coordinator could not compose it, and
+the field says why: treat what the run holds as unknown, not as empty. Absent,
+the run holds nothing beyond the attempt's findings record:
+{{findings_the_run_holds}}
 
 Repository standards:
 {{repository_standards}}

@@ -78,11 +78,12 @@ true when written. Its absences carry their controls too:
 story-156 moves every filing to the run's completion. A finding beside the
 change is *held* beside the attempt's findings record, the accounting after
 the verdict records the remainder and files nothing, and `file_at_completion`
-files the final attempt's held findings and remainder once, after the
-completion commit. The cases below that read the queue therefore read it at
-two instants — as the judging stage saw it, which is empty of everything the
-run's inspections found, and as the run left it, which holds what the final
-attempt held and its verdict left — and the case that pinned a retry's
+files the held findings and the remainder once, after the completion commit —
+since #704 those of every attempt, each finding once. The cases below that
+read the queue therefore read it at two instants — as the judging stage saw
+it, which is empty of everything the run's inspections found, and as the run
+left it, which holds what the run's inspections held and its verdicts left —
+and the case that pinned a retry's
 re-found finding being dropped as already queued now pins the reverse: it is
 routed to the verifier again. What the split, the once-per-attempt rule and
 the resume hold is unchanged. `tests/test_one_defect_found_on_several_
@@ -1667,17 +1668,20 @@ def test_the_entry_point_offers_no_way_to_stop_a_run(driven):
         story_inspection.inspect_after_story).parameters
     assert list(parameters) == [
         "run_dir", "target_root", "config", "harness_root", "story_id",
-        "stages", "artifact", "attempt", "effort", "runner"]
+        "stages", "artifact", "attempt", "effort", "runner", "owned"]
     # Everything the post-story entry point takes, and nothing beyond what this
     # mode needs to name its artifact and to say how hard its one invocation
     # thinks: no parameter by which a caller could be told to stop. `effort` is
     # named here rather than the comparison being relaxed, and it is not a way
     # to stop — it carries a level down to the runner, every value of it makes
     # the invocation, and an unusable one is refused at pre-flight rather than
-    # reaching this function. Both comparisons stay exact, so a parameter added
-    # later is still reported.
+    # reaching this function. `owned` (#704) is the files the story changed
+    # over the whole run, which decide whose each finding is: an input to the
+    # split and no way to stop anything either. Both comparisons stay exact,
+    # so a parameter added later is still reported.
     assert set(sibling) <= set(parameters)
-    assert set(parameters) - set(sibling) == {"artifact", "attempt", "effort"}
+    assert set(parameters) - set(sibling) == {"artifact", "attempt", "effort",
+                                              "owned"}
 
     run = driven(findings=[OWN_FINDING])
     config = harness_config.load_config(run.tree)
@@ -2355,8 +2359,7 @@ def test_a_repairable_finding_naming_the_slug_is_acting_on_the_finding(
     assert recorded["acted_on_slugs"] == [OWN_FINDING["slug"]]
     assert [one["slug"] for one in recorded[story_inspection.NOT_STARTED]] == \
         [OWN_FINDING["slug"]]
-    assert story_inspection.acted_on_slugs(run.run_dir, FINDINGS_ARTIFACT,
-                                           1) == ()
+    assert conftest.repaired_slugs(run.run_dir, FINDINGS_ARTIFACT) == ()
     assert routed_markers(run) == [OWN_FINDING["body"]]
     assert filings_of(filings, OWN_FINDING) == 1
 
@@ -2801,21 +2804,28 @@ def test_the_accounting_offers_no_way_to_stop_a_run():
     # rejected one; `postponed`, the postponed repairs the returning
     # verification declined or left unanswered; and `own_findings`, the
     # findings the checking stage raised itself, as it wrote them. Each is an
-    # input to the rule and none is a way to stop anything. `followed`
-    # (story-310) names the findings an earlier stretch's inspection routed,
-    # which are decided in that stretch's record: an input too.
+    # input to the rule and none is a way to stop anything. story-310's
+    # `followed`, the findings an earlier stretch's inspection routed, is gone
+    # since #704: the accounting reads where every finding of the run stands
+    # from the one reading, so nothing hands it what an earlier stretch did.
+    # #704's `again` says the coordinator is asking about the same verdict a
+    # second time, so the note naming its answers is not written twice: an
+    # input to what is said, and no way to stop anything. Its
+    # `first_of_attempt` says whether the verdict is its attempt's first, which
+    # decides whether an `already_fixed` can be used: an input to the rule, and
+    # no way to stop anything either.
     assert list(parameters) == [
         "run_dir", "target_root", "config", "harness_root", "story_id",
         "artifact", "attempt", "verdict", "refused_slugs", "abandoned",
         "rejected", "refused_files", "decided", "postponed", "own_findings",
-        "followed"]
+        "again", "first_of_attempt"]
     # No stage list, because it inspects nothing, and no runner, because it
     # invokes nothing — the two the post-story sibling has that this does not.
     assert set(sibling) - set(parameters) == {"stages", "runner"}
     assert set(parameters) - set(sibling) == {
         "artifact", "attempt", "verdict", "refused_slugs", "abandoned",
         "rejected", "refused_files", "decided", "postponed", "own_findings",
-        "followed"}
+        "again", "first_of_attempt"}
 
 
 @pytest.mark.parametrize("text", ["", "not json", "[1, 2]"],
@@ -2882,8 +2892,13 @@ def test_a_failure_inside_the_accounting_changes_no_routing_and_no_status(
     assert faulted.runner.calls == working.runner.calls
     assert any("could not run" in line and "MARKER-FAULT" in line
                for line in faulted.messages), faulted.messages
-    assert routed_markers(faulted) == []
+    # Nothing was accounted, and since #704 a routed finding no accounting
+    # decided is not lost: the one reading of where every finding stands
+    # finds it found and undecided, and the filing at completion sends it on
+    # once, as the working run sends on the finding its verdict left.
     assert accounting_files(faulted) == []
+    assert routed_markers(faulted) == routed_markers(working) == [
+        OWN_FINDING["body"]]
 
 
 def test_every_accounting_call_site_reads_nothing_from_it():

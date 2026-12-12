@@ -38,8 +38,8 @@ This module holds the story's criteria:
     files every routed finding of that attempt with a ground saying why,
     counts none of them as repaired, dropped, abandoned or left by a verdict,
     and says once which record it could not read — saying of each record only
-    what the filing did with it, so that of an earlier attempt of a retried
-    run, which it files nothing from, it says nothing is filed;
+    what the filing did with it, which since #704 is to file the routed
+    findings of every attempt of a retried run with a note;
   * **a decisions record that cannot be written** is reported on stderr and in
     events.log with the operating system's error, naming the record, as a note
     and never as an accounting event, whichever of its four writes failed.
@@ -868,18 +868,16 @@ def test_the_filing_at_completion_meeting_a_decisions_record_it_cannot_read_file
 
 #: The retried run's two attempts: the first routes one finding and fails,
 #: naming nothing, so the run is retried; the second routes another and
-#: passes. The filing at completion files routed findings from the entry's
-#: last attempt alone, so the first attempt's is never filed.
+#: passes. Since #704 the filing at completion files what every attempt's
+#: verifications left, so the first attempt's is filed as well.
 FIRST_ATTEMPT_ROUTES, LAST_ATTEMPT_ROUTES = CORRECTED, DECLINED
 RETRIED = [inspected.failing_into(inspected.RETRY_CATEGORY), PASS]
 EARLIER_RECORD = story_inspection.accounting_artifact_file(ARTIFACT, 1)
 LAST_RECORD = story_inspection.accounting_artifact_file(ARTIFACT, len(RETRIED))
 
-#: What the note says of a record the filing files from, and of one it does
-#: not, in the words the verification that asked for them used. Each is a
-#: check of what a text states.
+#: What the note says of a record the filing files from, in the words the
+#: verification that asked for it used: a check of what a text states.
 FILED_WITH_A_NOTE = "filed with a note"
-NOTHING_FILED = "nothing is filed"
 
 
 def clauses_saying(line: str, words: str) -> list[str]:
@@ -895,19 +893,12 @@ def test_the_note_at_completion_says_of_each_unreadable_record_only_what_the_fil
     first with text that does not parse, the last with a JSON value that is
     not a record.
 
-    The filing at completion files the last attempt's routed finding, its
+    Since #704 the filing at completion files what every attempt's
+    verifications left, so it files both attempts' routed findings, each
     brief closing with the ground that says the record of what the
-    verifications decided could not be read, and files nothing from the first
-    attempt, whose routed finding is never filed. The note it says once on
-    stderr and once in events.log names both records, says the routed
-    findings are filed with a note of the last record alone, and says of the
-    first alone that nothing is filed from it.
-
-    Each absence has its control in the same line: the clause saying findings
-    are filed names the last record, which the same check finds, and the
-    clause saying nothing is filed names the first; the first attempt's
-    finding goes unfiled beside the last attempt's, which the same reading of
-    the queue finds.
+    verifications decided could not be read. The note it says once on stderr
+    and once in events.log names both records, and says the routed findings
+    of each are filed with a note.
     """
     assert EARLIER_RECORD not in LAST_RECORD and LAST_RECORD not in EARLIER_RECORD
     damage = {EARLIER_RECORD: UNREADABLE["text that does not parse"],
@@ -926,23 +917,18 @@ def test_the_note_at_completion_says_of_each_unreadable_record_only_what_the_fil
     for name, written in damage.items():
         assert (run.run_dir / name).read_text(encoding="utf-8") == written
 
-    assert kept.filed(run) == slugs(LAST_ATTEMPT_ROUTES)
+    assert kept.filed(run) == sorted(
+        slugs(FIRST_ATTEMPT_ROUTES) + slugs(LAST_ATTEMPT_ROUTES))
     assert UNREADABLE_GROUND in closing(run, LAST_ATTEMPT_ROUTES)
+    assert UNREADABLE_GROUND in closing(run, FIRST_ATTEMPT_ROUTES)
 
     [said] = naming(run.messages, EARLIER_RECORD, LAST_RECORD, COULD_NOT_BE_READ)
     [shown] = naming(printed, EARLIER_RECORD, LAST_RECORD, COULD_NOT_BE_READ)
     for line in (said, shown):
         assert OWN_FINDINGS in line
-        filing = clauses_saying(line, FILED_WITH_A_NOTE)
-        assert filing
-        for clause in filing:
-            assert LAST_RECORD in clause
-            assert EARLIER_RECORD not in clause
-        unfiled = clauses_saying(line, NOTHING_FILED)
-        assert unfiled
-        for clause in unfiled:
-            assert EARLIER_RECORD in clause
-            assert LAST_RECORD not in clause
+        filing = " ".join(clauses_saying(line, FILED_WITH_A_NOTE))
+        assert LAST_RECORD in filing, line
+        assert EARLIER_RECORD in filing, line
 
 
 # --------------------------------------------------------------------------
