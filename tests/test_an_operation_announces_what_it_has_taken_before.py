@@ -1223,15 +1223,29 @@ def test_the_coordinator_finds_the_log_through_its_declared_fields():
 
 def test_the_estimate_is_read_only_by_the_announcers():
     """Every read of an estimate in the coordinator is handed straight to the
-    composer or to the stage-started line's renderer, with no function
-    exempted, so no verdict, check, retry, routing decision or bound can be
-    reading it. The control is a planted function that routes on one, which
-    the same reader reports — and the same read planted into a function that
-    computes a bound rather than routing, which it reports too, so a read is
-    reported for where it goes and not for what its function does with it."""
+    composer or to the stage-started line's renderer — or, since story-318, to
+    the entry the announcement writes, in the one field that carries it for
+    the run's short account — with no function exempted, so no verdict,
+    check, retry, routing decision or bound can be reading it. The control is
+    a planted function that routes on one, which the same reader reports — and
+    the same read planted into a function that computes a bound rather than
+    routing, which it reports too, so a read is reported for where it goes and
+    not for what its function does with it; and a read handed to the entry
+    under another field, which it reports as well."""
     assert estimate_reads_outside_announcements(COORDINATOR_SOURCE) == []
     assert estimate_reads_in(COORDINATOR_SOURCE), \
         "the scan found no read at all, so it is looking nowhere"
+    handed = fields_an_estimate_is_handed_to(COORDINATOR_SOURCE)
+    assert len(handed) == 1 and handed <= ENTRY_FIELDS, handed
+
+    planted_field = ('\n\ndef _planted_entry(run_dir):\n'
+                     f'    {APPEND}(run_dir, "m", {min(handed)}=duration_estimate("z"))\n')
+    assert estimate_reads_outside_announcements(
+        COORDINATOR_SOURCE + planted_field) == []
+    planted_other = ('\n\ndef _planted_other(run_dir):\n'
+                     f'    {APPEND}(run_dir, "m", duration_seconds=duration_estimate("w"))\n')
+    assert estimate_reads_outside_announcements(
+        COORDINATOR_SOURCE + planted_other) == ["duration_estimate('w')"]
 
     planted = ('\n\ndef _planted_route(run_dir):\n'
                '    if duration_estimate("x") > 5:\n'
@@ -1264,6 +1278,16 @@ RENDERERS = {"_announcement", "_with_estimate", "_stage_started_line"}
 #: The one clause every renderer renders an estimate through.
 SHARED_CLAUSE = "_with_estimate"
 
+#: The coordinator's one write path, and the entry fields an estimate read for
+#: an announcement may be handed to there, since story-318: the fields the
+#: whole-story estimate's entry carries its figures in, read off the
+#: coordinator's own composition of them, of which every step's start entry
+#: carries its own estimate in one, for the run's short account to show. One
+#: more place an estimate is handed, and nothing else: a read handed to the
+#: append under any other field is a reader like any other.
+APPEND = "append_event"
+ENTRY_FIELDS = frozenset(story_coordinator.WholeStoryLine("", 0.0, 0.0, 0.0).fields())
+
 
 def reads_in(tree: ast.AST) -> list[ast.Call]:
     return [node for node in ast.walk(tree)
@@ -1278,22 +1302,50 @@ def estimate_reads_in(source: str) -> list[ast.Call]:
 
 def estimate_reads_outside_announcements(source: str) -> list[str]:
     tree = ast.parse(source)
+    parents = _parents(tree)
+    loose = []
+    for read in reads_in(tree):
+        if not handed_to_a_renderer(read, parents) \
+                and handed_to_the_entry(read, parents) is None:
+            loose.append(ast.unparse(read))
+    return loose
+
+
+def _parents(tree: ast.AST) -> dict[int, ast.AST]:
     parents: dict[int, ast.AST] = {}
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
             parents[id(child)] = node
+    return parents
 
-    loose = []
-    for read in reads_in(tree):
-        parent = parents.get(id(read))
-        if isinstance(parent, ast.keyword):
-            parent = parents.get(id(parent))
-        handed_to_a_renderer = (isinstance(parent, ast.Call)
-                                and isinstance(parent.func, ast.Name)
-                                and parent.func.id in RENDERERS)
-        if not handed_to_a_renderer:
-            loose.append(ast.unparse(read))
-    return loose
+
+def handed_to_a_renderer(read: ast.Call, parents: dict[int, ast.AST]) -> bool:
+    parent = parents.get(id(read))
+    if isinstance(parent, ast.keyword):
+        parent = parents.get(id(parent))
+    return (isinstance(parent, ast.Call) and isinstance(parent.func, ast.Name)
+            and parent.func.id in RENDERERS)
+
+
+def handed_to_the_entry(read: ast.Call, parents: dict[int, ast.AST]) -> str | None:
+    """The entry field `read` is handed to the append under, where it is one of
+    `ENTRY_FIELDS`; None for a read handed anywhere else."""
+    keyword = parents.get(id(read))
+    if not isinstance(keyword, ast.keyword) or keyword.arg not in ENTRY_FIELDS:
+        return None
+    call = parents.get(id(keyword))
+    if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) \
+            and call.func.id == APPEND:
+        return keyword.arg
+    return None
+
+
+def fields_an_estimate_is_handed_to(source: str) -> set[str]:
+    """Every entry field the coordinator hands an estimate read to."""
+    tree = ast.parse(source)
+    parents = _parents(tree)
+    return {field for read in reads_in(tree)
+            if (field := handed_to_the_entry(read, parents)) is not None}
 
 
 def renderers_not_rendering_through_the_clause(source: str) -> list[str]:

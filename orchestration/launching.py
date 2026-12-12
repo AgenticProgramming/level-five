@@ -588,6 +588,39 @@ def hand_over(
     sys.exit(completed.returncode)
 
 
+#: What a process exits with on Windows when an interrupt it did not handle
+#: ends it — STATUS_CONTROL_C_EXIT, the status the interpreter itself exits
+#: with there — written as the signed value an exit call takes.
+WINDOWS_INTERRUPTED_EXIT = 0xC000013A - (1 << 32)
+
+
+def end_interrupted(*, system: str | None = None):
+    """End this process as an interrupt it did not handle would have ended it.
+
+    So a command that catches the interrupt to say something first still
+    tells its parent and its shell what an uncaught one told them. On macOS
+    and Linux the interrupt's default action is restored and the process sends
+    itself the interrupt, dying by the signal, which is how the interpreter
+    ends on an uncaught KeyboardInterrupt; where that does not end it, it
+    exits with the status a shell reports for it. On Windows it exits with
+    `WINDOWS_INTERRUPTED_EXIT`. Standard output and standard error are flushed
+    first, because a process that dies by a signal flushes nothing. Never
+    returns.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:  # noqa: BLE001 - a stream that cannot flush is not a reason to stay
+            pass
+    if resolve(system) == WINDOWS:
+        sys.exit(WINDOWS_INTERRUPTED_EXIT)
+    import signal
+
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    os.kill(os.getpid(), signal.SIGINT)
+    sys.exit(128 + signal.SIGINT)
+
+
 def write_prompt_file(text: str, label: str) -> Path:
     """Write `text` to a file of its own, outside every working tree, for one session.
 

@@ -101,6 +101,7 @@ from agent_runner import AgentResult
 import brief_key
 import harness_config
 import item_update
+import run_display
 import schema_validator
 import story_coordinator
 
@@ -946,6 +947,23 @@ def lines_naming(text: str, token: str) -> list[str]:
     return [line for line in text.splitlines() if token in line]
 
 
+#: What the summary l5-run prints last says where the run's completion sent
+#: the item its status: the clause that took the place of the line the
+#: completion once printed on stderr.
+BOARD_TOLD = "board told"
+
+
+def said_with_the_summary(code: int, capsys):
+    """What the run said on each stream, followed by the summary l5-run
+    prints last, printed as l5-run prints it."""
+    run_display.finish(code)
+    return capsys.readouterr()
+
+
+def summary_of(printed: str) -> str:
+    return "\n".join(conftest.printed_account(printed).summary)
+
+
 # --------------------------------------------------------------------------
 # What each entry announces
 # --------------------------------------------------------------------------
@@ -1019,25 +1037,27 @@ def test_a_story_carrying_no_key_invokes_nothing_at_either_moment(
 def test_a_target_naming_no_command_announces_nothing_and_refuses_nothing(
         tmp_path, harness_root, capsys):
     """Behaving exactly as it did before this story: nothing invoked, no line
-    in the run's events and none on stderr.
+    in the run's events and none on stderr, and the summary says nothing of
+    the board.
 
     Its control is the target beside it that does name a command, whose run
-    writes a line in each place.
+    writes a line in its events and whose summary says the board was told.
     """
     silent = a_target(tmp_path, "unnamed", names_a_command=False)
 
     assert run(silent, harness_root) == 0
-    said = capsys.readouterr()
+    said = said_with_the_summary(0, capsys)
     assert silent.taken() == []
     for token in (item_update.IN_PROGRESS, item_update.READY_TO_MERGE):
         assert lines_naming(events(silent), token) == []
         assert lines_naming(said.err, token) == []
+    assert "board" not in summary_of(said.out)
 
     named = a_target(tmp_path, "named")
     assert run(named, harness_root) == 0
-    spoken = capsys.readouterr()
+    spoken = said_with_the_summary(0, capsys)
     assert lines_naming(events(named), item_update.IN_PROGRESS)
-    assert lines_naming(spoken.err, item_update.READY_TO_MERGE)
+    assert BOARD_TOLD in summary_of(spoken.out)
 
 
 # --------------------------------------------------------------------------
@@ -1122,24 +1142,28 @@ def test_an_escalated_resume_announces_no_fresh_start(tmp_path, harness_root):
 # --------------------------------------------------------------------------
 
 
-def test_the_run_start_reports_into_the_run_and_the_completion_onto_stderr(
+def test_the_run_start_reports_into_the_run_and_the_completion_into_the_summary(
         tmp_path, harness_root, capsys):
     """Each site reports where it may write, and the difference between them is
     the point: the run's start writes into the run it is reporting on, and the
-    completion may write nowhere at all.
+    completion may write to no file at all — a status that was sent is said in
+    the summary l5-run prints last, and nowhere else.
 
-    Each half is the other's control — the start's token is in the events and
-    not on stderr, the completion's is on stderr and not in the events — so
-    neither absence is a search that would have found nothing anywhere.
+    The start's token is in the events, which is the control for the
+    completion's absence from them; the completion is said in the summary. A
+    status that was not sent is said on stderr, naming the completion's token,
+    which `test_a_status_that_could_not_be_sent_fails_no_run` reads off the
+    same stream — the control for both tokens' absence from it here.
     """
     target = a_target(tmp_path, "sinks")
 
     assert run(target, harness_root) == 0
-    said = capsys.readouterr()
+    said = said_with_the_summary(0, capsys)
 
     assert lines_naming(events(target), item_update.IN_PROGRESS)
     assert lines_naming(said.err, item_update.IN_PROGRESS) == []
-    assert lines_naming(said.err, item_update.READY_TO_MERGE)
+    assert lines_naming(said.err, item_update.READY_TO_MERGE) == []
+    assert BOARD_TOLD in summary_of(said.out)
     assert lines_naming(events(target), item_update.READY_TO_MERGE) == []
 
 
@@ -1173,19 +1197,21 @@ def completion_that_appends(tmp_path):
     """The completion site reporting through the coordinator's own append.
 
     The control for the absence above, and the shape the rule forbids: the same
-    site, saying the same thing, into the run directory instead of onto stderr.
+    site, saying the same thing, into the run directory as well as into the
+    summary.
     """
     return conftest.load_mutant(
         Path(story_coordinator.__file__),
         [(
-            "    if moved is not None:\n        print(\n",
+            "    if moved is not None:\n"
+            "        run_display.board_told(moved.published)\n",
             "    if moved is not None:\n"
             "        append_event(\n"
             "            run_dir,\n"
             "            f\"item status {item_update.READY_TO_MERGE} noted\",\n"
             "            kind=\"note\",\n"
             "        )\n"
-            "        print(\n",
+            "        run_display.board_told(moved.published)\n",
         )],
         name="coordinator_appending_at_the_completion", tmp_path=tmp_path)
 

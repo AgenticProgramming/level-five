@@ -119,6 +119,7 @@ import inspection
 import launching
 import plan_approval
 import plan_run_offer
+import run_display
 import run_status
 import story_coordinator
 import story_ids
@@ -535,13 +536,16 @@ def subjects_on_the_run_branch(target) -> tuple[str, ...]:
 
 def a_run_printed(tmp_path, harness: Path, capsys, verdicts: list, *,
                   called: str = "names", **settings: str) -> tuple[str, tuple]:
-    """Everything a coordinator run printed and logged, and the subjects of
+    """Everything a coordinator run printed and logged — the summary l5-run
+    prints last among it, printed as l5-run prints it — and the subjects of
     the commits it left on its branch. `settings` are added to the target's
     configuration."""
     target = a_target(tmp_path, called, **settings)
     capsys.readouterr()
-    run(target, harness, verdicts=verdicts)
+    code = run(target, harness, verdicts=verdicts)
+    run_display.finish(code)
     said = capsys.readouterr()
+    assert conftest.printed_account(said.out).summary, said.out
     return said.out + said.err + events(target), subjects_on_the_run_branch(target)
 
 

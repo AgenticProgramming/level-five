@@ -179,6 +179,7 @@ import atomic_write
 import git_process
 import harness_config
 import inspection
+import run_display
 import story_brief
 import tracker
 
@@ -1005,6 +1006,21 @@ def _note(run_dir: Path, message: str) -> None:
         pass
 
 
+def _problem_note(run_dir: Path, message: str) -> None:
+    """A note reporting a failure: in events.log, and whole on the terminal.
+
+    Written as `_note` writes it, and said through the run's problem line on
+    standard output, where the note's echo said it before the run's short
+    account took the echo's place — the short account shows no note, so a
+    failure said only in one would no longer reach the person running the
+    story. Said only for a run's note: with no run directory there is no run
+    whose terminal this is. Never raises.
+    """
+    _note(run_dir, message)
+    if run_dir is not None:
+        run_display.problem(message, file=sys.stdout)
+
+
 def record_cost(run_dir: Path, cost: float | None, *, attempt: int) -> None:
     """Append what the inspection cost to that run's cost.json, and only there.
 
@@ -1185,11 +1201,12 @@ def commit_record(run_dir: Path, target_root: Path, config: dict,
     if recorded.committed:
         return recorded
     if recorded.written:
-        _note(run_dir, f"inspection record of {story_id} written but NOT "
-                       f"committed: {recorded.detail}")
+        _problem_note(run_dir, f"inspection record of {story_id} written but "
+                               f"NOT committed: {recorded.detail}")
     else:
-        _note(run_dir, f"inspection record of {story_id} NOT committed, "
-                       f"because it was not written: {recorded.detail}")
+        _problem_note(run_dir, f"inspection record of {story_id} NOT "
+                               f"committed, because it was not written: "
+                               f"{recorded.detail}")
     return recorded
 
 
@@ -1805,7 +1822,7 @@ def note_unreadable_queue(run_dir: Path, label: str, index, *,
     line = f"{label}: the local queue could not be read: {index.reason}"
     if costs:
         line += "; so " + ", and ".join(costs)
-    _note(run_dir, line)
+    _problem_note(run_dir, line)
 
 
 def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
@@ -1857,7 +1874,7 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
     # is in the same doubt.
     for one in report.dedupe:
         if not one.ran:
-            _note(
+            _problem_note(
                 run_dir,
                 f"{label}: dedupe did not run for {one.scope}: "
                 f"{one.unchecked_said or one.reason}; "
@@ -1989,7 +2006,7 @@ def inspect_after_story(run_dir: Path, target_root: Path, config: dict,
         # and the git calls are captured — but "expected" is not the standard
         # this function is held to. Returning on every path means every path,
         # including one nobody has thought of.
-        print(
+        run_display.problem(
             f"the post-story inspection could not run: {error}", file=sys.stderr
         )
         # An inspection that failed says so where an inspection that succeeded
@@ -2174,7 +2191,7 @@ def inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
             artifact=artifact, attempt=attempt, effort=effort, runner=runner,
         )
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(
+        run_display.problem(
             f"the pre-stage inspection could not run: {error}", file=sys.stderr
         )
         try:
@@ -2295,8 +2312,8 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
         # holds. After `_report`, so the holding above is not cost by it,
         # and before the findings record, which is written last for the same
         # reason.
-        _note(run_dir, f"inspection record of {story_id} NOT written: "
-                       f"{write_problem}")
+        _problem_note(run_dir, f"inspection record of {story_id} NOT "
+                               f"written: {write_problem}")
     # Last, so a failure to write the record cannot cost the holding above it.
     # What this record holds is each finding about the story's own change
     # exactly as the Inspector wrote it — title, body, severity and paths
@@ -4825,8 +4842,8 @@ def account_after_verdict(run_dir: Path, target_root: Path, config: dict,
             postponed=postponed, own_findings=own_findings, followed=followed,
         )
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(f"the accounting after the verdict could not run: {error}",
-              file=sys.stderr)
+        run_display.problem(f"the accounting after the verdict could not run: {error}",
+                            file=sys.stderr)
         # A note, as the record of started fixes and the record of undone
         # repairs report theirs: it reaches events.log and the run's history
         # and not the cross-run inspection log, so a failed accounting is not
@@ -4895,10 +4912,11 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
         # A first verdict that meets the findings record present and unable to
         # be read says so rather than staying silent: nothing it holds can be
         # accounted as routed, which is what such a verdict then does.
-        _note(run_dir,
-              f"{label}: the attempt's findings record {record_name} "
-              f"{findings.state}, so nothing it holds is accounted as routed "
-              f"on attempt {attempt}")
+        _problem_note(
+            run_dir,
+            f"{label}: the attempt's findings record {record_name} "
+            f"{findings.state}, so nothing it holds is accounted as routed "
+            f"on attempt {attempt}")
     elif first and record is not None and record.get("ran") and findings.left_out:
         # And one that meets a record that reads, of an inspection that ran,
         # names each entry the reading left out of it: those are not
@@ -5285,7 +5303,7 @@ def _keep_unreadable_decisions(run_dir: Path, reading: RecordReading,
             f"not be read and are not carried forward; it is kept unchanged "
             f"in {kept}, which nothing reads, and this verdict is accounted "
             f"as the attempt's first")
-    print(said, file=sys.stderr)
+    run_display.problem(said, file=sys.stderr)
     _note(run_dir, said)
 
 
@@ -5518,8 +5536,8 @@ def record_started_fixes(run_dir: Path, *, artifact: str, attempt: int,
                 run_dir, f"the record of the fixes started on attempt "
                          f"{attempt}", written_over)
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(f"the record of the fixes a pass or retry started could not be "
-              f"written: {error}", file=sys.stderr)
+        run_display.problem(f"the record of the fixes a pass or retry started could not be "
+                            f"written: {error}", file=sys.stderr)
         try:
             _note(run_dir,
                   f"the record of the fixes the pass or retry routed on attempt "
@@ -5554,8 +5572,8 @@ def record_fixes_taken_back(run_dir: Path, *, artifact: str, attempt: int,
                 run_dir, f"the record of the fixes not started on attempt "
                          f"{attempt}", written_over)
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(f"the record of the fixes a refused stage did not start could "
-              f"not be written: {error}", file=sys.stderr)
+        run_display.problem(f"the record of the fixes a refused stage did not start could "
+                            f"not be written: {error}", file=sys.stderr)
         try:
             _note(run_dir,
                   f"the record of the fixes the pass routed on attempt "
@@ -5572,7 +5590,7 @@ def _say_written_over(run_dir: Path, label: str,
     become the failure, so a note that cannot be written is passed over.
     """
     said = decisions_written_over(label, reading)
-    print(said, file=sys.stderr)
+    run_display.problem(said, file=sys.stderr)
     try:
         _note(run_dir, said)
     except Exception:  # noqa: BLE001 - reporting may not become the failure
@@ -5735,8 +5753,8 @@ def account_for_carried_findings(run_dir: Path, *, artifact: str, slugs,
                     run_dir, artifact=artifact, attempt=attempt, entry=entry,
                     current_entry=current_entry, slugs=routed, facts=facts)
         except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-            print(f"the accounting for entry {entry} could not be amended "
-                  f"with a later entry's verdict: {error}", file=sys.stderr)
+            run_display.problem(f"the accounting for entry {entry} could not be amended "
+                                f"with a later entry's verdict: {error}", file=sys.stderr)
             try:
                 _note(run_dir,
                       f"the accounting for attempt {attempt} of entry {entry} "
@@ -5854,8 +5872,8 @@ def record_undone_repairs(run_dir: Path, *, artifact: str, attempt: int,
             run_dir, artifact=artifact, attempt=attempt, undone=undone,
             findings=findings, entry=entry, current_entry=current_entry)
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(f"the accounting of an undone repair could not be amended: "
-              f"{error}", file=sys.stderr)
+        run_display.problem(f"the accounting of an undone repair could not be amended: "
+                            f"{error}", file=sys.stderr)
         try:
             _note(run_dir,
                   f"the accounting for attempt {attempt} could not be amended "
@@ -7037,8 +7055,8 @@ def file_at_completion(run_dir: Path, target_root: Path, config: dict,
             run_dir, target_root, config, harness_root, story_id, stages
         )
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
-        print(f"the filing at completion could not run: {error}",
-              file=sys.stderr)
+        run_display.problem(f"the filing at completion could not run: {error}",
+                            file=sys.stderr)
         try:
             write_problem = _say(run_dir, f"{label}: it could not run: {error}",
                                  kind=FILED_EVENT, filed=0, dropped=0)
@@ -8656,7 +8674,7 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
             or read.decisions_left_out):
         said = unreadable_records_note(label, read.unreadable, read.unread,
                                        read.left_out, read.decisions_left_out)
-        print(said, file=sys.stderr)
+        run_display.problem(said, file=sys.stderr)
         _note(run_dir, said)
     # A run whose only findings left could not be filed for want of their text
     # still writes its line, so the counts and the clause saying why reach it.
@@ -8813,7 +8831,7 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
     # costs both, and the note names both.
     note_unreadable_queue(run_dir, label, index, refile=True, dedupe=True)
     if answer is not None and not answer.answered:
-        _note(
+        _problem_note(
             run_dir,
             f"{label}: the tracker could not be asked what is already filed: "
             f"{inspection.unchecked_said(answer)}; the tracker's half of the "
@@ -9680,8 +9698,8 @@ def _not_kept(run_dir: Path, problem: str) -> None:
     """Say on stderr and in events.log that the judgement records were not
     kept, and why; the run completes either way.
     """
-    print(f"the verification's judgements were not kept in the judgement "
-          f"log: {problem}", file=sys.stderr)
+    run_display.problem(f"the verification's judgements were not kept in the judgement "
+                        f"log: {problem}", file=sys.stderr)
     _note(run_dir,
           f"the verification's judgements of the findings this run left were "
           f"not kept in the judgement log: {problem}; the lines above, where "

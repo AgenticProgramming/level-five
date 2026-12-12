@@ -79,10 +79,13 @@ import item_update
 import launching
 import outbox
 import outbox_sweep
+import run_display
 import story_coordinator
 import story_inspection
 import tracker
 from agent_runner import AgentResult
+
+from test_a_brief_follows_its_story import BOARD_TOLD, summary_of
 
 from test_an_inspection_records_what_it_cost import (  # noqa: F401 - shared
     CHANGED_SOURCE,                                   # idioms and fixtures
@@ -873,9 +876,11 @@ def test_a_run_whose_tracker_block_moved_names_it_at_each_site_and_on_the_termin
     The coordinator's item-status note and the inspection's query note each
     name the block in the run's events.log, and the completion sweep's note —
     the one the same sweep makes when asked again about the same two
-    configurations — reaches the terminal beside the ready-to-merge line. The
-    run whose block did not move names it nowhere, while still printing its
-    ready-to-merge line.
+    configurations — reaches the terminal, on stderr, above the summary that
+    says the board was told the run is ready to merge. The run whose block did
+    not move names it nowhere, while its summary still says the board was
+    told; the moved run's note on the same stream is the control for its
+    absence there.
     """
     moved = moving_target(tmp_path, "whose-tracker-block-moved",
                           tmp_path / "moved-launched.txt")
@@ -885,9 +890,13 @@ def test_a_run_whose_tracker_block_moved_names_it_at_each_site_and_on_the_termin
 
     code, _inspector, _stages = a_run(moved, harness, monkeypatch, moves={},
                                       act=add_a_tracker_block)
-    moved_err = capsys.readouterr().err
+    run_display.finish(code)
+    moved_said = capsys.readouterr()
+    moved_err = moved_said.err
     still_code, _inspector, _stages = a_run(still, harness, monkeypatch, moves={})
-    still_err = capsys.readouterr().err
+    run_display.finish(still_code)
+    still_said = capsys.readouterr()
+    still_err = still_said.err
 
     assert code == still_code == 0
     expected = harness_config.moved_command(
@@ -900,8 +909,8 @@ def test_a_run_whose_tracker_block_moved_names_it_at_each_site_and_on_the_termin
              if expected in note]
     assert len(swept) == 1, swept
     assert swept[0] in moved_err, moved_err
-    assert item_update.READY_TO_MERGE in moved_err
+    assert BOARD_TOLD in summary_of(moved_said.out)
 
     assert [line for line in messages(still) if NOW_LABEL in line] == []
     assert NOW_LABEL not in still_err
-    assert item_update.READY_TO_MERGE in still_err
+    assert BOARD_TOLD in summary_of(still_said.out)

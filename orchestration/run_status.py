@@ -100,8 +100,9 @@ every story the base has finished.
 Each row says how long the story has been in the state shown and, for a run,
 how long since the run last recorded anything, measured against a current time
 the caller supplies. A row a day or more in its state is highlighted only when
-the caller asks, which `main` does where standard output is a terminal and
-NO_COLOR is unset or empty.
+the caller asks, which `main` does where the colour rule every command shares
+allows it: standard output a terminal, NO_COLOR unset or empty, and on Windows
+a console made to interpret colour.
 
 The detail view of one story also says who started its run and, where a
 resume is recorded, who last resumed it, each with the source the run recorded
@@ -125,6 +126,7 @@ import outbox_sweep
 import plan_approval
 import plan_run_offer
 import requester
+import run_display
 import story_coordinator
 import story_ids
 import worktrees
@@ -165,8 +167,8 @@ HIGHLIGHT = "\033[31m"
 HIGHLIGHT_END = "\033[0m"
 
 #: The environment variable that turns the highlight off where it is set to
-#: anything but the empty string.
-NO_COLOR = "NO_COLOR"
+#: anything but the empty string: the one the shared colour rule reads.
+NO_COLOR = run_display.NO_COLOR
 
 #: An age at or past this many seconds carries a day count above zero, which is
 #: what a highlighted row is.
@@ -1488,19 +1490,20 @@ def main(
 ) -> int:
     """Print the requested status view; return a process exit code.
 
-    The highlight is asked for only where standard output is a terminal, as
-    `plan_run_offer.can_prompt` answers that, and NO_COLOR is unset or empty;
-    anywhere else the output is plain text.
+    The highlight is asked for only where the one colour rule every command
+    shares, `run_display.coloured`, allows colour on standard output: a
+    terminal, as `plan_run_offer.can_prompt` answers that, NO_COLOR unset or
+    empty, and on Windows a console made to interpret it, whose mode is put
+    back once the view is printed. Anywhere else the output is plain text.
     """
-    highlight = (plan_run_offer.can_prompt(sys.stdout)
-                 and not os.environ.get(NO_COLOR))
-    try:
-        if story_id is None:
-            print(format_listing(target_root, highlight=highlight,
-                                 details=details))
-        else:
-            print(format_detail(target_root, story_id))
-    except RunStatusError as error:
-        print(f"l5-status: {error}", file=sys.stderr)
-        return 1
+    with run_display.coloured(sys.stdout) as highlight:
+        try:
+            if story_id is None:
+                print(format_listing(target_root, highlight=highlight,
+                                     details=details))
+            else:
+                print(format_detail(target_root, story_id))
+        except RunStatusError as error:
+            print(f"l5-status: {error}", file=sys.stderr)
+            return 1
     return 0

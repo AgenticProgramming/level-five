@@ -108,6 +108,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import atomic_write
+import run_display
 import schema_validator
 
 #: Where the queue lives beneath a target repository. A constant rather than a
@@ -517,10 +518,12 @@ def rendered_identity(identity) -> str:
 def _report_drop(message: str, run_dir: Path | None) -> None:
     """Say that an item was dropped, on every sink that can be reached.
 
-    stderr always, and the run's events.log too when a run directory is given
-    — through the coordinator's shared append, so a drop reaches the log in
-    the one-line format the log already carries rather than through a second
-    writer of it. That import is inside the function body for two reasons: the
+    stderr always, through the run's problem line, which prints it whole in
+    its own words and draws it in the problem colour on a run's terminal; and
+    the run's events.log too when a run directory is given — through the
+    coordinator's shared append, so a drop reaches the log in the one-line
+    format the log already carries rather than through a second writer of it.
+    The run's terminal does not show that log line a second time. That import is inside the function body for two reasons: the
     producer story will have a module the coordinator reaches importing this
     one, and an import at module scope would close that cycle; and a call that
     never drops anything then pays nothing for the capability.
@@ -531,7 +534,7 @@ def _report_drop(message: str, run_dir: Path | None) -> None:
     directory that cannot be written to, stated here rather than hidden.
     """
     try:
-        print(message, file=sys.stderr)
+        run_display.problem(message, file=sys.stderr)
     except Exception:  # noqa: BLE001 - reporting may not become the failure
         pass
     if run_dir is None:

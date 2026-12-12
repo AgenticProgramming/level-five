@@ -99,7 +99,6 @@ shipped definition is what it reads.
 """
 import contextlib
 import inspect
-import io
 import json
 import os
 import re
@@ -1829,16 +1828,11 @@ def approving_report(root: Path, stories_dir: Path, before) -> int:
             sys.stdin = original
 
 
-class TerminalText(io.StringIO):
-    """What a terminal holds, read in this process, on a system with no pty.
-
-    Answers that it is a terminal, as Windows' console does, and reads to its
-    end, after which a read returns nothing: the end of input a pty gives
-    after the replies it was handed.
-    """
-
-    def isatty(self) -> bool:
-        return True
+#: What a terminal holds, read in this process, on a system with no pty: the
+#: suite's stream that is a terminal, as Windows' console is, holding the
+#: replies, which reads to its end and then returns nothing — the end of input
+#: a pty gives after the replies it was handed.
+TerminalText = conftest.ATerminalStream
 
 
 @contextlib.contextmanager
